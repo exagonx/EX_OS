@@ -52,7 +52,7 @@
 
 /* +0.001 a ogni modifica, aggiunta o prova: `exide -version` la stampa.
  * Vedi EX_VERSIONE in libc.h; la stessa stringa la mostra «Informazioni su». */
-#define VERSIONE_APP "0.029"
+#define VERSIONE_APP "0.030"
 EX_VERSIONE("exide", VERSIONE_APP);
 
 /* -----------------------------------------------------------------------------
@@ -3645,8 +3645,19 @@ static void progetto_apri(void)
     char p[PERC_MAX];
     char *taglio;
 
-    strncpy(p, g_prog_dir[0] ? g_prog_dir : "/progetti", PERC_MAX - 1);
-    p[PERC_MAX - 1] = '\0';
+    /* no project yet: where the last one was born, or home, as a folder
+     * (the trailing slash: nothing in the name box). It proposed "/progetti",
+     * i.e. the root, to anyone without that directory. */
+    if (g_prog_dir[0]) {
+        strncpy(p, g_prog_dir, PERC_MAX - 1);
+        p[PERC_MAX - 1] = '\0';
+    } else {
+        unsigned int l;
+
+        ultima_leggi(p, sizeof(p));
+        l = (unsigned int)strlen(p);
+        if (l && p[l - 1] != '/' && l + 2 < sizeof(p)) { p[l] = '/'; p[l + 1] = '\0'; }
+    }
 
     /* ! SI SCEGLIE UN FILE, E SI TIENE LA SUA DIRECTORY. Il dialogo di ExDlg
      * sceglie file, non directory: si punta finestra.dis e si risale di due
@@ -6228,10 +6239,28 @@ int main(int argc, char **argv)
 
     /* Un argomento e' la directory di un progetto da aprire subito. */
     if (argc >= 2) {
-        strncpy(g_prog_dir, argv[1], PERC_MAX - 1);
+        /* a relative path is the shell's, before we move to home */
+        if (argv[1][0] != '/' && getcwd(g_prog_dir, PERC_MAX - 1)) {
+            unsigned int l = (unsigned int)strlen(g_prog_dir);
+
+            if (l && g_prog_dir[l - 1] != '/' && l + 1 < PERC_MAX) g_prog_dir[l++] = '/';
+            g_prog_dir[l] = '\0';
+            strncat(g_prog_dir, argv[1], PERC_MAX - l - 1);
+        } else {
+            strncpy(g_prog_dir, argv[1], PERC_MAX - 1);
+        }
         g_prog_dir[PERC_MAX - 1] = '\0';
         if (!dis_carica()) g_prog_dir[0] = '\0';
         storia_azzera();
+    }
+
+    /* ! IT WORKS FROM THE USER'S PROFILE, as every program of the desktop
+     * (voce 124; 30/11/2026, the user: exide started its searches from "/"
+     * when launched from a shell sitting there) */
+    {
+        const char *casa = getenv("HOME");
+
+        if (casa && casa[0] && chdir(casa) != 0) { /* stays where it is */ }
     }
 
     progetto_titolo();

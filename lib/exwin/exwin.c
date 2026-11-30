@@ -205,6 +205,10 @@ typedef struct {
      * EXM_TERM_EXITED a ogni giro del ciclo sarebbe un fiume. */
     int          finito;
     int          detto;
+    /* (0.031) mouse selection: cells sa..sb (row*cols+col, either order),
+     * sel 1 = pressed, 2 = shown. Copied on release, as in xterm. */
+    int          sel;
+    unsigned int sa, sb;
 } Terminale;
 
 /* =============================================================================
@@ -518,53 +522,6 @@ typedef struct {
 
 static Area       **g_area = 0;
 static unsigned int g_area_posti = 0;
-
-/* =============================================================================
- * GLI APPUNTI — una zona condivisa, non una variabile
- *
- * ! UNA VARIABILE QUI DENTRO SAREBBE STATA PER PROCESSO, e non e' un dettaglio:
- * i dati di una libreria condivisa sono una COPIA FRESCA per ogni programma che
- * la apre (vedi kernel/loader/lib.c). Copiare in un editor e incollare
- * nell'altro non avrebbe fatto niente — e siccome adesso l'editor si puo'
- * aprire due volte, sarebbe stata la prima cosa che qualcuno prova.
- *
- * ! LA ZONA SI CREA AL PRIMO USO E MUORE COL L'ULTIMO CHE LA TIENE APERTA, che
- * e' esattamente la semantica giusta: gli appunti valgono finche' c'e' almeno
- * un'applicazione grafica aperta. Non c'e' un shm_unlink e non serve.
- *
- * ! E NON SERVE SAPERE CHI L'HA CREATA: il kernel consegna pagine AZZERATE, e
- * una zona azzerata ha lunghezza zero — cioe' appunti vuoti. Chiedersi «l'ho
- * creata io o mi ci sono attaccato?» sarebbe una domanda in piu' con due
- * risposte da tenere d'accordo.
- * ============================================================================= */
-#define APPUNTI_BYTE    4096
-
-typedef struct {
-    unsigned int n;                     /* quanti byte valgono */
-    char         testo[APPUNTI_BYTE - 4];
-} Appunti;
-
-static Appunti *g_appunti = 0;
-
-static Appunti *appunti(void)
-{
-    ShmZona z;
-
-    if (g_appunti) return g_appunti;
-
-    memset(&z, 0, sizeof(z));
-    strcpy(z.nome, "exappunti");
-    z.byte = APPUNTI_BYTE;
-    z.flag = SHM_CREA;
-
-    if (shm_apri(&z) != 0) return 0;    /* senza appunti si continua a vivere */
-    /* (kernel 0.367, debug/bug_SHM001) a zone of somebody else's size is not
-     * our clipboard: n and testo would be read past its end */
-    if (z.byte < APPUNTI_BYTE) { shm_chiudi((void *)(uintptr_t)z.virt); return 0; }
-    g_appunti = (Appunti *)z.virt;
-    if (g_appunti->n > sizeof(g_appunti->testo)) g_appunti->n = 0;
-    return g_appunti;
-}
 
 /* =============================================================================
  * IL MENU A TENDINA — CL_MENU
@@ -1184,33 +1141,148 @@ static void fuoco_metti(ExWindow f, ExWindow c)
 /* Definita piu' in basso, dov'e' il resto del dialogo col server. */
 static int server_trova(void);
 
+/* =============================================================================
+ * GLI APPUNTI — nel server a finestre (exwin.so 0.030, wserver 0.021)
+ *
+ * They were a 4 KB shared zone of this library: Exilla and Thunderbird never
+ * saw it, and it died with the last graphic program. Now the server keeps
+ * them, any length, for every client (WIN_MSG_APPUNTI_* in win_proto.h).
+ * ! ONE REQUEST, ONE ANSWER, AND THE EVENTS STAY ON THE SHELF: the wait goes
+ * through ipc_scegli, as for WIN_MSG_CREATA.
+ * ============================================================================= */
+static int filtro_appunti(const IpcMessage *m, void *dato)
+{
+    (void)dato;
+    return m->tipo == WIN_MSG_APPUNTI_DATI ? IPC_MIO : IPC_ALTRUI;
+}
+
+/* The answer to one request: the header in *r, the bytes (if they came in the
+ * message) copied to dati. 0, or -1 when the server is gone. */
+static int appunti_aspetta(WinAppunti *r, char *dati, unsigned int max)
+{
+    IpcMessage    meta;
+    unsigned char buf[IPC_MSG_MAX_DATA];
+    int           giri;
+
+    /* sent once, waited for long: a late answer is not a lost one */
+    for (giri = 0; giri < 30; giri++) {
+        if (ipc_scegli(filtro_appunti, 0, &meta, buf, sizeof(buf), 500) < 0) continue;
+        if (meta.len < sizeof(*r)) continue;
+        memcpy(r, buf, sizeof(*r));
+        if (dati && (r->flag & WIN_APPUNTI_DENTRO) && r->n <= max &&
+            r->n <= meta.len - sizeof(*r))
+            memcpy(dati, buf + sizeof(*r), r->n);
+        return 0;
+    }
+    return -1;
+}
+
+static int appunti_zona(ShmZona *z, unsigned int n)
+{
+    memset(z, 0, sizeof(*z));
+    win_nome_appunti(z->nome, sizeof(z->nome), (unsigned int)getpid());
+    z->byte = n ? n : 1;
+    z->flag = SHM_CREA;
+    if (shm_apri(z) != 0) return -1;
+    if (z->byte < n) { (void)shm_chiudi((void *)(uintptr_t)z->virt); return -1; }
+    return 0;
+}
+
 unsigned int ex_clipboard_set(const char *testo, unsigned int n)
 {
-    Appunti     *ap = appunti();
-    unsigned int i;
+    unsigned char m[IPC_MSG_MAX_DATA];
+    WinAppunti    q, r;
+    ShmZona       z;
+    int           zona = 0;
+    unsigned int  l = sizeof(q);
 
-    if (!ap || !testo) return 0;
-    if (n > sizeof(ap->testo) - 1) n = sizeof(ap->testo) - 1;
+    if (!testo) n = 0;
+    if (!server_trova()) return 0;
 
-    for (i = 0; i < n; i++) ap->testo[i] = testo[i];
-    ap->testo[n] = '\0';
-    ap->n = n;
+    memset(&q, 0, sizeof(q));
+    q.n = n;
+    if (n <= sizeof(m) - sizeof(q)) {
+        if (n) memcpy(m + sizeof(q), testo, n);
+        l += n;
+    } else {
+        if (appunti_zona(&z, n) != 0) return 0;
+        zona = 1;
+        memcpy((void *)(uintptr_t)z.virt, testo, n);
+        q.flag = WIN_APPUNTI_ZONA;
+    }
+    memcpy(m, &q, sizeof(q));
+
+    if (ipc_send((unsigned int)g_server, WIN_MSG_APPUNTI_METTI, m, l) < 0 ||
+        appunti_aspetta(&r, 0, 0) != 0 || r.esito != 0)
+        n = 0;
+    /* ! THE ZONE GOES ONLY AFTER THE ANSWER: the server reads it before */
+    if (zona) (void)shm_chiudi((void *)(uintptr_t)z.virt);
     return n;
+}
+
+char *ex_clipboard_take(unsigned int *quanti)
+{
+    WinAppunti q, r;
+    char      *t;
+    int        prove;
+
+    if (quanti) *quanti = 0;
+    if (!server_trova()) return 0;
+
+    /* a small text comes with the first answer */
+    t = (char *)malloc(IPC_MSG_MAX_DATA + 1);
+    if (!t) return 0;
+    memset(&q, 0, sizeof(q));
+    if (ipc_send((unsigned int)g_server, WIN_MSG_APPUNTI_CHIEDI, &q, sizeof(q)) < 0 ||
+        appunti_aspetta(&r, t, IPC_MSG_MAX_DATA) != 0 || r.esito != 0) {
+        free(t);
+        return 0;
+    }
+    if (r.flag & WIN_APPUNTI_DENTRO) {
+        t[r.n] = '\0';
+        if (quanti) *quanti = r.n;
+        return t;
+    }
+    free(t);
+
+    /* a big one through a zone; it may grow in between, then again */
+    for (prove = 0; prove < 4; prove++) {
+        ShmZona z;
+        unsigned int n = r.n;
+
+        if (appunti_zona(&z, n) != 0) return 0;
+        q.passo = 1;
+        if (ipc_send((unsigned int)g_server, WIN_MSG_APPUNTI_CHIEDI, &q, sizeof(q)) < 0 ||
+            appunti_aspetta(&r, 0, 0) != 0) {
+            (void)shm_chiudi((void *)(uintptr_t)z.virt);
+            return 0;
+        }
+        if (r.esito == -2) { (void)shm_chiudi((void *)(uintptr_t)z.virt); continue; }
+        t = (r.esito == 0) ? (char *)malloc(r.n + 1) : 0;
+        if (t) {
+            memcpy(t, (void *)(uintptr_t)z.virt, r.n);
+            t[r.n] = '\0';
+            if (quanti) *quanti = r.n;
+        }
+        (void)shm_chiudi((void *)(uintptr_t)z.virt);
+        return t;
+    }
+    return 0;
 }
 
 unsigned int ex_clipboard_get(char *out, unsigned int max)
 {
-    Appunti     *ap = appunti();
-    unsigned int i, n;
+    unsigned int n = 0;
+    char        *t;
 
     if (!out || max == 0) return 0;
     out[0] = '\0';
-    if (!ap || ap->n == 0) return 0;
-
-    n = ap->n;
+    t = ex_clipboard_take(&n);
+    if (!t) return 0;
     if (n > max - 1) n = max - 1;
-    for (i = 0; i < n; i++) out[i] = ap->testo[i];
+    memcpy(out, t, n);
     out[n] = '\0';
+    free(t);
     return n;
 }
 
@@ -3619,6 +3691,91 @@ static void term_scorri(Terminale *t)
     for (i = 0; i < n; i++) t->griglia[i] = t->griglia[i + t->cols];
     for (i = n; i < t->cols * t->righe; i++) t->griglia[i] = ' ';
     if (t->cy > 0) t->cy--;
+    /* the selected text moves up with the rest; off the top, it's gone */
+    if (t->sel) {
+        if (t->sa < t->cols || t->sb < t->cols) t->sel = 0;
+        else { t->sa -= t->cols; t->sb -= t->cols; }
+    }
+}
+
+/* =============================================================================
+ * THE TERMINAL'S MOUSE SELECTION (exwin.so 0.031, voce 135)
+ *
+ * Press, drag, release: the cells in between (reading order, like xterm)
+ * are shown inverted and go to the clipboard on release; a double click
+ * takes the word. Ctrl+Shift+C and Ctrl+Ins copy again. Trailing blanks of
+ * each row are dropped: the grid pads with spaces, the text didn't have them.
+ * ============================================================================= */
+static unsigned int term_cella(Oggetto *co, Terminale *t, int x, int y)
+{
+    int ox, oy, r, c;
+
+    origine(co, &ox, &oy);
+    r = (y - oy - co->y) / 16;
+    c = (x - ox - co->x) / 8;
+    if (y - oy - co->y < 0) r = 0;
+    if (x - ox - co->x < 0) c = 0;
+    if (r >= (int)t->righe) r = (int)t->righe - 1;
+    if (c >= (int)t->cols)  c = (int)t->cols - 1;
+    return (unsigned int)r * t->cols + (unsigned int)c;
+}
+
+static void term_sel_ordina(const Terminale *t, unsigned int *a, unsigned int *b)
+{
+    *a = t->sa < t->sb ? t->sa : t->sb;
+    *b = t->sa < t->sb ? t->sb : t->sa;
+}
+
+static unsigned int term_sel_copia(Terminale *t)
+{
+    unsigned int a, b, r, n = 0;
+    char        *s;
+
+    if (t->sel != 2) return 0;
+    term_sel_ordina(t, &a, &b);
+    s = (char *)malloc(b - a + 2 + t->righe);
+    if (!s) return 0;
+    for (r = a / t->cols; r <= b / t->cols; r++) {
+        unsigned int da = (r == a / t->cols) ? a % t->cols : 0;
+        unsigned int fino = (r == b / t->cols) ? b % t->cols + 1 : t->cols;
+        unsigned int l = fino;
+
+        while (l > da && t->griglia[r * t->cols + l - 1] == ' ') l--;
+        memcpy(s + n, t->griglia + r * t->cols + da, l - da);
+        n += l - da;
+        /* a row that wraps to the end goes on; one cut short ends a line */
+        if (r < b / t->cols && l < t->cols) s[n++] = '\n';
+    }
+    n = n ? ex_clipboard_set(s, n) : 0;
+    free(s);
+    return n;
+}
+
+/* double click: the word under the pointer, up to blanks */
+static void term_sel_parola(Terminale *t, unsigned int k)
+{
+    unsigned int r0 = k - k % t->cols, r1 = r0 + t->cols - 1;
+    unsigned int a = k, b = k;
+
+    if (t->griglia[k] == ' ') return;
+    while (a > r0 && t->griglia[a - 1] != ' ') a--;
+    while (b < r1 && t->griglia[b + 1] != ' ') b++;
+    t->sa = a; t->sb = b; t->sel = 2;
+}
+
+/* one piece of a row, in chunks: no ceiling on the width */
+static void term_pezzo(ExWindow f, int x, int y, const char *r,
+                       unsigned int da, unsigned int a, unsigned int col)
+{
+    char         linea[129];
+    unsigned int k;
+
+    while (da < a) {
+        for (k = 0; da + k < a && k < 128; k++) linea[k] = r[da + k];
+        linea[k] = '\0';
+        ex_draw_text(f, x + (int)da * 8, y, linea, col);
+        da += k;
+    }
 }
 
 /* =============================================================================
@@ -3666,6 +3823,7 @@ static void term_misura(Terminale *t, unsigned int cols, unsigned int righe)
 
     t->cols  = cols;
     t->righe = righe;
+    t->sel   = 0;                       /* cells changed place */
 
     pty_ctl(t->fd_in, PTY_CTL_MISURA, (righe << 16) | cols);
 }
@@ -5279,18 +5437,29 @@ static void disegna_oggetto_nudo(Oggetto *o)
 
     case CL_TERMINALE: {
         Terminale *t = term_di(o);
-        unsigned int r, k;
-        char linea[128];
+        unsigned int r, a = 1, b = 0;
 
         ex_fill_rect(o->padre, x, y, o->w, o->h, EX_BLACK);
         ex_draw_sunken(o->padre, x, y, o->w, o->h);
         if (!t) break;
+        if (t->sel == 2) term_sel_ordina(t, &a, &b);
 
         for (r = 0; r < t->righe; r++) {
-            for (k = 0; k < t->cols && k + 1 < sizeof(linea); k++)
-                linea[k] = t->griglia[r * t->cols + k];
-            linea[k] = '\0';
-            ex_draw_text(o->padre, x, y + (int)r * 16, linea, EX_WHITE);
+            const char  *riga = t->griglia + r * t->cols;
+            unsigned int i0 = r * t->cols, da = 0, fino = 0;
+            int          ry = y + (int)r * 16;
+
+            /* the selected part of this row: [da, fino) */
+            if (a <= b && b >= i0 && a < i0 + t->cols) {
+                da   = a > i0 ? a - i0 : 0;
+                fino = b < i0 + t->cols ? b - i0 + 1 : t->cols;
+            }
+            term_pezzo(o->padre, x, ry, riga, 0, da, EX_WHITE);
+            if (fino > da) {
+                ex_fill_rect(o->padre, x + (int)da * 8, ry, (int)(fino - da) * 8, 16, EX_WHITE);
+                term_pezzo(o->padre, x, ry, riga, da, fino, EX_BLACK);
+            }
+            term_pezzo(o->padre, x, ry, riga, fino > da ? fino : da, t->cols, EX_WHITE);
         }
 
         /* Il cursore: un blocchetto, non un trattino. Su un fondo nero un
@@ -7294,10 +7463,15 @@ static int area_sel_ordina(Area *A, unsigned int *y1, unsigned int *x1,
 /* Rende quanti byte ha messo negli appunti, 0 se non c'era niente. */
 static unsigned int area_sel_copia(Area *A)
 {
-    Appunti     *ap = appunti();
-    unsigned int y1, x1, y2, x2, y, n = 0;
+    unsigned int y1, x1, y2, x2, y, n = 0, posti = 0;
+    char        *b = 0;
 
-    if (!ap || !area_sel_ordina(A, &y1, &x1, &y2, &x2)) return 0;
+    if (!area_sel_ordina(A, &y1, &x1, &y2, &x2)) return 0;
+
+    /* the whole selection, as long as it is: the server has no ceiling */
+    for (y = y1; y <= y2 && y < A->n; y++) posti += area_lung(A, y) + 1;
+    b = (char *)malloc(posti + 1);
+    if (!b) return 0;
 
     for (y = y1; y <= y2 && y < A->n; y++) {
         const char  *r = area_riga(A, y);
@@ -7308,12 +7482,12 @@ static unsigned int area_sel_copia(Area *A)
         if (da > l) da = l;
         if (a  > l) a  = l;
 
-        while (da < a && n < sizeof(ap->testo) - 1) ap->testo[n++] = r[da++];
-        if (y < y2 && n < sizeof(ap->testo) - 1) ap->testo[n++] = '\n';
+        while (da < a) b[n++] = r[da++];
+        if (y < y2) b[n++] = '\n';
     }
 
-    ap->testo[n] = '\0';
-    ap->n = n;
+    n = n ? ex_clipboard_set(b, n) : 0;
+    free(b);
     return n;
 }
 
@@ -7343,19 +7517,22 @@ static void area_sel_via(Area *A)
     (void)i;
 }
 
-static void area_incolla(Area *A)
+static unsigned int area_incolla(Area *A)
 {
-    Appunti     *ap = appunti();
-    unsigned int i;
+    unsigned int n = 0, i;
+    char        *t = ex_clipboard_take(&n);
 
-    if (!ap || ap->n == 0) return;
-
-    area_sel_via(A);
-    for (i = 0; i < ap->n && i < sizeof(ap->testo); i++) {
-        if (ap->testo[i] == '\n') area_spezza(A);
-        else                      area_inserisci(A, ap->testo[i]);
+    if (!t) return 0;
+    if (n) {
+        area_sel_via(A);
+        for (i = 0; i < n; i++) {
+            if (t[i] == '\n')      area_spezza(A);
+            else if (t[i] != '\r') area_inserisci(A, t[i]);
+        }
+        area_segui(A);
     }
-    area_segui(A);
+    free(t);
+    return n;
 }
 
 /* ! L'ANCORA SI POSA QUANDO SI COMINCIA A TENERE Shift, E SI TOGLIE QUANDO SI
@@ -7556,11 +7733,10 @@ static int casella_tasto(Oggetto *o, unsigned int k)
             return 1;
         }
         if (l == 'v') {
-            static char  buf[APPUNTI_BYTE];   /* the whole clipboard */
-            unsigned int m = ex_clipboard_get(buf, sizeof(buf));
+            unsigned int m = 0;
+            char        *buf = ex_clipboard_take(&m);   /* the whole clipboard */
 
-            if (m >= sizeof(buf)) m = sizeof(buf) - 1;
-            casella_scrivi(o, buf, m);
+            if (buf) { casella_scrivi(o, buf, m); free(buf); }
             return 1;
         }
         return 0;                   /* every other Ctrl is the program's */
@@ -7716,6 +7892,23 @@ static int tasto_al_fuoco(ExWindow f, unsigned int k)
         Terminale *t = term_di(o);
 
         if (!t) return 0;
+        /* (0.030) paste as xterm does: Ctrl+Shift+V and Shift+Ins. Plain
+         * Ctrl+V stays the byte 22 (the shell's "next key literally"). */
+        if (((k & KBD_MOD_CTRL) && (k & KBD_MOD_SHIFT) && (c | 0x20) == 'v') ||
+            (!(k & KBD_MOD_CTRL) && (k & KBD_MOD_SHIFT) && c == KBD_K_INS)) {
+            unsigned int n = 0;
+            char        *s = ex_clipboard_take(&n);
+
+            if (s) { if (n) write(t->fd_in, s, n); free(s); }
+            return 1;
+        }
+        /* (0.031) copy the mouse selection: Ctrl+Shift+C, Ctrl+Ins. Plain
+         * Ctrl+C stays the interrupt. */
+        if (((k & KBD_MOD_CTRL) && (k & KBD_MOD_SHIFT) && (c | 0x20) == 'c') ||
+            ((k & KBD_MOD_CTRL) && c == KBD_K_INS)) {
+            term_sel_copia(t);
+            return 1;
+        }
         if (k & KBD_MOD_CTRL) {
             unsigned int l = c | 0x20;      /* Ctrl+C e Ctrl+c sono lo stesso */
 
@@ -8857,6 +9050,17 @@ static int prendi_msg(ExMsg *m, int bloccante)
                 if (!ridisegna_controllo(co)) ridisegna_finestra(f);
                 continue;
             }
+            if (co && co->classe == CL_TERMINALE) {
+                Terminale   *t = term_di(co);
+                unsigned int k = t ? term_cella(co, t, (int)e.x, (int)e.y) : 0;
+
+                if (t && t->sel && !(t->sel == 1 && k == t->sa) && !(t->sel == 2 && k == t->sb)) {
+                    t->sb  = k;
+                    t->sel = 2;
+                    if (!ridisegna_controllo(co)) ridisegna_finestra(f);
+                }
+                continue;
+            }
             if (co && co->classe == CL_LISTA && g_lista_barra) {
                 lista_barra_trascina(co, (int)e.y);
                 if (!ridisegna_controllo(co)) ridisegna_finestra(f);
@@ -8957,6 +9161,14 @@ static int prendi_msg(ExMsg *m, int bloccante)
                 Lista   *L  = co ? lista_di(co) : 0;
 
                 ExWindow quale = g_trascinato;
+
+                /* (0.031) a terminal's selection goes to the clipboard */
+                if (co && co->classe == CL_TERMINALE) {
+                    Terminale *t = term_di(co);
+
+                    if (t && t->sel == 1) t->sel = 0;   /* a click, no drag */
+                    if (t) term_sel_copia(t);
+                }
 
                 g_trascinato = 0;
 
@@ -9182,6 +9394,23 @@ static int prendi_msg(ExMsg *m, int bloccante)
              * messaggio dell'Invio, perche' sono la stessa decisione presa in
              * due modi. Chi vuole distinguere «ho scelto» da «ho aperto»
              * guarda EX_IS_OPEN(lp): il doppio clic lo accende come l'Invio. */
+            /* (0.031) a terminal: the press anchors a selection, the old one
+             * goes; a double click takes the word (copied on release) */
+            if (co && co->classe == CL_TERMINALE) {
+                Terminale *t = term_di(co);
+
+                if (t) {
+                    unsigned int k = term_cella(co, t, (int)e.x, (int)e.y);
+
+                    t->sa = t->sb = k;
+                    t->sel = 1;
+                    if (doppio) term_sel_parola(t, k);
+                    g_trascinato = c;
+                    if (!ridisegna_controllo(co)) ridisegna_finestra(f);
+                }
+                continue;
+            }
+
             if (co && co->classe == CL_AREA) {
                 Area *A = area_di(co);
 
@@ -9801,7 +10030,7 @@ void ex_item_rename(ExWindow c, unsigned int i, const char *testo)
  * modifica di lib/exwin. 0.001 = le tendine laterali e questa funzione;
  * 0.002 = ex_enable() ed EX_DISABLED; 0.003 = 192 oggetti, e il ridisegno
  * dell'applicazione quando si apre una tendina. */
-#define EXWIN_VERSIONE "0.029"   /* 0.029: il controllo "menuitem" (icona in un pulsante quadrato, nome accanto, triangolino con EX_SUBMENU; voce 122); 0.028: ex_window_frame, schermo intero e senza telaio (voce 121); 0.027: il foglio accanto al puntatore quando si trascinano righe di una lista, tre fogli per piu' righe (voce 114); 0.026: i temi (extema.c, debug/implementazione_TEMA001), il classico rifinito, ex_tema_colore e ex_tema_nome; 0.025: ex_update_rect (debug/bug_EXIDE001), gli appunti di misura sbagliata rifiutati (debug/bug_SHM001); 0.024: ex_open_file apre le cartelle col programma del tipo "/" (il file manager); 0.023: i programmi per tipo scelti in Impostazioni (ex_types, ex_type_set, ex_type_program, /boot/tipi.cfg); 0.022: tabulazioni nelle aree (ex_textarea_set_tab, ex_textarea_get_column), voci di menu spente (ex_menu_enable) */
+#define EXWIN_VERSIONE "0.031"   /* 0.031: il Terminale sceglie il testo col mouse e lo copia (Ctrl+Shift+C, Ctrl+Ins), doppio clic una parola; 0.030: gli appunti nel server a finestre, senza tetto, gli stessi di Exilla e Thunderbird (ex_clipboard_take); 0.029: il controllo "menuitem" (icona in un pulsante quadrato, nome accanto, triangolino con EX_SUBMENU; voce 122); 0.028: ex_window_frame, schermo intero e senza telaio (voce 121); 0.027: il foglio accanto al puntatore quando si trascinano righe di una lista, tre fogli per piu' righe (voce 114); 0.026: i temi (extema.c, debug/implementazione_TEMA001), il classico rifinito, ex_tema_colore e ex_tema_nome; 0.025: ex_update_rect (debug/bug_EXIDE001), gli appunti di misura sbagliata rifiutati (debug/bug_SHM001); 0.024: ex_open_file apre le cartelle col programma del tipo "/" (il file manager); 0.023: i programmi per tipo scelti in Impostazioni (ex_types, ex_type_set, ex_type_program, /boot/tipi.cfg); 0.022: tabulazioni nelle aree (ex_textarea_set_tab, ex_textarea_get_column), voci di menu spente (ex_menu_enable) */
 
 const char *ex_version(void) { return EXWIN_VERSIONE; }
 
@@ -10016,14 +10245,10 @@ void ex_textarea_set_unmodified(ExWindow f)
 /* =============================================================================
  * SELEZIONE E APPUNTI — quello che il menu «Modifica» chiama
  *
- * ! GLI APPUNTI SONO DI TUTTA LA SCRIVANIA, non dell'applicazione: stanno in
- * una zona di memoria condivisa (vedi appunti()). Copiare in un editor e
- * incollare in un altro funziona — ed e' la prima cosa che qualcuno prova ora
- * che l'editor si puo' aprire due volte.
- *
- * ! E VIVONO FINCHE' C'E' UN'APPLICAZIONE GRAFICA APERTA. Chiuse tutte, la
- * zona muore con l'ultima: e' la semantica della memoria condivisa di EX-OS,
- * non una scelta di qui, e va detta invece che scoperta.
+ * ! GLI APPUNTI SONO DI TUTTA LA SCRIVANIA, non dell'applicazione: li tiene
+ * il server a finestre (vedi ex_clipboard_set), gli stessi di Exilla e di
+ * Thunderbird, lunghi quanto serve, e restano dopo la chiusura di chi ha
+ * copiato.
  * ============================================================================= */
 void ex_textarea_select_all(ExWindow f)
 {
@@ -10068,12 +10293,9 @@ int ex_textarea_delete(ExWindow f)
 
 int ex_textarea_paste(ExWindow f)
 {
-    Area    *A  = area_da_h(f);
-    Appunti *ap = appunti();
+    Area *A = area_da_h(f);
 
-    if (!A || !ap || ap->n == 0) return 0;
-    area_incolla(A);
-    return (int)ap->n;
+    return A ? (int)area_incolla(A) : 0;
 }
 
 /* =============================================================================

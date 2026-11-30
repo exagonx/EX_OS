@@ -73,7 +73,7 @@
 
 /* +0.001 a ogni modifica: `e1000.drv -version` la stampa. Vedi
  * EX_VERSIONE in libc.h. */
-EX_VERSIONE("e1000.drv", "0.006");
+EX_VERSIONE("e1000.drv", "0.007");
 
 /* -----------------------------------------------------------------------------
  * La scheda
@@ -988,6 +988,8 @@ int main(int argc, char **argv)
      * non la fa piu' al processo. Un framebuffer, che porte I/O non ne ha
      * proprio, passa dallo stesso varco.
      */
+
+    if (net_gia_servito("e1000")) return 1;   /* someone drives the card */
 
     /* I registri, dentro il processo. */
     {

@@ -112,7 +112,7 @@
 
 /* +0.001 a ogni modifica: `pcnet.drv -version` la stampa. Vedi
  * EX_VERSIONE in libc.h. */
-EX_VERSIONE("pcnet.drv", "0.005");
+EX_VERSIONE("pcnet.drv", "0.006");
 
 /* =============================================================================
  * Registri
@@ -897,6 +897,8 @@ int main(int argc, char **argv)
      * Leggere dal bus e' invece sempre sicuro: e' una domanda a
      * /dev/pci.drv, non un accesso alla periferica. */
     if (sonda) return 0;
+
+    if (net_gia_servito("pcnet")) return 1;   /* someone drives the card */
 
     rc = ioport_bind(g_base, PCN_PORTE);
     if (rc < 0) {

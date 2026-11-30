@@ -49,7 +49,7 @@
 #include "libc.h"
 #include "pci_proto.h"
 
-EX_VERSIONE("dpms.drv", "0.003");
+EX_VERSIONE("dpms.drv", "0.004");   /* 0.004: its windows shareable (kernel 0.374) */
 
 #define SERVIZIO        "dpms"
 #define MSG_STATO       0xD901u     /* -> DpmsStato */
@@ -119,12 +119,12 @@ static int nv_apri(void)
     if (ord == 8) return 0;
     m.fisico = d.bar[0];
     m.byte   = 0x1000;
-    if (mmio_map(&m) != 0) return 0;
+    if (mmio_map_condivisa(&m) != 0) return 0;
     arch = (((volatile unsigned int *)(unsigned long)m.virt)[0] >> 20) & 0x1ff;
     if (arch < 0x50) return 0;          /* before G80: another display engine */
     m.fisico = d.bar[0] + 0x61C000;
     m.byte   = 0x2000;
-    if (mmio_map(&m) != 0) return 0;
+    if (mmio_map_condivisa(&m) != 0) return 0;
     g_sor = (volatile unsigned int *)(unsigned long)m.virt;
     snprintf(g_metodo, sizeof(g_metodo), "nv50 (%04x:%04x, NV%02X)",
              d.venditore, d.dispositivo, arch);

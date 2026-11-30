@@ -412,10 +412,65 @@ static uint32_t primo_libero(uint32_t limite, const uint8_t *tr)
  * Now: the first free run long enough for all of it (the file stays in one
  * piece); without one, the free blocks of the group in order, wherever they
  * are - one bitmap write all the same. */
+/* One group: the first free run of `quanti`, or (sparsi) the free blocks in
+ * order. Taken in the bitmap and the descriptor. Returns how many, 0 = none
+ * here, -1 = a read or write failed. */
+static int prenota_gruppo(Ext2Mount *m, uint32_t g, uint32_t quanti, int sparsi)
+{
+    uint32_t off, dblk, bmp, lim, i, j, k = 0, run = 0, da, base;
+    const uint8_t *tr;
+
+    if (desc_carica(m, g, &off, &dblk) != 0) return -1;
+    if (desc_campo(m, b_desc + off, 12u, 0x2Cu) < (sparsi ? 1u : quanti)) return 0;
+    if (bitmap_blocchi(m, g, b_bmp, &bmp) != 0) return -1;
+
+    tr   = giornale_trattenuti(m, g);
+    lim  = blocchi_nel_gruppo(m, g);
+    i    = primo_libero(lim, tr);
+    da   = lim;
+    base = m->primo_dato + g * m->blocchi_per_gruppo;
+    if (i >= lim) return 0;
+
+    if (!sparsi) {
+        for (j = i; j < lim; j++) {
+            if ((j % 8u) == 0 && run == 0 && j + 8u <= lim &&
+                (b_bmp[j / 8u] | (tr ? tr[j / 8u] : 0u)) == 0xFF) { j += 7u; continue; }
+            if (!LIBERO(j, tr)) { run = 0; continue; }
+            if (++run == quanti) { da = j + 1u - quanti; break; }
+        }
+        if (da >= lim) return 0;
+        for (j = da; j < da + quanti; j++) g_pre_blk[k++] = base + j;
+    } else {
+        for (j = i; j < lim && k < quanti; j++) {
+            if ((j % 8u) == 0 && j + 8u <= lim &&
+                (b_bmp[j / 8u] | (tr ? tr[j / 8u] : 0u)) == 0xFF) { j += 7u; continue; }
+            if (LIBERO(j, tr)) g_pre_blk[k++] = base + j;
+        }
+        if (k == 0) return 0;
+    }
+    for (j = 0; j < k; j++) {
+        uint32_t x = g_pre_blk[j] - base;
+
+        b_bmp[x / 8u] |= (uint8_t)(1u << (x % 8u));
+    }
+    if (scrivi_blocco(m, bmp, b_bmp) != 0) return -1;
+    if (desc_aggiorna(m, g, -(int)k, 0, 0, b_bmp, NULL, 0) != 0) return -1;
+    m->blocchi_liberi -= k;
+    return (int)k;
+}
+
+/* ! A WHOLE RUN IN ANY GROUP BEFORE THE SCATTERED BLOCKS (0.011, voce 134).
+ * 0.009 looked for the run only in the preferred group and, without one,
+ * took that group's holes: on the .253 a 506 KB /boot/kernel.new came out
+ * in more than 12 pieces, the most the boot sector can follow, and
+ * netupdate wrote it up to six times. Now, as mballoc on Linux: the run in
+ * the preferred group, then in the others (the descriptor's free count
+ * skips those that can't have it without reading their bitmap), and the
+ * holes only when no group has the run. Still one bitmap write. */
 static void prenota(Ext2Mount *m, uint32_t pref, uint32_t quanti)
 {
-    uint32_t giro, g, off, dblk, bmp, lim, i, k;
-    const uint8_t *tr;
+    uint32_t giro;
+    int      sparsi, k;
 
     g_pre_n = 0;
     g_pre_da = 0;
@@ -423,57 +478,13 @@ static void prenota(Ext2Mount *m, uint32_t pref, uint32_t quanti)
     if (quanti > CORSA_MAX) quanti = CORSA_MAX;
     if (pref >= m->n_gruppi) pref = 0;
 
-    for (giro = 0; giro < m->n_gruppi; giro++) {
-        g = (pref + giro) % m->n_gruppi;
-
-        if (desc_carica(m, g, &off, &dblk) != 0) return;
-        if (desc_campo(m, b_desc + off, 12u, 0x2Cu) == 0) continue;
-        if (bitmap_blocchi(m, g, b_bmp, &bmp) != 0) return;
-
-        tr  = giornale_trattenuti(m, g);
-        lim = blocchi_nel_gruppo(m, g);
-        i   = primo_libero(lim, tr);
-        if (i >= lim) continue;
-
-        {
-            uint32_t base = m->primo_dato + g * m->blocchi_per_gruppo;
-            uint32_t j, run = 0, da = lim;
-
-            /* 1. the first free run of `quanti` */
-            for (j = i; j < lim; j++) {
-                if ((j % 8u) == 0 && run == 0 && j + 8u <= lim &&
-                    (b_bmp[j / 8u] | (tr ? tr[j / 8u] : 0u)) == 0xFF) { j += 7u; continue; }
-                if (!LIBERO(j, tr)) { run = 0; continue; }
-                if (++run == quanti) { da = j + 1u - quanti; break; }
-            }
-            k = 0;
-            if (da < lim) {
-                for (j = da; j < da + quanti; j++) g_pre_blk[k++] = base + j;
-            } else {
-                /* 2. none: the free ones in order, from the first */
-                for (j = i; j < lim && k < quanti; j++) {
-                    if ((j % 8u) == 0 && j + 8u <= lim &&
-                        (b_bmp[j / 8u] | (tr ? tr[j / 8u] : 0u)) == 0xFF) { j += 7u; continue; }
-                    if (LIBERO(j, tr)) g_pre_blk[k++] = base + j;
-                }
-            }
-            for (j = 0; j < k; j++) {
-                uint32_t b = g_pre_blk[j] - base;
-
-                b_bmp[b / 8u] |= (uint8_t)(1u << (b % 8u));
-            }
+    for (sparsi = 0; sparsi < 2; sparsi++)
+        for (giro = 0; giro < m->n_gruppi; giro++) {
+            k = prenota_gruppo(m, (pref + giro) % m->n_gruppi, quanti, sparsi);
+            if (k < 0) return;
+            if (k > 0) { g_pre_n = (uint32_t)k; return; }
         }
-
-        if (scrivi_blocco(m, bmp, b_bmp) != 0) return;
-        if (desc_aggiorna(m, g, -(int)k, 0, 0, b_bmp, NULL, 0) != 0) return;
-        m->blocchi_liberi -= k;
-
-        g_pre_da = 0;
-        g_pre_n  = k;
-        return;
-    }
 }
-
 
 /* I prenotati che nessuno ha usato tornano liberi. Sono in un gruppo solo
  * (prenota non esce dal gruppo), anche se non piu' consecutivi (0.009): una lettura e una scrittura

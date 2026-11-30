@@ -67,7 +67,7 @@
 
 /* +0.001 a ogni modifica: `mappa.drv -version` la stampa. Vedi
  * EX_VERSIONE in libc.h. */
-EX_VERSIONE("mappa.drv", "0.004");
+EX_VERSIONE("mappa.drv", "0.005");   /* 0.005: shareable windows (kernel 0.374) */
 
 #define PCI_INDIRIZZO 0xCF8
 #define PCI_DATO      0xCFC
@@ -329,7 +329,7 @@ static void dump_porte(unsigned int base, unsigned int dim, unsigned int giri)
     unsigned int quanti = (dim && dim < IO_MAX) ? dim : IO_MAX;
     unsigned int g, i, instabili = 0, muti = 0;
 
-    if (ioport_bind(base, quanti) != 0) {
+    if (ioport_bind(base, quanti | IOPORT_CONDIVISA) != 0) {
         emetti("    ioport_bind(0x%04x, %u) rifiutata: non letto.\n",
                base, quanti);
         return;
@@ -397,7 +397,7 @@ static void dump_memoria(unsigned int fisico, unsigned int dim,
     m.byte   = quanti * 4;
     m.virt   = 0;
 
-    if (mmio_map(&m) != 0) {
+    if (mmio_map_condivisa(&m) != 0) {
         emetti("    mmio_map(0x%08x, %u) fallita: non letta.\n",
                fisico, quanti * 4);
         return;

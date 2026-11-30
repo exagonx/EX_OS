@@ -1176,7 +1176,14 @@
  * physical address of a shared page (sem_open, sem_init pshared); inotify
  * (FD_INOTIFY, kernel/fs/inotify.c, 289-291, told by the VFS); FIONREAD on
  * inotify, pipes and unix pairs. */
-#define EXOS_VERSION    "0.373"
+/* 0.373 -> 0.374 (voce 133): one card, one driver. ioport_bind and mmio_map
+ * write down who holds what (hw_rivendica): a second thread group asking
+ * for ports or a window of a card already held gets EBUSY, unless both
+ * declared it shareable (IOPORT_CONDIVISA, MMIO_CONDIVISA: video). The PC's
+ * own ranges (PCI config, VGA, keyboard/EC, CMOS, ISA DMA, the legacy hole)
+ * stay common. Released at reap. A second e1000.drv used to reset the card
+ * under the first one. */
+#define EXOS_VERSION    "0.374"
 
 /* Autore e contatto */
 #define EXOS_AUTHOR     "Graziano Falcone"

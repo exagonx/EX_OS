@@ -220,4 +220,23 @@ static inline void net_coda_togli(NetCoda *c)
     c->conta--;
 }
 
+/* =============================================================================
+ * A SECOND DRIVER MUST NOT TOUCH A CARD ALREADY DRIVEN (30/11/2026, voce 133)
+ *
+ * ioport_bind and mmio_map are not exclusive. A second e1000.drv (netdetect
+ * -c on a system whose boot already started the network) took the
+ * registers, laid its own DMA rings into the card, reset it, and only then
+ * found 'rete0' taken and exited: the card was left writing frames into
+ * memory given back to the kernel, and the running driver received nothing
+ * more. Called right before the first step that changes the card; the
+ * read-only modes (-i, -l, registers) stay usable alongside.
+ * ============================================================================= */
+static inline int net_gia_servito(const char *drv)
+{
+    if (ipc_lookup(NET_SERVIZIO_0) < 0) return 0;
+    printf("%s: il servizio '%s' c'e' gia': un altro driver guida la scheda,\n"
+           "       esco senza toccarla.\n", drv, NET_SERVIZIO_0);
+    return 1;
+}
+
 #endif /* NET_ANELLI_H */

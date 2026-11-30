@@ -87,7 +87,7 @@
 
 /* +0.001 a ogni modifica: `ne2k.drv -version` la stampa. Vedi
  * EX_VERSIONE in libc.h. */
-EX_VERSIONE("ne2k.drv", "0.005");
+EX_VERSIONE("ne2k.drv", "0.006");
 
 /* =============================================================================
  * Registri DP8390. Gli offset 0x00-0x0F cambiano significato secondo la
@@ -879,6 +879,8 @@ int main(int argc, char **argv)
      * Leggere dal bus e' invece sempre sicuro: e' una domanda a
      * /dev/pci.drv, non un accesso alla periferica. */
     if (solo_info) return 0;
+
+    if (net_gia_servito("ne2k")) return 1;   /* someone drives the card */
 
     if (g_irq > 15) {
         printf("ne2k: IRQ %u non valido (0-15).\n", g_irq);

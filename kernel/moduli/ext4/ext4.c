@@ -13,6 +13,9 @@
  * the kernel is the one it was built for, and what it can write.
  *
  *     EXT4MOD_VERSIONE 0.004 (+0.001 a ogni modifica)
+ *     0.011: a reservation takes a whole free run in ANY group before the
+ *            preferred group's holes (voce 134: /boot/kernel.new in more
+ *            than 12 pieces on the .253).
  *     0.010: tempi, the dates of a file (utimensat, futimens: Qt, make,
  *            tar, cp -p); the kernel's interface is ABI 6 (kernel 0.373).
  *     0.009: the blocks reserved for a write are the first free run long
@@ -42,7 +45,7 @@
 
 #include "ext4.h"
 
-#define EXT4MOD_VERSIONE "0.010"
+#define EXT4MOD_VERSIONE "0.011"
 
 const ModuloKernel    *MK = NULL;
 const Ext2Interfaccia *K  = NULL;

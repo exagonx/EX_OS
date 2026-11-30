@@ -4,7 +4,7 @@
 
 **Download the ISOs:** <http://exagonx.altervista.org/exos>
 
-**Version:** 0.373
+**Version:** 0.374
 **Author:** Graziano Falcone <exagonx@hotmail.com>
 **License:** GNU General Public License v2 (GPL-2.0)
 **Architecture:** x86 32-bit (Pentium MMX and up) and x86-64, from the same sources
@@ -120,14 +120,14 @@ Inside EX-OS the same manuals are in `/doc/manuali` (from the CD:
 
 ## Latest changes
 
+- [One card, one driver: a second program no longer resets a card in use (kernel 0.374)](manuali/novita.md#one-card-one-driver-a-second-program-no-longer-resets-a-card-already-in-use-kernel-0374-e1000-0007-ne2k-0006-pcnet-0006-nforce-0018-rtl8169-0007-sis900-0022--tested-in-qemu) — *tested in QEMU*
+- [A new kernel is written in one piece: a free run in any group before the holes (ext4.mod 0.011)](manuali/novita.md#a-new-kernel-is-written-in-one-piece-a-write-takes-a-free-run-in-any-group-before-the-holes-ext4mod-0011-voce-134--tested-in-qemu) — *tested in QEMU*
+- [Copy and paste between all programs, Exilla and Thunderbird included; one click in the open/save dialog (wserver 0.021)](manuali/novita.md#copy-and-paste-between-all-programs-exilla-and-thunderbird-included-the-opensave-dialog-takes-a-name-with-one-click-and-starts-in-your-folder-wserver-0021-exwinso-0030-exide-0030-voce-135--tested-in-qemu) — *tested in QEMU*
 - [Semaphores between processes and inotify: Qt's QSystemSemaphore, QSharedMemory, QFileSystemWatcher (kernel 0.373)](manuali/novita.md#semaphores-between-processes-and-inotify-qts-qsystemsemaphore-qsharedmemory-and-qfilesystemwatcher-work-kernel-0373-voce-85--tested-in-qemu) — *tested in QEMU*
 - [File dates, ppoll, network interfaces, the filesystem type (kernel 0.373)](manuali/novita.md#programs-find-more-of-what-linux-gives-them-file-dates-ppoll-network-interfaces-the-filesystem-type-kernel-0373-voci-103-and-85--tested-in-qemu) — *tested in QEMU*
 - [Firefox account login: localStorage and indexedDB have their space (kernel 0.372)](manuali/novita.md#logging-into-the-firefox-account-works-localstorage-and-indexeddb-have-their-space-kernel-0372-voce-131--tested-in-qemu) — *tested in QEMU*
 - [Names resolve at the first try: a lost DNS answer is asked again (libc)](manuali/novita.md#names-resolve-at-the-first-try-a-lost-dns-answer-is-asked-again-libc-voce-132--tested-in-qemu) — *tested in QEMU*
 - [Programs keep their folders in the user's profile, not in / (sh 0.018)](manuali/novita.md#programs-keep-their-folders-in-the-users-profile-not-in--sh-0018-exilla-0009-voce-132--tested-in-qemu) — *tested in QEMU*
-- [Writing on a fragmented ext2/3/4 disk costs fewer disk commands (ext4.mod 0.009)](manuali/novita.md#writing-on-a-fragmented-ext234-disk-costs-fewer-disk-commands-kernel-0372-ext4mod-0009-voce-123--tested-in-qemu) — *tested in QEMU*
-- [Every program starts in the user's folder (exwin, pm 0.033, filemgr 0.017)](manuali/novita.md#every-program-starts-in-the-users-folder-exwin-pm-0033-filemgr-0017-voce-124--tested-in-qemu) — *tested in QEMU*
-- [The shell has history and line editing in the Terminal and over telnet too (sh 0.017)](manuali/novita.md#the-shell-has-history-and-line-editing-in-the-terminal-and-over-telnet-too-sh-0017-exwinso-0029-voce-125--tested-in-qemu) — *tested in QEMU*
 
 All the others, newest first: [What's new](manuali/novita.md).
 

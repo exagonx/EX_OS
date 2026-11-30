@@ -59,7 +59,7 @@
 #include "net_anelli.h"
 
 /* +0.001 a ogni modifica: `nforce.drv -version` la stampa. */
-EX_VERSIONE("nforce.drv", "0.016");
+EX_VERSIONE("nforce.drv", "0.018");   /* 0.018: says so when the card is held (kernel 0.374) */
 
 #define NV_VENDITORE      0x10DE
 #define NV_MMIO_BYTE      0x1000u
@@ -1335,6 +1335,13 @@ int main(int argc, char **argv)
     m.fisico = g_mmio_fis;
     m.byte   = NV_MMIO_BYTE;
     rc = mmio_map(&m);
+    if (rc == -EBUSY) {
+        /* kernel 0.374: the card belongs to the driver that is running */
+        printf("nforce: la scheda e' gia' guidata da un altro processo (il driver\n"
+               "       acceso, vedi dmesg): non la tocco. -l e -d leggono la scheda\n"
+               "       solo a driver spento.\n");
+        return 1;
+    }
     if (rc < 0) {
         printf("nforce: mmio_map(0x%08x, %u) fallita (%d)\n", g_mmio_fis, NV_MMIO_BYTE, rc);
         return 1;
@@ -1399,6 +1406,8 @@ int main(int argc, char **argv)
             return 1;
         }
     }
+
+    if (net_gia_servito("nforce")) return 1;   /* someone drives the card */
 
     /* The rings (net_anelli.h), and if the contiguous memory is not there
      * the larger one halves until it is, or both are at the minimum. */

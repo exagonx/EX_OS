@@ -1,0 +1,52 @@
+--- a/widget/exos/nsClipboard.h
++++ b/widget/exos/nsClipboard.h
+@@ -0,0 +1,49 @@
++/* This Source Code Form is subject to the terms of the Mozilla Public
++ * License, v. 2.0. If a copy of the MPL was not distributed with this
++ * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
++
++/* EX-OS: the clipboard of the desktop, kept by the ExWin server
++ * (WIN_MSG_APPUNTI_* in <exos/win_proto.h>). The text is the server's, shared
++ * with every ExWin program; HTML and images stay here, valid while the
++ * server's change counter is still the one our copy produced. */
++
++#ifndef widget_exos_nsClipboard_h
++#define widget_exos_nsClipboard_h
++
++#include "nsBaseClipboard.h"
++#include "nsString.h"
++#include "nsTArray.h"
++
++class nsClipboard final : public nsBaseClipboard {
++ public:
++  nsClipboard();
++
++  NS_DECL_ISUPPORTS_INHERITED
++
++  mozilla::Result<int32_t, nsresult> GetNativeClipboardSequenceNumber(
++      ClipboardType aWhichClipboard) override;
++
++ protected:
++  ~nsClipboard() = default;
++
++  NS_IMETHOD SetNativeClipboardData(nsITransferable* aTransferable,
++                                    ClipboardType aWhichClipboard) override;
++  mozilla::Result<nsCOMPtr<nsISupports>, nsresult> GetNativeClipboardData(
++      const nsACString& aFlavor, ClipboardType aWhichClipboard,
++      uint64_t aThreshold) override;
++  nsresult EmptyNativeClipboardData(ClipboardType aWhichClipboard) override;
++  mozilla::Result<bool, nsresult> HasNativeClipboardDataMatchingFlavors(
++      const nsTArray<nsCString>& aFlavorList,
++      ClipboardType aWhichClipboard) override;
++
++ private:
++  // Whether the HTML and PNG kept here still belong to the server's text.
++  bool NostriValgono();
++
++  uint32_t mGiro = 0;  // the server's counter after our last copy
++  bool mHaGiro = false;
++  nsString mHTML;
++  nsTArray<uint8_t> mPNG;
++};
++
++#endif  // widget_exos_nsClipboard_h

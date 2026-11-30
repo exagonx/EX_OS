@@ -34,7 +34,7 @@
 #include "accel_proto.h"
 
 /* +0.001 at every change: `nv40.drv -version` prints it. */
-EX_VERSIONE("nv40.drv", "0.006");
+EX_VERSIONE("nv40.drv", "0.007");   /* 0.007: its windows shareable (kernel 0.374) */
 
 #define NV_VENDITORE   0x10DE
 
@@ -190,7 +190,7 @@ static int mappa(void)
 
         m.fisico = g_bar0 + g_fin[i].base;
         m.byte   = g_fin[i].byte;
-        rc = mmio_map(&m);
+        rc = mmio_map_condivisa(&m);
         if (rc != 0) {
             printf("nv40: mmio_map(0x%08x, 0x%x) rifiutata (%d)\n", m.fisico, m.byte, rc);
             return -1;
@@ -255,7 +255,7 @@ static int rom_apri(int verboso)
     if (g_rom) return 0;
     m.fisico = 0xC0000;
     m.byte   = 0x10000;
-    if (mmio_map(&m) != 0) {
+    if (mmio_map_condivisa(&m) != 0) {
         if (verboso) printf("nv40: la ROM video a 0xC0000 non si mappa (serve il kernel 0.327)\n");
         return -1;
     }
@@ -1022,14 +1022,14 @@ static int trova_rubata(void)
     g_cpu_fb = g_bar1;
     if (dim == 0 || g_bar1 < dim) return -1;
     m1.fisico = g_bar1 + off; m1.byte = 4096;
-    if (mmio_map(&m1) != 0) return -1;
+    if (mmio_map_condivisa(&m1) != 0) return -1;
     via_bar = (volatile unsigned int *)(unsigned long)m1.virt;
     via_bar[0] = 0x4E563430u ^ (unsigned int)uptime_ms();
     via_bar[1] = ~via_bar[0];
     (void)via_bar[0];
     for (b = (g_bar1 - dim) & ~0xFFFFFFu; b >= 0x10000000u; b -= 0x1000000u) {
         m2.fisico = b + off; m2.byte = 4096;
-        if (mmio_map(&m2) != 0) break;
+        if (mmio_map_condivisa(&m2) != 0) break;
         via_ram = (volatile unsigned int *)(unsigned long)m2.virt;
         if (via_ram[0] != via_bar[0] || via_ram[1] != via_bar[1]) continue;
         for (giro = 0; giro < 2; giro++) {
@@ -1056,7 +1056,7 @@ static int fb_mappa(unsigned int byte)
 
     m.fisico = g_cpu_fb;
     m.byte   = byte;
-    if (mmio_map(&m) != 0) { printf("nv40: mmio_map della memoria video rifiutata\n"); return -1; }
+    if (mmio_map_condivisa(&m) != 0) { printf("nv40: mmio_map della memoria video rifiutata\n"); return -1; }
     g_fb = (volatile unsigned char *)(unsigned long)m.virt;
     return 0;
 }
@@ -1292,7 +1292,7 @@ static int motore_accendi(int verboso)
     if (!g_fb && fb_mappa(g_fb_off + g_passo * g_h) != 0) return -1;
     m.fisico = g_bar1 + PB_OFFSET;
     m.byte   = PB_BYTE;
-    if (mmio_map(&m) != 0) { printf("nv40: mmio_map del push buffer rifiutata\n"); return -1; }
+    if (mmio_map_condivisa(&m) != 0) { printf("nv40: mmio_map del push buffer rifiutata\n"); return -1; }
     g_pb = (volatile unsigned int *)(unsigned long)m.virt;
 
     /* PMC: the engines off and on again (PFIFO bit 8, PGRAPH bit 12) */

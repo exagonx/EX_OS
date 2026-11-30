@@ -15,14 +15,14 @@
 +#include "nsAppShellSingleton.h"
 +#include "nsLookAndFeel.h"
 +
-+#include "HeadlessClipboard.h"
++#include "nsClipboard.h"
 +
 +using namespace mozilla;
 +using namespace mozilla::widget;
 +
-+// EX-OS has no system clipboard yet: the headless one keeps it in memory.
++// The desktop's clipboard, kept by the ExWin server (nsClipboard.h).
 +NS_IMPL_COMPONENT_FACTORY(nsIClipboard) {
-+  nsCOMPtr<nsIClipboard> inst = new HeadlessClipboard();
++  nsCOMPtr<nsIClipboard> inst = new nsClipboard();
 +
 +  return inst.forget();
 +}

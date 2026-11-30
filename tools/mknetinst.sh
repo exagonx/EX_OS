@@ -345,7 +345,7 @@ mb_di() {
 # -check confronta - piu' una quinta colonna, `pezzi=<byte>`: quanto e' lungo
 # ogni pezzo. netupdate li mette in fila nello stesso .new.
 #
-# ! firefox SI PUBBLICA SENZA SIMBOLI: 192 MB invece di 274. La copia con i
+# ! firefox (e dal 30/11 le sue .so) SI PUBBLICA SENZA SIMBOLI: 192 MB invece di 274. La copia con i
 # simboli resta in cross_build, dove servono (nm, objdump, addr2line).
 #
 # Da dove si prende: EXILLA_DIST, che tools/exilla/costruisci-privato.sh
@@ -378,6 +378,10 @@ if [ -f "$EXILLA_DIST/firefox" ] && [ -f "$EXILLA_LANCIA" ]; then
     ( cd "$EXILLA_DIST" && find . -type f ! -name firefox ! -name firefox-bin \
           ! -name pingsender -print0 | cpio -0 -pdm --quiet "$RADICE/$E" )
     strip -o "$E/firefox" "$EXILLA_DIST/firefox"
+    # ! THE LIBRARIES TOO (30/11/2026): Gecko is shared now, as on Linux, and
+    # libxul.so with its symbols is 306 MB at 64 bit. strip keeps .dynsym,
+    # which is what the loader needs; the full copies stay in cross_build.
+    find "$E" -name '*.so' -type f -exec strip {} \;
     cp "$EXILLA_LANCIA" "$E/exilla"
     cp "$EXILLA_ICONE"/exilla_64.ico "$EXILLA_ICONE"/exilla_128.ico "$E/"
     # Which CJK font for each language (serif, sans-serif, monospace): the

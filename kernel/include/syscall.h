@@ -787,6 +787,13 @@ typedef struct {
     uint32_t virt;      /* out: dove il processo la vede */
 } MmioZona;
 
+/* One card, one driver (0.374, hw_rivendica in syscall_impl.c): the high
+ * bit of MmioZona.byte and of ioport_bind's count says "shareable". Also in
+ * lib/include/libc.h. */
+#define MMIO_CONDIVISA   0x80000000u
+#define IOPORT_CONDIVISA 0x80000000u
+void hw_risorse_rilascia(uint32_t tgid);
+
 
 /* How much one call may take: no fixed number since kernel 0.287 (voce 41,
  * the user's rule: sizes from the configuration and the hardware). Until

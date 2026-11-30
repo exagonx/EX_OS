@@ -6,6 +6,9 @@
 
 **Contents**
 
+- [One card, one driver: a second program no longer resets a card already in use (kernel 0.374, e1000 0.007, ne2k 0.006, pcnet 0.006, nforce 0.018, rtl8169 0.007, sis900 0.022) — tested in QEMU](#one-card-one-driver-a-second-program-no-longer-resets-a-card-already-in-use-kernel-0374-e1000-0007-ne2k-0006-pcnet-0006-nforce-0018-rtl8169-0007-sis900-0022--tested-in-qemu)
+- [A new kernel is written in one piece: a write takes a free run in any group before the holes (ext4.mod 0.011, voce 134) — tested in QEMU](#a-new-kernel-is-written-in-one-piece-a-write-takes-a-free-run-in-any-group-before-the-holes-ext4mod-0011-voce-134--tested-in-qemu)
+- [Copy and paste between all programs, Exilla and Thunderbird included; the open/save dialog takes a name with one click and starts in your folder (wserver 0.021, exwin.so 0.030, exide 0.030, voce 135) — tested in QEMU](#copy-and-paste-between-all-programs-exilla-and-thunderbird-included-the-opensave-dialog-takes-a-name-with-one-click-and-starts-in-your-folder-wserver-0021-exwinso-0030-exide-0030-voce-135--tested-in-qemu)
 - [Programs find more of what Linux gives them: file dates, ppoll, network interfaces, the filesystem type (kernel 0.373, voci 103 and 85) — tested in QEMU](#programs-find-more-of-what-linux-gives-them-file-dates-ppoll-network-interfaces-the-filesystem-type-kernel-0373-voci-103-and-85--tested-in-qemu)
 - [Semaphores between processes and inotify: Qt's QSystemSemaphore, QSharedMemory and QFileSystemWatcher work (kernel 0.373, voce 85) — tested in QEMU](#semaphores-between-processes-and-inotify-qts-qsystemsemaphore-qsharedmemory-and-qfilesystemwatcher-work-kernel-0373-voce-85--tested-in-qemu)
 - [Logging into the Firefox account works: localStorage and indexedDB have their space (kernel 0.372, voce 131) — tested in QEMU](#logging-into-the-firefox-account-works-localstorage-and-indexeddb-have-their-space-kernel-0372-voce-131--tested-in-qemu)
@@ -273,6 +276,73 @@
 Entries are marked **tested** when the work has been verified running inside
 EX-OS, **to be tested** when the code is there but the proof that counts —
 the one on real hardware or on the real case — has not been done yet.
+
+### One card, one driver: a second program no longer resets a card already in use (kernel 0.374, e1000 0.007, ne2k 0.006, pcnet 0.006, nforce 0.018, rtl8169 0.007, sis900 0.022) — tested in QEMU
+
+- **Before**: `netdetect -c` on a system whose network was already up started a second driver for
+  the same card. It took the registers, laid its own DMA rings into the card, reset it, and only
+  then found the network service taken and exited: the card went on writing frames into memory
+  given back to the system, and the network received nothing more until a reboot.
+- **Now**: the driver checks first; if the service is already there it says so and leaves the card
+  alone. And the kernel (0.374) enforces it for every driver, present and future: the ports and
+  MMIO windows of a card belong to the first program that takes them, a second one gets `EBUSY`
+  and `dmesg` names the owner ("rifiutato, la scheda e' gia' del processo N"). The PC's own ports
+  (PCI configuration 0xCF8, VGA, keyboard controller and EC, CMOS, ISA DMA) and the legacy area
+  0xA0000-0xFFFFF stay common; the video drivers, `dpms`, `sonda` and `mappa` declare their
+  windows shareable (`IOPORT_CONDIVISA`, `MMIO_CONDIVISA`, `mmio_map_condivisa`). The `-l` and
+  `-d` modes of `nforce` and `rtl8169` read the card only with the driver stopped, and say so.
+  The kernel writes down the bytes asked, not whole pages: on the test PC the EHCI (256 bytes at
+  0xfce7ec00) took the page of the OHCI next to it, and `ehci` 0.006 now maps its 256 bytes.
+  `netupdate` 0.054 rewrites a fragmented `kernel.new` while the volume has room (it stopped at 6).
+- **Tested** with `DOPPIO=1 tools/prova_ritardo_rete.sh 32 e1000`: the second driver exits, 25
+  answers out of 25 in 0-30 ms. With `MAPPA=1` (`mappa.drv 00:03.0` while the network runs) the
+  kernel refuses the e1000's window at 64 bit and the ne2k's ports at 32 bit, and the network goes
+  on; `prova_appunti` 10 of 10 at 32 and 64 bit. The same test measured voce 133: in QEMU the
+  490 ms delays seen with the ne2k come from QEMU's user network (the capture shows the answer
+  reaching the card late), not from EX-OS. On the test PC (nforce) the 60-110 ms were the way to
+  8.8.8.8: a Linux PC on the same network takes 63-79 ms to it, and with the router as DNS EX-OS
+  answers in 0-10 ms. **Tested on the test PC** too: kernel 0.374, USB 2.0 and 1.1 both up.
+
+### A new kernel is written in one piece: a write takes a free run in any group before the holes (ext4.mod 0.011, voce 134) — tested in QEMU
+
+- **Before**: on the test PC `netupdate` wrote `/boot/kernel.new` up to six times, and every wrong
+  round printed "spezzato in piu' di 12 intervalli": the boot sector follows the kernel in at most
+  12 pieces. ext4.mod 0.009 looked for a free run of blocks only in the group of the file and,
+  without one, took that group's one-block holes, even with whole free groups elsewhere.
+- **Now**: as mballoc on Linux, a run long enough in the file's group, then in the other groups
+  (those with too few free blocks are skipped without reading their bitmap), and the holes only
+  when no group has the run. Still one write of the bitmap per reservation.
+- **Tested** with `tools/prova_frammenti.sh` at 32 and 64 bit: a fifth volume (ext2 1 KB, the holes
+  in the first group, a free run in the last) gets a file of 512 blocks in 1 piece (before: in the
+  holes); on the other four volumes, when the run is used up, the holes are still taken, and
+  e2fsck is clean everywhere. `netupdate -verifica` says if the module running is older.
+
+### Copy and paste between all programs, Exilla and Thunderbird included; the open/save dialog takes a name with one click and starts in your folder (wserver 0.021, exwin.so 0.030, exide 0.030, voce 135) — tested in QEMU
+
+- **Before**: text copied in Exilla could not be pasted in another program, and the other way round:
+  the ExWin programs shared a 4 KB clipboard of their own (a shared memory zone of exwin.so, gone
+  with the last graphic program), and Gecko kept a private one in memory. The open/save dialog
+  started from `/` in exide, and one click on a folder did not show its name.
+- **Now**: the window server keeps the clipboard (`WIN_MSG_APPUNTI_*` in `win_proto.h`): UTF-8 text
+  of any length, the same for every program, and it stays after the program that copied has
+  closed. exwin.so 0.030 talks to it (`ex_clipboard_set`, `ex_clipboard_get`, the new
+  `ex_clipboard_take`), and so does a new Gecko widget clipboard (`widget/exos/nsClipboard`) in
+  Exilla and Thunderbird. The Terminal pastes with Ctrl+Shift+V and Shift+Ins, and (exwin.so
+  0.031) selects with the mouse: drag, or double click on a word, and it is copied on release;
+  Ctrl+Shift+C or Ctrl+Insert copy it again.
+  The open/save dialog (exdlg): one click puts the name of a file or folder in the name box; a
+  double click, or Open/Save/Enter on a folder, walks into it; only a file closes the dialog.
+  Without a proposed path it starts from the last folder used in the program, the first time from
+  your folder (HOME); Esc cancels; folders with more than 256 entries are listed whole. exide
+  0.030 works from HOME, and "Open project" proposes the last folder used instead of `/`.
+- **Tested** with `tools/prova_appunti.sh` at 32 and 64 bit (10 of 10: short text, 300000 bytes, from a
+  second thread, read by another process after the copier exited, emptied; in the Terminal a
+  double click and a drag, read back from the console), and in QEMU: copied in
+  one ExEditor and pasted in another; the dialog of exide from HOME, a click on a folder, Enter.
+  `tools/thunderbird-exos/prova.sh` pastes into Thunderbird and copies back out of it. That test
+  found that in every text box of Exilla and Thunderbird Ctrl+A went to the beginning of the line:
+  Gecko took Emacs's keys on EX-OS (Ctrl+A, Ctrl+E, Ctrl+K...). Now it has the keys of a PC, as on
+  Windows: Ctrl+A selects all, Ctrl+Insert copies, Shift+Insert pastes, Shift+Delete cuts.
 
 ### Programs find more of what Linux gives them: file dates, ppoll, network interfaces, the filesystem type (kernel 0.373, voci 103 and 85) — tested in QEMU
 

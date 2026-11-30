@@ -1,0 +1,336 @@
+--- a/widget/exos/nsClipboard.cpp
++++ b/widget/exos/nsClipboard.cpp
+@@ -0,0 +1,333 @@
++/* This Source Code Form is subject to the terms of the Mozilla Public
++ * License, v. 2.0. If a copy of the MPL was not distributed with this
++ * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
++
++#include "nsClipboard.h"
++
++#include <stdlib.h>
++#include <string.h>
++#include <unistd.h>
++
++#include <exos/win_proto.h>
++
++#include "ExosPosta.h"
++#include "imgIContainer.h"
++#include "imgITools.h"
++#include "nsComponentManagerUtils.h"
++#include "nsIInputStream.h"
++#include "nsISupportsPrimitives.h"
++#include "nsITransferable.h"
++#include "nsStreamUtils.h"
++#include "nsStringStream.h"
++
++using namespace mozilla;
++using namespace mozilla::widget;
++
++namespace {
++
++static int SoloAppunti(const IpcMessage* aMeta, void*) {
++  return aMeta->tipo == WIN_MSG_APPUNTI_DATI ? IPC_MIO : IPC_ALTRUI;
++}
++
++// The answer to one request; the bytes, when they came in the message, are
++// appended to aDentro. Sent once and waited for long: the events of the
++// windows stay on the libc's shelf for nsAppShell.
++static bool Aspetta(WinAppunti& aR, nsACString* aDentro) {
++  IpcMessage meta;
++  unsigned char buf[IPC_MSG_MAX_DATA];
++
++  for (int giri = 0; giri < 30; giri++) {
++    if (ipc_scegli(SoloAppunti, nullptr, &meta, buf, sizeof(buf), 500) < 0 ||
++        meta.len < sizeof(aR)) {
++      continue;
++    }
++    memcpy(&aR, buf, sizeof(aR));
++    if (aDentro && (aR.flag & WIN_APPUNTI_DENTRO) &&
++        aR.n <= meta.len - sizeof(aR)) {
++      aDentro->Assign(reinterpret_cast<const char*>(buf) + sizeof(aR), aR.n);
++    }
++    return true;
++  }
++  return false;
++}
++
++// The process's zone for a big text; the server finds it by our pid.
++static void* Zona(ShmZona& aZ, uint32_t aByte) {
++  memset(&aZ, 0, sizeof(aZ));
++  win_nome_appunti(aZ.nome, sizeof(aZ.nome), (unsigned int)getpid());
++  aZ.byte = aByte ? aByte : 1;
++  aZ.flag = SHM_CREA;
++  if (shm_apri(&aZ) != 0 || !aZ.virt) {
++    return nullptr;
++  }
++  if (aZ.byte < aByte) {
++    shm_chiudi((void*)(uintptr_t)aZ.virt);
++    return nullptr;
++  }
++  return (void*)(uintptr_t)aZ.virt;
++}
++
++static bool Metti(const nsACString& aTesto, uint32_t* aGiro) {
++  if (!exos::Server()) {
++    return false;
++  }
++  unsigned char m[IPC_MSG_MAX_DATA];
++  WinAppunti q, r;
++  ShmZona z;
++  void* zona = nullptr;
++  uint32_t l = sizeof(q);
++
++  memset(&q, 0, sizeof(q));
++  q.n = aTesto.Length();
++  if (q.n <= sizeof(m) - sizeof(q)) {
++    memcpy(m + sizeof(q), aTesto.BeginReading(), q.n);
++    l += q.n;
++  } else {
++    zona = Zona(z, q.n);
++    if (!zona) {
++      return false;
++    }
++    memcpy(zona, aTesto.BeginReading(), q.n);
++    q.flag = WIN_APPUNTI_ZONA;
++  }
++  memcpy(m, &q, sizeof(q));
++
++  bool ok = exos::Manda(WIN_MSG_APPUNTI_METTI, m, l) >= 0 &&
++            Aspetta(r, nullptr) && r.esito == 0;
++  // the zone goes only after the answer: the server reads it before
++  if (zona) {
++    shm_chiudi(zona);
++  }
++  if (ok && aGiro) {
++    *aGiro = r.giro;
++  }
++  return ok;
++}
++
++// The size and counter, and the text when it is small enough to come along.
++static bool Chiedi(WinAppunti& aR, nsACString& aTesto) {
++  if (!exos::Server()) {
++    return false;
++  }
++  WinAppunti q;
++  memset(&q, 0, sizeof(q));
++  aTesto.Truncate();
++  if (exos::Manda(WIN_MSG_APPUNTI_CHIEDI, &q, sizeof(q)) < 0 ||
++      !Aspetta(aR, &aTesto) || aR.esito != 0) {
++    return false;
++  }
++  return true;
++}
++
++static bool Prendi(nsACString& aTesto, uint32_t* aGiro) {
++  WinAppunti r;
++  if (!Chiedi(r, aTesto)) {
++    return false;
++  }
++  if (aGiro) {
++    *aGiro = r.giro;
++  }
++  if (r.flag & WIN_APPUNTI_DENTRO) {
++    return true;
++  }
++  // a big text through the zone; it may grow in between, then again
++  for (int prove = 0; prove < 4; prove++) {
++    ShmZona z;
++    void* zona = Zona(z, r.n);
++    if (!zona) {
++      return false;
++    }
++    WinAppunti q;
++    memset(&q, 0, sizeof(q));
++    q.passo = 1;
++    if (exos::Manda(WIN_MSG_APPUNTI_CHIEDI, &q, sizeof(q)) < 0 ||
++        !Aspetta(r, nullptr)) {
++      shm_chiudi(zona);
++      return false;
++    }
++    if (r.esito == -2) {
++      shm_chiudi(zona);
++      continue;
++    }
++    bool ok = r.esito == 0;
++    if (ok) {
++      aTesto.Assign(static_cast<const char*>(zona), r.n);
++      if (aGiro) {
++        *aGiro = r.giro;
++      }
++    }
++    shm_chiudi(zona);
++    return ok;
++  }
++  return false;
++}
++
++static nsresult PNGDa(imgIContainer* aImage, nsTArray<uint8_t>& aPNG) {
++  nsCOMPtr<imgITools> tools = do_CreateInstance("@mozilla.org/image/tools;1");
++  if (!tools) {
++    return NS_ERROR_FAILURE;
++  }
++  nsCOMPtr<nsIInputStream> stream;
++  nsresult rv = tools->EncodeImage(aImage, nsLiteralCString(kPNGImageMime),
++                                   u""_ns, getter_AddRefs(stream));
++  if (NS_FAILED(rv) || !stream) {
++    return NS_FAILED(rv) ? rv : NS_ERROR_FAILURE;
++  }
++  return NS_ConsumeStream(stream, UINT32_MAX, aPNG);
++}
++
++}  // namespace
++
++NS_IMPL_ISUPPORTS_INHERITED0(nsClipboard, nsBaseClipboard)
++
++// One clipboard, as on Windows: no selection or find clipboard on ExWin.
++nsClipboard::nsClipboard()
++    : nsBaseClipboard(mozilla::dom::ClipboardCapabilities(
++          false /* supportsSelectionClipboard */,
++          false /* supportsFindClipboard */,
++          false /* supportsSelectionCache */)) {}
++
++bool nsClipboard::NostriValgono() {
++  if (!mHaGiro) {
++    return false;
++  }
++  WinAppunti r;
++  nsAutoCString testo;
++  return Chiedi(r, testo) && r.giro == mGiro;
++}
++
++NS_IMETHODIMP
++nsClipboard::SetNativeClipboardData(nsITransferable* aTransferable,
++                                    ClipboardType aWhichClipboard) {
++  MOZ_DIAGNOSTIC_ASSERT(aTransferable);
++
++  nsTArray<nsCString> flavors;
++  nsresult rv = aTransferable->FlavorsTransferableCanExport(flavors);
++  if (NS_FAILED(rv)) {
++    return rv;
++  }
++
++  nsAutoString testo;
++  nsString html;
++  nsTArray<uint8_t> png;
++  for (const auto& flavor : flavors) {
++    nsCOMPtr<nsISupports> data;
++    if (NS_FAILED(aTransferable->GetTransferData(flavor.get(),
++                                                 getter_AddRefs(data)))) {
++      continue;
++    }
++    if (flavor.EqualsLiteral(kNativeImageMime)) {
++      nsCOMPtr<imgIContainer> image = do_QueryInterface(data);
++      if (image) {
++        (void)PNGDa(image, png);
++      }
++      continue;
++    }
++    nsCOMPtr<nsISupportsString> s = do_QueryInterface(data);
++    if (!s) {
++      continue;
++    }
++    if (flavor.EqualsLiteral(kTextMime)) {
++      s->GetData(testo);
++    } else if (flavor.EqualsLiteral(kHTMLMime)) {
++      s->GetData(html);
++    }
++  }
++
++  // ExWin programs read UTF-8 with '\n' line ends
++  NS_ConvertUTF16toUTF8 utf8(testo);
++  utf8.ReplaceSubstring("\r\n", "\n");
++
++  uint32_t giro = 0;
++  mHaGiro = false;
++  mHTML.Truncate();
++  mPNG.Clear();
++  if (!Metti(utf8, &giro)) {
++    return NS_ERROR_FAILURE;
++  }
++  mGiro = giro;
++  mHaGiro = true;
++  mHTML = std::move(html);
++  mPNG = std::move(png);
++  return NS_OK;
++}
++
++mozilla::Result<nsCOMPtr<nsISupports>, nsresult>
++nsClipboard::GetNativeClipboardData(const nsACString& aFlavor,
++                                    ClipboardType aWhichClipboard,
++                                    uint64_t aThreshold) {
++  if (aFlavor.EqualsLiteral(kPNGImageMime)) {
++    if (mPNG.IsEmpty() || !NostriValgono()) {
++      return nsCOMPtr<nsISupports>{};
++    }
++    nsCOMPtr<nsIInputStream> stream;
++    if (NS_FAILED(NS_NewByteInputStream(getter_AddRefs(stream),
++                                        mPNG.Clone()))) {
++      return nsCOMPtr<nsISupports>{};
++    }
++    return nsCOMPtr<nsISupports>(std::move(stream));
++  }
++
++  nsAutoString valore;
++  if (aFlavor.EqualsLiteral(kHTMLMime)) {
++    if (mHTML.IsEmpty() || !NostriValgono()) {
++      return nsCOMPtr<nsISupports>{};
++    }
++    valore = mHTML;
++  } else if (aFlavor.EqualsLiteral(kTextMime)) {
++    nsAutoCString utf8;
++    if (!Prendi(utf8, nullptr) || utf8.IsEmpty()) {
++      return nsCOMPtr<nsISupports>{};
++    }
++    if (aThreshold && utf8.Length() > aThreshold) {
++      return mozilla::Err(NS_ERROR_CLIPBOARD_TOO_BIG);
++    }
++    CopyUTF8toUTF16(utf8, valore);
++  } else {
++    return nsCOMPtr<nsISupports>{};
++  }
++
++  nsresult rv;
++  nsCOMPtr<nsISupportsString> wrapper =
++      do_CreateInstance(NS_SUPPORTS_STRING_CONTRACTID, &rv);
++  if (NS_FAILED(rv) || NS_FAILED(wrapper->SetData(valore))) {
++    return nsCOMPtr<nsISupports>{};
++  }
++  return nsCOMPtr<nsISupports>(std::move(wrapper));
++}
++
++nsresult nsClipboard::EmptyNativeClipboardData(ClipboardType aWhichClipboard) {
++  mHaGiro = false;
++  mHTML.Truncate();
++  mPNG.Clear();
++  return Metti(""_ns, nullptr) ? NS_OK : NS_ERROR_FAILURE;
++}
++
++mozilla::Result<int32_t, nsresult>
++nsClipboard::GetNativeClipboardSequenceNumber(ClipboardType aWhichClipboard) {
++  WinAppunti r;
++  nsAutoCString testo;
++  if (!Chiedi(r, testo)) {
++    return mozilla::Err(NS_ERROR_FAILURE);
++  }
++  return (int32_t)r.giro;
++}
++
++mozilla::Result<bool, nsresult>
++nsClipboard::HasNativeClipboardDataMatchingFlavors(
++    const nsTArray<nsCString>& aFlavorList, ClipboardType aWhichClipboard) {
++  WinAppunti r;
++  nsAutoCString testo;
++  if (!Chiedi(r, testo)) {
++    return false;
++  }
++  bool nostri = mHaGiro && r.giro == mGiro;
++  for (const auto& flavor : aFlavorList) {
++    if ((flavor.EqualsLiteral(kTextMime) && r.n > 0) ||
++        (flavor.EqualsLiteral(kHTMLMime) && nostri && !mHTML.IsEmpty()) ||
++        (flavor.EqualsLiteral(kPNGImageMime) && nostri && !mPNG.IsEmpty())) {
++      return true;
++    }
++  }
++  return false;
++}

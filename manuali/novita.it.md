@@ -6,6 +6,9 @@
 
 **Indice**
 
+- [Una scheda, un driver: un secondo programma non azzera piu' una scheda gia' in uso (kernel 0.374, e1000 0.007, ne2k 0.006, pcnet 0.006, nforce 0.018, rtl8169 0.007, sis900 0.022) — testato in QEMU](#una-scheda-un-driver-un-secondo-programma-non-azzera-piu-una-scheda-gia-in-uso-kernel-0374-e1000-0007-ne2k-0006-pcnet-0006-nforce-0018-rtl8169-0007-sis900-0022--testato-in-qemu)
+- [Un kernel nuovo si scrive in un pezzo solo: una scrittura prende una corsa libera in qualunque gruppo prima dei buchi (ext4.mod 0.011, voce 134) — testato in QEMU](#un-kernel-nuovo-si-scrive-in-un-pezzo-solo-una-scrittura-prende-una-corsa-libera-in-qualunque-gruppo-prima-dei-buchi-ext4mod-0011-voce-134--testato-in-qemu)
+- [Copia e incolla fra tutti i programmi, Exilla e Thunderbird compresi; il dialogo apri/salva prende il nome con un clic e parte dalla tua cartella (wserver 0.021, exwin.so 0.030, exide 0.030, voce 135) — testato in QEMU](#copia-e-incolla-fra-tutti-i-programmi-exilla-e-thunderbird-compresi-il-dialogo-aprisalva-prende-il-nome-con-un-clic-e-parte-dalla-tua-cartella-wserver-0021-exwinso-0030-exide-0030-voce-135--testato-in-qemu)
 - [I programmi trovano di piu' di quel che Linux da' loro: date dei file, ppoll, interfacce di rete, il tipo di filesystem (kernel 0.373, voci 103 e 85) — testato in QEMU](#i-programmi-trovano-di-piu-di-quel-che-linux-da-loro-date-dei-file-ppoll-interfacce-di-rete-il-tipo-di-filesystem-kernel-0373-voci-103-e-85--testato-in-qemu)
 - [Semafori fra processi e inotify: QSystemSemaphore, QSharedMemory e QFileSystemWatcher di Qt funzionano (kernel 0.373, voce 85) — testato in QEMU](#semafori-fra-processi-e-inotify-qsystemsemaphore-qsharedmemory-e-qfilesystemwatcher-di-qt-funzionano-kernel-0373-voce-85--testato-in-qemu)
 - [Il login nell'account di Firefox funziona: localStorage e indexedDB hanno il loro spazio (kernel 0.372, voce 131) — testato in QEMU](#il-login-nellaccount-di-firefox-funziona-localstorage-e-indexeddb-hanno-il-loro-spazio-kernel-0372-voce-131--testato-in-qemu)
@@ -273,6 +276,73 @@
 Le voci sono marcate **testato** quando il lavoro è stato verificato girando
 dentro EX-OS, **da testare** quando il codice c'è ma la prova che conta —
 quella sull'hardware o sul caso reale — non è ancora stata fatta.
+
+### Una scheda, un driver: un secondo programma non azzera piu' una scheda gia' in uso (kernel 0.374, e1000 0.007, ne2k 0.006, pcnet 0.006, nforce 0.018, rtl8169 0.007, sis900 0.022) — testato in QEMU
+
+- **Prima**: `netdetect -c` su un sistema con la rete gia' accesa avviava un secondo driver della
+  stessa scheda. Prendeva i registri, metteva nella scheda i suoi anelli DMA, la azzerava, e solo
+  dopo scopriva che il servizio di rete c'era gia' e usciva: la scheda continuava a scrivere i
+  frame in memoria resa al sistema, e la rete non riceveva piu' niente fino al riavvio.
+- **Ora**: il driver guarda prima; se il servizio c'e' gia' lo dice e la scheda non la tocca. E il
+  kernel (0.374) lo fa valere per ogni driver, di oggi e di domani: le porte e le finestre MMIO di
+  una scheda sono del primo programma che le prende, il secondo riceve `EBUSY` e `dmesg` dice chi
+  la tiene ("rifiutato, la scheda e' gia' del processo N"). Le porte del PC (configurazione PCI
+  0xCF8, VGA, controller della tastiera ed EC, CMOS, DMA ISA) e la zona 0xA0000-0xFFFFF restano di
+  tutti; i driver video, `dpms`, `sonda` e `mappa` dichiarano condivisibili le loro finestre
+  (`IOPORT_CONDIVISA`, `MMIO_CONDIVISA`, `mmio_map_condivisa`). I modi `-l` e `-d` di `nforce` e
+  `rtl8169` leggono la scheda solo a driver spento, e lo dicono. Il kernel segna i byte chiesti,
+  non le pagine intere: sul PC di prova l'EHCI (256 byte a 0xfce7ec00) prendeva la pagina della
+  OHCI accanto, e `ehci` 0.006 ora mappa i suoi 256 byte. `netupdate` 0.054 riscrive un
+  `kernel.new` frammentato finche' il volume ha posto (si fermava a 6).
+- **Provato** con `DOPPIO=1 tools/prova_ritardo_rete.sh 32 e1000`: il secondo driver esce, 25
+  risposte su 25 in 0-30 ms. Con `MAPPA=1` (`mappa.drv 00:03.0` a rete accesa) il kernel rifiuta la
+  finestra della e1000 a 64 bit e le porte della ne2k a 32 bit, e la rete continua;
+  `prova_appunti` 10 su 10 a 32 e 64 bit. La stessa prova ha misurato la voce 133: in QEMU i
+  ritardi di 490 ms con la ne2k vengono dalla rete utente di QEMU (la registrazione mostra la
+  risposta che arriva tardi alla scheda), non da EX-OS. Sul PC di prova (nforce) i 60-110 ms erano
+  la strada fino a 8.8.8.8: un PC Linux sulla stessa rete ci mette 63-79 ms, e col DNS del router
+  EX-OS risponde in 0-10 ms. **Provato anche sul PC di prova**: kernel 0.374, USB 2.0 e 1.1 accese.
+
+### Un kernel nuovo si scrive in un pezzo solo: una scrittura prende una corsa libera in qualunque gruppo prima dei buchi (ext4.mod 0.011, voce 134) — testato in QEMU
+
+- **Prima**: sul PC di prova `netupdate` scriveva `/boot/kernel.new` fino a sei volte, e ogni giro
+  sbagliato scriveva "spezzato in piu' di 12 intervalli": il settore di avvio segue il kernel in al
+  massimo 12 pezzi. ext4.mod 0.009 cercava una corsa di blocchi liberi solo nel gruppo del file e,
+  senza, prendeva i buchi da un blocco di quel gruppo, anche con gruppi interi liberi altrove.
+- **Ora**: come mballoc di Linux, una corsa abbastanza lunga nel gruppo del file, poi negli altri
+  gruppi (quelli con troppo pochi blocchi liberi si saltano senza leggerne la bitmap), e i buchi
+  solo se nessun gruppo ha la corsa. Sempre una scrittura della bitmap per prenotazione.
+- **Provato** con `tools/prova_frammenti.sh` a 32 e 64 bit: un quinto volume (ext2 1 KB, i buchi nel
+  primo gruppo, una corsa libera nell'ultimo) riceve un file da 512 blocchi in 1 pezzo (prima: nei
+  buchi); sugli altri quattro, finita la corsa, i buchi si usano ancora, ed e2fsck e' pulito
+  dappertutto. `netupdate -verifica` dice se il modulo che gira e' piu' vecchio.
+
+### Copia e incolla fra tutti i programmi, Exilla e Thunderbird compresi; il dialogo apri/salva prende il nome con un clic e parte dalla tua cartella (wserver 0.021, exwin.so 0.030, exide 0.030, voce 135) — testato in QEMU
+
+- **Prima**: il testo copiato in Exilla non si incollava in un altro programma, e viceversa: i
+  programmi di ExWin avevano appunti loro di 4 KB (una zona condivisa di exwin.so, che spariva con
+  l'ultimo programma grafico) e Gecko ne teneva di suoi in memoria. Il dialogo apri/salva in exide
+  partiva da `/`, e un clic su una cartella non ne mostrava il nome.
+- **Ora**: gli appunti li tiene il server a finestre (`WIN_MSG_APPUNTI_*` in `win_proto.h`): testo
+  UTF-8 lungo quanto serve, lo stesso per tutti i programmi, che resta dopo la chiusura di chi ha
+  copiato. exwin.so 0.030 parla con lui (`ex_clipboard_set`, `ex_clipboard_get`, la nuova
+  `ex_clipboard_take`), e cosi' i nuovi appunti del widget di Gecko (`widget/exos/nsClipboard`) in
+  Exilla e Thunderbird. Il Terminale incolla con Ctrl+Shift+V e Shift+Ins, e (exwin.so 0.031)
+  sceglie col mouse: trascinando, o col doppio clic su una parola, al rilascio e' copiato;
+  Ctrl+Shift+C o Ctrl+Ins lo ricopiano.
+  Il dialogo apri/salva (exdlg): un clic mette il nome del file o della cartella nella casella; il
+  doppio clic, o Apri/Salva/Invio su una cartella, ci entra; solo un file chiude il dialogo. Senza
+  un percorso proposto parte dall'ultima cartella usata nel programma, la prima volta dalla tua
+  cartella (HOME); Esc annulla; le cartelle con piu' di 256 voci si vedono intere. exide 0.030
+  lavora da HOME, e "Apri progetto" propone l'ultima cartella usata invece di `/`.
+- **Provato** con `tools/prova_appunti.sh` a 32 e 64 bit (10 su 10: testo corto, 300000 byte, da un
+  secondo filo, letto da un altro processo dopo l'uscita di chi ha copiato, svuotato; nel
+  Terminale un doppio clic e un trascinamento, riletti dalla console), e in QEMU:
+  copiato in un ExEditor e incollato in un altro; il dialogo di exide da HOME, un clic su una
+  cartella, Invio. `tools/thunderbird-exos/prova.sh` incolla in Thunderbird e ricopia da li'.
+  Quella prova ha trovato che in ogni casella di Exilla e Thunderbird Ctrl+A andava a inizio riga:
+  Gecko su EX-OS prendeva i tasti di Emacs (Ctrl+A, Ctrl+E, Ctrl+K...). Ora ha quelli di un PC, come
+  su Windows: Ctrl+A seleziona tutto, Ctrl+Ins copia, Shift+Ins incolla, Shift+Canc taglia.
 
 ### I programmi trovano di piu' di quel che Linux da' loro: date dei file, ppoll, interfacce di rete, il tipo di filesystem (kernel 0.373, voci 103 e 85) — testato in QEMU
 

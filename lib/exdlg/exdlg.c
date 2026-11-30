@@ -31,6 +31,7 @@
  * ============================================================================= */
 
 #include "libc.h"
+#include <limits.h>
 #include "exwin.h"
 #include "exdlg.h"
 /* For KBD_MOD_CTRL: a shortcut is recognised by the modifier bit, and that bit
@@ -39,8 +40,7 @@
 
 #define DLG_W       420
 #define DLG_H       300
-#define VOCI_MAX    256
-#define PERC_MAX    192
+#define PERC_MAX    PATH_MAX    /* the VFS's own limit, not ours */
 
 #define AREA_X      6
 #define AREA_Y      26
@@ -56,13 +56,22 @@
 /* ! SI TIENE SOLO CIO' CHE LA LISTA NON SA: per ogni voce, se e' una
  * directory — che e' quello che decide cosa succede all'Invio. Il testo e la
  * riga scelta li conserva il controllo. */
-static unsigned char g_dir_flag[VOCI_MAX];
-static char          g_voce_nome[VOCI_MAX][DIRENT_NAME_MAX];
+typedef struct {
+    unsigned char dir;
+    char          nome[DIRENT_NAME_MAX];
+} Voce;
+
+/* (30/11/2026) as many as the folder holds: it stopped at 256 */
+static Voce        *g_voci;
+static unsigned int g_voci_posti, g_quante;
 static ExWindow    g_lista;
 static char         g_dir[PERC_MAX];
 static char         g_nome[DIRENT_NAME_MAX];
 
 static ExWindow   g_f, g_casella;
+/* where the last confirmed dialog of this program was: the next one starts
+ * there when the caller proposes nothing */
+static char         g_ultima[PERC_MAX];
 static int          g_fatto;        /* 0 = ancora aperto, 1 = OK, 2 = annullato */
 static int          g_salva;        /* 1 = dialogo di salvataggio */
 
@@ -75,20 +84,38 @@ static int larghezza_pulsante(const char *t);
  * Leggere la directory. Le directory in cima, come nel file manager: in una
  * directory con cento file, quelle in cui si vuole entrare sarebbero sparse.
  * --------------------------------------------------------------------------- */
+static int voce_posto(unsigned int n)
+{
+    Voce        *nuovo;
+    unsigned int posti;
+
+    if (n <= g_voci_posti) return 1;
+    posti = g_voci_posti ? g_voci_posti * 2 : 64;
+    while (posti < n) posti *= 2;
+    nuovo = (Voce *)realloc(g_voci, posti * sizeof(Voce));
+    if (!nuovo) return 0;
+    g_voci = nuovo;
+    g_voci_posti = posti;
+    return 1;
+}
+
 static void leggi(void)
 {
-    DirEntry v[32];
-    int start = 0, n, i;
-    unsigned int quante = 0, d = 0;
+    DirEntry     v[32];
+    int          start = 0, n, i;
+    unsigned int quante = 0, d = 0, k;
+    Voce        *ordine;
 
     ex_list_clear(g_lista);
+    g_quante = 0;
 
     while ((n = listdir_from(g_dir, v, 32, start)) > 0) {
-        for (i = 0; i < n && quante < VOCI_MAX; i++) {
+        for (i = 0; i < n; i++) {
             if (v[i].name[0] == '.' && v[i].name[1] == '\0') continue;
-            strncpy(g_voce_nome[quante], v[i].name, DIRENT_NAME_MAX - 1);
-            g_voce_nome[quante][DIRENT_NAME_MAX - 1] = '\0';
-            g_dir_flag[quante] = v[i].is_dir;
+            if (!voce_posto(quante + 1)) break;     /* out of memory: what fits */
+            strncpy(g_voci[quante].nome, v[i].name, DIRENT_NAME_MAX - 1);
+            g_voci[quante].nome[DIRENT_NAME_MAX - 1] = '\0';
+            g_voci[quante].dir = (unsigned char)v[i].is_dir;
             quante++;
         }
         start += n;
@@ -97,26 +124,20 @@ static void leggi(void)
 
     /* Le directory in cima, tenendo l'ordine fra pari: in una directory con
      * cento file, quelle in cui si vuole entrare sarebbero sparse in mezzo. */
-    for (i = 0; i < (int)quante; i++)
-        if (g_dir_flag[i]) {
-            char nome[DIRENT_NAME_MAX];
-            int k;
+    ordine = quante ? (Voce *)malloc(quante * sizeof(Voce)) : 0;
+    if (ordine) {
+        for (k = 0; k < quante; k++) if (g_voci[k].dir)  ordine[d++] = g_voci[k];
+        for (k = 0; k < quante; k++) if (!g_voci[k].dir) ordine[d++] = g_voci[k];
+        memcpy(g_voci, ordine, quante * sizeof(Voce));
+        free(ordine);
+    }
+    g_quante = quante;
 
-            strcpy(nome, g_voce_nome[i]);
-            for (k = i; k > (int)d; k--) {
-                strcpy(g_voce_nome[k], g_voce_nome[k - 1]);
-                g_dir_flag[k] = g_dir_flag[k - 1];
-            }
-            strcpy(g_voce_nome[d], nome);
-            g_dir_flag[d] = 1;
-            d++;
-        }
+    for (k = 0; k < quante; k++) {
+        char riga[DIRENT_NAME_MAX + 4];     /* it was 80, for 256-byte names */
 
-    for (i = 0; i < (int)quante; i++) {
-        char riga[80];
-
-        if (g_dir_flag[i]) sprintf(riga, "[%s]", g_voce_nome[i]);
-        else               sprintf(riga, " %s", g_voce_nome[i]);
+        if (g_voci[k].dir) sprintf(riga, "[%s]", g_voci[k].nome);
+        else               sprintf(riga, " %s", g_voci[k].nome);
 
         ex_list_add(g_lista, riga);
     }
@@ -124,7 +145,10 @@ static void leggi(void)
 
 static void entra(const char *nome)
 {
-    if (strcmp(nome, "..") == 0) {
+    if (nome[0] == '/') {               /* a whole path typed in the box */
+        strncpy(g_dir, nome, PERC_MAX - 1);
+        g_dir[PERC_MAX - 1] = '\0';
+    } else if (strcmp(nome, "..") == 0) {
         int i = (int)strlen(g_dir);
         while (i > 1 && g_dir[i - 1] != '/') i--;
         if (i > 1) i--;
@@ -195,12 +219,26 @@ static void nome_metti(const char *s)
 static void conferma(void)
 {
     const char *t = ex_get_text(g_casella);
+    char        perc[PERC_MAX];
+    struct stat st;
 
     /* ! SI PRENDE QUELLO CHE C'E' NELLA CASELLA, non quello che era
      * selezionato: l'utente puo' averlo battuto a mano, ed e' l'unico modo di
      * dare un nome a un file che ancora non esiste. */
     if (t && t[0]) nome_metti(t);
     if (g_nome[0] == '\0') return;      /* niente nome, niente conferma */
+
+    /* ! A FOLDER NAME IN THE BOX IS EXPLORED, not returned (30/11/2026, the
+     * user): one click puts the name there, Apri/Salva/Invio walks in, as a
+     * double click does. Only a file name - existing or new - ends the
+     * dialog. */
+    componi(perc, sizeof(perc));
+    if (strcmp(g_nome, "..") == 0 ||
+        (stat(perc, &st) == 0 && S_ISDIR(st.st_mode))) {
+        entra(g_nome[0] == '/' ? perc : g_nome);
+        nome_metti("");
+        return;
+    }
 
     g_fatto = 1;
 }
@@ -209,14 +247,14 @@ static void scegli(void)
 {
     unsigned int s = ex_list_get_selected(g_lista);
 
-    if (s >= ex_list_count(g_lista)) return;
+    if (s >= ex_list_count(g_lista) || s >= g_quante) return;
 
-    if (g_dir_flag[s]) {
-        entra(g_voce_nome[s]);
+    if (g_voci[s].dir) {
+        entra(g_voci[s].nome);
         nome_metti("");
         return;
     }
-    nome_metti(g_voce_nome[s]);
+    nome_metti(g_voci[s].nome);
     conferma();
 }
 
@@ -302,11 +340,13 @@ static long proc(ExWindow f, unsigned int msg, unsigned int wp, long lp)
         if (wp == ID_LISTA) {
             unsigned int s = ex_list_get_selected(g_lista);
 
-            if (s >= ex_list_count(g_lista)) break;
+            if (s >= ex_list_count(g_lista) || s >= g_quante) break;
 
-            /* Il nome di una directory non va nella casella: li' ci sta il
-             * nome del FILE, e una directory non e' un nome da confermare. */
-            if (!g_dir_flag[s]) nome_metti(g_voce_nome[s]);
+            /* ! ONE CLICK PUTS THE NAME IN THE BOX, folders too (30/11/2026,
+             * the user: "con un click il suo nome appare nello spazio nome"):
+             * that is where it is seen, corrected and confirmed. Confirming a
+             * folder walks into it (conferma). */
+            nome_metti(g_voci[s].nome);
 
             if (EX_IS_OPEN(lp)) scegli();
             break;
@@ -334,6 +374,9 @@ static long proc(ExWindow f, unsigned int msg, unsigned int wp, long lp)
             nuova_cartella();
             break;
         }
+
+        /* Esc is Annulla, as in every dialog */
+        if ((wp & KBD_KEY_MASK) == 27) { g_fatto = 2; return 0; }
 
         /* ! INVIO: SI CONFERMA QUELLO CHE SI VEDE SCRITTO. Se la casella ha un
          * nome, quello vince — e' l'unico modo di dare un nome a un file che
@@ -413,11 +456,28 @@ static int dialogo(char *percorso, unsigned int max, int salva,
         if (i == 0) i = 1;
         g_dir[i] = '\0';
     } else {
-        /* nothing proposed: the program's folder, which for whatever the
-         * desktop starts is the user's profile (26/11/2026), not "/" */
-        if (!getcwd(g_dir, PERC_MAX - 1) || !g_dir[0]) strcpy(g_dir, "/");
+        /* ! NOTHING PROPOSED: where the last dialog of this program ended,
+         * and the first time the user's profile (30/11/2026, the user), not
+         * "/" and not the folder the program happened to start in. */
+        const char *casa = getenv("HOME");
+
+        if (g_ultima[0])           strcpy(g_dir, g_ultima);
+        else if (casa && casa[0])  strncpy(g_dir, casa, PERC_MAX - 1);
+        else if (!getcwd(g_dir, PERC_MAX - 1) || !g_dir[0]) strcpy(g_dir, "/");
         g_dir[PERC_MAX - 1] = '\0';
         g_nome[0] = '\0';
+    }
+
+    /* a proposed folder that is not there (a project never made, a disk
+     * taken away) would open an empty list: start from home instead */
+    {
+        struct stat st;
+        const char *casa = getenv("HOME");
+
+        if ((stat(g_dir, &st) != 0 || !S_ISDIR(st.st_mode)) && casa && casa[0]) {
+            strncpy(g_dir, casa, PERC_MAX - 1);
+            g_dir[PERC_MAX - 1] = '\0';
+        }
     }
 
     /* In mezzo allo schermo: un dialogo nell'angolo si cerca. */
@@ -489,6 +549,7 @@ static int dialogo(char *percorso, unsigned int max, int salva,
 
     if (g_fatto != 1) return 0;
 
+    strcpy(g_ultima, g_dir);
     componi(percorso, max);
     return 1;
 }

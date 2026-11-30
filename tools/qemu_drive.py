@@ -230,9 +230,11 @@ def vai(mon, tx, ty, a=None):
     # else that changed (a control lit up under the pointer), not the tip.
     # ! QEMU's SHORTFALL IS THE SAME IN x AND y, and at 32 bits it is 20 or 30
     # (ExPackage's Procedi missed by 20 on 20 November 2026): that one is
-    # trusted up to 40, anything else only up to 15.
+    # trusted up to 40, anything else only up to 15. Give or take 2 (30
+    # November 2026: (19,18) in the Terminal at 32 bits was left uncorrected).
     ddx, ddy = tx - punta_x, ty - punta_y
-    if (ddx, ddy) != (0, 0) and ((abs(ddx) <= 15 and abs(ddy) <= 15) or (0 < ddx == ddy <= 40)):
+    if (ddx, ddy) != (0, 0) and ((abs(ddx) <= 15 and abs(ddy) <= 15) or
+                                 (0 < ddx <= 40 and 0 < ddy <= 40 and abs(ddx - ddy) <= 2)):
         mon.rapidi(["mouse_move %d %d" % (tx - punta_x, ty - punta_y)], passo=0.05)
     return (tx - punta_x, ty - punta_y)
 

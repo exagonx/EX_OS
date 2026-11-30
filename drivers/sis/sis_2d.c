@@ -411,7 +411,7 @@ void sis2d_diagnosi(void)
            "confronta --\n");
     m.fisico = bar_fb;
     m.byte   = 0x1000;
-    if (mmio_map(&m) != 0) {
+    if (mmio_map_condivisa(&m) != 0) {
         printf("       mmio_map della memoria video rifiutata (%s):\n"
                "       allora il problema e' la syscall, non la scheda.\n",
                strerror(errno));
@@ -435,7 +435,7 @@ void sis2d_diagnosi(void)
     printf("\n  -- 3. la finestra dei registri --\n");
     m.fisico = bar_reg;
     m.byte   = MMIO_BYTE;
-    if (mmio_map(&m) != 0) {
+    if (mmio_map_condivisa(&m) != 0) {
         printf("       mmio_map dei registri rifiutata (%s)\n", strerror(errno));
         return;
     }
@@ -740,7 +740,7 @@ void sis2d_diagnosi(void)
 
                     n.fisico = nuovo;
                     n.byte   = MMIO_BYTE;
-                    if (mmio_map(&n) != 0) {
+                    if (mmio_map_condivisa(&n) != 0) {
                         printf("       mmio_map di 0x%08x rifiutata (%s)\n",
                                nuovo, strerror(errno));
                     } else {
@@ -799,7 +799,7 @@ void sis2d_diagnosi(void)
         fb = (unsigned int *)fb_map();
         z.fisico = bar_fb;
         z.byte   = 0x10000;
-        if (fb == 0 || mmio_map(&z) != 0) {
+        if (fb == 0 || mmio_map_condivisa(&z) != 0) {
             printf("       non riesco a mappare tutt'e due: niente prova.\n");
         } else {
             al  = (volatile unsigned int *)z.virt;
@@ -854,7 +854,7 @@ void sis2d_diagnosi(void)
 
                     z.fisico = bar;
                     z.byte   = 0x1000;
-                    if (mmio_map(&z) != 0) {
+                    if (mmio_map_condivisa(&z) != 0) {
                         printf("       EHCI a %02x:%02x.%x, BAR0 0x%08x: "
                                "mmio_map rifiutata (%s)\n", bus, slot, fn, bar,
                                strerror(errno));
@@ -1268,7 +1268,7 @@ int sis2d_apri(int verboso)
 
     m.fisico = bar_reg;
     m.byte   = MMIO_BYTE;
-    if (mmio_map(&m) != 0) {
+    if (mmio_map_condivisa(&m) != 0) {
         if (verboso)
             printf("sis2d: mmio_map di 0x%08x rifiutata (%s).\n",
                    bar_reg, strerror(errno));
@@ -1699,7 +1699,7 @@ int sis2d_accendi(unsigned int quale)
 
     m.fisico = bar_reg;
     m.byte   = MMIO_BYTE;
-    if (mmio_map(&m) != 0) {
+    if (mmio_map_condivisa(&m) != 0) {
         printf("sis2d: mmio_map di 0x%08x rifiutata (%s).\n",
                bar_reg, strerror(errno));
         return -1;
@@ -1836,7 +1836,7 @@ static volatile unsigned int *apri_finestra(unsigned int *bar_reg_out)
 
     m.fisico = bar_reg;
     m.byte   = MMIO_BYTE;
-    if (mmio_map(&m) != 0) {
+    if (mmio_map_condivisa(&m) != 0) {
         printf("sis2d: mmio_map di 0x%08x rifiutata (%s).\n",
                bar_reg, strerror(errno));
         return 0;

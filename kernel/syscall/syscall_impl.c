@@ -7193,6 +7193,168 @@ static int e_un_driver(Process *p, const char *chi)
 }
 
 /* =============================================================================
+ * ONE CARD, ONE DRIVER (kernel 0.374, voce 133) - who holds which ports and
+ * which MMIO windows
+ *
+ * Until 0.373 ioport_bind and mmio_map checked WHO asked (e_un_driver) but
+ * not WHAT was already taken: a second e1000.drv started by `netdetect -c`
+ * mapped the BAR of the card the first one was driving, reset it, and the
+ * first one was left deaf with nobody saying anything. The drivers got a
+ * check of their own (net_gia_servito); this is the one for every driver,
+ * present and future.
+ *
+ * Rules:
+ *   - a window of a card belongs to the first thread group that asks; a
+ *     second group gets EBUSY and a line in the log naming the owner;
+ *   - both may have it if BOTH declared it shareable (IOPORT_CONDIVISA in
+ *     the count, MMIO_CONDIVISA in MmioZona.byte): the video drivers, dpms
+ *     and sonda, which look at the same card on purpose;
+ *   - the system's own ranges are nobody's card and stay common (PCI
+ *     configuration, VGA, keyboard controller and EC, CMOS, ISA DMA), as is
+ *     the legacy hole 0xA0000-0xFFFFF (VGA memory, option ROMs);
+ *   - a dead group loses its windows: at reap (hw_risorse_rilascia) and,
+ *     in case nobody reaped yet, when somebody else asks.
+ * A list, no fixed number of entries.
+ * ============================================================================= */
+typedef struct HwRisorsa {
+    struct HwRisorsa *succ;
+    uint32_t          tgid;
+    uint32_t          tipo;         /* HW_PORTE or HW_MMIO */
+    uint32_t          base, fine;   /* [base, fine) */
+    uint32_t          condivisa;
+} HwRisorsa;
+
+#define HW_PORTE 0u
+#define HW_MMIO  1u
+
+static HwRisorsa   *g_hw;
+static volatile int g_hw_ll;
+
+/* The PC's own ports, shared by design (not a card). */
+static const struct { uint16_t base, fine; } g_porte_di_sistema[] = {
+    { 0x0000, 0x0020 },     /* DMA 8 bit (sb)                        */
+    { 0x0060, 0x0070 },     /* keyboard controller, EC 0x62/0x66      */
+    { 0x0070, 0x0078 },     /* CMOS and its second bank (ar5k)        */
+    { 0x0080, 0x0090 },     /* DMA page registers                    */
+    { 0x00C0, 0x00E0 },     /* DMA 16 bit                            */
+    { 0x03B0, 0x03E0 },     /* VGA: every video driver, dpms, sonda   */
+    { 0x0CF8, 0x0D00 },     /* PCI configuration: every PCI driver    */
+};
+
+static int hw_di_sistema(uint32_t tipo, uint32_t base, uint32_t fine)
+{
+    uint32_t i;
+
+    if (tipo == HW_MMIO) return base >= 0xA0000u && fine <= 0x100000u;
+    for (i = 0; i < sizeof(g_porte_di_sistema) / sizeof(g_porte_di_sistema[0]); i++)
+        if (base >= g_porte_di_sistema[i].base && fine <= g_porte_di_sistema[i].fine)
+            return 1;
+    return 0;
+}
+
+static uintptr_t hw_prendi(void)
+{
+    uintptr_t fl = read_eflags();
+
+    interrupts_disable();
+    while (__sync_lock_test_and_set(&g_hw_ll, 1)) __asm__ volatile("pause");
+    return fl;
+}
+
+static void hw_lascia(uintptr_t fl)
+{
+    __sync_lock_release(&g_hw_ll);
+    if (fl & 0x200u) interrupts_enable();
+}
+
+/* 0 = granted (and written down), -EBUSY = another live group holds it. */
+static int32_t hw_rivendica(Process *self, uint32_t tipo, uint32_t base,
+                            uint32_t fine, uint32_t condivisa)
+{
+    HwRisorsa *nuova, **pp, *morta = NULL;
+    uint32_t   tgid = self->tgid ? self->tgid : self->pid;
+    uint32_t   altro = 0, altro_base = 0, altro_fine = 0;
+    uintptr_t  fl;
+
+    if (hw_di_sistema(tipo, base, fine)) return 0;
+
+    nuova = (HwRisorsa *)kmalloc(sizeof(HwRisorsa));   /* outside the lock */
+    if (nuova == NULL) return ERR(ENOMEM);
+
+    fl = hw_prendi();
+    pp = &g_hw;
+    while (*pp) {
+        HwRisorsa *r = *pp;
+
+        if (r->tipo != tipo || r->fine <= base || r->base >= fine ||
+            r->tgid == tgid) { pp = &r->succ; continue; }
+        if (proc_gruppo_vivi(r->tgid) == 0) {           /* nobody reaped it */
+            *pp = r->succ;
+            r->succ = morta;
+            morta = r;
+            continue;
+        }
+        if (!(condivisa && r->condivisa)) {
+            altro = r->tgid; altro_base = r->base; altro_fine = r->fine;
+            break;
+        }
+        pp = &r->succ;
+    }
+    if (altro == 0) {
+        HwRisorsa *r;
+
+        for (r = g_hw; r; r = r->succ)                 /* asked again */
+            if (r->tgid == tgid && r->tipo == tipo && r->base == base &&
+                r->fine == fine) break;
+        if (r) {
+            r->condivisa = condivisa;
+        } else {
+            nuova->tgid = tgid; nuova->tipo = tipo;
+            nuova->base = base; nuova->fine = fine;
+            nuova->condivisa = condivisa;
+            nuova->succ = g_hw;
+            g_hw = nuova;
+            nuova = NULL;
+        }
+    }
+    hw_lascia(fl);
+
+    if (nuova) kfree(nuova);
+    while (morta) { HwRisorsa *r = morta; morta = r->succ; kfree(r); }
+    if (altro == 0) return 0;
+
+    {
+        Process    *o = proc_get_by_pid(altro);
+        const char *nome = (o != NULL) ? o->name : "?";
+
+        klog(LOG_WARN, "SYSCALL %s(0x%x-0x%x): PID %u (%s) rifiutato, la "
+             "scheda e' gia' del processo %u (%s, 0x%x-0x%x)",
+             tipo == HW_PORTE ? "ioport_bind" : "mmio_map", base, fine - 1u,
+             self->pid, self->name, altro, nome, altro_base, altro_fine - 1u);
+    }
+    return ERR(EBUSY);
+}
+
+/* At reap: the group of `tgid` has no live member left. */
+void hw_risorse_rilascia(uint32_t tgid)
+{
+    HwRisorsa *libere = NULL, **pp;
+    uintptr_t  fl;
+
+    if (tgid == 0) return;
+    fl = hw_prendi();
+    pp = &g_hw;
+    while (*pp) {
+        HwRisorsa *r = *pp;
+
+        if (r->tgid == tgid) { *pp = r->succ; r->succ = libere; libere = r; }
+        else pp = &r->succ;
+    }
+    hw_lascia(fl);
+    while (libere) { HwRisorsa *r = libere; libere = r->succ; kfree(r); }
+}
+
+/* =============================================================================
  * SYS_IOPORT_BIND (225) -- Richiede l'accesso a un range di porte I/O
  *
  * ebx = base (indirizzo porta iniziale)
@@ -7215,15 +7377,21 @@ static int e_un_driver(Process *p, const char *chi)
 int32_t sys_ioport_bind(InterruptFrame *frame)
 {
     uint32_t base  = FR_A1(frame);
-    uint32_t count = FR_A2(frame);
+    uint32_t count = FR_A2(frame) & ~IOPORT_CONDIVISA;
+    uint32_t cond  = (FR_A2(frame) & IOPORT_CONDIVISA) ? 1u : 0u;
     Process *self  = proc_get_current();
     uint32_t i;
+    int32_t  rc;
 
     if (!e_un_driver(self, "ioport_bind")) return ERR(EPERM);
 
     if (base > 0xFFFF || count == 0 || base + count > 0x10000) {
         return ERR(EINVAL);
     }
+
+    /* one card, one driver (0.374): see hw_rivendica */
+    rc = hw_rivendica(self, HW_PORTE, base, base + count, cond);
+    if (rc != 0) return rc;
 
     /* ! SI AGGIUNGE, NON SI SOSTITUISCE — dal 1 settembre 2026. Il perche'
      * per esteso sta accanto a io_finestre in kernel/include/sched.h: un
@@ -8609,9 +8777,14 @@ int32_t sys_mmio_map(InterruptFrame *frame)
     Process  *proc = proc_get_current();
     uint32_t  base, fine, dentro, pagine, vaddr, i, limite_ram;
 
+    uint32_t  cond, byte;
+    int32_t   rc;
+
     if (!syscall_verify_ptr(z, sizeof(MmioZona))) return ERR(EFAULT);
-    if (z->byte == 0) return ERR(EINVAL);
-    if (z->byte > MMIO_BYTE_MAX) return ERR(EINVAL);
+    cond = (z->byte & MMIO_CONDIVISA) ? 1u : 0u;
+    byte = z->byte & ~MMIO_CONDIVISA;
+    if (byte == 0) return ERR(EINVAL);
+    if (byte > MMIO_BYTE_MAX) return ERR(EINVAL);
 
     if (!e_un_driver(proc, "mmio_map")) return ERR(EPERM);
 
@@ -8621,7 +8794,7 @@ int32_t sys_mmio_map(InterruptFrame *frame)
      * un puntatore che sembra giusto e punta qualche byte prima. */
     base   = z->fisico & ~(PAGE_SIZE - 1);
     dentro = z->fisico - base;
-    fine   = base + ALIGN_UP(dentro + z->byte, PAGE_SIZE);
+    fine   = base + ALIGN_UP(dentro + byte, PAGE_SIZE);
     pagine = (fine - base) / PAGE_SIZE;
 
     /* ! IL CONTROLLO CHE VALE PER TUTTI GLI ALTRI: la finestra deve stare
@@ -8645,6 +8818,17 @@ int32_t sys_mmio_map(InterruptFrame *frame)
     if (fine < base) return ERR(EINVAL);        /* traboccato */
 
     if (proc->heap_max == 0) return ERR(ENOMEM);
+
+    /* one card, one driver (0.374): see hw_rivendica. A window granted and
+     * then not mapped (no room) stays claimed until the process ends: the
+     * driver could not use the card anyway.
+     * ! THE BYTES ASKED, NOT THE PAGES (seen on the test PC, 30/11): the
+     * EHCI of the MCP73 is 256 bytes at 0xfce7ec00 and the OHCI starts at
+     * 0xfce7f000; claiming whole pages gave the OHCI to ehci.drv. */
+    rc = hw_rivendica(proc, HW_MMIO, z->fisico,
+                      (z->fisico + byte < z->fisico) ? 0xFFFFFFFFu : z->fisico + byte,
+                      cond);
+    if (rc != 0) return rc;
 
     vaddr = ALIGN_UP(proc->heap_end, PAGE_SIZE);
     if (vaddr < USER_SPACE_BASE) vaddr = USER_SPACE_BASE;

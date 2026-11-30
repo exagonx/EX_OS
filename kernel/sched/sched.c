@@ -3444,6 +3444,9 @@ void proc_reap_zombie(Process *p)
      * driver che crasha lascerebbe l'IRQ orfano, permanentemente
      * mascherato o instradato a un PID ormai riciclato. */
     irq_unbind_process(child_pid);
+    /* and the ports and MMIO windows of its group, if it was the last */
+    if (proc_gruppo_vivi(p->tgid ? p->tgid : child_pid) == 0)
+        hw_risorse_rilascia(p->tgid ? p->tgid : child_pid);
 
     /* its affinity, and the processors reserved to its group (0.319) */
     aff_togli(p);

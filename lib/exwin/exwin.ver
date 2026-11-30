@@ -64,6 +64,7 @@
         ex_shutdown_desktop;
         ex_clipboard_set;
         ex_clipboard_get;
+        ex_clipboard_take;
         ex_is_checked;
         ex_set_checked;
         ex_scroll_set_range;

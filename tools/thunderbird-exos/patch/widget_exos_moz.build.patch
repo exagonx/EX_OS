@@ -1,6 +1,6 @@
 --- a/widget/exos/moz.build
 +++ b/widget/exos/moz.build
-@@ -0,0 +1,44 @@
+@@ -0,0 +1,49 @@
 +# This Source Code Form is subject to the terms of the Mozilla Public
 +# License, v. 2.0. If a copy of the MPL was not distributed with this
 +# file, You can obtain one at http://mozilla.org/MPL/2.0/.
@@ -28,6 +28,11 @@
 +    "nsUserIdleServiceExos.cpp",
 +    "nsWidgetFactory.cpp",
 +    "nsWindow.cpp",
++]
++
++# its own unit: short helper names, no clash with the unified neighbours
++SOURCES += [
++    "nsClipboard.cpp",
 +]
 +
 +XPCOM_MANIFESTS += [

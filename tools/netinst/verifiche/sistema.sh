@@ -132,6 +132,126 @@ if [ -f /boot/netupdate.err ]; then
     echo "    netupdate -check -yes li riprende."
     exit 1
 fi
+# ! THE DESKTOP'S CLIPBOARD (voce 135, wserver 0.021, exwin.so 0.030, 30
+# November 2026): the server keeps it for every program, Exilla and
+# Thunderbird included. An older wserver does not know WIN_MSG_APPUNTI_*:
+# copy and paste do nothing anywhere, not even inside one editor.
+if [ -f /exwin/bin/wserver ]; then
+    if [ -f /bin/grep ]; then
+        VECCHIO=0
+        /exwin/bin/wserver -version | grep "0\.0[01][0-9]" > /dev/null
+        if [ $? = 0 ]; then
+            VECCHIO=1
+        fi
+        /exwin/bin/wserver -version | grep "0\.020" > /dev/null
+        if [ $? = 0 ]; then
+            VECCHIO=1
+        fi
+        if [ $VECCHIO = 1 ]; then
+            echo "  ! /exwin/bin/wserver e' di prima della 0.021: copia e incolla fra i"
+            echo "    programmi non funzionano. netupdate -check -yes, poi esci da exwin e rientra."
+            exit 1
+        fi
+    fi
+fi
+# ! THE KERNEL IN ONE PIECE (voce 134, ext4.mod 0.011, 30 November 2026):
+# up to 0.010 a write on a fragmented group took its holes even when another
+# group had room in a row, and /boot/kernel.new came out in more than 12
+# pieces (the most the boot sector follows). The module is the one loaded
+# at boot: after the update's reboot the next kernel is written whole.
+if [ -f /bin/dmesg ]; then
+    if [ -f /bin/grep ]; then
+        VECCHIO=0
+        dmesg | grep "ext4.mod 0\.00[0-9]:" > /dev/null
+        if [ $? = 0 ]; then
+            VECCHIO=1
+        fi
+        dmesg | grep "ext4.mod 0\.010:" > /dev/null
+        if [ $? = 0 ]; then
+            VECCHIO=1
+        fi
+        if [ $VECCHIO = 1 ]; then
+            echo "  - Gira ancora ext4.mod di prima della 0.011: dopo il riavvio un kernel"
+            echo "    nuovo si scrive in un pezzo solo (prima poteva superare i 12 intervalli)."
+        fi
+    fi
+fi
+# ! ONE CARD, ONE DRIVER (kernel 0.374, voce 133, 30 November 2026): the
+# kernel refuses the ports and windows of a card to a second program; the
+# video drivers share theirs on purpose. Only the running kernel does it.
+if [ -f /bin/uname ]; then
+    if [ -f /bin/grep ]; then
+        uname -a | grep "exos 0\.3[0-6][0-9] " > /dev/null
+        if [ $? = 0 ]; then
+            VECCHIO=1
+        else
+            VECCHIO=0
+        fi
+        uname -a | grep "exos 0\.37[0-3] " > /dev/null
+        if [ $? = 0 ]; then
+            VECCHIO=1
+        fi
+        if [ $VECCHIO = 1 ]; then
+            echo "  - Gira un kernel di prima della 0.374: dopo il riavvio una scheda e'"
+            echo "    di un driver solo (un secondo programma riceve EBUSY, vedi dmesg)."
+        fi
+    fi
+fi
+# ! A SECOND NETWORK DRIVER LEAVES THE CARD ALONE (voce 133, 30 November
+# 2026): before, netdetect -c with the network up reset the card under the
+# running driver and the network received nothing until a reboot. One check
+# per driver (this shell has no for); -version is answered before main.
+VECCHIO=0
+if [ -f /bin/grep ]; then
+    if [ -f /dev/e1000.drv ]; then
+        /dev/e1000.drv -version | grep "e1000.drv 0\.00[0-6]" > /dev/null
+        if [ $? = 0 ]; then
+            VECCHIO=1
+        fi
+    fi
+    if [ -f /dev/ne2k.drv ]; then
+        /dev/ne2k.drv -version | grep "ne2k.drv 0\.00[0-5]" > /dev/null
+        if [ $? = 0 ]; then
+            VECCHIO=1
+        fi
+    fi
+    if [ -f /dev/pcnet.drv ]; then
+        /dev/pcnet.drv -version | grep "pcnet.drv 0\.00[0-5]" > /dev/null
+        if [ $? = 0 ]; then
+            VECCHIO=1
+        fi
+    fi
+    if [ -f /dev/rtl8169.drv ]; then
+        /dev/rtl8169.drv -version | grep "rtl8169.drv 0\.00[0-5]" > /dev/null
+        if [ $? = 0 ]; then
+            VECCHIO=1
+        fi
+    fi
+    if [ -f /dev/nforce.drv ]; then
+        /dev/nforce.drv -version | grep "nforce.drv 0\.00[0-9]" > /dev/null
+        if [ $? = 0 ]; then
+            VECCHIO=1
+        fi
+        /dev/nforce.drv -version | grep "nforce.drv 0\.01[0-6]" > /dev/null
+        if [ $? = 0 ]; then
+            VECCHIO=1
+        fi
+    fi
+    if [ -f /dev/sis900.drv ]; then
+        /dev/sis900.drv -version | grep "sis900.drv 0\.0[01][0-9]" > /dev/null
+        if [ $? = 0 ]; then
+            VECCHIO=1
+        fi
+        /dev/sis900.drv -version | grep "sis900.drv 0\.02[01]" > /dev/null
+        if [ $? = 0 ]; then
+            VECCHIO=1
+        fi
+    fi
+    if [ $VECCHIO = 1 ]; then
+        echo "  - Un driver di rete e' di prima del 30/11/2026: un secondo avvio (netdetect -c)"
+        echo "    azzerava la scheda gia' in uso. netupdate -check -yes, poi riavvia."
+    fi
+fi
 # ! USERS REALLY APART (voce 111, kernel 0.355, ext4.mod 0.007, 22 November
 # 2026): /root 0700, /tmp 1777 (sticky: only the owner takes a name away),
 # the homes 0700. install up to 0.012 left /root 0755, and ext4.mod up to

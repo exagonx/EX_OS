@@ -19,6 +19,10 @@
 # run: the holes must be used). Outside: e2fsck -fn clean, the copy identical
 # byte for byte, and some of its blocks in the holes (the scattered path was
 # really taken).
+# p5 (ext4.mod 0.011, voce 134): ext2 1 KB, four groups, the holes in the
+# first group and 1200 free blocks in a row in the last one; a file of 512
+# blocks must come out in at most 4 pieces (0.009 took the first group's
+# holes: /boot/kernel.new in more than 12 pieces on the .253).
 # =============================================================================
 cd "$(dirname "$0")/.." || exit 1
 ARCH="${EXOS_ARCH:-i386}"
@@ -42,16 +46,17 @@ inizio() { echo $((2048 + ($1 - 1) * S)); }
 
 # --- the four volumes, made on the host ------------------------------------------
 echo "=== 1. quattro volumi frammentati, fatti da Linux ($ARCH) ==="
-TIPI=("ext2 4096" "ext2 1024" "ext3 4096" "ext4 4096")
+TIPI=("ext2 4096" "ext2 1024" "ext3 4096" "ext4 4096" "ext2 1024")
 qemu-img create -f raw "$IMG" $(((2048 + 4 * S) / 2048 + 1))M > /dev/null
 { printf 'label: dos\nunit: sectors\n\n'
   for n in 1 2 3 4; do printf 'start=%d, size=%d, type=83\n' "$(inizio $n)" $S; done; } \
     | $SBIN/sfdisk "$IMG" > /dev/null 2>&1
-for n in 1 2 3 4; do
+for n in 1 2 3 4 5; do
+    RESTO=260; [ $n = 5 ] && RESTO=1200
     set -- ${TIPI[$((n-1))]}; T=$1; B=$2
     A="$D/albero$n"; P="$D/p$n.img"; mkdir -p "$A"
     for i in $(seq -w 1 600); do head -c "$B" /dev/urandom > "$A/f$i"; done
-    head -c $((384 * B)) /dev/urandom > "$A/grande.bin"
+    head -c $(( (n == 5 ? 512 : 384) * B)) /dev/urandom > "$A/grande.bin"
     head -c $((50 * B)) /dev/urandom > "$A/pezzo.bin"
     cp "$A/grande.bin" "$D/grande$n.bin"; cp "$A/pezzo.bin" "$D/pezzo$n.bin"
     rm -f "$P"
@@ -61,7 +66,7 @@ for n in 1 2 3 4; do
     LIB=$($SBIN/dumpe2fs -h "$P" 2>/dev/null | sed -n 's/^Free blocks: *//p')
     # ! not zeros: debugfs write makes a zero block a hole, and the filler
     # took no space at all (the first run of this test)
-    tr '\0' '\377' < /dev/zero | head -c $(((LIB - 260 - 16) * B)) > "$D/riempi.bin"
+    tr '\0' '\377' < /dev/zero | head -c $(((LIB - RESTO - 16) * B)) > "$D/riempi.bin"
     $SBIN/debugfs -w -R "write $D/riempi.bin riempi.bin" "$P" > /dev/null 2>&1
     rm -f "$D/riempi.bin"
     # the odd ones go: one-block holes
@@ -70,16 +75,18 @@ for n in 1 2 3 4; do
     LIB=$($SBIN/dumpe2fs -h "$P" 2>/dev/null | sed -n 's/^Free blocks: *//p')
     $SBIN/e2fsck -fn "$P" > /dev/null 2>&1 && ok "p$n $T $B: $LIB blocchi liberi, 300 buchi da un blocco" \
         || no "p$n: il volume fatto qui non e' pulito"
-    dd if="$P" of="$IMG" bs=512 seek="$(inizio $n)" conv=notrunc status=none
+    if [ $n = 5 ]; then cp "$P" "$D/hd1.img"     # a second disk, the volume alone
+    else dd if="$P" of="$IMG" bs=512 seek="$(inizio $n)" conv=notrunc status=none; fi
 done
 
 # --- EX-OS writes ------------------------------------------------------------------
 echo "=== 2. EX-OS: cp di 384 blocchi e 50 in coda, sui quattro ==="
 export EXOS_ISTANZA=fram$ARCH EXOS_NO_FLOPPY=1 EXOS_CDROM="$PWD/$ISO"
-export EXOS_QEMU_EXTRA="$EXTRA -drive file=$IMG,format=raw,if=ide"
+export EXOS_QEMU_EXTRA="$EXTRA -drive file=$IMG,format=raw,if=ide -drive file=$D/hd1.img,format=raw,if=ide"
 passi=()
-for n in 1 2 3 4; do
-    passi+=("mount hd0p$n /v@8" "cp /v/grande.bin /v/copia.bin@~120"
+for n in 1 2 3 4 5; do
+    PART=hd0p$n; [ $n = 5 ] && PART=hd1
+    passi+=("mount $PART /v@8" "cp /v/grande.bin /v/copia.bin@~120"
             "cat /v/pezzo.bin >> /v/copia.bin@~60" "ls -l /v/copia.bin@3" "umount /v@6")
 done
 timeout 1800 python3 tools/qemu_drive.py "${passi[@]}" > "$D/exos.log" 2>&1
@@ -90,10 +97,11 @@ grep -aq "READ-ONLY\|sola lettura" "$D/seriale.txt" && no "un volume in sola let
 
 # --- outside: e2fsck, the bytes, the holes -----------------------------------------
 echo "=== 3. fuori: e2fsck, i byte, i buchi usati ==="
-for n in 1 2 3 4; do
+for n in 1 2 3 4 5; do
     set -- ${TIPI[$((n-1))]}; T=$1; B=$2
     P="$D/p$n.img"
-    dd if="$IMG" of="$P" bs=512 skip="$(inizio $n)" count=$S status=none
+    if [ $n = 5 ]; then cp "$D/hd1.img" "$P"
+    else dd if="$IMG" of="$P" bs=512 skip="$(inizio $n)" count=$S status=none; fi
     if $SBIN/e2fsck -fn "$P" > "$D/fsck$n.txt" 2>&1; then ok "p$n $T $B: e2fsck pulito"
     else no "p$n $T $B: e2fsck trova errori (vedi $D/fsck$n.txt)"; fi
     cat "$D/grande$n.bin" "$D/pezzo$n.bin" > "$D/atteso$n.bin"
@@ -103,6 +111,11 @@ for n in 1 2 3 4; do
     # how many pieces: more than the run alone means the holes were used
     PEZZI=$($SBIN/debugfs -R "blocks copia.bin" "$P" 2>/dev/null | tr ' ' '\n' | grep . | sort -n |
             awk 'NR>1 && $1!=p+1 {c++} {p=$1} END {print c+1}')
+    if [ $n = 5 ]; then
+        [ "${PEZZI:-99}" -le 4 ] && ok "p5: copia.bin in $PEZZI pezzi, la corsa intera di un altro gruppo" \
+            || no "p5: copia.bin in ${PEZZI:-?} pezzi (al massimo 4): presi i buchi invece della corsa"
+        continue
+    fi
     [ "${PEZZI:-0}" -gt 20 ] && ok "p$n: copia.bin in $PEZZI pezzi, i buchi usati" \
         || no "p$n: copia.bin in ${PEZZI:-?} pezzi: i buchi non sono stati usati"
 done

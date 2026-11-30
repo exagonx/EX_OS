@@ -122,7 +122,7 @@
 
 /* +0.001 a ogni modifica: `sonda.drv -version` la stampa. Vedi
  * EX_VERSIONE in libc.h. */
-EX_VERSIONE("sonda.drv", "0.011");
+EX_VERSIONE("sonda.drv", "0.012");   /* 0.012: shareable windows, it looks at cards in use (kernel 0.374) */
 
 #define FILE_PRED     "/SONDA.TXT"
 
@@ -599,7 +599,7 @@ static void dump_finestra_rilocata(void)
         return;
     }
 
-    if (ioport_bind(g_vga_io, 128) != 0) {
+    if (ioport_bind(g_vga_io, 128 | IOPORT_CONDIVISA) != 0) {
         emetti("base 0x%04x: ioport_bind fallita, saltata.\n", g_vga_io);
         return;
     }
@@ -796,7 +796,7 @@ static void dump_mmio(int accendi)
     m.byte   = 0x10000;          /* 64 KB: il motore 2D ci sta dentro */
     m.virt   = 0;
 
-    if (mmio_map(&m) != 0) {
+    if (mmio_map_condivisa(&m) != 0) {
         emetti("base 0x%08x: mmio_map fallita.\n", g_vga_mmio);
         sr_scrivi(0x05, sr05_prima);
         return;
@@ -907,7 +907,7 @@ static void dump_mmio(int accendi)
     m.byte   = 0x1000;
     m.virt   = 0;
 
-    if (mmio_map(&m) != 0) {
+    if (mmio_map_condivisa(&m) != 0) {
         emetti("base 0x%08x: mmio_map fallita.\n", g_vga_fb);
         sr_scrivi(0x05, sr05_prima);
         return;
@@ -998,7 +998,7 @@ static volatile unsigned char *acpi_mappa(unsigned int fisico, unsigned int byte
     m.fisico = fisico;
     m.byte   = byte;
     m.virt   = 0;
-    if (mmio_map(&m) != 0) return 0;
+    if (mmio_map_condivisa(&m) != 0) return 0;
     return (volatile unsigned char *)(uintptr_t)m.virt;
 }
 
@@ -1102,7 +1102,7 @@ static int dump_rom(const char *perc)
     m.byte   = 0x10000;          /* 64 KB: la ROM video non e' mai piu' lunga */
     m.virt   = 0;
 
-    if (mmio_map(&m) != 0) {
+    if (mmio_map_condivisa(&m) != 0) {
         printf("sonda: mmio_map(0xC0000) fallita: la ROM non si legge.\n");
         return 1;
     }
@@ -1214,7 +1214,7 @@ static int porta(const char *a)
         return 1;
     }
     if (*f) val = (unsigned int)strtoul(f + 2, 0, 16) & 0xFFu;
-    if (ioport_bind(ind, 1) != 0) { printf("sonda: ioport_bind(0x%04x) rifiutata\n", ind); return 1; }
+    if (ioport_bind(ind, 1 | IOPORT_CONDIVISA) != 0) { printf("sonda: ioport_bind(0x%04x) rifiutata\n", ind); return 1; }
     prima = ioport_in(ind);
     if (!*f) { printf("porta 0x%04x = 0x%02x\n", ind, prima & 0xFF); return 0; }
     ioport_out(ind, ((unsigned int)prima | val) & 0xFFu);

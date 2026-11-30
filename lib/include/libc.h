@@ -3547,7 +3547,25 @@ typedef struct {
     unsigned int virt;      /* out: dove il processo la vede */
 } MmioZona;
 
+/* ! ONE CARD, ONE DRIVER (kernel 0.374): a window of a card belongs to the
+ * first program that maps it (-EBUSY for the next), unless both put
+ * MMIO_CONDIVISA in `byte` (video). The legacy hole 0xA0000-0xFFFFF is
+ * always common. */
+#define MMIO_CONDIVISA 0x80000000u
+
 int     mmio_map(MmioZona *m);
+
+/* mmio_map with MMIO_CONDIVISA, leaving m->byte as the caller wrote it */
+static inline int mmio_map_condivisa(MmioZona *m)
+{
+    MmioZona c = *m;
+    int      r;
+
+    c.byte |= MMIO_CONDIVISA;
+    r = mmio_map(&c);
+    m->virt = c.virt;
+    return r;
+}
 
 /* =============================================================================
  * UN DISCO SERVITO DA QUESTO PROCESSO — blk_offri / blk_attendi / blk_risposta
@@ -4134,6 +4152,13 @@ __UINT32_TYPE__ arc4random_uniform(__UINT32_TYPE__ limite);
  * riprogrammano le BAR di qualunque dispositivo PCI — quindi passa dallo
  * stesso varco. Fino al 13 agosto 2026 la poteva chiamare chiunque. */
 int     ioport_bind(unsigned int base, unsigned int count);
+
+/* ! ONE CARD, ONE DRIVER (kernel 0.374): the ports of a card belong to the
+ * first program that binds them, a second one gets -EBUSY (EBUSY). Both may
+ * have them if both add IOPORT_CONDIVISA to the count - the video drivers,
+ * dpms and sonda, which look at the same card on purpose. PCI configuration
+ * (0xCF8), VGA, keyboard controller, CMOS and ISA DMA are always common. */
+#define IOPORT_CONDIVISA 0x80000000u
 
 /* Legge/scrive un byte su una porta nel proprio range. Ritorna -EPERM
  * se la porta non è stata dichiarata con ioport_bind(). */

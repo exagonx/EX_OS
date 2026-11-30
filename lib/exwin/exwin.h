@@ -698,8 +698,8 @@ void        ex_close_others(void);
  * `ex_area` — e senza queste due funzioni la scrivania avrebbe avuto gli
  * appunti dappertutto tranne che dentro una pagina web.
  *
- * ! E SONO LE STESSE DI `ex_area`, non una seconda copia: la zona di memoria
- * condivisa e' una sola, quindi si taglia da una casella del browser e si
+ * ! E SONO LE STESSE DI `ex_area`, non una seconda copia: gli appunti sono
+ * uni, nel server a finestre, quindi si taglia da una casella del browser e si
  * incolla in un editor, e viceversa. Un secondo blocco di appunti sarebbe
  * stato la cosa peggiore — due «ultimi copiati» e nessun modo di sapere quale.
  *
@@ -708,8 +708,14 @@ void        ex_close_others(void);
  * o nessuna zona condivisa — che succede quando non c'e' nessuna applicazione
  * grafica, e allora non si muore: si continua senza appunti.
  * --------------------------------------------------------------------------- */
+/* ! (exwin.so 0.030) THE SERVER KEEPS THEM, any length, UTF-8: the same
+ * clipboard as Exilla and Thunderbird, and it stays after the program that
+ * copied has closed. ex_clipboard_get cuts at max; ex_clipboard_take gives
+ * the whole text, malloc'd and '\0'-terminated (free() it), and its length in
+ * *n; 0 when empty or without a server. */
 unsigned int ex_clipboard_set(const char *testo, unsigned int n);
 unsigned int ex_clipboard_get(char *out, unsigned int max);
+char        *ex_clipboard_take(unsigned int *n);
 
 /* Il testo di un controllo: lo legge una casella, lo cambia un'etichetta. */
 void        ex_set_text(ExWindow f, const char *s);
@@ -1336,13 +1342,10 @@ void         ex_textarea_select(ExWindow area, unsigned int riga,
  * Shift piu' le frecce, Home/End, PgSu/PgGiu allarga la selezione; una freccia
  * senza Shift la toglie. Scrivere su una selezione la SOSTITUISCE.
  *
- * ! GLI APPUNTI SONO DI TUTTA LA SCRIVANIA, non dell'applicazione: stanno in
- * una zona di memoria condivisa, quindi si copia in un editor e si incolla in
- * un altro. Una variabile dentro la libreria non sarebbe bastata — i dati di
- * una libreria condivisa sono una copia fresca per ogni processo.
- *
- * ! E VIVONO FINCHE' C'E' ALMENO UN'APPLICAZIONE GRAFICA APERTA: chiuse tutte,
- * la zona muore con l'ultima. E' la semantica della memoria condivisa di EX-OS.
+ * ! GLI APPUNTI SONO DI TUTTA LA SCRIVANIA, non dell'applicazione: li tiene
+ * il server a finestre (0.030), quindi si copia in un editor, in Exilla o in
+ * Thunderbird e si incolla in un altro, e restano dopo la chiusura di chi ha
+ * copiato.
  *
  * Il taglio e la copia rendono quanti byte hanno preso, 0 se non c'era niente
  * di scelto; l'incolla quanti ne ha messi.

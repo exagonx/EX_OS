@@ -226,9 +226,27 @@ GRUPPO  VOCI             COSA
  --     61 76            solo se ricompare (76: orologio in FAULT, 3/11)
  --     77               seguiti del 3-4/11: H.264 Firefox, Firefox 32, repo 64 da
                          pubblicare, ExPackage sul portatile, statici rimasti
+ --     138              (30/11) VLC dal menu: solo la finestra Apri (vlcapri con
+                         -I dummy), l'interfaccia Qt c'e' ma non si usa
+ --     137              (30/11) Thunderbird nel netinst con l'icona in Internet
+ --     136              (30/11) disco in QEMU 10-20 volte piu' lento di quanto
+                         registrato (prova_disco_veloce 64), non e' ext4.mod 0.011
+ --     135              (30/11, URGENTE) appunti di tutta la scrivania nel wserver
+                         (Exilla/Thunderbird compresi); exdlg: un clic mette il nome,
+                         parte dall'ultima cartella o da HOME; exide parte da HOME;
+                         Terminale: selezione col mouse (exwin.so 0.031) - FATTA,
+                         restano Exilla da provare e netinst
+ --     134              (27/11) .253: kernel.new spezzato in piu' di 12 intervalli a
+                         ogni netupdate; ext4.mod prenota sparso nel gruppo invece di
+                         cercare una corsa intera negli altri; aggiornato a 0.373 al 3o giro
+                         - FATTA (ext4.mod 0.011, 30/11), sul .253 col prossimo netupdate
  --     133              (26/11) RETE: ogni datagramma arriva tardi - in QEMU (ne2k)
                          500 ms dopo il quarto, sul .253 (nforce) 60-100 ms
-                         contro 1 ms di Linux; da misurare nei driver, in coda
+                         contro 1 ms di Linux; 30/11: in QEMU e' slirp (pcap),
+                         sul .253 da misurare; corretto il secondo driver che
+                         azzerava la scheda (net_gia_servito); kernel 0.374:
+                         una scheda e' di un driver solo (EBUSY); sul .253 il
+                         ritardo e' la strada fino a 8.8.8.8 - FATTA
  --     132              (26/11) DNS: Exilla vuole piu' tentativi (la libc non
                          ritentava dopo una scadenza) e i programmi fanno le
                          loro cartelle in / (HOME = / per root) - FATTA
@@ -10620,6 +10638,177 @@ tools/netinst/velocita tolto da netinst.
       17/11, DOPO IL RIAVVIO NELLA 0.343: il telnetd 0.015 dell'avvio, porta
       23, telnet_piu_prova.py 6 su 6.
 
+  138. VLC DAL MENU APRE SOLO LA FINESTRA APRI, NON LA SUA INTERFACCIA
+      (l'utente, 30/11/2026: "vlc quando viene avviato continua a mostrare
+      solo la schermata di selezione file invece che la sua interfaccia di
+      base").
+      CAUSA: la riga menu di [vlc] in tools/iso/strumenti.txt avvia ancora
+      /exos/bin/vlcapri (voce 79, 4/11, quando Qt non c'era): finestra Apri
+      e poi vlc -I dummy --play-and-exit <file>. L'interfaccia Qt (voce 85)
+      c'e' a 32 e 64 bit (plugins/gui/libqt_plugin.so, tools/vlc-exos/
+      prova.sh con -I qt), ma il menu non la usa.
+      DA FARE: il menu avvia vlc -I qt (vlcapri -> lanciatore di vlc -I qt
+      --no-qt-privacy-ask, con il file se ne riceve uno, per "Apri con" del
+      file manager); avviso del suono spento mantenuto; netupdate porta il
+      lanciatore nuovo e riscrive la riga menu; provare col portatile.
+      STATO: in coda, dopo l'esclusiva delle schede (voce 133).
+
+  137. THUNDERBIRD NEL NETINST, CON L'ICONA IN INTERNET COME EXILLA
+      (l'utente, 30/11/2026: "apparira' thunderbird sul 253 come icona nel
+      gruppo internet come exilla?" - no: il netinst non lo porta).
+      DA FARE: in tools/mknetinst.sh un pacchetto thunderbird come exilla
+      (elenco pacchetti/thunderbird.txt, pezzi da 16 MB, .so spogliate), il
+      lanciatore e l'icona, la riga Internet/Thunderbird scritta da
+      netupdate -install:thunderbird e tolta da -remove; la verifica di
+      netupdate. Prima: il titolo "Thunderbird Daily" (branding) e le icone
+      vuote della barra di formattazione (voce 103).
+      STATO: in coda, dopo la 138.
+
+  136. DISCO IN QEMU 10-20 VOLTE PIU' LENTO DI QUANTO REGISTRATO (30/11/2026,
+      trovato misurando la voce 134, in coda).
+      tools/prova_disco_veloce.sh a 64 bit, host calmo, una prova dopo
+      l'altra con ext4.mod 0.010 e 0.011 (KB/s): letture del file da 32 MB
+      11-13 MB/s (pezzi da 4 KB e da 1 MB), scritture 5-11 MB/s, uguali coi
+      due moduli. Registrato per la voce @DISCO-VELOCE (64 bit, blocchi
+      4 KB): scrittura 4 KB 16,2, 64 KB 43,1 MB/s, lettura 4 KB 74,5, 1 MB
+      218,5 MB/s. La lettura a pezzi da 1 MB e' scesa di 18 volte.
+      NON e' ext4.mod 0.011 (stesso numero col vecchio). Da cercare: QEMU
+      10.0 (aggiornato dall'ospite?), la finestra di lettura anticipata di
+      blk.c, il lucchetto dei file (voce 117/123), la cache delle pagine di
+      file del kernel 0.371. Prima: la stessa prova su un'ISO vecchia
+      (git) per vedere se cambia EX-OS o l'ospite.
+      STATO: in coda.
+
+  135. COPIA E INCOLLA FRA LE APP, EXIDE DA HOME, IL DIALOGO APRI/SALVA
+      (l'utente, 30/11, urgente: "non si puo copiare un testo da exilla e
+      incollarlo in un'altra app"; "ex-ide deve partire dalla directory del
+      profilo"; "con un click il suo nome appare nello spazio nome ... con
+      doppio click la directory si apre"; partire "dall'ultima azione o ...
+      dalla directory del profilo dell'utente").
+      PERCHE' NON ANDAVA: gli appunti erano una zona condivisa di 4 KB di
+      exwin.so ("exappunti"), viva finche' c'era un programma grafico; Gecko
+      (widget/exos) usava HeadlessClipboard, cioe' appunti suoi in memoria:
+      Exilla non vedeva gli altri e gli altri non vedevano Exilla.
+      FATTO: wserver 0.021 tiene gli appunti (malloc, nessun tetto, UTF-8,
+      giro = contatore dei cambi), WIN_MSG_APPUNTI_METTI/CHIEDI/DATI in
+      win_proto.h: testo corto nel messaggio, lungo in una zona "appu<pid>"
+      il cui nome lo fa il server dal capogruppo del mittente (proc_gruppo:
+      copia anche un filo secondario). exwin.so 0.030: ex_clipboard_set/get
+      parlano col server, ex_clipboard_take nuova (tutto il testo, malloc),
+      l'area e la casella senza i 4 KB, il Terminale incolla con Ctrl+Shift+V
+      e Shift+Ins. Gecko: widget/exos/nsClipboard (Exilla e Thunderbird), il
+      testo al server, HTML e PNG tenuti nel processo e dati solo finche' il
+      giro e' quello della nostra copia. exdlg: un clic mette nella casella
+      anche il nome di una cartella; confermare una cartella (Apri/Salva/
+      Invio) ci entra, solo un file chiude il dialogo; senza proposta parte
+      dall'ultima cartella confermata nel programma, la prima volta da HOME;
+      una cartella proposta che non c'e' -> HOME; Esc = Annulla. exide 0.030:
+      chdir in HOME all'avvio (l'argomento relativo prima reso assoluto),
+      "Apri progetto" senza progetto propone l'ultima cartella (ultima.txt) o
+      HOME invece di "/progetti" (cioe' la radice). Visto per strada: foto()
+      del wserver chiamava shm_chiudi(&z) invece dell'indirizzo, la zona di
+      /bin/cattura restava attaccata al server a ogni fotografia: corretto.
+      PROVE: tools/prova_appunti.sh (tools/prove/appuntiprova.c) 8 su 8 a 32
+      e 64 bit (corto, 300000 byte per zona, da un filo, letto da un altro
+      processo dopo l'uscita di chi ha copiato, vuoto). In QEMU a 32 bit:
+      copiato in un ExEditor e incollato in un secondo; il dialogo Apri di
+      exide con HOME=/exwin parte da /exwin, clic su [bin] -> "bin" nel
+      nome, Invio -> /exwin/bin. tools/thunderbird-exos/prova.sh ha il passo
+      4: appuntiprova scrive, ctrl-v nel campo A: di Thunderbird, "-TB",
+      ctrl-a ctrl-c, appuntiprova deve rileggere INCOLLATO-DA-EXOS-TB.
+      TROVATO CON LA PROVA DI THUNDERBIRD (64 bit, 30/11): l'incolla dal
+      sistema in Thunderbird funziona, la copia indietro no - Ctrl+A nel
+      campo andava a INIZIO RIGA. Gecko su EX-OS non e' ne' Windows ne' GTK
+      ne' Cocoa, e dom/events/ShortcutKeyDefinitions.cpp prendeva le
+      scorciatoie di EMACS (Ctrl+A inizio riga, Ctrl+E fine, Ctrl+H/D/W/U/K
+      cancellano, Ctrl+N/P righe nelle textarea, Alt+A seleziona tutto): in
+      ogni casella di Exilla e Thunderbird. Ora con XP_EXOS l'insieme di
+      Windows (USE_PC_KEY_BINDINGS: completo da solo, non vuole scorciatoie
+      native come quello di GTK), nei due alberi.
+      Dopo: tools/thunderbird-exos/prova.sh 7 su 7 a 64 e a 32 bit, appunti
+      compresi (rilegge INCOLLATO-DA-EXOS-TB).
+      RESTA: Exilla 32 e 64 da ricostruire (prima via exilla-obj/*/
+      x86_64-unknown-exos e i686, E0460) e provarlo; netinst 32 e 64 da
+      rifare e pubblicare.
+      EXILLA 64 (30/11): la build si fermava al link di libmozsqlite3.so
+      (log, log10, pow... indefiniti): il -lm per EXOS in third_party/
+      sqlite3/src e ext/moz.build c'era solo in thunderbird-main; portato in
+      firefox-main (patch 377). Poi: prova-avvio 95 s al primo avvio,
+      tools/exilla/prova-appunti.sh (nuova: appuntiprova scrive, ctrl-v in
+      una casella di Exilla, "-EX", ctrl-a ctrl-c, appuntiprova rilegge
+      INCOLLATO-DA-EXOS-EX) TUTTO A POSTO, anche con le .so spogliate
+      (EXILLA_DIST=copia spogliata). mknetinst.sh ora fa strip anche delle
+      .so (libxul.so 306 -> 219 MB, .dynsym resta).
+      EXILLA 32 (30/11): fermo al link di libmozavcodec.so, av_display_
+      rotation_get/set e av_display_matrix_flip indefiniti. A 32 bit
+      toolkit/moz.configure da' ffvpx solo audio (il ramo generico, come
+      Linux x86; il video passa da libvpx) e media/ffvpx/libavutil/
+      avutil.symbols esportava quelle tre solo senza MOZ_FFVPX_AUDIOONLY,
+      mentre display.c si compila sempre e libavcodec/exif.c le usa sempre.
+      Con la build statica non si vedeva. Ora esportate sempre (patch 378).
+      TERMINALE (30/11, exwin.so 0.031): sceglie il testo col mouse come
+      xterm - premere, trascinare, rilasciare: le celle in mezzo (in ordine
+      di lettura) in negativo e negli appunti al rilascio; doppio clic = la
+      parola; Ctrl+Shift+C e Ctrl+Ins ricopiano (Ctrl+C resta il byte 3);
+      gli spazi in fondo alle righe non si copiano; la scelta segue lo
+      scorrimento e sparisce al cambio di misura. Corretto per strada: una
+      riga piu' larga di 127 colonne si disegnava tagliata (linea[128]).
+      PROVA: tools/prova_appunti.sh passi 9 e 10 (term dalla console,
+      doppio clic su SCELTAMOUSE, trascinamento su "echo SCELTAMOUSE",
+      riletti con appuntiprova mostra): 10 su 10 a 32 e 64 bit. A 32 bit la
+      prima volta il puntatore restava 19,18 pixel indietro: vai() di
+      tools/qemu_drive.py correggeva lo scarto grande solo se x == y, ora
+      con 2 pixel di tolleranza.
+      Tolti anche i tetti fissi di exdlg: le voci di una cartella erano al
+      massimo 256 (ora crescono con realloc), il percorso 192 byte (ora
+      PATH_MAX, il limite del VFS); e la riga dell'elenco era char[80] con
+      nomi fino a 256 byte (sprintf oltre la fine): ora DIRENT_NAME_MAX+4.
+
+  134. IL KERNEL SPEZZATO SUL .253 (l'utente, 27/11 sera: "253 continua a dare
+      error su /boot/kernel.new e spezzato in piu di 12 intervalli").
+      Il settore di avvio ha posto per 12 intervalli del kernel (K_MAX_EXT in
+      kernel/boot/bootinst.c e boothd.asm); kernel/fs/ext2.c lo dice in
+      klog. netupdate (fase_avvio) riscrive kernel.new fino a 6 volte
+      lasciando le copie come kernel.pN. Il 27/11 alle 18:37 al terzo giro
+      9 intervalli: .253 a 0.373, impronta di /boot/kernel.bin giusta,
+      riavviato, netupdate -verifica tutto a posto. Ma ogni giro sbagliato
+      scrive l'errore sullo schermo, e il prossimo aggiornamento puo'
+      volerne piu' di 6.
+      LA CAUSA (letta nel codice, da misurare con tools/prova_frammenti.sh):
+      ext4.mod 0.009 (voce 123), prenota() in kernel/moduli/ext4/
+      scrittura.c: cerca la prima corsa libera di `quanti` blocchi (fino a
+      CORSA_MAX 64) SOLO nel gruppo preferito; se non c'e', prende i blocchi
+      liberi sparsi DELLO STESSO GRUPPO. Su un gruppo pieno di buchi un
+      file da 506 KB (124 blocchi da 4 KB, due prenotazioni) esce a
+      pezzetti. Prima della 0.009 prendeva la corsa al primo bit libero,
+      lunga anche un blocco: frammentava lo stesso.
+      RIMEDIO PROPOSTO (come mballoc di Linux): prima una corsa intera in
+      QUALUNQUE gruppo (il preferito, poi gli altri, saltando con i
+      contatori del descrittore quelli con meno blocchi liberi del
+      necessario), i blocchi sparsi solo se nessun gruppo ha la corsa. Il
+      costo misurato della 0.009 (Firefox: una bitmap per blocco) non torna:
+      la prenotazione resta una sola scrittura della bitmap. Prova: un
+      volume frammentato apposta (prova_frammenti.sh), un file da 512 KB
+      deve uscire in al massimo 3-4 intervalli; poi prova_disco_veloce e il
+      profilo di Firefox per i tempi.
+      FATTO (30/11, ext4.mod 0.011): prenota_gruppo() fa un gruppo (la corsa
+      o, con `sparsi`, i liberi in ordine); prenota() prima cerca la corsa in
+      tutti i gruppi dal preferito (salta quelli col contatore del
+      descrittore sotto `quanti`), poi i sparsi. Ancora una bitmap e un
+      descrittore per prenotazione, sempre in un gruppo solo (il rilascio
+      non cambia).
+      PROVA: tools/prova_frammenti.sh ha p5 su un secondo disco (ext2 1 KB,
+      4 gruppi, i buchi nel gruppo 0 dove sta l'inode, 1200 liberi di fila
+      nel gruppo 3): copia.bin da 562 blocchi in 1 pezzo (dumpe2fs: tutto
+      nel gruppo 3), e2fsck pulito; p1-p4 come prima (finita la corsa, i
+      buchi usati). TUTTO A POSTO a 32 e 64 bit. netupdate -verifica
+      (sistema.sh) avvisa se dmesg dice ext4.mod 0.00x o 0.010.
+      MISURATO (30/11, host calmo, una dopo l'altra, 64 bit): prova_disco_
+      veloce con 0.010 e 0.011 uguale entro il rumore (scritture KB/s
+      9869/11538, 4979/5649, 11221/11457, 8668/4979; letture uguali). Ma
+      entrambe molto sotto i numeri registrati: voce 136.
+      STATO: fatta; sul .253 col prossimo netupdate.
+
   133. RETE: OGNI DATAGRAMMA ARRIVA TARDI (26/11/2026, trovato misurando la
       voce 132, in coda). tools/prove/risolvi -fasi (socket, sendto,
       recvfrom, close cronometrati): in QEMU con ne2k le prime tre risposte
@@ -10631,7 +10820,80 @@ tools/netinst/velocita tolto da netinst.
       PERIODO_MS 250; ip.drv GIRO_MS 50). Contatori da guardare:
       notifiche_irq e battiti del driver prima e dopo un risolvi -fasi.
       Pesa su tutto: DNS, TCP, Exilla.
-      STATO: in coda.
+      MISURATO 30/11 (tools/prova_ritardo_rete.sh: DNS finto sull'ospite
+      che risponde subito, risolvi -fasi 8 volte, nettest -c prima e dopo,
+      e il traffico della scheda registrato da QEMU con filter-dump):
+      - ne2k a 32 bit: recvfrom 10-40 ms, una volta su tre 490-500 ms; le
+        notifiche IRQ arrivano (49 per 25 ricevuti + 25 inviati).
+      - e1000 a 32 bit: 0-10 ms, sempre.
+      - ne2k col battito a 50 ms invece di 250 (prova, tolta): ancora 490.
+        Quindi NON e' il battito del driver ne' un'interruzione persa.
+      - Il pcap dice che la risposta arriva alla scheda virtuale 490 ms dopo
+        la domanda, e il registro del DNS (stesso scarto fisso di orologio,
+        189 ms) che l'host ha risposto subito: e' slirp di QEMU che legge
+        tardi la presa UDP nuova (una per domanda) quando dall'altra parte
+        c'e' la ne2000, che non ha timer suoi. In QEMU non e' di EX-OS.
+      RESTA DA MISURARE SUL FERRO: il .253 (nforce, 60-100 ms contro 1 ms
+      di Linux) - con l'utente, prova_ritardo_rete ricavata per telnet.
+      TROVATO PER STRADA (vero, corretto): un secondo driver di rete
+      (netdetect -c su un sistema con la rete gia' accesa) prendeva i
+      registri, rifaceva gli anelli DMA nella sua memoria, faceva il reset
+      e solo DOPO scopriva 'rete0' preso e usciva: la scheda restava a
+      scrivere in memoria resa al kernel, e la e1000 non riceveva piu'
+      niente (38 inviati, 0 ricevuti). ioport_bind e mmio_map non sono
+      esclusive. FATTO: net_gia_servito() in drivers/net/net_anelli.h,
+      chiamata da e1000 0.007, ne2k 0.006, pcnet 0.006, nforce 0.017,
+      rtl8169 0.006, sis900 0.022 subito prima del primo passo che cambia
+      la scheda (i modi di sola lettura -i, -l, registri restano). PROVA:
+      DOPPIO=1 tools/prova_ritardo_rete.sh 32 e1000: il secondo dice "il
+      servizio 'rete0' c'e' gia'" ed esce, 25 risposte su 25 in 0-30 ms.
+      DECISO DALL'UTENTE (30/11, "si procedi cosi'"): esclusiva nel kernel,
+      condivise solo le finestre video dichiarate. FATTO, kernel 0.374:
+      hw_rivendica in kernel/syscall/syscall_impl.c, una lista (tgid, porte
+      o MMIO, [base, fine), condivisa); ioport_bind e mmio_map chiedono la
+      finestra, un altro gruppo vivo che la tiene -> EBUSY e riga nel
+      registro col proprietario; condivisa solo se TUTTI E DUE la
+      dichiarano (bit alto del count / di MmioZona.byte: IOPORT_CONDIVISA,
+      MMIO_CONDIVISA, mmio_map_condivisa inline in libc.h). Di tutti: le
+      porte del PC (DMA 0-1F, 60-6F tastiera ed EC, 70-77 CMOS, 80-8F,
+      C0-DF, 3B0-3DF VGA, CF8-CFF PCI) e il buco 0xA0000-0xFFFFF. Liberate
+      in proc_reap_zombie (hw_risorse_rilascia, quando il gruppo non ha piu'
+      vivi) e, se nessuno ha ancora raccolto, alla richiesta di un altro.
+      Condivise: sis 0.016, nv40 0.007, nv50 0.013, dpms 0.004, sonda 0.012,
+      mappa 0.005. nforce 0.018 e rtl8169 0.007: -l e -d con la scheda gia'
+      tenuta lo dicono (prima leggevano accanto al driver acceso: ora solo
+      a driver spento). PROVA: MAPPA=1 tools/prova_ritardo_rete.sh (mappa.drv
+      00:03.0 a rete accesa): rifiutata la finestra della e1000 (64) e le
+      porte della ne2k (32), la rete va avanti; prova_appunti 10/10 a 32 e
+      64. Verifica di netupdate: uname prima della 0.374 -> riavviare.
+      Sul .253, prima del riavvio: girano kbd, pci, audio, nforce, ehci,
+      ohci, nv50; nessuna finestra in comune fuori da quelle di sistema.
+      SUL .253 (30/11): netupdate -check -yes col kernel 0.373 ed ext4.mod
+      0.010: kernel.new frammentato 6 volte su 6 ("NON RIAVVIARE").
+      netupdate -avvio (mappa per il kernel 0.373) e riavvio: ext4.mod
+      0.011 e' costruito per il 0.374, il 0.373 lo rifiuta, dischi in sola
+      lettura (mio errore: non avevo pensato al legame di versione dei
+      moduli). Uscita: modulo carica -forza /dev/ext4.mod (SI; fra 0.373 e
+      0.374 l'interfaccia dei moduli e' la stessa), netupdate -check -yes:
+      kernel in 4 intervalli al primo colpo, riavvio, 0.374 ed ext4.mod
+      0.011. Rimedi per tutti: netupdate 0.054 ricopia finche' c'e' posto
+      (prima 6 volte), help problemi con la via d'uscita.
+      Col 0.374 il ferro ha mostrato: ohci.drv rifiutato, la finestra
+      dell'EHCI (256 byte a 0xfce7ec00) chiesta da 4 KB arrivava alla OHCI
+      (0xfce7f000), e il kernel segnava pagine intere. Ora il kernel segna i
+      byte chiesti ed ehci 0.006 chiede 0x100.
+      RIPROVATO sul .253 (30/11): kernel 0.374, ehci 0.006 e ohci accese,
+      nessun rifiuto all'avvio, netupdate -verifica tutto a posto;
+      nforce.drv -l col driver acceso dice che la scheda e' tenuta;
+      mappa.drv 00:0f.0 rifiutato (registro col proprietario).
+      MISURATO IL RITARDO sul .253 (nforce): con DNS 8.8.8.8 risolvi da
+      60-110 ms, ma il PC Linux sulla stessa rete verso 8.8.8.8 fa 63-79
+      ms: e' la strada fino a Google. Col DNS del router (ipcfg -d
+      192.168.0.1, poi rimesso 8.8.8.8): EX-OS 0-10 ms (tick di 10 ms), la
+      prima domanda non in cache 60 ms; Linux 0,4 ms e 70-130 la prima. Il
+      "1 ms di Linux" era il router. EX-OS sulla nforce non aggiunge
+      ritardo; in QEMU i 490 ms sono di slirp.
+      STATO: FATTA. (Consiglio: il DNS del router e' piu' vicino di 8.8.8.8.)
 
   132. DNS: EXILLA VUOLE PIU' TENTATIVI; LE CARTELLE DEI PROGRAMMI IN /
       (26/11/2026). L'utente: "urgente la rete sembra che abbia problemi a
@@ -12533,6 +12795,17 @@ tools/netinst/velocita tolto da netinst.
           (audio: un backend cubeb per exsuono/ac97; sandbox: seccomp o
           equivalente; webrtc: rete UDP e video), da decidere quali e in che
           ordine.
+        . DECISIONI CHIESTE ALL'UTENTE (27/11 sera, "metti tutto in coda"):
+          1. funzioni spente nei mozconfig: consiglio audio (backend cubeb su
+             exsuono/ac97, il driver c'e'), poi parental controls, poi
+             sandbox (kernel), poi webrtc e accessibilita'.
+          2. MAP_SHARED scrivibile: A nel kernel (pagine del file una volta,
+             condivise, riscritte su disco; filecache da ripensare), B nella
+             libc (solo dentro un processo: ripiego, vietato). Consiglio A.
+          3. stato della rete (netlink): A AF_NETLINK nel kernel, B nella
+             libc con ip.drv e un descrittore svegliato dal kernel.
+             Consiglio B (coerente con le prese di EX-OS); Gecko vede
+             netlink come su Linux in tutti e due i casi.
         . POP3 FINO A UIDL E POI QUIT: non e' EX-OS. Il profilo della prova
           aveva login_at_startup senza download_on_biff (predefinito false):
           il biff all'avvio solo controlla (Pop3Client._actionUidlResponse,

@@ -44,7 +44,7 @@
 #include "net_anelli.h"
 
 /* +0.001 a ogni modifica: `rtl8169.drv -version` la stampa. */
-EX_VERSIONE("rtl8169.drv", "0.005");
+EX_VERSIONE("rtl8169.drv", "0.007");   /* 0.007: says so when the card is held (kernel 0.374) */
 
 #define RTL_MMIO_BYTE     0x100u
 
@@ -770,6 +770,13 @@ int main(int argc, char **argv)
     m.fisico = g_mmio_fis;
     m.byte   = RTL_MMIO_BYTE;
     rc = mmio_map(&m);
+    if (rc == -EBUSY) {
+        /* kernel 0.374: the card belongs to the driver that is running */
+        printf("rtl8169: la scheda e' gia' guidata da un altro processo (il driver\n"
+               "        acceso, vedi dmesg): non la tocco. -l e -d leggono la scheda\n"
+               "        solo a driver spento.\n");
+        return 1;
+    }
     if (rc < 0) {
         printf("rtl8169: mmio_map(0x%08x, %u) fallita (%d)\n", g_mmio_fis, RTL_MMIO_BYTE, rc);
         return 1;
@@ -797,6 +804,8 @@ int main(int argc, char **argv)
                g_mmio_fis);
         return 1;
     }
+
+    if (net_gia_servito("rtl8169")) return 1;   /* someone drives the card */
 
     /* The rings (net_anelli.h), and if the contiguous memory is not there
      * the larger one halves until it is, or both are at the minimum. */

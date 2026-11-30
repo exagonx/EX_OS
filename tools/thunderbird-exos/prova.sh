@@ -23,7 +23,13 @@
 #      and written in the profile (Mail/10.0.0.2/Inbox, read back with
 #      debugfs);
 #   3. ctrl-q closes it, a second start with -compose opens a letter with
-#      subject PROVA-EXOS-INVIATA, ctrl-Enter sends it: the server must get it.
+#      subject PROVA-EXOS-INVIATA, ctrl-Enter sends it: the server must get it;
+#   4. the desktop's clipboard (wserver 0.021, 30/11/2026): tools/prove/
+#      appuntiprova puts INCOLLATO-DA-EXOS there, ctrl-v in the To box of a
+#      new message (ctrl-n in the Thunderbird still open after step 3: a
+#      third start would find the profile in use), "-TB" typed after it,
+#      ctrl-a ctrl-c, and appuntiprova
+#      must read INCOLLATO-DA-EXOS-TB back: paste and copy, both ways.
 # The screenshots stay in cross_build/<macchina>/prova-thunderbird<bit>/:
 # looking at them is part of the judgement.
 # ! NO @ IN THE TYPED COMMANDS: tools/qemu_drive.py cuts "comando@secondi" at
@@ -45,6 +51,18 @@ S="$D/disco"; IMG="$D/hd.img"; PART="$D/part.img"; POSTA="$D/posta"
 rm -rf "${D:?}"; mkdir -p "$S/font" "$S/p" "$S/casa" "$S/tmp" "$D/foto" /tmp/exos
 
 cp -a "$P" "$S/thunderbird"; cp exwin/font/*.ttf "$S/font/"
+# the clipboard's helper, built here as tools/prova_appunti.sh builds it
+if [ "$BIT" = 64 ]; then
+    XGCC="$EXOS_FUORI/cross_build/$MACCHINA/exos-cross64/bin/x86_64-exos-gcc"
+    XCF="-m64 -ffreestanding -fno-builtin -fno-stack-protector -fno-pic -fno-pie -O2 -std=c11 -DEXOS_LIBC_PORTATI"
+else
+    XGCC="$EXOS_FUORI/cross_build/$MACCHINA/exos-cross/bin/i386-exos-gcc"
+    XCF="-m32 -march=pentium-mmx -ffreestanding -fno-builtin -fno-stack-protector -fno-pic -fno-pie -fno-asynchronous-unwind-tables -O2 -std=c11 -DEXOS_LIBC_PORTATI"
+fi
+mkdir -p "$D/lib"
+gcc $XCF -w -Ilib/include -c lib/libc.c -o "$D/lib/libc.o" && ar rcs "$D/lib/libc.a" "$D/lib/libc.o" &&
+    "$XGCC" -O2 -static -Ilib/include -Idrivers/wserver -L"$D/lib" tools/prove/appuntiprova.c \
+        -o "$S/appuntiprova" || echo "appuntiprova non costruito: niente prova degli appunti" >&2
 # the profile: one POP3 account, Local Folders, one SMTP server, and none of
 # the first-run pages and questions
 cat > "$S/p/user.js" <<'EOF'
@@ -134,7 +152,11 @@ A+=("exwin@14" "key:alt-f5@3" "foto:$F/fondo.ppm@1" "key:alt-f1@2"
     "key:ctrl-q@40" "key:alt-f1@2"
     "sh /disk/scrivi.sh@1" "key:alt-f5@${ATTESA2:-150}" "foto:$F/scrivi.ppm@1"
     "key:ctrl-ret@40" "foto:$F/inviata.ppm@1"
-    "key:alt-f1@2" "dmesg | grep -a 'FAULT\|SEGV'@4" "echo FINE-TB@2")
+    "key:alt-f1@2" "/disk/appuntiprova scrivi INCOLLATO-DA-EXOS@3"
+    "key:alt-f5@3" "key:ctrl-n@30" "key:ctrl-v@3"
+    "key:minus,shift-t,shift-b@2" "foto:$F/appunti.ppm@1" "key:ctrl-a@1" "key:ctrl-c@3"
+    "key:alt-f1@2" "/disk/appuntiprova mostra@3"
+    "dmesg | grep -a 'FAULT\|SEGV'@4" "echo FINE-TB@2")
 timeout "${TEMPO:-1500}" python3 tools/qemu_drive.py "${A[@]}" > "$D/qemu.log" 2>&1
 kill $SERVITORE 2>/dev/null
 tr -d '\r' < "$SER" | sed 's/\x1b\[[0-9;]*m//g' > "$D/seriale.txt"
@@ -185,6 +207,9 @@ grep -q "PROVA-EXOS-ARRIVATA" "$D/Inbox" 2>/dev/null && si "la lettera e' nella 
 grep -lq "PROVA-EXOS-INVIATA" "$POSTA"/inviata-*.eml 2>/dev/null && si "SMTP: la lettera scritta con -compose arriva al server" \
     || no "SMTP: nessuna lettera inviata ($(grep -c SMTP "$POSTA/posta.log" 2>/dev/null) righe SMTP)"
 # (not the dmesg|grep line itself, echoed on the serial)
+grep -aq "^APPU TESTO INCOLLATO-DA-EXOS-TB" "$D/seriale.txt" \
+    && si "appunti: incollato in Thunderbird dal sistema, ricopiato da Thunderbird al sistema" \
+    || no "appunti: $(grep -a '^APPU ' "$D/seriale.txt" | tr '\n' ' ') ($F/appunti.png)"
 grep -a "FAULT\|SIGSEGV" "$D/seriale.txt" | grep -avq "dmesg" && no "FAULT sulla seriale ($D/seriale.txt)" || si "nessun FAULT"
 grep -aq "FINE-TB" "$D/seriale.txt" || no "il sistema non e' arrivato in fondo (FINE-TB)"
 [ $esito = 0 ] && echo "=== TUTTO A POSTO ($BIT bit) ===" || echo "=== QUALCOSA NON VA ($BIT bit): $D ==="

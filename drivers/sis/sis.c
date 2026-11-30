@@ -95,7 +95,7 @@
 
 /* +0.001 a ogni modifica: `sis.drv -version` la stampa. Vedi
  * EX_VERSIONE in libc.h. */
-EX_VERSIONE("sis.drv", "0.015");
+EX_VERSIONE("sis.drv", "0.016");   /* 0.016: its windows shareable (kernel 0.374) */
 
 #define VGA_BASE      0x3B0
 #define VGA_PORTE     0x30
@@ -1003,7 +1003,7 @@ int main(int argc, char **argv)
     if (g_ponte || statoq || provaq || g_specchi) {
         if (ioport_bind(PCI_INDIRIZZO, 8) == 0)
             g_finestra = trova_finestra();
-        if (g_finestra != 0 && ioport_bind(g_finestra, 128) != 0)
+        if (g_finestra != 0 && ioport_bind(g_finestra, 128 | IOPORT_CONDIVISA) != 0)
             g_finestra = 0;
         if (g_finestra == 0 && g_ponte)
             printf("sis: finestra rilocata non raggiungibile: niente ponte.\n");

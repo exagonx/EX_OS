@@ -79,7 +79,7 @@
 
 /* +0.001 a ogni modifica: `ehci.drv -version` la stampa. Vedi
  * EX_VERSIONE in libc.h. */
-EX_VERSIONE("ehci.drv", "0.005");
+EX_VERSIONE("ehci.drv", "0.006");   /* 0.006: maps its 256 bytes, not 4 KB */
 
 /* --- Registri di capacita' (all'inizio della finestra) --------------------- */
 #define C_CAPLENGTH   0x00      /* byte 0 = lunghezza, byte 2-3 = versione */
@@ -1003,7 +1003,11 @@ int main(int argc, char **argv)
     }
 
     m.fisico = bar;
-    m.byte   = 0x1000;
+    /* ! 256 BYTES, AS THE SPEC'S BAR (kernel 0.374, 30/11): the 4 KB asked
+     * before reached the OHCI on the MCP73 (EHCI at 0xfce7ec00, OHCI at
+     * 0xfce7f000) and ohci.drv was refused. Operational registers end at
+     * CAPLENGTH + 0x44 + 4 * 15 ports, well inside. */
+    m.byte   = 0x100;
     if (mmio_map(&m) != 0) {
         printf("ehci: mmio_map rifiutata. Il file dev'essere un .drv\n");
         return 1;

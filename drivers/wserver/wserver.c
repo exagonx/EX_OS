@@ -75,7 +75,7 @@
 
 /* +0.001 a ogni modifica: `wserver -version` la stampa. Vedi
  * EX_VERSIONE in libc.h. */
-EX_VERSIONE("wserver", "0.020");   /* 0.020: WIN_MSG_TELAIO, schermo intero e senza telaio (voce 121) */
+EX_VERSIONE("wserver", "0.021");   /* 0.021: gli appunti della scrivania nel server (WIN_MSG_APPUNTI_*), senza tetto */
 
 /* ! NO FIXED NUMBER OF WINDOWS (wserver 0.013, the user's rule: only the
  * configuration and the hardware set limits). Up to 0.012 there were 16
@@ -1447,10 +1447,100 @@ static void foto(unsigned int pid, const WinFoto *q)
         r.w = w;
         r.h = h;
     }
-    (void)shm_chiudi(&z);
+    (void)shm_chiudi((void *)(unsigned long)z.virt);    /* the address, not &z */
 
 fine:
     (void)ipc_send(pid, WIN_MSG_FOTATA, &r, sizeof(r));
+}
+
+/* =============================================================================
+ * The clipboard of the desktop: see WIN_MSG_APPUNTI_METTI in win_proto.h.
+ * ============================================================================= */
+static char        *g_app;          /* malloc'd, g_app_n bytes */
+static unsigned int g_app_n;
+static unsigned int g_app_giro;
+
+#define APP_DENTRO_MAX  (IPC_MSG_MAX_DATA - (unsigned int)sizeof(WinAppunti))
+#define ZONA_VIA(z)     ((void)shm_chiudi((void *)(unsigned long)(z).virt))
+
+/* The zone is named after the process (getpid() of the client), the message
+ * comes from the thread that sent it: any thread of Gecko may copy. */
+static unsigned int app_capo(unsigned int pid)
+{
+    int capo = proc_gruppo((int)pid);
+
+    return capo > 0 ? (unsigned int)capo : pid;
+}
+
+static void appunti_rispondi(unsigned int pid, int esito, unsigned int flag)
+{
+    unsigned char m[IPC_MSG_MAX_DATA];
+    WinAppunti    r;
+    unsigned int  l = sizeof(r);
+
+    memset(&r, 0, sizeof(r));
+    r.esito = esito;
+    r.n     = g_app_n;
+    r.giro  = g_app_giro;
+    if ((flag & WIN_APPUNTI_DENTRO) && g_app_n <= APP_DENTRO_MAX) {
+        r.flag = WIN_APPUNTI_DENTRO;
+        if (g_app_n) memcpy(m + sizeof(r), g_app, g_app_n);
+        l += g_app_n;
+    }
+    memcpy(m, &r, sizeof(r));
+    (void)ipc_send(pid, WIN_MSG_APPUNTI_DATI, m, l);
+}
+
+static void appunti_metti(unsigned int pid, const unsigned char *buf, unsigned int len)
+{
+    WinAppunti   q;
+    ShmZona      z;
+    const char  *da = (const char *)buf + sizeof(q);
+    char        *nuovo = 0;
+    int          zona = 0;
+
+    memcpy(&q, buf, sizeof(q));
+    if (q.flag & WIN_APPUNTI_ZONA) {
+        memset(&z, 0, sizeof(z));
+        win_nome_appunti(z.nome, sizeof(z.nome), app_capo(pid));
+        if (shm_apri(&z) != 0) { appunti_rispondi(pid, -1, 0); return; }
+        zona = 1;
+        /* the zone is the client's: its true size decides */
+        if (q.n > z.byte) { ZONA_VIA(z); appunti_rispondi(pid, -1, 0); return; }
+        da = (const char *)(unsigned long)z.virt;
+    } else if (q.n > len - sizeof(q)) {
+        appunti_rispondi(pid, -1, 0);
+        return;
+    }
+
+    if (q.n && !(nuovo = (char *)malloc(q.n))) {
+        if (zona) ZONA_VIA(z);
+        appunti_rispondi(pid, -1, 0);   /* the old text stays */
+        return;
+    }
+    if (q.n) memcpy(nuovo, da, q.n);
+    if (zona) ZONA_VIA(z);
+
+    free(g_app);
+    g_app   = nuovo;
+    g_app_n = q.n;
+    g_app_giro++;
+    appunti_rispondi(pid, 0, 0);
+}
+
+static void appunti_chiedi(unsigned int pid, const WinAppunti *q)
+{
+    ShmZona z;
+
+    if (q->passo == 0) { appunti_rispondi(pid, 0, WIN_APPUNTI_DENTRO); return; }
+
+    memset(&z, 0, sizeof(z));
+    win_nome_appunti(z.nome, sizeof(z.nome), app_capo(pid));
+    if (shm_apri(&z) != 0) { appunti_rispondi(pid, -1, 0); return; }
+    if (z.byte < g_app_n) { ZONA_VIA(z); appunti_rispondi(pid, -2, 0); return; }
+    if (g_app_n) memcpy((void *)(unsigned long)z.virt, g_app, g_app_n);
+    ZONA_VIA(z);
+    appunti_rispondi(pid, 0, 0);
 }
 
 /* Every dirty rectangle, then the list is empty again. */
@@ -3764,6 +3854,14 @@ static int servi_messaggio(unsigned int ms)
 
     case WIN_MSG_FOTO:
         if (meta.len >= sizeof(WinFoto)) foto(meta.sender_pid, (const WinFoto *)buf);
+        break;
+
+    case WIN_MSG_APPUNTI_METTI:
+        if (meta.len >= sizeof(WinAppunti)) appunti_metti(meta.sender_pid, buf, meta.len);
+        break;
+
+    case WIN_MSG_APPUNTI_CHIEDI:
+        if (meta.len >= sizeof(WinAppunti)) appunti_chiedi(meta.sender_pid, (const WinAppunti *)buf);
         break;
 
     case WIN_MSG_TASTI: {

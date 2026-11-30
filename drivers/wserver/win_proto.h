@@ -322,6 +322,63 @@ static inline void win_nome_foto(char *out, unsigned int max, unsigned int pid)
     out[i] = '\0';
 }
 
+/* =============================================================================
+ * THE CLIPBOARD OF THE DESKTOP (wserver 0.021, 30 November 2026).
+ *
+ * The server keeps it: UTF-8 text, '\n' at line ends, any length (malloc'd,
+ * no fixed ceiling), and it outlives the program that copied. Every client
+ * speaks to the same one: exwin.so (ex_clipboard_*, ex_textarea_*), the
+ * Gecko widget (Exilla, Thunderbird), anything else that knows this header.
+ * It replaces the 4 KB zone "exappunti" of exwin.so, which Gecko never saw.
+ *
+ *   WIN_MSG_APPUNTI_METTI  WinAppunti + text. n bytes; if they fit after the
+ *                          header they travel in the message (flag 0),
+ *                          otherwise the client creates the zone
+ *                          win_nome_appunti(pid) of at least n bytes and sets
+ *                          WIN_APPUNTI_ZONA. n = 0 empties the clipboard.
+ *   WIN_MSG_APPUNTI_CHIEDI WinAppunti, passo 0: the answer brings n, giro and,
+ *                          when they fit, the bytes. Passo 1: the client made
+ *                          the zone (z.byte at least n) and the server copies
+ *                          into it.
+ *
+ * Both answer WIN_MSG_APPUNTI_DATI: WinAppunti, then the bytes if
+ * WIN_APPUNTI_DENTRO. esito -2 on passo 1 means the text grew in between:
+ * n is the new size, make the zone again.
+ *
+ * ! giro COUNTS THE CHANGES: a client that keeps richer data of its own (the
+ * HTML of a copied page) gives it only while giro is still the one it set.
+ * ! THE ZONE'S NAME IS BUILT BY THE SERVER, from the process of the thread
+ * that sent the request (getpid() on the client side): never from a name the
+ * client chose.
+ * ============================================================================= */
+#define WIN_MSG_APPUNTI_METTI  0x5714
+#define WIN_MSG_APPUNTI_CHIEDI 0x5715
+#define WIN_MSG_APPUNTI_DATI   0x5789
+
+#define WIN_APPUNTI_ZONA    0x0001u /* METTI: the text is in the zone */
+#define WIN_APPUNTI_DENTRO  0x0002u /* DATI: the text follows the header */
+
+typedef struct {
+    int          esito;     /* answers: 0, -1 no memory / bad zone, -2 grew */
+    unsigned int passo;     /* CHIEDI: 0 = how big, 1 = into the zone */
+    unsigned int flag;      /* WIN_APPUNTI_* */
+    unsigned int n;         /* bytes of text */
+    unsigned int giro;      /* changes so far */
+} WinAppunti;
+
+/* "appu" and the pid, for both sides */
+static inline void win_nome_appunti(char *out, unsigned int max, unsigned int pid)
+{
+    static const char pre[] = "appu";
+    char rov[12];
+    unsigned int i = 0, l = 0, k;
+
+    for (k = 0; pre[k] && i + 1 < max; k++) out[i++] = pre[k];
+    do { rov[l++] = (char)('0' + (pid % 10u)); pid /= 10u; } while (pid > 0);
+    for (k = 0; k < l && i + 1 < max; k++) out[i++] = rov[l - 1 - k];
+    out[i] = '\0';
+}
+
 /* --- Messaggi dal SERVER al CLIENT --------------------------------------- */
 #define WIN_MSG_CREATA      0x5781  /* WinCreata */
 #define WIN_MSG_EVENTO      0x5782  /* WinEvento */

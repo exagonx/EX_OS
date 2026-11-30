@@ -69,7 +69,7 @@
 
 /* +0.001 a ogni modifica: `sis900.drv -version` la stampa. Vedi
  * EX_VERSIONE in libc.h. */
-EX_VERSIONE("sis900.drv", "0.021");
+EX_VERSIONE("sis900.drv", "0.022");
 
 #define SIS_VENDITORE   0x1039
 #define SIS_900         0x0900
@@ -2945,6 +2945,8 @@ int main(int argc, char **argv)
                g_bus, g_slot, g_funzione, g_base, g_irq, g_rev);
         return 0;
     }
+
+    if (net_gia_servito("sis900")) return 1;   /* someone drives the card */
 
     rc = ioport_bind(g_base, SIS_PORTE);
     if (rc < 0) {

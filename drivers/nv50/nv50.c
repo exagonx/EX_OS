@@ -48,7 +48,7 @@
 #include "accel_proto.h"
 
 /* +0.001 a ogni modifica: `nv50.drv -version` la stampa. */
-EX_VERSIONE("nv50.drv", "0.012");
+EX_VERSIONE("nv50.drv", "0.013");   /* 0.013: its windows shareable (kernel 0.374) */
 
 #define NV_VENDITORE   0x10DE
 
@@ -184,7 +184,7 @@ static int mappa(int d2)
 
         m.fisico = g_bar0 + g_fin[i].base;
         m.byte   = g_fin[i].byte;
-        rc = mmio_map(&m);
+        rc = mmio_map_condivisa(&m);
         if (rc != 0) {
             printf("nv50: mmio_map(0x%08x, 0x%x) rifiutata (%d)\n", m.fisico, m.byte, rc);
             return -1;
@@ -711,7 +711,7 @@ static int memoria(void)
     }
     m.fisico = g_bar1;
     m.byte   = g_vram_kb * 1024;
-    if (mmio_map(&m) != 0) { printf("nv50: mmio_map della memoria video rifiutata\n"); return -1; }
+    if (mmio_map_condivisa(&m) != 0) { printf("nv50: mmio_map della memoria video rifiutata\n"); return -1; }
     g_vram = (volatile unsigned char *)(unsigned long)m.virt;
     return 0;
 }
@@ -1558,7 +1558,7 @@ static int misura_2d(void)
 
         m.fisico = (rd(0x100E10) << 12) + FB_OFFSET;
         m.byte   = FB_PITCH * h;
-        if (mmio_map(&m) != 0) {
+        if (mmio_map_condivisa(&m) != 0) {
             printf("  RAM rubata: mmio_map(0x%08x) rifiutata (errno %d)\n", m.fisico, errno);
         } else {
             rb = (unsigned char *)(unsigned long)m.virt;

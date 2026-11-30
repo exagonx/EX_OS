@@ -1055,6 +1055,56 @@ sistema: `system -unload`, `chkdsk -r`, `system -load` - oppure
 l'avvio, prima di montarla.
 
 [problemi guasti]
+UN DRIVER O UNO STRUMENTO DICE "mmio_map ... fallita (-16)", "ioport_bind
+  ... rifiutata" O "la scheda e' gia' guidata da un altro processo": dal
+  kernel 0.374 una scheda e' di un driver solo. dmesg dice chi la tiene
+  ("rifiutato, la scheda e' gia' del processo N"). E' giusto per un secondo
+  driver della stessa scheda e per mappa.drv su una scheda accesa; i modi
+  -l e -d di nforce e rtl8169 leggono la scheda solo a driver spento. Le
+  porte del PC (PCI 0xCF8, VGA, tastiera, CMOS, DMA) restano di tutti, e i
+  driver video, dpms e sonda condividono le loro finestre. Se e' un driver
+  vecchio con un altro nuovo: netupdate -check -yes e riavvia.
+NETUPDATE DICE "kernel.new spezzato in piu' di 12 intervalli" E LO RISCRIVE
+  PIU' VOLTE: il settore di avvio segue il kernel in al massimo 12 pezzi, e
+  fino a ext4.mod 0.010 su un disco frammentato una scrittura prendeva i
+  buchi del gruppo del file anche con posto di fila altrove. Dal 0.011 il
+  file va in una corsa libera di qualunque gruppo. Il modulo e' quello
+  caricato all'avvio: netupdate -check -yes, riavvia, e il kernel dopo si
+  scrive in un pezzo solo. Se capita ancora: il disco e' quasi pieno,
+  libera spazio e rifai netupdate -check -yes. Da netupdate 0.054 le
+  copie vanno avanti finche' c'e' posto (prima erano 6).
+DOPO UN AGGIORNAMENTO E UN RIAVVIO dmesg DICE "ext4.mod is built for kernel
+  0.374, this is 0.373" E I DISCHI SONO IN SOLA LETTURA: netupdate non ha
+  potuto mettere il kernel nuovo (kernel.new spezzato) ma ha messo i moduli
+  nuovi, e il kernel vecchio li rifiuta. Fra 0.373 e 0.374 i moduli sono
+  gli stessi: modulo carica -forza /dev/ext4.mod (scrivi SI), poi
+  netupdate -check -yes scrive il kernel in un pezzo solo, e riavvia.
+DOPO netdetect -c (O UN SECONDO AVVIO DEL DRIVER) LA RETE NON RICEVE PIU'
+  NIENTE: fino al 30/11/2026 un secondo driver della stessa scheda la
+  azzerava e la lasciava a scrivere in memoria non piu' sua, poi usciva
+  dicendo che non poteva registrare 'rete0'. Ora esce prima di toccarla
+  ("il servizio 'rete0' c'e' gia'"). Per tornare in rete col sistema
+  vecchio: riavvia. netupdate -check -yes porta i driver nuovi.
+NEL TERMINALE DI ExWin IL MOUSE NON SCEGLIE IL TESTO: fino a exwin.so
+  0.030. Dal 0.031 si trascina (o doppio clic su una parola) e al rilascio
+  il testo e' negli appunti; Ctrl+Shift+C o Ctrl+Ins lo ricopiano, Ctrl+C
+  resta l'interruzione. netupdate -check -yes e riapri il Terminale.
+IL TESTO COPIATO IN EXILLA (O THUNDERBIRD) NON SI INCOLLA IN UN ALTRO
+  PROGRAMMA, e viceversa: fino a wserver 0.020 ed exwin.so 0.029 gli
+  appunti dei programmi di ExWin erano una zona di 4 KB loro, e Gecko ne
+  aveva di suoi. Dal wserver 0.021 (exwin.so 0.030, Exilla e Thunderbird
+  ricostruiti) li tiene il server, gli stessi per tutti e lunghi quanto
+  serve: netupdate -check -yes e riavvia ExWin (exit dalla scrivania, poi
+  exwin). Nel Terminale si incolla con Ctrl+Shift+V o Shift+Ins.
+IN EXILLA O THUNDERBIRD Ctrl+A PORTA A INIZIO RIGA INVECE DI SELEZIONARE
+  TUTTO (e Ctrl+E, Ctrl+K, Ctrl+H cancellano o spostano): Gecko usava i
+  tasti di Emacs. Dalla versione del 30/11/2026 ha quelli di un PC, come
+  su Windows. netupdate -check -yes e riapri il programma.
+IL DIALOGO APRI/SALVA PARTE DA / E UN CLIC SU UNA CARTELLA NON NE SCRIVE
+  IL NOME: exdlg prima del 30/11/2026. Ora parte dall'ultima cartella
+  usata nel programma, la prima volta dalla cartella dell'utente (HOME);
+  un clic mette il nome di file o cartella nella casella, il doppio clic
+  (o Apri/Invio su una cartella) ci entra. netupdate -check -yes.
 TOUCH, cp -p, tar x NON CAMBIANO LA DATA DEI FILE (resta quella di
   quando il file e' stato scritto): fino al kernel 0.372 non c'era una
   chiamata per scrivere le date, e utime/utimes non facevano niente. Dal

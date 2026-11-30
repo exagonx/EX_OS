@@ -65,10 +65,11 @@
 #include "inflate.h"
 #include "excrypt.h"
 #include "chiave_netupdate.h"
+#include <sys/statvfs.h>
 int fsync(int fd);   /* lib/libc.c; its prototype is in unistd.h, not libc.h */
 
 /* +0.001 a ogni modifica: `netupdate -version` la stampa. Vedi EX_VERSIONE. */
-EX_VERSIONE("netupdate", "0.053");
+EX_VERSIONE("netupdate", "0.054");
 
 /* =============================================================================
  * DUE ARCHITETTURE, DUE REPOSITORY (10 ottobre 2026)
@@ -2414,8 +2415,23 @@ static void porta_modo_video(void)
  * NOVEMBER 2026: over 12 pieces after 1400 files had been rewritten, so the map
  * stayed old while rdboot.lz4 moved. The file is written again in one write,
  * and each earlier copy stays on the disk as kernel.pN meanwhile: it fills the
- * small gaps, so the next copy can only land in a larger one. */
-#define RICOPIE_MAX 6
+ * small gaps, so the next copy can only land in a larger one.
+ *
+ * ! SIX COPIES WERE NOT ENOUGH ON THE TEST PC (30 November 2026, kernel
+ * 0.374): ext4.mod up to 0.010 fills every hole of the file's group before
+ * going elsewhere, and six kernels did not fill them. The way out the help
+ * gave (-avvio, reboot) started the old kernel with the modules of the new
+ * one: ext4.mod refused, disks read-only. Now the copies go on while the
+ * volume has room for them (four kernels kept free): no fixed number. */
+static int ricopie_c_e_posto(void)
+{
+    struct statvfs v;
+    struct stat    st;
+
+    if (statvfs("/boot", &v) != 0 || stat("/boot/kernel.new", &st) != 0) return 0;
+    return (unsigned long long)v.f_bavail * v.f_frsize >
+           4ull * (unsigned long long)st.st_size;
+}
 
 static void ricopie_via(int n)
 {
@@ -2477,9 +2493,8 @@ static int fase_avvio(int kernel, int stage2)
 
     r = bootverify("/", stage2 ? "stage2.new" : NULL,
                         kernel ? "kernel.new" : NULL, &info);
-    while (r == -29 && kernel && giro < RICOPIE_MAX) {
-        printf("  = kernel.new e' frammentato: lo riscrivo (%d di %d)\n",
-               giro + 1, RICOPIE_MAX);
+    while (r == -29 && kernel && ricopie_c_e_posto()) {
+        printf("  = kernel.new e' frammentato: lo riscrivo (%d)\n", giro + 1);
         if (ricopia_kernel(giro) != 0) break;
         giro++;
         r = bootverify("/", stage2 ? "stage2.new" : NULL, "kernel.new", &info);
