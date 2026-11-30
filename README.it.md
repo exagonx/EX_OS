@@ -120,14 +120,14 @@ Dentro EX-OS gli stessi manuali sono in `/doc/manuali` (dal CD:
 
 ## Ultime novità
 
+- [L'accesso a Gmail in Exbird si apre nel browser; Exilla apre gli indirizzi web (netupdate 0.055)](manuali/novita.it.md#laccesso-a-gmail-in-exbird-si-apre-nel-browser-gli-indirizzi-web-vanno-al-programma-scelto-exilla-quando-ce-netupdate-0055--da-testare) — *da testare*
+- [res_query e libresolv: record MX, SRV, TXT; la creazione dell'account di Exbird funziona](manuali/novita.it.md#res_query-e-liblibresolvso2-i-record-dns-oltre-agli-indirizzi-mx-srv-txt-la-creazione-dellaccount-di-exbird-non-gira-piu-a-vuoto--testato-in-qemu) — *testato in QEMU*
+- [Exbird, la posta (Thunderbird col suo nome), da installare a parte](manuali/novita.it.md#exbird-la-posta-thunderbird-per-ex-os-col-suo-nome-da-installare-a-parte-voce-137--testato-in-qemu-e-sul-pc) — *testato in QEMU e sul PC*
+- [Puntatori del mouse di cristallo: la I sul testo, la clessidra mentre carica (wserver 0.022)](manuali/novita.it.md#puntatori-del-mouse-di-cristallo-la-i-sopra-il-testo-la-clessidra-mentre-un-programma-si-carica-wserver-0022-exwinso-0032-attesa-0007-voce-139--testato-in-qemu) — *testato in QEMU*
+- [VLC dal menu apre la sua finestra con i suoi menu (vlcapri 0.002)](manuali/novita.it.md#vlc-dal-menu-apre-la-sua-finestra-con-i-suoi-menu-i-programmi-della-scrivania-sanno-che-il-testo-e-utf-8-vlcapri-0002-exwin-0003-voce-138--testato-sul-pc-di-prova) — *testato sul PC di prova*
 - [Una scheda, un driver: un secondo programma non azzera piu' una scheda in uso (kernel 0.374)](manuali/novita.it.md#una-scheda-un-driver-un-secondo-programma-non-azzera-piu-una-scheda-gia-in-uso-kernel-0374-e1000-0007-ne2k-0006-pcnet-0006-nforce-0018-rtl8169-0007-sis900-0022--testato-in-qemu) — *testato in QEMU*
 - [Un kernel nuovo si scrive in un pezzo solo: una corsa libera in qualunque gruppo prima dei buchi (ext4.mod 0.011)](manuali/novita.it.md#un-kernel-nuovo-si-scrive-in-un-pezzo-solo-una-scrittura-prende-una-corsa-libera-in-qualunque-gruppo-prima-dei-buchi-ext4mod-0011-voce-134--testato-in-qemu) — *testato in QEMU*
 - [Copia e incolla fra tutti i programmi, Exilla e Thunderbird compresi; un clic nel dialogo apri/salva (wserver 0.021)](manuali/novita.it.md#copia-e-incolla-fra-tutti-i-programmi-exilla-e-thunderbird-compresi-il-dialogo-aprisalva-prende-il-nome-con-un-clic-e-parte-dalla-tua-cartella-wserver-0021-exwinso-0030-exide-0030-voce-135--testato-in-qemu) — *testato in QEMU*
-- [Semafori fra processi e inotify: QSystemSemaphore, QSharedMemory, QFileSystemWatcher di Qt (kernel 0.373)](manuali/novita.it.md#semafori-fra-processi-e-inotify-qsystemsemaphore-qsharedmemory-e-qfilesystemwatcher-di-qt-funzionano-kernel-0373-voce-85--testato-in-qemu) — *testato in QEMU*
-- [Date dei file, ppoll, interfacce di rete, il tipo di filesystem (kernel 0.373)](manuali/novita.it.md#i-programmi-trovano-di-piu-di-quel-che-linux-da-loro-date-dei-file-ppoll-interfacce-di-rete-il-tipo-di-filesystem-kernel-0373-voci-103-e-85--testato-in-qemu) — *testato in QEMU*
-- [Login nell'account di Firefox: localStorage e indexedDB hanno il loro spazio (kernel 0.372)](manuali/novita.it.md#il-login-nellaccount-di-firefox-funziona-localstorage-e-indexeddb-hanno-il-loro-spazio-kernel-0372-voce-131--testato-in-qemu) — *testato in QEMU*
-- [I nomi si risolvono al primo colpo: una risposta del DNS persa si richiede (libc)](manuali/novita.it.md#i-nomi-si-risolvono-al-primo-colpo-una-risposta-del-dns-persa-si-richiede-libc-voce-132--testato-in-qemu) — *testato in QEMU*
-- [I programmi tengono le loro cartelle nel profilo dell'utente, non in / (sh 0.018)](manuali/novita.it.md#i-programmi-tengono-le-loro-cartelle-nel-profilo-dellutente-non-in--sh-0018-exilla-0009-voce-132--testato-in-qemu) — *testato in QEMU*
 
 Tutte le altre, dalla più recente: [Novità](manuali/novita.it.md).
 

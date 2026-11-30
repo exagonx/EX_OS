@@ -18535,54 +18535,127 @@ int gethostname(char *nome, size_t n)
  * (what debug/bug_DNS001 fixed in lib/dns.c): now 16 random bits, and the
  * answer must come from the server asked, from port 53, to our question.
  * Somebody else's datagram does not cost an attempt: it is waited out. */
-static int dns_chiedi(const char *nome, unsigned char ip[4])
+/* the DNS server DHCP gave the stack; -4 (EAI_FAIL) without one */
+static int dns_server(unsigned char srv[4])
 {
-    static const unsigned int attesa[3] = { 2000, 3000, 5000 };
-    unsigned char      buf[IPC_MSG_MAX_DATA], q[300], rnd[2];
-    PIpConfig          cfg;
-    struct sockaddr_in srv, da;
-    struct timeval     tv;
-    unsigned int       t = 0, o, id, dl;
-    int                n, fd, giro, esito = -3;       /* EAI_AGAIN until an answer */
-    const char        *s;
+    unsigned char buf[IPC_MSG_MAX_DATA];
+    PIpConfig     cfg;
+    unsigned int  t = 0;
+    int           n = ip_chiedi(P_IP_MSG_STATO, NULL, 0, P_IP_MSG_STATO_R, buf, sizeof(buf), &t);
 
-    n = ip_chiedi(P_IP_MSG_STATO, NULL, 0, P_IP_MSG_STATO_R, buf, sizeof(buf), &t);
     if (n < (int)sizeof(cfg) || t != P_IP_MSG_STATO_R) return -11;    /* EAI_SYSTEM */
     memcpy(&cfg, buf, sizeof(cfg));
-    if (!cfg.dns[0] && !cfg.dns[1] && !cfg.dns[2] && !cfg.dns[3]) return -4;   /* EAI_FAIL */
+    if (!cfg.dns[0] && !cfg.dns[1] && !cfg.dns[2] && !cfg.dns[3]) return -4;
+    memcpy(srv, cfg.dns, 4);
+    return 0;
+}
 
-    /* La domanda: intestazione, nome a etichette, tipo A, classe IN. */
+/* a question in DNS form: header, name in labels, type, class. Returns its
+ * length, or -1 (a label empty or over 63, the name over 255). A trailing
+ * dot is the root and is allowed. */
+static int dns_componi(const char *nome, int classe, int tipo, int op,
+                       unsigned char *q, unsigned int max)
+{
+    unsigned char rnd[2];
+    unsigned int  o = 12, id;
+    const char   *s;
+    int           giro;
+
+    if (!nome || max < 18) return -1;
     for (giro = 0; giro < 5 && getentropy(rnd, 2) != 0; giro++) dormi_ms(20);
     id = giro < 5 ? ((unsigned int)rnd[0] << 8 | rnd[1])
                   : ((uptime_ms() * 2654435761u) >> 16) ^ ((unsigned int)getpid() << 5);
     memset(q, 0, 12);
     q[0] = (unsigned char)(id >> 8); q[1] = (unsigned char)id;
-    q[2] = 0x01;                                /* ricorsione desiderata */
-    q[5] = 1;                                   /* una domanda */
-    o = 12;
+    q[2] = (unsigned char)(((op & 0x0F) << 3) | 0x01);    /* opcode, recursion desired */
+    q[5] = 1;                                   /* one question */
     for (s = nome; *s; ) {
         const char  *pt = strchr(s, '.');
         unsigned int l  = pt ? (unsigned int)(pt - s) : (unsigned int)strlen(s);
 
-        if (l == 0 || l > 63 || o + l + 6 > sizeof(q)) return -2;
+        if (l == 0 || l > 63 || o + l + 6 > max || o + l - 12 > 254) return -1;
         q[o++] = (unsigned char)l;
         memcpy(q + o, s, l); o += l;
         s += l;
         if (*s == '.') s++;
     }
     q[o++] = 0;
-    q[o++] = 0; q[o++] = 1;                     /* A */
-    q[o++] = 0; q[o++] = 1;                     /* IN */
+    q[o++] = (unsigned char)(tipo >> 8);   q[o++] = (unsigned char)tipo;
+    q[o++] = (unsigned char)(classe >> 8); q[o++] = (unsigned char)classe;
+    return (int)o;
+}
 
+/* ! A TRUNCATED ANSWER (TC) IS ASKED AGAIN OVER TCP, as every resolver does:
+ * a domain with many MX or TXT records does not fit the 512 bytes of UDP.
+ * Two bytes of length, the question, two bytes of length, the answer. */
+static int dns_tcp(const unsigned char srv[4], const unsigned char *q, unsigned int ql,
+                   unsigned char *r, unsigned int max)
+{
+    struct sockaddr_in a;
+    struct timeval     tv = { 5, 0 };
+    unsigned char      l[2];
+    unsigned int       fatti, lung;
+    int                fd, n;
+
+    fd = socket(S_AF_INET, S_SOCK_STREAM, 0);
+    if (fd < 0) return -1;
+    setsockopt(fd, S_SOL_SOCKET, 20, &tv, sizeof(tv));
+    memset(&a, 0, sizeof(a));
+    a.sin_family = S_AF_INET;
+    a.sin_port   = htons(53);
+    memcpy(&a.sin_addr.s_addr, srv, 4);
+    if (connect(fd, (struct sockaddr *)&a, sizeof(a)) < 0) { close(fd); return -1; }
+    l[0] = (unsigned char)(ql >> 8); l[1] = (unsigned char)ql;
+    if (send(fd, l, 2, 0) != 2 || send(fd, q, ql, 0) != (long)ql) { close(fd); return -1; }
+    for (fatti = 0; fatti < 2; fatti += (unsigned int)n)
+        if ((n = (int)recv(fd, l + fatti, 2 - fatti, 0)) <= 0) { close(fd); return -1; }
+    lung = (unsigned int)l[0] << 8 | l[1];
+    for (fatti = 0; fatti < lung; fatti += (unsigned int)n) {
+        unsigned char scarto[512];
+
+        /* past the caller's buffer: read and drop, the length says the size */
+        if (fatti < max) n = (int)recv(fd, r + fatti, (lung < max ? lung : max) - fatti, 0);
+        else n = (int)recv(fd, scarto, lung - fatti < sizeof(scarto) ? lung - fatti : sizeof(scarto), 0);
+        if (n <= 0) { close(fd); return -1; }
+    }
+    close(fd);
+    return (int)lung;
+}
+
+/* --- il risolutore ---------------------------------------------------------------------
+ * Una domanda al DNS che il DHCP ha dato allo stack (IpConfig.dns), sopra un
+ * socket UDP di questa sezione. Three attempts, waiting 2, 3 and 5 seconds.
+ * ! A TIMEOUT ENDED THE SEARCH (voce 132, the user 26/11/2026: in Exilla a
+ * site needs several tries). The loop went on only while esito was -2, and
+ * a recvfrom that timed out set -3: one lost or slow answer and the name
+ * "did not exist" - the next try found it in the router's cache. Now a
+ * timeout sends the question again, and only the last one says EAI_AGAIN.
+ * ! THE IDENTIFIER WAS THE CLOCK, and any datagram with it was believed
+ * (what debug/bug_DNS001 fixed in lib/dns.c): now 16 random bits, and the
+ * answer must come from the server asked, from port 53, to our question.
+ * Somebody else's datagram does not cost an attempt: it is waited out.
+ * (30/11/2026, res_query) Any question, the whole answer back: the length
+ * (the answer may be longer than max: the length says how long, as
+ * res_query does), -3 no answer, -11 no network. */
+static int dns_manda(const unsigned char *q, unsigned int o, unsigned char *r, unsigned int max)
+{
+    static const unsigned int attesa[3] = { 2000, 3000, 5000 };
+    unsigned char      buf[IPC_MSG_MAX_DATA], srv_ip[4];
+    struct sockaddr_in srv, da;
+    struct timeval     tv;
+    unsigned int       dl;
+    int                n, fd, giro, esito = -3;
+
+    if ((n = dns_server(srv_ip)) != 0) return n;
     fd = socket(S_AF_INET, S_SOCK_DGRAM, 0);
     if (fd < 0) return -11;
     memset(&srv, 0, sizeof(srv));
     srv.sin_family = S_AF_INET;
     srv.sin_port   = htons(53);
-    memcpy(&srv.sin_addr.s_addr, cfg.dns, 4);
+    memcpy(&srv.sin_addr.s_addr, srv_ip, 4);
 
     for (giro = 0; giro < 3 && esito == -3; giro++) {
-        unsigned int k, dom, ris, p, fine;
+        unsigned int fine;
 
         if (sendto(fd, q, o, 0, (struct sockaddr *)&srv, sizeof(srv)) < 0) {
             dormi_ms(attesa[giro] / 4);         /* no route yet (ARP): try again */
@@ -18599,42 +18672,61 @@ static int dns_chiedi(const char *nome, unsigned char ip[4])
             n = (int)recvfrom(fd, buf, sizeof(buf), 0, (struct sockaddr *)&da, &dl);
             if (n < 0) break;                   /* timed out: ask again */
             /* not the server asked, not port 53, not our question: wait on */
-            if (n < 12 || memcmp(&da.sin_addr.s_addr, cfg.dns, 4) != 0 || da.sin_port != htons(53))
+            if (n < 12 || memcmp(&da.sin_addr.s_addr, srv_ip, 4) != 0 || da.sin_port != htons(53))
                 continue;
-            if (((unsigned int)buf[0] << 8 | buf[1]) != (id & 0xFFFFu) || !(buf[2] & 0x80)) continue;
+            if (buf[0] != q[0] || buf[1] != q[1] || !(buf[2] & 0x80)) continue;
             if ((unsigned int)n < o || memcmp(buf + 12, q + 12, o - 12) != 0) continue;
-            if ((buf[3] & 0x0F) == 3) { esito = -2; break; }             /* NXDOMAIN */
-            if ((buf[3] & 0x0F) != 0) { esito = -4; break; }
-            esito = -2;                         /* an answer: from now on no address = no name */
-            dom = (unsigned int)buf[4] << 8 | buf[5];
-            ris = (unsigned int)buf[6] << 8 | buf[7];
-            p = 12;
-            for (k = 0; k < dom && p < (unsigned int)n; k++) {        /* salta le domande */
-                while (p < (unsigned int)n && buf[p] && (buf[p] & 0xC0) != 0xC0) p += buf[p] + 1u;
-                p += (p < (unsigned int)n && (buf[p] & 0xC0) == 0xC0) ? 2u : 1u;
-                p += 4;
-            }
-            for (k = 0; k < ris && p + 10 < (unsigned int)n; k++) {    /* le risposte */
-                unsigned int tipo, lung;
+            if (buf[2] & 0x02) {                /* TC: the whole answer over TCP */
+                int t = dns_tcp(srv_ip, q, o, r, max);
 
-                while (p < (unsigned int)n && buf[p] && (buf[p] & 0xC0) != 0xC0) p += buf[p] + 1u;
-                p += (p < (unsigned int)n && (buf[p] & 0xC0) == 0xC0) ? 2u : 1u;
-                if (p + 10 > (unsigned int)n) break;
-                tipo = (unsigned int)buf[p] << 8 | buf[p + 1];
-                lung = (unsigned int)buf[p + 8] << 8 | buf[p + 9];
-                p += 10;
-                if (tipo == 1 && lung == 4 && p + 4 <= (unsigned int)n) {
-                    memcpy(ip, buf + p, 4);
-                    esito = 0;
-                    break;
-                }
-                p += lung;                      /* un CNAME: si va avanti */
+                if (t >= 12) { esito = t; break; }
             }
+            memcpy(r, buf, (unsigned int)n < max ? (unsigned int)n : max);
+            esito = n;
             break;
         }
     }
     close(fd);
     return esito;
+}
+
+static int dns_chiedi(const char *nome, unsigned char ip[4])
+{
+    unsigned char buf[IPC_MSG_MAX_DATA], q[300];
+    unsigned int  k, dom, ris, p;
+    int           o, n;
+
+    o = dns_componi(nome, 1, 1, 0, q, sizeof(q));       /* IN, A */
+    if (o < 0) return -2;
+    n = dns_manda(q, (unsigned int)o, buf, sizeof(buf));
+    if (n < 0) return n;
+    if (n > (int)sizeof(buf)) n = (int)sizeof(buf);
+    if ((buf[3] & 0x0F) == 3) return -2;                /* NXDOMAIN */
+    if ((buf[3] & 0x0F) != 0) return -4;
+    dom = (unsigned int)buf[4] << 8 | buf[5];
+    ris = (unsigned int)buf[6] << 8 | buf[7];
+    p = 12;
+    for (k = 0; k < dom && p < (unsigned int)n; k++) {        /* salta le domande */
+        while (p < (unsigned int)n && buf[p] && (buf[p] & 0xC0) != 0xC0) p += buf[p] + 1u;
+        p += (p < (unsigned int)n && (buf[p] & 0xC0) == 0xC0) ? 2u : 1u;
+        p += 4;
+    }
+    for (k = 0; k < ris && p + 10 < (unsigned int)n; k++) {    /* le risposte */
+        unsigned int tipo, lung;
+
+        while (p < (unsigned int)n && buf[p] && (buf[p] & 0xC0) != 0xC0) p += buf[p] + 1u;
+        p += (p < (unsigned int)n && (buf[p] & 0xC0) == 0xC0) ? 2u : 1u;
+        if (p + 10 > (unsigned int)n) break;
+        tipo = (unsigned int)buf[p] << 8 | buf[p + 1];
+        lung = (unsigned int)buf[p + 8] << 8 | buf[p + 9];
+        p += 10;
+        if (tipo == 1 && lung == 4 && p + 4 <= (unsigned int)n) {
+            memcpy(ip, buf + p, 4);
+            return 0;
+        }
+        p += lung;                              /* un CNAME: si va avanti */
+    }
+    return -2;                                  /* an answer without an address: no name */
 }
 
 /* the services EX-OS knows by name (there is no /etc/services): getaddrinfo
@@ -18810,12 +18902,294 @@ struct hostent *gethostbyaddr(const void *ind, unsigned int len, int famiglia)
     return &h;
 }
 
-/* res_init (18/11/2026, Qt): the DNS server is read at every question
- * (dns_chiedi), there is nothing to load again. See lib/include/resolv.h. */
-int res_init(void)
+/* =============================================================================
+ * THE RESOLVER INTERFACE (30 November 2026, kernel 0.374): res_query and its
+ * family, dn_expand, ns_get16... - in the libc, as glibc does since 2.34;
+ * /lib/libresolv.so only names the libc, for programs that open it by name.
+ * ! EXBIRD STOPPED ON "LOOKING UP CONFIGURATION" (the user, on the .253):
+ * Thunderbird asks the MX records of the mail domain through ctypes on
+ * libresolv (DNS.worker.mjs); without it the worker threw an Error it cannot
+ * send back, the promise never settled and the wizard spun forever.
+ * The server is the one DHCP gave the stack, read at every question
+ * (dns_server): res_init has nothing to load; the _res state is filled for
+ * who reads it (Qt's QHostInfo, res_ninit). No search list on EX-OS: the
+ * local domain is empty, res_search is res_query (a trailing dot removed).
+ * h_errno as on Linux: 1 HOST_NOT_FOUND, 2 TRY_AGAIN, 3 NO_RECOVERY,
+ * 4 NO_DATA.
+ * ============================================================================= */
+/* the shape of lib/include/resolv.h (that header pulls libc.h in again) */
+#define MAXNS         3
+#define MAXDNSRCH     6
+#define NS_MAXDNAME   1025
+#define RES_INIT      0x00000001
+#define RES_RECURSE   0x00000040
+#define RES_DEFNAMES  0x00000080
+#define RES_DNSRCH    0x00000200
+struct __res_state {
+    int                retrans, retry;
+    unsigned long      options;
+    int                nscount;
+    struct sockaddr_in nsaddr_list[MAXNS];
+    unsigned short     id;
+    char              *dnsrch[MAXDNSRCH + 1];
+    char               defdname[256];
+};
+typedef struct __res_state *res_state;
+
+struct __res_state _res;
+
+static void res_riempi(res_state st)
 {
-    return 0;
+    unsigned char srv[4];
+
+    if (!st) return;
+    memset(st, 0, sizeof(*st));
+    st->retrans = 2; st->retry = 3;
+    st->options = RES_INIT | RES_RECURSE | RES_DEFNAMES | RES_DNSRCH;
+    if (dns_server(srv) == 0) {
+        st->nscount = 1;
+        st->nsaddr_list[0].sin_family = S_AF_INET;
+        st->nsaddr_list[0].sin_port   = htons(53);
+        memcpy(&st->nsaddr_list[0].sin_addr.s_addr, srv, 4);
+    }
 }
+
+int res_init(void)              { res_riempi(&_res); return 0; }
+int res_ninit(res_state st)     { if (!st) { errno = EINVAL; return -1; } res_riempi(st); return 0; }
+void res_nclose(res_state st)   { if (st) st->options &= ~(unsigned long)RES_INIT; }
+void res_close(void)            { res_nclose(&_res); }
+struct __res_state *__res_state(void) { return &_res; }
+
+int res_mkquery(int op, const char *dname, int classe, int tipo, const unsigned char *dati,
+                int datilen, const unsigned char *newrr, unsigned char *buf, int buflen)
+{
+    int n;
+
+    (void)dati; (void)datilen; (void)newrr;     /* QUERY only, as glibc */
+    if (op != 0 || buflen < 0) { errno = EINVAL; return -1; }
+    n = dns_componi(dname, classe, tipo, op, buf, (unsigned int)buflen);
+    if (n < 0) { errno = E_MSGSIZE; return -1; }
+    return n;
+}
+
+int res_nmkquery(res_state st, int op, const char *dname, int classe, int tipo,
+                 const unsigned char *dati, int datilen, const unsigned char *newrr,
+                 unsigned char *buf, int buflen)
+{
+    (void)st;
+    return res_mkquery(op, dname, classe, tipo, dati, datilen, newrr, buf, buflen);
+}
+
+int res_send(const unsigned char *msg, int msglen, unsigned char *risp, int rlen)
+{
+    int n;
+
+    if (!msg || msglen < 12 || !risp || rlen < 12) { errno = EINVAL; return -1; }
+    n = dns_manda(msg, (unsigned int)msglen, risp, (unsigned int)rlen);
+    if (n < 0) { errno = n == -3 ? ETIMEDOUT : E_CONNREFUSED; return -1; }
+    return n;
+}
+
+int res_nsend(res_state st, const unsigned char *msg, int msglen, unsigned char *risp, int rlen)
+{
+    (void)st;
+    return res_send(msg, msglen, risp, rlen);
+}
+
+int res_query(const char *dname, int classe, int tipo, unsigned char *risp, int rlen)
+{
+    unsigned char q[300];
+    int           o, n, rc;
+
+    if (!dname || !risp || rlen < 12) { h_errno = 3; errno = EINVAL; return -1; }
+    o = dns_componi(dname, classe, tipo, 0, q, sizeof(q));
+    if (o < 0) { h_errno = 3; errno = E_MSGSIZE; return -1; }
+    n = dns_manda(q, (unsigned int)o, risp, (unsigned int)rlen);
+    if (n < 0) { h_errno = n == -3 ? 2 : 3; return -1; }
+    rc = risp[3] & 0x0F;
+    if (rc == 3) { h_errno = 1; return -1; }                    /* NXDOMAIN */
+    if (rc == 2) { h_errno = 2; return -1; }                    /* SERVFAIL */
+    if (rc != 0) { h_errno = 3; return -1; }
+    if (risp[6] == 0 && risp[7] == 0) { h_errno = 4; return -1; } /* no records */
+    return n;
+}
+
+int res_nquery(res_state st, const char *dname, int classe, int tipo, unsigned char *risp, int rlen)
+{
+    (void)st;
+    return res_query(dname, classe, tipo, risp, rlen);
+}
+
+int res_querydomain(const char *nome, const char *dominio, int classe, int tipo,
+                    unsigned char *risp, int rlen)
+{
+    char   tutto[NS_MAXDNAME + 2];
+    size_t a, b;
+
+    if (!nome) { h_errno = 3; return -1; }
+    if (!dominio || !dominio[0]) return res_query(nome, classe, tipo, risp, rlen);
+    a = strlen(nome); b = strlen(dominio);
+    if (a && nome[a - 1] == '.') a--;
+    if (a + 1 + b + 1 > sizeof(tutto)) { h_errno = 3; errno = E_MSGSIZE; return -1; }
+    memcpy(tutto, nome, a); tutto[a] = '.'; memcpy(tutto + a + 1, dominio, b + 1);
+    return res_query(tutto, classe, tipo, risp, rlen);
+}
+
+int res_nquerydomain(res_state st, const char *nome, const char *dominio, int classe, int tipo,
+                     unsigned char *risp, int rlen)
+{
+    (void)st;
+    return res_querydomain(nome, dominio, classe, tipo, risp, rlen);
+}
+
+int res_search(const char *dname, int classe, int tipo, unsigned char *risp, int rlen)
+{
+    char   n[NS_MAXDNAME + 1];
+    size_t l;
+
+    if (!dname) { h_errno = 3; return -1; }
+    l = strlen(dname);
+    if (l == 0 || l > NS_MAXDNAME) { h_errno = 3; errno = E_MSGSIZE; return -1; }
+    memcpy(n, dname, l + 1);
+    if (l > 1 && n[l - 1] == '.') n[l - 1] = 0;         /* absolute: the root dot */
+    return res_query(n, classe, tipo, risp, rlen);
+}
+
+int res_nsearch(res_state st, const char *dname, int classe, int tipo, unsigned char *risp, int rlen)
+{
+    (void)st;
+    return res_search(dname, classe, tipo, risp, rlen);
+}
+
+/* a name of the message at src in dotted text; the bytes it takes at src
+ * (a pointer is 2), or -1: past eom, a pointer loop, too long for dst */
+int dn_expand(const unsigned char *msg, const unsigned char *eom, const unsigned char *src,
+              char *dst, int dstsiz)
+{
+    const unsigned char *p = src;
+    int                  usati = -1, scritti = 0, salti = 0;
+
+    if (!msg || !eom || !src || !dst || dstsiz <= 0 || src < msg || src >= eom) return -1;
+    for (;;) {
+        unsigned int l;
+
+        if (p >= eom) return -1;
+        l = *p;
+        if ((l & 0xC0) == 0xC0) {
+            unsigned int off;
+
+            if (p + 1 >= eom) return -1;
+            off = (l & 0x3F) << 8 | p[1];
+            if (usati < 0) usati = (int)(p + 2 - src);
+            if (++salti > 127 || msg + off >= eom) return -1;   /* a loop */
+            p = msg + off;
+            continue;
+        }
+        if (l & 0xC0) return -1;                /* 0x40, 0x80: not used */
+        p++;
+        if (l == 0) break;
+        if (p + l > eom) return -1;
+        if (scritti && scritti + 1 >= dstsiz) return -1;
+        if (scritti) dst[scritti++] = '.';
+        if (scritti + (int)l + 1 > dstsiz) return -1;
+        {
+            unsigned int i;
+
+            for (i = 0; i < l; i++) {
+                unsigned char c = p[i];
+
+                /* the escapes of dn_expand: \. \\ and \DDD for the rest */
+                if (c == '.' || c == '\\') {
+                    if (scritti + 3 > dstsiz) return -1;
+                    dst[scritti++] = '\\'; dst[scritti++] = (char)c;
+                } else if (c <= 0x20 || c >= 0x7F) {
+                    if (scritti + 5 > dstsiz) return -1;
+                    dst[scritti++] = '\\';
+                    dst[scritti++] = (char)('0' + c / 100);
+                    dst[scritti++] = (char)('0' + c / 10 % 10);
+                    dst[scritti++] = (char)('0' + c % 10);
+                } else dst[scritti++] = (char)c;
+            }
+        }
+        p += l;
+    }
+    if (scritti + 1 > dstsiz) return -1;
+    dst[scritti] = 0;
+    if (scritti == 0 && dstsiz > 1) { dst[0] = '.'; dst[1] = 0; }   /* the root */
+    if (usati < 0) usati = (int)(p - src);
+    return usati;
+}
+
+/* dotted text in labels at dst; no compression (dnptrs is allowed to be
+ * NULL in the interface, and an uncompressed name is always valid) */
+int dn_comp(const char *src, unsigned char *dst, int dstsiz, unsigned char **dnptrs,
+            unsigned char **lastdnptr)
+{
+    int o = 0;
+    const char *s = src;
+
+    (void)dnptrs; (void)lastdnptr;
+    if (!src || !dst || dstsiz <= 0) return -1;
+    if (s[0] == '.' && s[1] == 0) s++;
+    while (*s) {
+        unsigned char lab[64];
+        int           l = 0;
+
+        while (*s && *s != '.') {
+            int c = (unsigned char)*s++;
+
+            if (c == '\\' && *s) {
+                if (s[0] >= '0' && s[0] <= '9' && s[1] >= '0' && s[1] <= '9' && s[2] >= '0' && s[2] <= '9') {
+                    c = (s[0] - '0') * 100 + (s[1] - '0') * 10 + (s[2] - '0');
+                    s += 3;
+                    if (c > 255) return -1;
+                } else c = (unsigned char)*s++;
+            }
+            if (l >= 63) return -1;
+            lab[l++] = (unsigned char)c;
+        }
+        if (l == 0) return -1;                  /* an empty label */
+        if (o + 1 + l + 1 > dstsiz || o + 1 + l > 254) return -1;
+        dst[o++] = (unsigned char)l;
+        memcpy(dst + o, lab, (size_t)l); o += l;
+        if (*s == '.') s++;
+    }
+    if (o + 1 > dstsiz) return -1;
+    dst[o++] = 0;
+    return o;
+}
+
+/* the bytes of the name at ptr, or -1 */
+int dn_skipname(const unsigned char *ptr, const unsigned char *eom)
+{
+    const unsigned char *p = ptr;
+
+    if (!ptr || !eom) return -1;
+    while (p < eom) {
+        unsigned int l = *p;
+
+        if ((l & 0xC0) == 0xC0) return p + 2 <= eom ? (int)(p + 2 - ptr) : -1;
+        if (l & 0xC0) return -1;
+        p += 1 + l;
+        if (l == 0) return (int)(p - ptr);
+    }
+    return -1;
+}
+
+unsigned int ns_get16(const unsigned char *p) { return (unsigned int)p[0] << 8 | p[1]; }
+unsigned long ns_get32(const unsigned char *p)
+{
+    return (unsigned long)p[0] << 24 | (unsigned long)p[1] << 16 | (unsigned long)p[2] << 8 | p[3];
+}
+void ns_put16(unsigned int v, unsigned char *p)  { p[0] = (unsigned char)(v >> 8); p[1] = (unsigned char)v; }
+void ns_put32(unsigned long v, unsigned char *p)
+{
+    p[0] = (unsigned char)(v >> 24); p[1] = (unsigned char)(v >> 16);
+    p[2] = (unsigned char)(v >> 8);  p[3] = (unsigned char)v;
+}
+/* the old names (BIND 4), still declared by some programs */
+unsigned short _getshort(const unsigned char *p) { return (unsigned short)ns_get16(p); }
+unsigned int _getlong(const unsigned char *p)    { return (unsigned int)ns_get32(p); }
 
 struct hostent *gethostbyname(const char *nome)
 {

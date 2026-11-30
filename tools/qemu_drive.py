@@ -226,6 +226,29 @@ def vai(mon, tx, ty, a=None):
             break
     if punta_x is None:
         return None
+    # ! THE POINTER HAS SHAPES (wserver 0.022, voce 139): the first changed
+    # pixel is the tip of the arrow and of the hand - the hot spot is one row
+    # below, in the middle of that first run - but over a text control it is
+    # the top serif of the text beam, whose hot spot is in its middle, 11
+    # rows lower (tools/cursori/png2c.py). The width is measured over the
+    # first three changed rows: the beam's top edge dips in the middle, so its
+    # first row is only the left serif's tip. 10 pixels or more is the beam
+    # (13), less the hand (8) or the arrow (5).
+    fine = punta_x
+    o = (punta_y * w + fine) * 3
+    while fine + 1 < w and a[o + 3:o + 6] != b[o + 3:o + 6]:
+        fine += 1
+        o += 3
+    sx, dx_ = punta_x, punta_x
+    for yy in range(punta_y, min(h, punta_y + 3)):
+        for xx in range(max(0, punta_x - 2), min(w, punta_x + 17)):
+            o = (yy * w + xx) * 3
+            if a[o:o + 3] != b[o:o + 3]:
+                sx, dx_ = min(sx, xx), max(dx_, xx)
+    if dx_ - sx + 1 >= 10:
+        punta_x, punta_y = (sx + dx_) // 2, punta_y + 11
+    else:
+        punta_x, punta_y = (punta_x + fine) // 2, punta_y + 1
     # ! ONLY A SMALL CORRECTION: a first changed pixel far away is something
     # else that changed (a control lit up under the pointer), not the tip.
     # ! QEMU's SHORTFALL IS THE SAME IN x AND y, and at 32 bits it is 20 or 30

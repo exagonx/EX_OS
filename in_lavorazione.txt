@@ -226,9 +226,12 @@ GRUPPO  VOCI             COSA
  --     61 76            solo se ricompare (76: orologio in FAULT, 3/11)
  --     77               seguiti del 3-4/11: H.264 Firefox, Firefox 32, repo 64 da
                          pubblicare, ExPackage sul portatile, statici rimasti
+ --     139              (30/11) Puntatori del mouse di cristallo, meno squadrati
  --     138              (30/11) VLC dal menu: solo la finestra Apri (vlcapri con
-                         -I dummy), l'interfaccia Qt c'e' ma non si usa
- --     137              (30/11) Thunderbird nel netinst con l'icona in Internet
+                         -I dummy), l'interfaccia Qt c'e' ma non si usa - FATTA
+ --     137              (30/11) Exbird (Thunderbird) nel netinst, icona in Internet;
+                         nome e icone di cristallo; barre bianche su bianco - 64 bit
+                         sul .253, restano 32 bit ed Exilla
  --     136              (30/11) disco in QEMU 10-20 volte piu' lento di quanto
                          registrato (prova_disco_veloce 64), non e' ext4.mod 0.011
  --     135              (30/11, URGENTE) appunti di tutta la scrivania nel wserver
@@ -10638,6 +10641,189 @@ tools/netinst/velocita tolto da netinst.
       17/11, DOPO IL RIAVVIO NELLA 0.343: il telnetd 0.015 dell'avvio, porta
       23, telnet_piu_prova.py 6 su 6.
 
+  141. GRIGLIA (GRID/GRIDBOX) NEL TOOLKIT, PER EXIDE, COLLEGABILE A MARIADB
+      (l'utente, 30/11/2026: "in futuro serviranno tabelle stile grid e
+      gridbox, dati a righe e colonne accessibili per riferimento come le
+      gridbox di Windows; exide e toolkit li gestiranno con
+      ex_gridbox_readcell(char name[], int row, int column, &data) e
+      ex_gridbox_writecell(...), &data char, int, string o altro (da
+      chiarire); un evento on_gridbox_change(char name[]) { runmyevent();
+      return 0; }; e funzioni per collegare un database come mariadb:
+      ex_gridbox_database(name, databasename, username, password,
+      urldatabase, prefix, int read/write/refresh)").
+      L'IDEA E' COERENTE con ExWin (fatto a forma di VB6) e con exide
+      (il doppio clic genera l'handler dell'evento). PROPOSTE DA DECIDERE
+      CON L'UTENTE prima di cominciare:
+      a) RIFERIMENTO: nel toolkit un controllo e' un ExWindow (+ l'id
+         dell'evento), non un nome. Cercare per stringa a ogni cella e'
+         lento e un nome sbagliato si scopre solo girando. Proposta: le
+         funzioni prendono l'ExWindow; exide genera un puntatore col nome
+         del controllo (Griglia1), quindi il codice si legge uguale:
+         ex_grid_get_text(Griglia1, r, c, buf, max). Per chi vuole il nome
+         (script, Basic) un ex_find("Griglia1") che rende l'ExWindow.
+      b) &data: con un void* la funzione non sa quanto e' grande ne' che
+         tipo e': un int scritto dove c'era posto per un char rompe la
+         memoria. Proposta: ogni COLONNA ha un tipo (testo, intero,
+         decimale, data, casella si/no, come una colonna di database) e
+         funzioni tipizzate: ex_grid_get_text/set_text (con la misura del
+         buffer), get_int/set_int, get_double/set_double; oppure una
+         ExCella { tipo; union {...} } per chi scrive codice generico.
+      c) EVENTO: on_change che dice anche QUALE cella (griglia, riga,
+         colonna) e il valore nuovo; il ritorno puo' RIFIUTARE la modifica
+         (convalida: 0 accetta, altro rifiuta e la cella torna com'era).
+         Altri eventi: selezione cambiata, doppio clic su una cella,
+         intestazione di colonna cliccata (ordinamento).
+      d) DATABASE: separato dalla griglia e fuori da exwin.so (una libreria
+         exdb.so che usa libmariadb.so condivisa, caricata solo da chi la
+         vuole; memoria "librerie di terzi condivise"):
+           ex_db_open(server, database, utente, password) -> connessione
+           ex_grid_bind(griglia, conn, "tabella" o "SELECT ...")
+           ex_grid_refresh(griglia), ex_grid_save(griglia)
+         invece di un int read/write/refresh in una chiamata sola. La
+         password NON nel sorgente del programma: da un file di
+         configurazione dell'utente o chiesta all'avvio. Scrivere vuole la
+         chiave primaria della tabella (per sapere quale riga aggiornare)
+         e dire se un altro ha cambiato la riga nel frattempo. "prefix":
+         da chiarire (prefisso dei nomi delle tabelle?).
+      e) NESSUN TETTO: righe e colonne senza numero fisso; con una tabella
+         da milioni di righe la griglia chiede al programma o al database
+         solo le righe che si vedono (modo "virtuale", come le liste
+         virtuali di Windows).
+      DECISO DALL'UTENTE (30/11/2026): a) la variabile, non la stringa - SI';
+      b) ogni colonna ha un tipo - SI'; c) l'evento: l'utente non sa se
+      void o int -> proposta int (0 accetta, altro rifiuta), exide genera
+      la funzione gia' con "return 0;", da confermare; d) database separato
+      dalla griglia, con PROVIDER per tipo di sorgente scelto quando si
+      collega: file, CSV, rete, archivio, database di rete, SQL (MariaDB)
+      o altro - un'interfaccia sola (apri, leggi righe, scrivi riga,
+      chiudi), un provider per tipo, la griglia non sa da dove vengono i
+      dati; e) nessun tetto, le barre di scorrimento mostrano cio' che e'
+      caricato. IN PIU' (l'utente): dimensioni della griglia e larghezza
+      delle colonne personalizzabili (anche trascinando il bordo
+      dell'intestazione); etichetta col nome della griglia visibile o
+      nascosta a scelta; riga d'intestazione delle colonne e numeri delle
+      righe come un foglio di calcolo di LibreOffice o Excel.
+      ORDINE: prima la griglia nel toolkit (dati in memoria, tipi,
+      eventi), poi exide (strumento Griglia, proprieta' colonne, evento),
+      poi exdb.so con MariaDB; prova in QEMU a 32 e 64 bit.
+
+  140. IL MENU AVVIO CON GRUPPI E SOTTOGRUPPI, GESTITO DA IMPOSTAZIONI
+      (l'utente, 30/11/2026: "in Program Manager di exwin, su Impostazioni
+      tab Sistema c'e' applicazioni del menu: questo nella nuova finestra
+      deve poter creare anche i gruppi e sottogruppi, gestire tutte le app;
+      non so se conviene continuare con il file dati o creare una struttura
+      a directory come avviene in Windows 9x...10; la modalita' del database
+      attuale mi piace anche se non capisco dove si trova").
+      DOVE STA OGGI: /exwin/lib/applicazioni.txt (dal CD /cdrom/exwin/lib/),
+      una riga per voce "Gruppo/Nome | percorso | icona | ram=..."; il gruppo
+      e' gia' il pezzo prima della barra (Internet/Exilla). Lo scrivono pm
+      ("Applicazioni del menu...") e netupdate (menu_metti/menu_togli/
+      menu_ricupera, voci dei pacchetti).
+      DIFETTI GIA' VISTI (da togliere comunque, memoria "nessun tetto fisso"):
+      pm.c legge al massimo 8 KB (char buf[8192]) e APP_MAX 48 voci - con
+      Exilla, Exbird, VLC, Qt e i programmi dell'utente ci si arriva.
+      DECISO DALL'UTENTE (30/11/2026, correzioni.txt): RESTA UN FILE, NON
+      CARTELLE, MA CAMBIA FORMATO: /exwin/lib/applicazioni.cfg al posto di
+      applicazioni.txt, a etichette (il pm legge le etichette, non il
+      rientro; si puo' rientrare per leggerlo meglio). L'esempio dell'utente:
+        <mainmenu>
+          <submenu=Applicazioni>
+            <program>
+              <programname=MyApp>
+              <programpath=/bin/myapp>
+              <programicon=/exwin/icon/myapp.ico>
+              <programram=2048>
+            </program>
+            ...
+          </submenu>
+          <submenu=Utils> ... </submenu>
+        </mainmenu>
+      DA FARE:
+      - sottogruppi: <submenu> dentro <submenu>, quanti livelli si vuole;
+        un gruppo vuoto e' un <submenu=..></submenu> senza programmi;
+      - AVVIO AUTOMATICO (l'utente, 30/11): dentro <program>, prima o dopo
+        <programram>, <autostart> = parte quando la scrivania e' pronta,
+        <autostart=30> = 30 secondi dopo. Prende il posto di @avvio, e i
+        programmi che partono da soli possono essere piu' d'uno. Con lo
+        stesso ritardo partono nell'ordine del file; l'@avvio di oggi
+        diventa <autostart> nella voce di quel programma;
+      - PROGRAMMI NASCOSTI (l'utente, 30/11): <hiddenprogram> ...
+        </hiddenprogram> allo stesso livello di <mainmenu>, con i suoi
+        <submenu> e <program> come il menu, ma non mostrati nel menu Avvio
+        (servizi che partono con <autostart>, programmi che si aprono per
+        tipo di file). Impostazioni li mostra in un ramo suo, per spostare
+        una voce fra menu e nascosti;
+      - lettore unico in exwin.so (l'albero del menu), usato da pm,
+        Impostazioni, netupdate (che e' statico: lo stesso sorgente
+        compilato dentro), exbrowser/exide se cercano le icone per percorso;
+        nessun tetto: file letto intero, voci e livelli senza numero fisso;
+      - netupdate: la voce di un pacchetto nel catalogo dice il gruppo
+        (menu = Internet/Exilla | ...) e si mette dentro quel <submenu>,
+        creandolo se manca; -remove la toglie; menu_ricupera conserva le
+        voci dell'utente quando il sistema pubblica un menu nuovo;
+      - passaggio: alla prima volta netupdate (e il pm se trova solo il
+        .txt) converte applicazioni.txt in applicazioni.cfg tenendo le voci
+        dell'utente, poi il .txt va in .old;
+      - LA FINESTRA (l'utente, 30/11): Impostazioni > Sistema >
+        Applicazioni del menu mostra un albero, i gruppi come cartelle
+        (menu e nascosti), si creano/rinominano/spostano/cancellano gruppi
+        e voci; scelta una voce, accanto la sua scheda: nome, percorso
+        (Sfoglia), icona (con l'anteprima), RAM, casella "parte da solo" e
+        i secondi di ritardo, casella "nascosto". Si scrive con Salva/
+        Applica, non a ogni clic (un file mezzo scritto). IL CONTROLLO AD
+        ALBERO VA NEL TOOLKIT (l'utente, 30/11): in exwin.so, per tutti -
+        ExIDE (progetti), file manager, Impostazioni; prima l'albero, poi
+        la finestra;
+      - netupdate -verifica avvisa se c'e' ancora solo applicazioni.txt;
+      - prova in QEMU a 32 e 64 bit, help, novita, README.
+
+  139. PUNTATORI DEL MOUSE NUOVI, DI CRISTALLO (l'utente, 30/11/2026:
+      "mettere in coda un nuovo design del puntatore del mouse, c'e' un file
+      zip all'interno di exwin/icon, questo e' un primo esempio, certo se
+      riesci a renderlo meno squadrato sarebbe bello").
+      IL PRIMO ESEMPIO: exwin/icon/exos-cursori.zip - quattro forme 32x32
+      ARGB non premoltiplicato (freccia, testo I-beam, freccia con clessidra
+      "sistema carico", clessidra animata in 7 fotogrammi: 4 di sabbia da
+      400 ms e 3 di rotazione da 90 ms, ciclo di 1870 ms), cristallo azzurro
+      col contorno #0C2638 e la sabbia d'oro, ombra a +1/+2; disegni in ASCII
+      art (tools/gen_cursors.py), png2c.py, un modulo C con save-under e
+      fusione alfa per 32/24/16 bpp, anteprima.png su fondo chiaro, blu e
+      scuro.
+      DA FARE:
+      - meno squadrati: ora pixel art a scalini -> disegnarli come le icone
+        di cristallo (tools/icone-cristallo.py: poligoni grandi ridotti,
+        bordi morbidi con l'alfa), stessa tavolozza e stesse forme;
+      - la misura secondo lo schermo, non un numero fisso;
+      - in wserver al posto del puntatore di adesso, con le forme che i
+        programmi chiedono (Gecko: testo, attesa, la mano dei link - manca
+        nel pacchetto - e le frecce di ridimensionamento dei bordi);
+      - la clessidra animata dove oggi c'e' la finestrella "attendere";
+      - provare a 1366x768 (il portatile) e sul .253, in 16 e 32 bpp.
+      FATTO (l'utente: "potresti gia' lavorarci da adesso"): il modulo
+      dell'utente (ex_cursor.h/.c) in drivers/wserver/cursori, intatto
+      tranne cinque forme in fondo all'enum (mano, frecce di ridimensionamento
+      oe, ns, nose, neso); i disegni rifatti morbidi da
+      tools/cursori/cursori-cristallo.py (poligoni a 8x ridotti, contorni
+      tondi, ombra sfumata, stessa tavolozza e stessi fotogrammi), il C dal
+      suo png2c.py (nel repository: la macchina di costruzione non ha PIL).
+      wserver 0.022: ex_cursor_compose sul rettangolo sporco (legge l'ombra
+      in RAM, mai lo schermo); WIN_MSG_PUNTATORE (forma della finestra, id 0
+      = "occupato" su tutto lo schermo finche' vive chi l'ha detto) e
+      WIN_MSG_PUNTATORE_ZONE (rettangoli con la loro forma, come proponeva il
+      README dell'utente: il server sceglie da solo, nessun messaggio a ogni
+      movimento); la presa e il ridimensionamento con la freccia diagonale;
+      la clessidra gira a orologio nel ciclo principale. exwin.so 0.032:
+      aree, caselle e Terminale mandano le loro zone quando cambiano
+      (impronta), ex_window_pointer, ex_pointer_busy. attesa 0.007:
+      occupato sullo schermo, clessidra che gira sopra la finestrella.
+      tools/qemu_drive.py vai(): trova il punto attivo anche della I (la
+      prima riga cambiata e' la grazia). Prova: tools/prova_puntatori.sh
+      6 su 6 a 32 e 64 bit; prova_appunti 10 su 10 a 32 e 64.
+      DA FARE: Gecko (Exilla, Exbird: nsWindow::SetCursor -> WIN_MSG_PUNTATORE,
+      la mano sui collegamenti) a costruzioni finite; la misura secondo lo
+      schermo (48 px sopra i 1600?); Qt; il .253 e il portatile.
+      STATO: in corso.
+
   138. VLC DAL MENU APRE SOLO LA FINESTRA APRI, NON LA SUA INTERFACCIA
       (l'utente, 30/11/2026: "vlc quando viene avviato continua a mostrare
       solo la schermata di selezione file invece che la sua interfaccia di
@@ -10651,7 +10837,17 @@ tools/netinst/velocita tolto da netinst.
       --no-qt-privacy-ask, con il file se ne riceve uno, per "Apri con" del
       file manager); avviso del suono spento mantenuto; netupdate porta il
       lanciatore nuovo e riscrive la riga menu; provare col portatile.
-      STATO: in coda, dopo l'esclusiva delle schede (voce 133).
+      FATTO (30/11): vlcapri 0.002 avvia vlc -I qt --no-qt-privacy-ask
+      (col file se ne riceve uno); senza libqt_plugin.so fa come prima e
+      dice netupdate -install:vlc. Verifica vlc.sh: vlcapri 0.001 o niente
+      plugin Qt -> lo dice. Nota del catalogo aggiornata. Sul .253 col
+      netupdate: l'utente "vlc si vede e mi piace".
+      E: Qt diceva "using Latin-1 for conversion, iconv_open failed" (Qt con
+      posix_libiconv cerca il set di caratteri nel nome della locale, e su
+      EX-OS non c'era): exwin 0.003 mette LANG=C.UTF-8 alla sessione di
+      ExWin se manca (la console resta CP437). Prova di Qt (QT_AMBIENTE=
+      "LANG=C.UTF-8"): 14 su 14 e l'avviso di iconv non c'e' piu'.
+      STATO: FATTA.
 
   137. THUNDERBIRD NEL NETINST, CON L'ICONA IN INTERNET COME EXILLA
       (l'utente, 30/11/2026: "apparira' thunderbird sul 253 come icona nel
@@ -10662,7 +10858,61 @@ tools/netinst/velocita tolto da netinst.
       netupdate -install:thunderbird e tolta da -remove; la verifica di
       netupdate. Prima: il titolo "Thunderbird Daily" (branding) e le icone
       vuote della barra di formattazione (voce 103).
-      STATO: in coda, dopo la 138.
+      NOME (l'utente, 30/11: "thunderbird e' marchio registrato ... devo
+      cambiare il nome come ho fatto con exilla chiamandolo exbird?"):
+      EXBIRD. Icone (l'utente): una volpe di cristallo per Exilla, un passero
+      di cristallo per Exbird, "se riesci a generarle bene altrimenti lo faro'
+      io"; EX-OS pubblicato non contiene ne' Exilla ne' Exbird, si installano
+      a parte a scelta dell'utente.
+      FATTO (da provare): tools/icone-cristallo.py (le due icone a faccette,
+      disegnate a 1024 e ridotte), tools/branding-exos.py (browser/branding/
+      exilla e comm/mail/branding/exbird rifatte a ogni costruzione da
+      gecko-costruisci.sh: nomi in brand.ftl/.properties/.dtd e configure.sh,
+      icone, loghi), --with-branding nei quattro mozconfig; exwin/bin/exbird
+      (lanciatore 0.001, profilo ~/.exbird/profilo, registro
+      ~/.exbird/thunderbird.log); exilla_64/128.ico ora la volpe; in
+      tools/mknetinst.sh il pacchetto [exbird] (pacchetti/exbird.txt, pezzi,
+      .so spogliate, riga Internet/Exbird (posta), ram=1024); verifica
+      tools/netinst/verifiche/exbird.sh. Il nome "Exbird" non risulta usato
+      da altri programmi di posta (ricerca del 30/11).
+      LE ICONE VUOTE (30/11): misurato con userChrome.css nella prova
+      (TB_USERCHROME): un colore sul pulsante le accende tutte, quello
+      ereditato dalla barra no; il colore della barra le accende. EX-OS
+      risponde -moz-platform: linux, toolbar.css colora ogni barra con
+      -moz-headerbar/-moz-headerbartext, e i ripieghi chiari di Gecko non li
+      hanno: bianco su bianco. widget/exos/nsLookAndFeel.cpp da' il grigio dei
+      dialoghi di ExWin e il testo nero (i colori scuri ci sono gia').
+      PROVATO: tools/thunderbird-exos/prova.sh 64 tutto a posto, titolo
+      "Exbird", le 15 icone della barra visibili; netinst_64 sul server
+      locale; sul .253 netupdate -install:exbird -yes, verifica a posto,
+      riga Internet/Exbird (posta) nel menu; riavviato, netupdate -verifica
+      tutto a posto.
+      Exbird 32 provato (tutto a posto, le icone), patch rifatte (456).
+      LA RUOTA CHE GIRA (l'utente sul .253, 30/11: nome e indirizzo gmail,
+      "rimane in attesa con la ruota che gira in continuazione"): misurato
+      con tools/thunderbird-exos/prova-account.sh (profilo senza account,
+      mail.setup.loglevel, MOZ_LOG): le richieste HTTPS rispondono in meno di
+      un secondo (anche il 200 dell'ISPDB per gmail), ma la ricerca MX
+      (DNS.worker.mjs, ctypes su libresolv) non trova la libreria, il worker
+      lancia un Error che non sa rimandare e la promessa resta appesa.
+      L'utente: "implementa completamente res_query o clona la libreria".
+      FATTO: res_query, res_search, res_querydomain, res_mkquery, res_send,
+      le forme res_n*, dn_expand, dn_comp, dn_skipname, ns_get16/32 e
+      ns_put16/32 nella libc (come glibc dalla 2.34) sopra il DNS di
+      getaddrinfo (dns_componi, dns_manda, TCP se la risposta e' troncata);
+      resolv.h e arpa/nameser.h; /lib/libresolv.so.2 nomina la libc
+      (tools/costruisci-ld.sh, nelle due ISO); dlsym su una libreria in un
+      programma statico cerca anche nella libc (lib/libc_dl.c), come Linux.
+      tools/prova_resolv.sh tutto a posto a 32 e 64; prova-account.sh 64:
+      "Account settings found automatically" (IMAP gmail, OAuth2).
+      IL REGISTRO MANCAVA anche sul .253: firefox/thunderbird pesano 460 KB
+      con le librerie condivise, sotto gli 8 MB di ex_spawn_program, partiva
+      senza attesa (niente registro, niente finestrella): exwin.so 0.033
+      ex_spawn_big, exilla 0.010, exbird 0.002; le verifiche avvisano.
+      DA FARE: Exilla 32 e 64 con la volpe e le barre, patch di Exilla,
+      netinst 32; l'accesso OAuth2 a Google dal .253 (l'utente, col suo
+      account).
+      STATO: in corso.
 
   136. DISCO IN QEMU 10-20 VOLTE PIU' LENTO DI QUANTO REGISTRATO (30/11/2026,
       trovato misurando la voce 134, in coda).

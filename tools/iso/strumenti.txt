@@ -567,7 +567,7 @@ solo  = src/vlc
 menu  = Multimedia/VLC | /exos/bin/vlcapri | /exos/share/vlc/vlc_64.ico
 
 nota  = vlc film.mp4  (vlc -I dummy --no-video brano.ogg senza ExWin)
-nota  = Dalla scrivania: Avvio > Multimedia > VLC sceglie il file (vlcapri)
+nota  = Dalla scrivania: Avvio > Multimedia > VLC apre VLC con i suoi menu (vlcapri)
 nota  = vlc -I qt film.mp4: l'interfaccia con i menu (Qt 5); il video sta
 nota  = nella sua finestra. vlc -I ncurses brano.ogg: quella di testo.
 

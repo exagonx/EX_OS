@@ -113,6 +113,9 @@ typedef struct {
      * quasi tutte le finestre. Vedi ex_set_icon(). */
     unsigned int  icona;
     unsigned int  icona_lato;
+    /* top level only: the fingerprint of the pointer zones last sent
+     * (WIN_MSG_PUNTATORE_ZONE, exwin.so 0.032, voce 139); 0 = none sent */
+    unsigned int  punt_impronta;
 } Oggetto;
 
 #define CL_FINESTRA     1
@@ -1698,14 +1701,13 @@ int ex_type_set(const char *tipo, const char *prog)
  * ============================================================================= */
 #define EX_ATTESA_SOGLIA (8u * 1024u * 1024u)
 
-int ex_spawn_program(const char *path, char *const argv[], const char *nome)
+/* through attesa: the box, and EXWIN_LOG written; <0 if attesa is missing */
+static int spawn_con_attesa(const char *path, char *const argv[], const char *nome)
 {
     static const char *const attese[2] = { "/exwin/bin/attesa", "/cdrom/exwin/bin/attesa" };
-    struct stat st;
-    int         i;
+    int i;
 
-    if (!path || !argv) return -1;
-    if (stat(path, &st) == 0 && (unsigned long)st.st_size >= EX_ATTESA_SOGLIA) {
+    {
         char *av[32];
         int   n = 0, k;
 
@@ -1724,7 +1726,32 @@ int ex_spawn_program(const char *path, char *const argv[], const char *nome)
             if (pid >= 0) return pid;
         }
     }
+    return -1;
+}
+
+int ex_spawn_program(const char *path, char *const argv[], const char *nome)
+{
+    struct stat st;
+    int         pid;
+
+    if (!path || !argv) return -1;
+    if (stat(path, &st) == 0 && (unsigned long)st.st_size >= EX_ATTESA_SOGLIA &&
+        (pid = spawn_con_attesa(path, argv, nome)) >= 0)
+        return pid;
     return spawn_ex(path, argv, environ, 0, 0);
+}
+
+/* ! A SMALL FILE CAN BE A BIG PROGRAM (exwin.so 0.033, 30 November 2026):
+ * since Exilla and Exbird use shared libraries the firefox/thunderbird file
+ * is 460 KB and libxul.so 200 MB - ex_spawn_program started them directly,
+ * with no box and no log (attesa writes EXWIN_LOG). The caller knows. */
+int ex_spawn_big(const char *path, char *const argv[], const char *nome)
+{
+    int pid;
+
+    if (!path || !argv) return -1;
+    pid = spawn_con_attesa(path, argv, nome);
+    return pid >= 0 ? pid : spawn_ex(path, argv, environ, 0, 0);
 }
 
 int ex_open_file(const char *percorso, char *prog, unsigned int max)
@@ -3511,12 +3538,81 @@ static unsigned int *retro_nuovo(unsigned int *zona, unsigned int passo,
     return b;
 }
 
+/* =============================================================================
+ * punt_zone - the text controls of a window, told to the server with their
+ * pointer shape (exwin.so 0.032, voce 139). The server shows the text beam
+ * over them by itself: no message at every mouse move, as the user's README
+ * of the crystal pointers asks. Sent from ex_update, and only when the list
+ * changed (a fingerprint of it): a window that redraws its text at every key
+ * sends nothing more.
+ * ============================================================================= */
+static void punt_zone(Oggetto *r)
+{
+    unsigned char buf[IPC_MSG_MAX_DATA];
+    WinPuntZone *t = (WinPuntZone *)buf;
+    WinPuntZona *z = (WinPuntZona *)(buf + sizeof(WinPuntZone));
+    unsigned int n = 0, imp = 2166136261u, k;
+    int i;
+
+    for (i = 0; i < (int)g_ogg_posti && n < WIN_PUNT_ZONE_MAX; i++) {
+        Oggetto *o = &(*OGG(i));
+        int ox, oy;
+
+        if (!o->usato || o->padre == 0 || !(o->stile & EX_VISIBLE)) continue;
+        if (o->stile & EX_DISABLED) continue;
+        if (o->classe != CL_TESTO && o->classe != CL_AREA && o->classe != CL_TERMINALE) continue;
+        if (radice((ExWindow)(i + 1)) != r) continue;
+        origine(o, &ox, &oy);
+        z[n].x = ox + o->x;
+        z[n].y = oy + o->y;
+        z[n].w = (unsigned int)o->w;
+        z[n].h = (unsigned int)o->h;
+        z[n].forma = WIN_PUNT_TESTO;
+        n++;
+    }
+    for (k = 0; k < n * sizeof(WinPuntZona); k++)
+        imp = (imp ^ ((unsigned char *)z)[k]) * 16777619u;
+    imp = (imp ^ n) | 1u;               /* never 0: 0 is "nothing sent yet" */
+    if (imp == r->punt_impronta) return;
+    if (r->punt_impronta == 0 && n == 0) { r->punt_impronta = imp; return; }
+    t->id = r->win_id;
+    t->n  = n;
+    if (ipc_send((unsigned int)g_server, WIN_MSG_PUNTATORE_ZONE, buf,
+                 sizeof(WinPuntZone) + n * sizeof(WinPuntZona)) >= 0)
+        r->punt_impronta = imp;
+}
+
+/* WIN_MSG_PUNTATORE: the shape over the whole window (see exwin.h); id 0 of
+ * ex_pointer_busy is the whole screen */
+void ex_window_pointer(ExWindow f, int forma)
+{
+    Oggetto   *r = radice(f);
+    WinRegione w;
+
+    if (!r || !r->win_id || !server_trova()) return;
+    memset(&w, 0, sizeof(w));
+    w.id = r->win_id;
+    w.x  = (unsigned int)forma;
+    (void)ipc_send((unsigned int)g_server, WIN_MSG_PUNTATORE, &w, sizeof(w));
+}
+
+void ex_pointer_busy(int forma)
+{
+    WinRegione w;
+
+    if (!server_trova()) return;
+    memset(&w, 0, sizeof(w));
+    w.x = (unsigned int)forma;
+    (void)ipc_send((unsigned int)g_server, WIN_MSG_PUNTATORE, &w, sizeof(w));
+}
+
 void ex_update(ExWindow f)
 {
     Oggetto   *r = radice(f);
     WinRegione w;
 
     if (!r || g_server < 0) return;
+    if (r->win_id) punt_zone(r);
 
     {
         ExWindow rh = radice_h(f);
@@ -10030,7 +10126,7 @@ void ex_item_rename(ExWindow c, unsigned int i, const char *testo)
  * modifica di lib/exwin. 0.001 = le tendine laterali e questa funzione;
  * 0.002 = ex_enable() ed EX_DISABLED; 0.003 = 192 oggetti, e il ridisegno
  * dell'applicazione quando si apre una tendina. */
-#define EXWIN_VERSIONE "0.031"   /* 0.031: il Terminale sceglie il testo col mouse e lo copia (Ctrl+Shift+C, Ctrl+Ins), doppio clic una parola; 0.030: gli appunti nel server a finestre, senza tetto, gli stessi di Exilla e Thunderbird (ex_clipboard_take); 0.029: il controllo "menuitem" (icona in un pulsante quadrato, nome accanto, triangolino con EX_SUBMENU; voce 122); 0.028: ex_window_frame, schermo intero e senza telaio (voce 121); 0.027: il foglio accanto al puntatore quando si trascinano righe di una lista, tre fogli per piu' righe (voce 114); 0.026: i temi (extema.c, debug/implementazione_TEMA001), il classico rifinito, ex_tema_colore e ex_tema_nome; 0.025: ex_update_rect (debug/bug_EXIDE001), gli appunti di misura sbagliata rifiutati (debug/bug_SHM001); 0.024: ex_open_file apre le cartelle col programma del tipo "/" (il file manager); 0.023: i programmi per tipo scelti in Impostazioni (ex_types, ex_type_set, ex_type_program, /boot/tipi.cfg); 0.022: tabulazioni nelle aree (ex_textarea_set_tab, ex_textarea_get_column), voci di menu spente (ex_menu_enable) */
+#define EXWIN_VERSIONE "0.033"   /* 0.033: ex_spawn_big, l'avviso "si sta caricando" e il registro anche per un programma piccolo con librerie grandi (Exilla, Exbird); 0.032: i puntatori di cristallo - le aree di testo dicono al server dove mostrare la I (WIN_MSG_PUNTATORE_ZONE), ex_window_pointer, ex_pointer_busy (voce 139); 0.031: il Terminale sceglie il testo col mouse e lo copia (Ctrl+Shift+C, Ctrl+Ins), doppio clic una parola; 0.030: gli appunti nel server a finestre, senza tetto, gli stessi di Exilla e Thunderbird (ex_clipboard_take); 0.029: il controllo "menuitem" (icona in un pulsante quadrato, nome accanto, triangolino con EX_SUBMENU; voce 122); 0.028: ex_window_frame, schermo intero e senza telaio (voce 121); 0.027: il foglio accanto al puntatore quando si trascinano righe di una lista, tre fogli per piu' righe (voce 114); 0.026: i temi (extema.c, debug/implementazione_TEMA001), il classico rifinito, ex_tema_colore e ex_tema_nome; 0.025: ex_update_rect (debug/bug_EXIDE001), gli appunti di misura sbagliata rifiutati (debug/bug_SHM001); 0.024: ex_open_file apre le cartelle col programma del tipo "/" (il file manager); 0.023: i programmi per tipo scelti in Impostazioni (ex_types, ex_type_set, ex_type_program, /boot/tipi.cfg); 0.022: tabulazioni nelle aree (ex_textarea_set_tab, ex_textarea_get_column), voci di menu spente (ex_menu_enable) */
 
 const char *ex_version(void) { return EXWIN_VERSIONE; }
 

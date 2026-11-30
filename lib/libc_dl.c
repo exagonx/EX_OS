@@ -1143,6 +1143,14 @@ static void *dl_nel_grafo(DlModulo *m, const char *nome)
         }
     }
     free(coda);
+#ifndef EXOS_LIBC_ELF
+    /* ! THE LIBC IS A DEPENDENCY OF EVERY LIBRARY (30 November 2026): in a
+     * static program it is not a module (dl_libc_nominata skips the
+     * DT_NEEDED), so dlsym on /lib/libresolv.so.2 - which only names the
+     * libc - found no res_query. On Linux dlsym searches the handle's
+     * dependencies, the libc among them: the same here, last. */
+    if (!p) p = dl_tabella(g_dl_libc, g_dl_libc_n, nome);
+#endif
     return p;
 }
 

@@ -39,3 +39,5 @@ ac_add_options --disable-audio-backends
 # in cross_build/<macchina>/costruzione-strumenti/mozclang.
 ac_add_options --with-clang-path=${EXOS_FUORI}/cross_build/${MACCHINA}/costruzione-strumenti/mozclang/clang/bin/clang
 ac_add_options --with-libclang-path=${EXOS_FUORI}/cross_build/${MACCHINA}/costruzione-strumenti/mozclang/clang/lib
+# our name and icons, not Mozilla's marks (tools/branding-exos.py, 30/11/2026)
+ac_add_options --with-branding=browser/branding/exilla

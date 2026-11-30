@@ -120,14 +120,14 @@ Inside EX-OS the same manuals are in `/doc/manuali` (from the CD:
 
 ## Latest changes
 
+- [Gmail login in Exbird opens in the browser; Exilla opens web addresses (netupdate 0.055)](manuali/novita.md#gmail-login-in-exbird-opens-in-the-browser-web-addresses-go-to-the-chosen-program-exilla-when-installed-netupdate-0055--to-be-tested) — *to be tested*
+- [res_query and libresolv: MX, SRV, TXT records; Exbird's account wizard works](manuali/novita.md#res_query-and-liblibresolvso2-dns-records-beyond-addresses-mx-srv-txt-exbirds-account-wizard-no-longer-spins-forever--tested-in-qemu) — *tested in QEMU*
+- [Exbird, the mail program (Thunderbird under its own name), installed apart](manuali/novita.md#exbird-the-mail-program-thunderbird-for-ex-os-under-its-own-name-installed-apart-voce-137--tested-in-qemu-and-on-the-pc) — *tested in QEMU and on the PC*
+- [Crystal mouse pointers: text beam over text, hourglass while loading (wserver 0.022)](manuali/novita.md#crystal-mouse-pointers-a-text-beam-over-text-an-hourglass-while-a-program-loads-wserver-0022-exwinso-0032-attesa-0007-voce-139--tested-in-qemu) — *tested in QEMU*
+- [VLC from the menu opens its own window with its menus (vlcapri 0.002)](manuali/novita.md#vlc-from-the-menu-opens-its-own-window-with-its-menus-desktop-programs-know-the-text-is-utf-8-vlcapri-0002-exwin-0003-voce-138--tested-on-the-test-pc) — *tested on the test PC*
 - [One card, one driver: a second program no longer resets a card in use (kernel 0.374)](manuali/novita.md#one-card-one-driver-a-second-program-no-longer-resets-a-card-already-in-use-kernel-0374-e1000-0007-ne2k-0006-pcnet-0006-nforce-0018-rtl8169-0007-sis900-0022--tested-in-qemu) — *tested in QEMU*
 - [A new kernel is written in one piece: a free run in any group before the holes (ext4.mod 0.011)](manuali/novita.md#a-new-kernel-is-written-in-one-piece-a-write-takes-a-free-run-in-any-group-before-the-holes-ext4mod-0011-voce-134--tested-in-qemu) — *tested in QEMU*
 - [Copy and paste between all programs, Exilla and Thunderbird included; one click in the open/save dialog (wserver 0.021)](manuali/novita.md#copy-and-paste-between-all-programs-exilla-and-thunderbird-included-the-opensave-dialog-takes-a-name-with-one-click-and-starts-in-your-folder-wserver-0021-exwinso-0030-exide-0030-voce-135--tested-in-qemu) — *tested in QEMU*
-- [Semaphores between processes and inotify: Qt's QSystemSemaphore, QSharedMemory, QFileSystemWatcher (kernel 0.373)](manuali/novita.md#semaphores-between-processes-and-inotify-qts-qsystemsemaphore-qsharedmemory-and-qfilesystemwatcher-work-kernel-0373-voce-85--tested-in-qemu) — *tested in QEMU*
-- [File dates, ppoll, network interfaces, the filesystem type (kernel 0.373)](manuali/novita.md#programs-find-more-of-what-linux-gives-them-file-dates-ppoll-network-interfaces-the-filesystem-type-kernel-0373-voci-103-and-85--tested-in-qemu) — *tested in QEMU*
-- [Firefox account login: localStorage and indexedDB have their space (kernel 0.372)](manuali/novita.md#logging-into-the-firefox-account-works-localstorage-and-indexeddb-have-their-space-kernel-0372-voce-131--tested-in-qemu) — *tested in QEMU*
-- [Names resolve at the first try: a lost DNS answer is asked again (libc)](manuali/novita.md#names-resolve-at-the-first-try-a-lost-dns-answer-is-asked-again-libc-voce-132--tested-in-qemu) — *tested in QEMU*
-- [Programs keep their folders in the user's profile, not in / (sh 0.018)](manuali/novita.md#programs-keep-their-folders-in-the-users-profile-not-in--sh-0018-exilla-0009-voce-132--tested-in-qemu) — *tested in QEMU*
 
 All the others, newest first: [What's new](manuali/novita.md).
 

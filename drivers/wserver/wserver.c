@@ -72,10 +72,11 @@
 #include "kbd_proto.h"
 #include "win_proto.h"
 #include "accel_proto.h"
+#include "cursori/ex_cursor.h"   /* the crystal pointers (voce 139) */
 
 /* +0.001 a ogni modifica: `wserver -version` la stampa. Vedi
  * EX_VERSIONE in libc.h. */
-EX_VERSIONE("wserver", "0.021");   /* 0.021: gli appunti della scrivania nel server (WIN_MSG_APPUNTI_*), senza tetto */
+EX_VERSIONE("wserver", "0.022");   /* 0.022: crystal pointers, the shape chosen by the window (WIN_MSG_PUNTATORE, voce 139) */
 
 /* ! NO FIXED NUMBER OF WINDOWS (wserver 0.013, the user's rule: only the
  * configuration and the hardware set limits). Up to 0.012 there were 16
@@ -220,6 +221,11 @@ typedef struct {
     /* WIN_MSG_MISURATA / WIN_MSG_POSTA not delivered yet: the client's
      * mailbox was full. svuota_code() says them again (wserver 0.016) */
     unsigned char da_misurare, da_postare;
+    /* WIN_MSG_PUNTATORE (wserver 0.022): the shape over the client area,
+     * and WIN_MSG_PUNTATORE_ZONE: rectangles with a shape of their own */
+    unsigned int puntatore;
+    WinPuntZona *pzone;             /* malloc'd, freed with the window */
+    unsigned int pzone_n;
 } Finestra;
 
 static Finestra     *g_fin = 0;
@@ -253,6 +259,12 @@ static unsigned int g_fb_passo = 0, g_fb_w = 0, g_fb_h = 0, g_fb_bit = 0;
 
 /* Il puntatore */
 static int g_px = 0, g_py = 0;
+/* ! THE POINTER HAS SHAPES (wserver 0.022, voce 139): the user's crystal
+ * set (drivers/wserver/cursori, ex_cursor_shape_t). The shape shown, since
+ * when (the hourglass turns by the clock) and the frame drawn. The whole
+ * screen "busy" belongs to one pid (WIN_MSG_PUNTATORE with id 0). */
+static unsigned int g_punt_forma = EX_CUR_ARROW, g_punt_dal = 0, g_punt_fot = 0;
+static unsigned int g_occupato_pid = 0, g_occupato_forma = EX_CUR_ARROW;
 static unsigned int g_bottoni = 0, g_bottoni_prec = 0;
 /* I modificatori della tastiera all'ultimo stato del mouse (KBD_MOD_*): vanno
  * nel campo `tasto` degli eventi di pressione (@LISTA-MULTI). */
@@ -436,10 +448,13 @@ static void sporca(int x, int y, int w, int h)
     }
 }
 
-/* Il rettangolo del puntatore, con un pixel d'aria intorno. */
+/* Il rettangolo del puntatore, con un pixel d'aria intorno: the box of the
+ * shape shown now, placed by its hot spot (the shadow is inside the box). */
 static void sporca_puntatore(int x, int y)
 {
-    sporca(x - 1, y - 1, 8 + 2, 12 + 2);
+    const ex_cursor_def_t *d = &ex_cursor_defs[g_punt_forma];
+
+    sporca(x - d->hot_x - 1, y - d->hot_y - 1, d->w + 2, d->h + 2);
 }
 
 /* Il rettangolo di una finestra CON la sua cornice, che e' quel che si vede.
@@ -1318,14 +1333,34 @@ static void componi_rett(const Rett *r)
                  f->w + BORDO * 2, f->h + BORDO * 2 + alta);
     }
 
-    /* Il puntatore, una freccia semplice disegnata a mano. */
+    /* ! THE POINTER, BLENDED BY THE USER'S MODULE (voce 139). Until 0.021 an
+     * 8x12 arrow drawn here by hand. ex_cursor_compose() clips to the
+     * framebuffer it is given, so it gets the clip rectangle as a small
+     * framebuffer of its own: the same clipping px() applies, and it reads
+     * the pixels under it from the shadow (RAM), never from the screen. */
     {
-        int a, b;
-        for (a = 0; a < 12; a++)
-            for (b = 0; b <= a && b < 8; b++)
-                if (a < 10 || b < 4)
-                    px((unsigned int)(g_px + b), (unsigned int)(g_py + a),
-                       (b == 0 || b == a || a == 11) ? 0x00000000 : 0x00FFFFFF);
+        unsigned int bpp = g_fb_bit >> 3;
+        unsigned int cx = 0, cy = 0, cw = g_fb_w, ch = g_fb_h;
+        ex_fb_t fb;
+
+        if (g_clip_w != 0) {
+            cx = g_clip_x; cy = g_clip_y; cw = g_clip_w; ch = g_clip_h;
+            if (cx >= g_fb_w || cy >= g_fb_h) cw = ch = 0;
+            else {
+                if (cx + cw > g_fb_w) cw = g_fb_w - cx;
+                if (cy + ch > g_fb_h) ch = g_fb_h - cy;
+            }
+        }
+        if (cw && ch) {
+            fb.base   = g_fb + cy * g_fb_passo + cx * bpp;
+            fb.pitch  = g_fb_passo;
+            fb.width  = cw;
+            fb.height = ch;
+            fb.fmt    = g_fb_bit == 32 ? EX_FB_XRGB8888 :
+                        g_fb_bit == 24 ? EX_FB_RGB888 : EX_FB_RGB565;
+            ex_cursor_compose(&fb, g_px - (int)cx, g_py - (int)cy,
+                              (ex_cursor_shape_t)g_punt_forma, (uint16_t)g_punt_fot);
+        }
     }
 }
 
@@ -1877,6 +1912,59 @@ static int sotto(int x, int y, unsigned int *dove)
         }
     }
     return -1;
+}
+
+/* =============================================================================
+ * punt_aggiorna - which shape the pointer has here, and the hourglass's turn
+ * (wserver 0.022, voce 139). Called at every loop: sotto() walks the windows
+ * from the top, a few comparisons each. A drag keeps the arrow, a resize the
+ * diagonal; over a client area the window's zones or its own shape, the grip
+ * its diagonal, the frame and the desktop the arrow - and where that is the
+ * arrow, "busy" (WIN_MSG_PUNTATORE id 0) if someone said it. A change
+ * dirties the old box and the new one.
+ * ============================================================================= */
+static void punt_aggiorna(unsigned int ora)
+{
+    unsigned int forma = EX_CUR_ARROW, dove = 0;
+    const ex_cursor_def_t *d;
+
+    if (g_ridim >= 0) forma = EX_CUR_SIZE_NWSE;
+    else if (g_trascino < 0) {
+        int idx = sotto(g_px, g_py, &dove);
+
+        if (idx >= 0 && dove == 0) {
+            const Finestra *f = &g_fin[idx];
+            int cx = g_px - (int)f->x, cy = g_py - (int)f->y;
+            unsigned int z;
+
+            forma = f->puntatore;
+            for (z = 0; z < f->pzone_n; z++) {      /* the last one wins */
+                const WinPuntZona *q = &f->pzone[z];
+
+                if (cx >= q->x && cy >= q->y &&
+                    cx < q->x + (int)q->w && cy < q->y + (int)q->h) forma = q->forma;
+            }
+        }
+        else if (idx >= 0 && dove == 3) forma = EX_CUR_SIZE_NWSE;
+    }
+    if (forma >= EX_CUR_COUNT) forma = EX_CUR_ARROW;
+    /* "busy" is the screen's arrow: a window's own shape (the hourglass over
+     * attesa's box, a text area) still shows over it */
+    if (g_occupato_pid && forma == EX_CUR_ARROW && g_trascino < 0) forma = g_occupato_forma;
+    if (forma != g_punt_forma) {
+        sporca_puntatore(g_px, g_py);           /* the old shape away */
+        g_punt_forma = forma;
+        g_punt_dal = ora;
+        g_punt_fot = 0;
+        sporca_puntatore(g_px, g_py);           /* and the new one */
+        return;
+    }
+    d = &ex_cursor_defs[g_punt_forma];
+    if (d->nframes > 1) {
+        unsigned int f = ex_cursor_frame_at((ex_cursor_shape_t)g_punt_forma, g_punt_dal, ora);
+
+        if (f != g_punt_fot) { g_punt_fot = f; sporca_puntatore(g_px, g_py); }
+    }
 }
 
 /* =============================================================================
@@ -3263,6 +3351,7 @@ static void distruggi(int idx)
         unsigned int posti = g_fin[idx].coda_posti;
 
         free(g_fin[idx].titolo);
+        free(g_fin[idx].pzone);
         memset(&g_fin[idx], 0, sizeof(Finestra));
         g_fin[idx].coda       = coda;
         g_fin[idx].coda_posti = posti;
@@ -3350,6 +3439,11 @@ static void raccogli_morti(void)
     if (n_vivi == 0) return;        /* non ho saputo niente: non tocco niente */
 
     iscritti_togli_morti(vivi, n_vivi);
+
+    if (g_occupato_pid) {           /* "busy" ends with whoever said it */
+        for (k = 0; k < (int)n_vivi; k++) if (vivi[k] == g_occupato_pid) break;
+        if (k == (int)n_vivi) g_occupato_pid = 0;
+    }
 
     for (i = 0; i < (int)g_fin_posti; i++) {
         int vivo = 0;
@@ -3842,6 +3936,52 @@ static int servi_messaggio(unsigned int ms)
         break;
     }
 
+    case WIN_MSG_PUNTATORE: {
+        WinRegione *w = (WinRegione *)buf;
+        unsigned int forma;
+        int idx;
+        if (meta.len < sizeof(WinRegione)) break;
+        forma = w->x < EX_CUR_COUNT ? w->x : EX_CUR_ARROW;
+        if (w->id == 0) {
+            /* the whole screen: taken by one pid, given back only by it */
+            if (forma != EX_CUR_ARROW) { g_occupato_pid = meta.sender_pid; g_occupato_forma = forma; }
+            else if (g_occupato_pid == meta.sender_pid) g_occupato_pid = 0;
+            break;
+        }
+        idx = trova_id(w->id);
+        if (idx < 0 || !suo(g_fin[idx].pid, meta.sender_pid)) break;
+        /* a child's shape is its top-level window's (sotto() sees those) */
+        while (g_fin[idx].padre) {
+            int m = trova_id(g_fin[idx].padre);
+            if (m < 0) break;
+            idx = m;
+        }
+        g_fin[idx].puntatore = forma;
+        break;
+    }
+
+    case WIN_MSG_PUNTATORE_ZONE: {
+        const WinPuntZone *t = (const WinPuntZone *)buf;
+        WinPuntZona *nuove = 0;
+        unsigned int n;
+        int idx;
+        if (meta.len < sizeof(WinPuntZone)) break;
+        n = t->n;
+        if (n > (meta.len - sizeof(WinPuntZone)) / sizeof(WinPuntZona))
+            n = (meta.len - sizeof(WinPuntZone)) / sizeof(WinPuntZona);
+        idx = trova_id(t->id);
+        if (idx < 0 || !suo(g_fin[idx].pid, meta.sender_pid)) break;
+        if (n) {
+            nuove = (WinPuntZona *)malloc(n * sizeof(WinPuntZona));
+            if (!nuove) break;              /* keep the old list */
+            memcpy(nuove, buf + sizeof(WinPuntZone), n * sizeof(WinPuntZona));
+        }
+        free(g_fin[idx].pzone);
+        g_fin[idx].pzone = nuove;
+        g_fin[idx].pzone_n = n;
+        break;
+    }
+
     case WIN_MSG_PASSAGGIO: {
         WinRegione *w = (WinRegione *)buf;
         int idx;
@@ -4291,6 +4431,8 @@ int main(int argc, char **argv)
                            "nuova: smetto di dirglielo\n", g_fin[n].id);
             }
         }
+
+        punt_aggiorna(ora);
 
         if (g_sporco && g_visibile && ora - fotogramma_ms >= FOTOGRAMMA_MS) {
             fotogramma_ms = ora;

@@ -154,6 +154,20 @@ if [ -f /exwin/bin/wserver ]; then
         fi
     fi
 fi
+# ! THE CRYSTAL POINTERS (voce 139, wserver 0.022, exwin.so 0.032, 30
+# November 2026): the shapes (text beam over text, hourglass while a big
+# program loads). An older wserver keeps the small white arrow; the new
+# exwin.so with it works, without the shapes.
+if [ -f /exwin/bin/wserver ]; then
+    if [ -f /bin/grep ]; then
+        /exwin/bin/wserver -version | grep "0\.02[01]" > /dev/null
+        if [ $? = 0 ]; then
+            echo "  ! /exwin/bin/wserver e' di prima della 0.022: il puntatore resta la freccia"
+            echo "    bianca, senza le forme di cristallo. netupdate -check -yes, poi esci da exwin e rientra."
+            exit 1
+        fi
+    fi
+fi
 # ! THE KERNEL IN ONE PIECE (voce 134, ext4.mod 0.011, 30 November 2026):
 # up to 0.010 a write on a fragmented group took its holes even when another
 # group had room in a row, and /boot/kernel.new came out in more than 12

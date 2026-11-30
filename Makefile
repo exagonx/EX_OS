@@ -427,7 +427,7 @@ PROGRAMMI_FLOPPY := shell id date_prog chmod shutdown ls mem stack ps_prog kill_
 # =============================================================================
 PROGRAMMI_CD := sync_prog guardia polltest modulo wifid extaskbar prova64 sha256sum cattura grep readlink aggiungi dmesg smpprova cpu ahci cdinstall swaptest libctest filiprova hello netdetect nettest ping ipcfg dhcp host tcptest tcpserv crypttest ftp ftpswap soccorso scarica telnet telnetd sshd senderror netspeed xcp winprova exwincmd audio netupdate wifi blkscan automount eject fbprova memprova gfedit zip_prog tar_prog runbas_prog shmtest help_prog kbprova
 # Le applicazioni grafiche non stanno in PROGRAMMI_CD: hanno un albero loro.
-PROGRAMMI_EXWIN := exwin_so exdlg_so exsuono_so exzip_so eximg_so exfont_so exhttp_so exhtml_so excss_so exjs_so exdom_so wserver pm filemgr exeditor term fontprova finestreprova orologio exbrowser exide archivi calctor pennello immagini exklondike exspider exmajong exgo explayer exvolume exwifi expackage exilla vlcapri scegli salvaschermo
+PROGRAMMI_EXWIN := exwin_so exdlg_so exsuono_so exzip_so eximg_so exfont_so exhttp_so exhtml_so excss_so exjs_so exdom_so wserver pm filemgr exeditor term fontprova finestreprova orologio exbrowser exide archivi calctor pennello immagini exklondike exspider exmajong exgo explayer exvolume exwifi expackage exilla exbird vlcapri scegli salvaschermo
 
 # I driver, con la stessa regola dei programmi. Quelli di base stanno gia'
 # dentro PROGRAMMI_FLOPPY (floppy_drv, kbd_drv): sul floppy servono a
@@ -1883,10 +1883,13 @@ WSERVER_OUT := $(BUILD_EXWIN_BIN)/wserver
 WSERVER_LD  := drivers/wserver/wserver.ld
 WIN_PROTO   := drivers/wserver/win_proto.h
 FONT_SRC    := kernel/arch/x86/font8x16.c
+# the crystal pointers (voce 139): the user's module and its data
+WSERVER_CURSORI := drivers/wserver/cursori/ex_cursor.c drivers/wserver/cursori/ex_cursor_data.c
 
 $(WSERVER_OUT): $(WSERVER_SRC) $(WIN_PROTO) $(KBD_DRV_PROTO) $(WSERVER_LD) \
                 drivers/accel/accel_proto.h \
-                $(FONT_SRC) $(LIBC_HDR) $(LIBC_DIN) $(LIBC_START) $(SEGNO_FLAG)
+                $(FONT_SRC) $(LIBC_HDR) $(LIBC_DIN) $(LIBC_START) $(SEGNO_FLAG) \
+                $(WSERVER_CURSORI) drivers/wserver/cursori/ex_cursor.h
 	@echo "=== Compilazione /exwin/bin/wserver ==="
 	@mkdir -p $(BUILD_EXWIN_BIN) $(BUILD_OBJ)
 	@# ! -I drivers/accel: il protocollo dell'acceleratore 2D. wserver lo
@@ -1898,12 +1901,15 @@ $(WSERVER_OUT): $(WSERVER_SRC) $(WIN_PROTO) $(KBD_DRV_PROTO) $(WSERVER_LD) \
 	@# stessa forma, ed e' la stessa ragione per cui vga_modo3.c ricarica
 	@# proprio font8x16 quando rimette il modo testo.
 	$(CC) $(CFLAGS_USER) -I lib/include -I kernel/include -c $(FONT_SRC) -o $(BUILD_OBJ)/wserver_font.o
+	$(CC) $(CFLAGS_USER) -I drivers/wserver/cursori -c drivers/wserver/cursori/ex_cursor.c -o $(BUILD_OBJ)/wserver_cursore.o
+	$(CC) $(CFLAGS_USER) -I drivers/wserver/cursori -c drivers/wserver/cursori/ex_cursor_data.c -o $(BUILD_OBJ)/wserver_cursori.o
 	$(CC) $(CFLAGS_USER) -c $(LIBC_SRC)   -o $(BUILD_OBJ)/wserver_libc.o
 	$(CC) -m32 -c $(LIBC_START)            -o $(BUILD_OBJ)/wserver_start.o
 	$(LD) -m $(CROSS_LD_EMU) -nostdlib --gc-sections -T $(WSERVER_LD) \
 	    $(BUILD_OBJ)/wserver_start.o \
 	    $(BUILD_OBJ)/wserver_main.o  \
 	    $(BUILD_OBJ)/wserver_font.o  \
+	    $(BUILD_OBJ)/wserver_cursore.o $(BUILD_OBJ)/wserver_cursori.o \
 	    $(BUILD_OBJ)/wserver_libc.o  \
 	    -o $@
 	@echo "[OK] wserver compilato: $@"
@@ -3014,6 +3020,27 @@ $(EXILLA_BIN): $(EXILLA_SRC) $(EXILLA_LD) $(EXWIN_SO) $(EXLIB_HDR) $(EXWIN_HDR) 
 
 .PHONY: exilla
 exilla: dirs $(EXILLA_BIN)
+
+# --- exbird: il lanciatore di Exbird, la posta (Thunderbird per EX-OS) -------
+# Like exilla: package exbird (/exwin/app/exbird), never on the system CD.
+EXBIRD_SRC := exwin/bin/exbird/exbird.c
+EXBIRD_BIN := $(BUILD_DIR)/exbird/exbird
+EXBIRD_LD  := exwin/bin/exbird/exbird.ld
+
+$(EXBIRD_BIN): $(EXBIRD_SRC) $(EXBIRD_LD) $(EXWIN_SO) $(EXLIB_HDR) $(EXWIN_HDR) \
+             $(EXDLG_SO) $(EXDLG_HDR) $(WIN_PROTO) $(LIBC_HDR) $(LIBC_DIN) $(LIBC_START) $(SEGNO_FLAG)
+	@echo "=== Compilazione exbird (lanciatore, per il pacchetto) ==="
+	@mkdir -p $(dir $(EXBIRD_BIN)) $(BUILD_OBJ)
+	$(CC) $(CFLAGS_USER) -I lib/include -I lib/exwin -I lib/exdlg -I drivers/wserver -I drivers/kbd -c $(EXBIRD_SRC) -o $(BUILD_OBJ)/exbird_main.o
+	$(CC) -m32 -c $(LIBC_START)            -o $(BUILD_OBJ)/exbird_start.o
+	$(LD) -m $(CROSS_LD_EMU) -nostdlib --gc-sections $(LD_DIN) \
+	    $(BUILD_OBJ)/exbird_start.o $(BUILD_OBJ)/exbird_main.o \
+	    $(EXWIN_SO) $(EXDLG_SO) \
+	    $(LIBC_DIN) -o $@
+	@echo "[OK] exbird compilato: $@"
+
+.PHONY: exbird
+exbird: dirs $(EXBIRD_BIN)
 
 # --- vlcapri: VLC dalla scrivania (voce 79) -----------------------------------
 #
@@ -8479,6 +8506,8 @@ $(ISOX_IMG): Makefile $(FLOPPY_IMG) $(RDBOOT_LZ4) $(MOD_EXT4_OUT) boot/autoexec.
 	@# kernel (0.350) starts for every program linked without -static
 	@bash tools/costruisci-ld.sh 32 $(EXOS_FUORI)/build/ld > /dev/null
 	@cp $(EXOS_FUORI)/build/ld/ld-exos.so $(ISOX_ROOT)/lib/
+	@# /lib/libresolv.so.2: names the libc, where res_query is (Thunderbird, Qt)
+	@cp $(EXOS_FUORI)/build/ld/libresolv.so.2 $(ISOX_ROOT)/lib/
 	@# libm.so.4 (openlibm, 3 November 2026): programs linked to shared objects
 	@# and the libraries they load take their math from it (lib/libc_dl.c,
 	@# tools/librerie-exos/comune.sh). Only the file named by DT_NEEDED: EX-OS

@@ -114,6 +114,8 @@
         ex_list_row_at;
         ex_list_set_drag_count;
         ex_window_frame;
+        ex_window_pointer;
+        ex_pointer_busy;
         ex_items_as_tabs;
         ex_item_remove;
         ex_item_rename;
@@ -131,6 +133,7 @@
         ex_hide_popup_pointer;
         ex_ask_windows;
         ex_spawn_program;
+        ex_spawn_big;
         ex_track_keys;
         ex_key_info;
         ex_textarea_set_tab;

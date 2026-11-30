@@ -6,6 +6,11 @@
 
 **Indice**
 
+- [L'accesso a Gmail in Exbird si apre nel browser: gli indirizzi web vanno al programma scelto, Exilla quando c'e' (netupdate 0.055) — da testare](#laccesso-a-gmail-in-exbird-si-apre-nel-browser-gli-indirizzi-web-vanno-al-programma-scelto-exilla-quando-ce-netupdate-0055--da-testare)
+- [res_query e /lib/libresolv.so.2: i record DNS oltre agli indirizzi (MX, SRV, TXT), la creazione dell'account di Exbird non gira piu' a vuoto — testato in QEMU](#res_query-e-liblibresolvso2-i-record-dns-oltre-agli-indirizzi-mx-srv-txt-la-creazione-dellaccount-di-exbird-non-gira-piu-a-vuoto--testato-in-qemu)
+- [Exbird, la posta: Thunderbird per EX-OS col suo nome, da installare a parte (voce 137) — testato in QEMU e sul PC](#exbird-la-posta-thunderbird-per-ex-os-col-suo-nome-da-installare-a-parte-voce-137--testato-in-qemu-e-sul-pc)
+- [Puntatori del mouse di cristallo: la I sopra il testo, la clessidra mentre un programma si carica (wserver 0.022, exwin.so 0.032, attesa 0.007, voce 139) — testato in QEMU](#puntatori-del-mouse-di-cristallo-la-i-sopra-il-testo-la-clessidra-mentre-un-programma-si-carica-wserver-0022-exwinso-0032-attesa-0007-voce-139--testato-in-qemu)
+- [VLC dal menu apre la sua finestra con i suoi menu; i programmi della scrivania sanno che il testo e' UTF-8 (vlcapri 0.002, exwin 0.003, voce 138) — testato sul PC di prova](#vlc-dal-menu-apre-la-sua-finestra-con-i-suoi-menu-i-programmi-della-scrivania-sanno-che-il-testo-e-utf-8-vlcapri-0002-exwin-0003-voce-138--testato-sul-pc-di-prova)
 - [Una scheda, un driver: un secondo programma non azzera piu' una scheda gia' in uso (kernel 0.374, e1000 0.007, ne2k 0.006, pcnet 0.006, nforce 0.018, rtl8169 0.007, sis900 0.022) — testato in QEMU](#una-scheda-un-driver-un-secondo-programma-non-azzera-piu-una-scheda-gia-in-uso-kernel-0374-e1000-0007-ne2k-0006-pcnet-0006-nforce-0018-rtl8169-0007-sis900-0022--testato-in-qemu)
 - [Un kernel nuovo si scrive in un pezzo solo: una scrittura prende una corsa libera in qualunque gruppo prima dei buchi (ext4.mod 0.011, voce 134) — testato in QEMU](#un-kernel-nuovo-si-scrive-in-un-pezzo-solo-una-scrittura-prende-una-corsa-libera-in-qualunque-gruppo-prima-dei-buchi-ext4mod-0011-voce-134--testato-in-qemu)
 - [Copia e incolla fra tutti i programmi, Exilla e Thunderbird compresi; il dialogo apri/salva prende il nome con un clic e parte dalla tua cartella (wserver 0.021, exwin.so 0.030, exide 0.030, voce 135) — testato in QEMU](#copia-e-incolla-fra-tutti-i-programmi-exilla-e-thunderbird-compresi-il-dialogo-aprisalva-prende-il-nome-con-un-clic-e-parte-dalla-tua-cartella-wserver-0021-exwinso-0030-exide-0030-voce-135--testato-in-qemu)
@@ -276,6 +281,80 @@
 Le voci sono marcate **testato** quando il lavoro è stato verificato girando
 dentro EX-OS, **da testare** quando il codice c'è ma la prova che conta —
 quella sull'hardware o sul caso reale — non è ancora stata fatta.
+
+### L'accesso a Gmail in Exbird si apre nel browser: gli indirizzi web vanno al programma scelto, Exilla quando c'e' (netupdate 0.055) — da testare
+
+- **Prima**: con Gmail la creazione dell'account restava su "Waiting for authorization in login popup"
+  (l'utente, sul PC). Thunderbird 161 apre l'accesso OAuth2 di Google nel browser del sistema e
+  aspetta la risposta su 127.0.0.1; in Gecko la domanda "che programma apre https:?" era accesa solo
+  con GTK, su EX-OS la risposta era sempre nessuno. Inoltre i registri di Exilla ed Exbird
+  scrivevano il codice di ogni tasto premuto (indirizzi, password).
+- **Ora**: Gecko chiede a EX-OS (Impostazioni > Applicazioni, tipi.txt): l'accesso a Google e i
+  collegamenti di una lettera si aprono nel programma scelto per l'indirizzo. netupdate 0.055: un
+  pacchetto del catalogo dice i tipi che apre (`tipi = http: https:` per Exilla); `-install:exilla`
+  li scrive in /boot/tipi.cfg solo se l'utente non ne aveva gia' scelto uno, `-remove` li toglie.
+  I registri dicono che e' arrivato un tasto, non quale.
+- **Provato** in QEMU a 64 bit: Exbird apre la pagina di accesso di Google nel browser di sistema
+  (EXBrowser). Con Exilla e un account vero: da provare sul PC.
+
+### res_query e /lib/libresolv.so.2: i record DNS oltre agli indirizzi (MX, SRV, TXT), la creazione dell'account di Exbird non gira piu' a vuoto — testato in QEMU
+
+- **Prima**: la libc chiedeva al DNS solo gli indirizzi (getaddrinfo). Non c'erano res_query ne'
+  libresolv: Exbird chiede i record MX del dominio quando si aggiunge un account, il suo worker non
+  trovava la libreria e "Looking up configuration" girava per sempre (l'utente, sul PC).
+- **Ora**: res_query, res_search, res_querydomain, res_mkquery, res_send e le forme res_n*,
+  dn_expand, dn_comp, dn_skipname, ns_get16/32 nella libc, come glibc dalla 2.34; qualunque tipo di
+  record, la risposta intera, su TCP quando non entra in UDP; `<resolv.h>` e `<arpa/nameser.h>`.
+  /lib/libresolv.so.2 nomina la libc, per i programmi che la aprono per nome. Stesso server DNS, stessi
+  tentativi e controlli di getaddrinfo. Inoltre: i lanciatori di Exilla ed Exbird scrivono di nuovo
+  il registro e mostrano la finestrella "si sta caricando" (exwin.so 0.033 ex_spawn_big, exilla
+  0.010, exbird 0.002).
+- **Provato** in QEMU a 32 e 64 bit con la rete vera: tools/prova_resolv.sh (MX, TXT e SRV di
+  gmail.com, un nome che non c'e', dn_comp/dn_expand, dlopen di libresolv.so.2) tutto a posto.
+
+### Exbird, la posta: Thunderbird per EX-OS col suo nome, da installare a parte (voce 137) — testato in QEMU e sul PC
+
+- **Prima**: Thunderbird 161 girava solo nelle prove; il netinst non lo portava, la finestra diceva
+  "Thunderbird Daily" e la barra di formattazione di una lettera nuova aveva 7 pulsanti vuoti.
+- **Ora**: `netupdate -install:exbird` installa Exbird in /exwin/app/exbird (circa 330 MB) e mette
+  "Exbird (posta)" in Avvio > Internet; `-remove:exbird` lo toglie. "Thunderbird" e "Firefox" sono
+  marchi di Mozilla: una versione cambiata da noi ha nome e immagini suoi, Exbird (un passero di
+  cristallo) ed Exilla (una volpe di cristallo), rifatti a ogni costruzione da
+  tools/branding-exos.py. Nessuno dei due e' nel sistema di base: sceglie ogni utente. I pulsanti
+  vuoti: ogni barra di Gecko era testo bianco su bianco, perche' EX-OS non aveva i colori di
+  -moz-headerbar; ora il grigio dei dialoghi di ExWin e il nero.
+- **Provato** in QEMU a 64 bit (posta ricevuta e inviata, copia e incolla, tutte le icone di
+  formattazione) e sul PC col MCP73: installato dal server locale, verifica a posto, la riga nel menu.
+
+### Puntatori del mouse di cristallo: la I sopra il testo, la clessidra mentre un programma si carica (wserver 0.022, exwin.so 0.032, attesa 0.007, voce 139) — testato in QEMU
+
+- **Prima**: il puntatore era una freccina bianca di 8x12 pixel disegnata a mano dentro il server
+  a finestre, uguale dappertutto.
+- **Ora**: i puntatori di cristallo dell'utente (exwin/icon/exos-cursori.zip: il suo modulo C, le
+  sue forme e i suoi colori), ridisegnati morbidi - niente scalini, bordi tondi, un'ombra sfumata -
+  piu' la mano e le frecce di ridimensionamento: la freccia sulla scrivania e sulle cornici, la I
+  sopra aree di testo, caselle e Terminale, le frecce diagonali sulla presa di ridimensionamento,
+  freccia e clessidra piccola su tutto lo schermo mentre un programma grande si carica, e la
+  clessidra che gira sopra la finestrella "si sta caricando". Ogni finestra dice al server dove
+  sono i suoi controlli di testo e il server sceglie la forma da solo: nessun messaggio a ogni
+  movimento del mouse. I programmi scelgono una forma con `ex_window_pointer` e `ex_pointer_busy`.
+  Dopo l'aggiornamento riavvia ExWin.
+- **Provato** in QEMU a 32 e 64 bit: tools/prova_puntatori.sh 6 su 6 (freccia, I del testo,
+  cornice, occupato, clessidra sulla finestrella, la clessidra gira); la prova degli appunti 10 su 10.
+
+### VLC dal menu apre la sua finestra con i suoi menu; i programmi della scrivania sanno che il testo e' UTF-8 (vlcapri 0.002, exwin 0.003, voce 138) — testato sul PC di prova
+
+- **Prima**: Avvio > Multimedia > VLC apriva solo la finestra di scelta del file e poi un VLC senza
+  interfaccia: il lanciatore (`vlcapri`) era piu' vecchio dell'interfaccia Qt (voce 85) e non la
+  usava. E i programmi Qt dicevano "using Latin-1 for conversion, iconv_open failed": senza `LANG`
+  non sapevano il set di caratteri e leggevano i nomi dei file come Latin-1 (un nome accentato non
+  si apriva).
+- **Ora**: la voce del menu avvia `vlc -I qt`, la finestra di VLC con i suoi menu, col file se gliene
+  si da' uno ("Apri con"); senza il plugin Qt suona come prima e dice come averlo. La sessione di
+  ExWin mette `LANG=C.UTF-8` se manca (la console resta CP437): solo il set di caratteri, nessuna
+  lingua. Dopo l'aggiornamento riavvia ExWin (exit dalla scrivania, poi `exwin`).
+- **Provato** sul PC di prova: VLC dal menu, con la sua interfaccia. Prova di Qt 14 su 14 a 32 e 64
+  bit, e con `LANG=C.UTF-8` l'avviso di iconv non c'e' piu'.
 
 ### Una scheda, un driver: un secondo programma non azzera piu' una scheda gia' in uso (kernel 0.374, e1000 0.007, ne2k 0.006, pcnet 0.006, nforce 0.018, rtl8169 0.007, sis900 0.022) — testato in QEMU
 

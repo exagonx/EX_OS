@@ -113,6 +113,9 @@ F=/tmp/exos/foto-qt$BIT; rm -rf "$F"; mkdir -p "$F"
     echo "export QT_PLUGIN_PATH=/disk/qt5/plugins@1"
     echo "export QT_QPA_FONTDIR=/disk/qt5/lib/fonts@1"
     echo "export QT_EXWIN_DEBUG=${QT_EXWIN_DEBUG:-0}@1"   # 1: the events, on the serial line
+    # QT_AMBIENTE="VAR=valore ...": more variables, e.g. LANG=C.UTF-8 as the
+    # ExWin session has since exwin 0.003 (ciaoqt starts from the console)
+    for v in ${QT_AMBIENTE:-}; do echo "export $v@1"; done
     echo "exwin@14"
     echo "key:alt-f5@4"
     echo "foto:$F/fondo.ppm@2"

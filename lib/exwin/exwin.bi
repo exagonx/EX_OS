@@ -165,6 +165,8 @@ declare sub ex_resize     cdecl alias "ex_resize" (byval f as ExWindow, byval w 
 #define EX_FRAME_FULLSCREEN 1
 #define EX_FRAME_NONE 2
 declare sub ex_window_frame cdecl alias "ex_window_frame" (byval f as ExWindow, byval modo as long)
+declare sub ex_window_pointer cdecl alias "ex_window_pointer" (byval f as ExWindow, byval forma as long)
+declare sub ex_pointer_busy cdecl alias "ex_pointer_busy" (byval forma as long)
 declare sub ex_show     cdecl alias "ex_show" (byval f as ExWindow, byval visibile as long)
 ' Visible and enabled, for every control (exwin.so 0.014): see exwin.h.
 declare sub ex_set_visible cdecl alias "ex_set_visible" (byval c as ExWindow, byval si as long)

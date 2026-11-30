@@ -485,6 +485,25 @@ void       ex_resize(ExWindow f, int w, int h);
 #define EX_FRAME_NONE        2
 void       ex_window_frame(ExWindow f, int modo);
 
+/* The pointer's shape (exwin.so 0.032, voce 139): EX_POINTER_* are the
+ * crystal pointers of wserver 0.022 (WIN_PUNT_* in win_proto.h). The text
+ * controls get the text beam by themselves; ex_window_pointer sets the
+ * shape over the rest of the window (a program that draws its own links:
+ * EX_POINTER_HAND while the mouse is on one, then EX_POINTER_ARROW).
+ * ex_pointer_busy(EX_POINTER_BUSY) is the whole screen, "busy", until the
+ * same program sends EX_POINTER_ARROW or ends. */
+#define EX_POINTER_ARROW    0
+#define EX_POINTER_TEXT     1
+#define EX_POINTER_BUSY     2
+#define EX_POINTER_WAIT     3
+#define EX_POINTER_HAND     4
+#define EX_POINTER_SIZE_WE  5
+#define EX_POINTER_SIZE_NS  6
+#define EX_POINTER_SIZE_NWSE 7
+#define EX_POINTER_SIZE_NESW 8
+void       ex_window_pointer(ExWindow f, int forma);
+void       ex_pointer_busy(int forma);
+
 /* -----------------------------------------------------------------------------
  * Il fuoco: chi riceve i tasti dentro una finestra
  *
@@ -571,6 +590,8 @@ void        ex_ask_windows(ExWindow f);
  * hourglass that closes when the program's first window appears. `nome` is
  * what the box calls it (0 = the file name). The pid started, or <0. */
 int         ex_spawn_program(const char *path, char *const argv[], const char *nome);
+/* always with the "loading" box (and EXWIN_LOG): a small file whose libraries are big */
+int         ex_spawn_big(const char *path, char *const argv[], const char *nome);
 void        ex_activate_window_id(unsigned int id);
 /* The same for one of this program's own windows, by handle: to the front,
  * with the keyboard focus (28 September 2026). A program that opens a side

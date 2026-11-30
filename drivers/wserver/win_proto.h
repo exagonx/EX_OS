@@ -355,6 +355,52 @@ static inline void win_nome_foto(char *out, unsigned int max, unsigned int pid)
 #define WIN_MSG_APPUNTI_CHIEDI 0x5715
 #define WIN_MSG_APPUNTI_DATI   0x5789
 
+/* =============================================================================
+ * THE POINTER'S SHAPE (wserver 0.022, voce 139, 30 November 2026).
+ * WinRegione: id, x = WIN_PUNT_*.
+ *
+ * The shape is the window's, as in X and Windows: the toolkit changes it as
+ * the mouse moves over its contents (a text box: WIN_PUNT_TESTO, a link:
+ * WIN_PUNT_MANO) and the server shows it while the pointer is over that
+ * window's client area; the frame, the title bar and the desktop have the
+ * arrow, the resize grip its diagonal arrows. A child window's shape goes
+ * to its top-level window.
+ * id = 0 is the whole screen, "the system is busy", for as long as the
+ * sender lives or until it sends WIN_PUNT_FRECCIA again: /exwin/bin/attesa
+ * while a big program loads. The numbers are the ones of
+ * drivers/wserver/cursori/ex_cursor.h (ex_cursor_shape_t); an unknown one
+ * is the arrow.
+ * ============================================================================= */
+#define WIN_MSG_PUNTATORE   0x5716
+#define WIN_PUNT_FRECCIA    0   /* the arrow */
+#define WIN_PUNT_TESTO      1   /* the text beam */
+#define WIN_PUNT_OCCUPATO   2   /* arrow and small hourglass: busy, clicks still go */
+#define WIN_PUNT_ATTESA     3   /* the turning hourglass: wait */
+#define WIN_PUNT_MANO       4   /* the hand: a link */
+#define WIN_PUNT_OE         5   /* resize left-right */
+#define WIN_PUNT_NS         6   /* resize up-down */
+#define WIN_PUNT_NOSE       7   /* resize along \ */
+#define WIN_PUNT_NESO       8   /* resize along / */
+
+/* THE ZONES OF A WINDOW (the user's README: "every window registers
+ * rectangles with their shape at the WM, so the hit test is done in the WM
+ * without an IPC round trip at every mouse move"). WIN_MSG_PUNTATORE_ZONE:
+ * a WinPuntZone header and n WinPuntZona after it, in client coordinates;
+ * the last zone containing the pointer wins, outside them the window's
+ * shape. A new list replaces the old one, n = 0 clears it. exwin.so sends
+ * the text controls (areas, boxes, the Terminal) when they change. */
+#define WIN_MSG_PUNTATORE_ZONE 0x5717
+typedef struct {
+    unsigned int id;
+    unsigned int n;
+} WinPuntZone;
+typedef struct {
+    int          x, y;
+    unsigned int w, h;
+    unsigned int forma;         /* WIN_PUNT_* */
+} WinPuntZona;
+#define WIN_PUNT_ZONE_MAX ((IPC_MSG_MAX_DATA - sizeof(WinPuntZone)) / sizeof(WinPuntZona))
+
 #define WIN_APPUNTI_ZONA    0x0001u /* METTI: the text is in the zone */
 #define WIN_APPUNTI_DENTRO  0x0002u /* DATI: the text follows the header */
 

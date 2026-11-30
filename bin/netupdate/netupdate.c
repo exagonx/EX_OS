@@ -69,7 +69,7 @@
 int fsync(int fd);   /* lib/libc.c; its prototype is in unistd.h, not libc.h */
 
 /* +0.001 a ogni modifica: `netupdate -version` la stampa. Vedi EX_VERSIONE. */
-EX_VERSIONE("netupdate", "0.054");
+EX_VERSIONE("netupdate", "0.055");
 
 /* =============================================================================
  * DUE ARCHITETTURE, DUE REPOSITORY (10 ottobre 2026)
@@ -557,6 +557,9 @@ typedef struct {
     /* La voce nel menu di avvio della scrivania, scritta come una riga di
      * /exwin/lib/applicazioni.txt: «Internet/Exilla | /percorso | /icona». */
     char menu[MENU_MAX];
+    /* (0.055) The address types its program opens, if the user has no
+     * program of their own for them: "http: https:". See tipi_scegli. */
+    char tipi[MENU_MAX];
 
     long n_file;                /* righe `file` lette: solo nel registro      */
     long n_ignoti;              /* di quelle, quante senza impronta           */
@@ -715,6 +718,7 @@ static int blocchi_leggi(const char *percorso, Pacchetto **pv)
         if ((val = valore_se(r, "elenco"))     != NULL) { copia_str(p->elenco, val, ELENCO_MAX); continue; }
         if ((val = valore_se(r, "elimpronta")) != NULL) { copia_str(p->elimpronta, val, IMPR_MAX); continue; }
         if ((val = valore_se(r, "menu"))       != NULL) { copia_str(p->menu, val, MENU_MAX); continue; }
+        if ((val = valore_se(r, "tipi"))       != NULL) { copia_str(p->tipi, val, MENU_MAX); continue; }
         if ((val = valore_se(r, "sempre"))   != NULL) {
             p->sempre = (val[0] == 's' || val[0] == 'S' || val[0] == '1');
             continue;
@@ -3603,6 +3607,134 @@ static void menu_ricupera(void)
     }
 }
 
+/* =============================================================================
+ * tipi_scegli / tipi_togli - WHICH PROGRAM OPENS AN ADDRESS (0.055, 30 Nov 2026)
+ *
+ * The user: when Exilla is installed it opens the web addresses - Exbird's
+ * Google login (OAuth2 in the system browser) and the links of a letter;
+ * EXBrowser cannot carry Google's login to the end. A package says which
+ * types with "tipi = http: https:" in the catalog; its program is the one of
+ * its menu entry. Written in /boot/tipi.cfg, the file of Impostazioni >
+ * Applicazioni, ONLY FOR A TYPE THE USER HAS NOT CHOSEN, and only by
+ * -install: -check does not, so going back to EXBrowser in Impostazioni lasts.
+ * -remove takes away the lines that name the program removed - a type that
+ * opens a program that is gone opens nothing.
+ * ========================================================================== */
+#define TIPI_CFG "/boot/tipi.cfg"
+
+/* The type of a line "type | program" (0 for comments), and its program. */
+static int tipi_riga(const char *riga, char *tipo, int mt, char *prog, int mp)
+{
+    const char *b = strchr(riga, '|');
+    int         n;
+
+    while (*riga == ' ' || *riga == '\t') riga++;
+    if (*riga == '#' || b == NULL) return 0;
+    n = (int)(b - riga);
+    while (n > 0 && (riga[n - 1] == ' ' || riga[n - 1] == '\t')) n--;
+    if (n <= 0 || n >= mt) return 0;
+    memcpy(tipo, riga, (size_t)n); tipo[n] = '\0';
+    b++;
+    while (*b == ' ' || *b == '\t') b++;
+    copia_str(prog, b, mp);
+    n = (int)strlen(prog);
+    while (n > 0 && (prog[n - 1] == '\n' || prog[n - 1] == '\r' || prog[n - 1] == ' ')) prog[--n] = '\0';
+    return 1;
+}
+
+static char *tipi_leggi_cfg(void)
+{
+    char *buf = NULL;
+    long  dim = 0;
+    int   fd, k, n = 0;
+
+    if (!esiste(TIPI_CFG, &dim) || dim < 0) dim = 0;
+    buf = (char *)malloc((size_t)dim + 1);
+    if (buf == NULL) return NULL;
+    fd = open(TIPI_CFG, O_RDONLY);
+    if (fd >= 0) {
+        while (n < dim && (k = (int)read(fd, buf + n, (unsigned int)(dim - n))) > 0) n += k;
+        close(fd);
+    }
+    buf[n] = '\0';
+    return buf;
+}
+
+static int tipi_scrivi_cfg(const char *testo)
+{
+    int fd = open(TIPI_CFG, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    int n = (int)strlen(testo), ok;
+
+    if (fd < 0) return -1;
+    ok = write(fd, testo, (unsigned int)n) == n;
+    close(fd);
+    return ok ? 0 : -1;
+}
+
+static void tipi_scegli(const Pacchetto *p)
+{
+    char        prog[PERC_MAX], tipo[64], t[64], suo[PERC_MAX];
+    const char *q = p->tipi;
+    char       *buf, *nuovo;
+    size_t      cap;
+
+    if (!p->tipi[0] || !menu_percorso(p->menu, prog, sizeof(prog)) || !esiste(prog, NULL)) return;
+    if ((buf = tipi_leggi_cfg()) == NULL) return;
+    cap = strlen(buf) + strlen(p->tipi) * (strlen(prog) + 8) + 256;
+    if ((nuovo = (char *)malloc(cap)) == NULL) { free(buf); return; }
+    if (buf[0]) snprintf(nuovo, cap, "%s%s", buf, buf[strlen(buf) - 1] == '\n' ? "" : "\n");
+    else snprintf(nuovo, cap, "# /boot/tipi.cfg - the programs chosen in Impostazioni > Applicazioni.\n"
+                              "# Rewritten by it; read before /exwin/lib/tipi.txt. \"type | program\".\n");
+    while (*q) {
+        const char *r;
+        int         n = 0, scelto = 0;
+
+        while (*q == ' ' || *q == '\t') q++;
+        while (q[n] && q[n] != ' ' && q[n] != '\t') n++;
+        if (n == 0) break;
+        if (n >= (int)sizeof(tipo)) { q += n; continue; }
+        memcpy(tipo, q, (size_t)n); tipo[n] = '\0';
+        q += n;
+        for (r = nuovo; *r; r = strchr(r, '\n') ? strchr(r, '\n') + 1 : r + strlen(r))
+            if (tipi_riga(r, t, sizeof(t), suo, sizeof(suo)) && strcmp(t, tipo) == 0) scelto = 1;
+        if (scelto) {
+            printf("  gli indirizzi %s restano a chi li apriva (Impostazioni > Applicazioni)\n", tipo);
+            continue;
+        }
+        snprintf(nuovo + strlen(nuovo), cap - strlen(nuovo), "%s | %s\n", tipo, prog);
+        printf("  gli indirizzi %s si aprono con %s (si cambia in Impostazioni > Applicazioni)\n", tipo, prog);
+    }
+    if (strcmp(nuovo, buf) != 0 && tipi_scrivi_cfg(nuovo) != 0)
+        printf("  ! %s non si scrive\n", TIPI_CFG);
+    free(nuovo);
+    free(buf);
+}
+
+static void tipi_togli(const char *menu)
+{
+    char  prog[PERC_MAX], t[64], suo[PERC_MAX];
+    char *buf, *w, *r;
+    int   tolte = 0;
+
+    if (!menu_percorso(menu, prog, sizeof(prog)) || (buf = tipi_leggi_cfg()) == NULL) return;
+    for (r = w = buf; *r; ) {
+        char *fine = strchr(r, '\n');
+        int   lunga = fine ? (int)(fine - r) + 1 : (int)strlen(r);
+
+        if (tipi_riga(r, t, sizeof(t), suo, sizeof(suo)) && strcmp(suo, prog) == 0) {
+            printf("  gli indirizzi %s tornano al programma del sistema\n", t);
+            tolte++;
+        } else {
+            memmove(w, r, (size_t)lunga);
+            w += lunga;
+        }
+        r += lunga;
+    }
+    *w = '\0';
+    if (tolte && tipi_scrivi_cfg(buf) != 0) printf("  ! %s non si scrive\n", TIPI_CFG);
+    free(buf);
+}
+
 static void menu_togli(const char *riga)
 {
     char percorso[PERC_MAX];
@@ -5600,6 +5732,7 @@ static int comando_install(const char *id)
     if (nda == 0) {
         printf("\nC'e' gia' tutto: %s e cio' che vuole sono installati.\n", id);
         printf("Per vedere se sono AGGIORNATI:  netupdate -check\n");
+        tipi_scegli(p);        /* asked again: its addresses, if nobody has them */
         return 0;
     }
 
@@ -5710,6 +5843,16 @@ static int comando_install(const char *id)
     }
     menu_ricupera();
     menu_allinea(cat);
+    if (!falliti) {                     /* (0.055) addresses to the new program */
+        int k;
+
+        tipi_scegli(p);
+        for (k = 0; k < nda; k++) {
+            Pacchetto *d = strcmp(da_fare[k], id) != 0 ? cerca(v, n, da_fare[k]) : NULL;
+
+            if (d != NULL) tipi_scegli(d);
+        }
+    }
     if (!falliti) {                     /* (0.044) the checks of what arrived */
         const char *quali[64];
         int         nq = 0, k;
@@ -5938,7 +6081,7 @@ static int comando_remove(const char *id)
     for (i = 0; i < nvia; i++) {
         Pacchetto *q = cerca(r, nr, via[i]);
 
-        if (q != NULL && q->menu[0]) menu_togli(q->menu);
+        if (q != NULL && q->menu[0]) { menu_togli(q->menu); tipi_togli(q->menu); }
     }
 
     if (registro_togli(via, nvia) != 0) {

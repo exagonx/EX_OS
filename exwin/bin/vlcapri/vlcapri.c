@@ -9,10 +9,18 @@
  * See the LICENSE file in the project root for the full license text.
  * =============================================================================
  *
- * vlcapri — VLC from the desktop: choose a file, and VLC plays it
+ * vlcapri — VLC from the desktop, with its own interface
  *
- *     vlcapri              the "Apri" dialog, then VLC on the file chosen
- *     vlcapri <file>       VLC on that file, no dialog
+ *     vlcapri              VLC's window with its menus (vlc -I qt)
+ *     vlcapri <file>       the same, playing that file ("Apri con")
+ *
+ * ! SINCE 0.002 (voce 138, 30 November 2026: "vlc quando viene avviato
+ * continua a mostrare solo la schermata di selezione file invece che la sua
+ * interfaccia di base"). The Qt interface has been there since voce 85
+ * (plugins/gui/libqt_plugin.so, Qt 5 in /exos/qt5), and this launcher still
+ * did what it did before it: the dialog and a VLC with no interface. Now VLC
+ * opens its own window; the old way stays only for an installation without
+ * the Qt plugin, and says how to get it.
  *
  * (voce 79, 4 November 2026: "VLC installato da ExPackage non compare nel
  * Program Manager".) THE MENU ENTRY OF THE vlc PACKAGE STARTS THIS, NOT vlc:
@@ -37,9 +45,10 @@
 #include "exwin.h"
 #include "exdlg.h"
 
-EX_VERSIONE("vlcapri", "0.001");
+EX_VERSIONE("vlcapri", "0.002");
 
 #define VLC      "/exos/bin/vlc"
+#define VLC_QT   "/exos/lib/vlc/plugins/gui/libqt_plugin.so"
 #define PERC_MAX 512
 
 static void dillo(const char *testo)
@@ -54,12 +63,13 @@ static void dillo(const char *testo)
 int main(int argc, char **argv)
 {
     static char file[PERC_MAX];
-    char *av[6];
+    char *av[7];
     unsigned int sw = 0, sh = 0;
+    int  qt = access(VLC_QT, F_OK) == 0, n = 0;
 
     if (argc >= 2 && (strcmp(argv[1], "-h") == 0 || strcmp(argv[1], "--help") == 0)) {
-        printf("uso: vlcapri          sceglie un file e lo suona con VLC (dalla scrivania)\n");
-        printf("     vlcapri <file>   lo suona con VLC, senza chiedere\n");
+        printf("uso: vlcapri          VLC con la sua finestra e i suoi menu (dalla scrivania)\n");
+        printf("     vlcapri <file>   lo stesso, e suona il file\n");
         printf("Dalla console:  vlc -I dummy --play-and-exit <file>\n");
         return 0;
     }
@@ -76,6 +86,8 @@ int main(int argc, char **argv)
 
     if (argc >= 2) {
         snprintf(file, sizeof(file), "%s", argv[1]);
+    } else if (qt) {
+        file[0] = '\0';                     /* VLC's own window, its own Open */
     } else {
         const char *casa = getenv("HOME");
 
@@ -83,7 +95,7 @@ int main(int argc, char **argv)
         snprintf(file, sizeof(file), "%s/", casa && casa[0] ? casa : "/");
         if (!ex_dlg_apri(file, sizeof(file))) return 0;     /* "Annulla" */
     }
-    if (access(file, F_OK) != 0) {
+    if (file[0] && access(file, F_OK) != 0) {
         char t[PERC_MAX + 40];
 
         snprintf(t, sizeof(t), "%s non c'e'.", file);
@@ -98,12 +110,20 @@ int main(int argc, char **argv)
         dillo("Il suono non e' acceso: VLC mostra il video senza audio. "
               "Per accenderlo, da root:   audio -i");
 
-    av[0] = (char *)VLC;
-    av[1] = (char *)"-I";
-    av[2] = (char *)"dummy";
-    av[3] = (char *)"--play-and-exit";
-    av[4] = file;
-    av[5] = 0;
+    av[n++] = (char *)VLC;
+    av[n++] = (char *)"-I";
+    if (qt) {
+        av[n++] = (char *)"qt";
+        av[n++] = (char *)"--no-qt-privacy-ask";   /* its first-start question */
+    } else {
+        /* without the Qt plugin: no interface, it ends with the file */
+        av[n++] = (char *)"dummy";
+        av[n++] = (char *)"--play-and-exit";
+        dillo("L'interfaccia di VLC non e' installata: suono il file senza menu. "
+              "Per averla:   netupdate -install:vlc");
+    }
+    if (file[0]) av[n++] = file;
+    av[n] = 0;
     if (ex_spawn_program(VLC, av, "VLC") < 0) {
         dillo("VLC non parte (memoria insufficiente, o il file e' rovinato: netupdate -check).");
         return 1;

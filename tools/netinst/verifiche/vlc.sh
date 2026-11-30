@@ -29,4 +29,19 @@ if [ ! -f /exos/lib/vlc/plugins/plugins.dat ]; then
     echo "  ! vlc: vlc-cache-gen non ha scritto plugins.dat: VLC parte, ma lento"
     exit 1
 fi
+# voce 138 (30 November 2026): the menu entry opens VLC's own window from
+# vlcapri 0.002; 0.001 showed only the Open dialog and VLC without a face.
+if [ -f /exos/bin/vlcapri ]; then
+    /exos/bin/vlcapri -version | grep "vlcapri 0\.001" > /dev/null
+    if [ $? = 0 ]; then
+        echo "  ! vlc: /exos/bin/vlcapri e' il vecchio (solo la finestra Apri):"
+        echo "    netupdate -check -yes porta quello che apre l'interfaccia di VLC"
+        exit 1
+    fi
+fi
+if [ ! -f /exos/lib/vlc/plugins/gui/libqt_plugin.so ]; then
+    echo "  ! vlc: manca l'interfaccia Qt (plugins/gui/libqt_plugin.so):"
+    echo "    dal menu VLC suona senza finestra di comandi. netupdate -install:vlc"
+    exit 1
+fi
 exit 0

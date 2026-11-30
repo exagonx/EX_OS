@@ -117,6 +117,12 @@ user_pref("mail.smtpserver.smtp1.port", 10025);
 user_pref("mail.smtpserver.smtp1.authMethod", 1);
 user_pref("mail.smtpserver.smtp1.try_ssl", 0);
 EOF
+# TB_USERCHROME=file.css: the profile's chrome/userChrome.css, to try a
+# style without rebuilding (e.g. why an icon of the toolbar does not show)
+if [ -n "${TB_USERCHROME:-}" ]; then
+    mkdir -p "$S/p/chrome"; cp "$TB_USERCHROME" "$S/p/chrome/userChrome.css"
+    echo 'user_pref("toolkit.legacyUserProfileCustomizations.stylesheets", true);' >> "$S/p/user.js"
+fi
 cat > "$S/avvia.sh" <<'EOF'
 echo AVVIO-TB
 /disk/thunderbird/thunderbird -no-remote -profile /disk/p > /disk/casa/tb.log 2>&1 &

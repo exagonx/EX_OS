@@ -32,6 +32,14 @@ elif [ "$EXOS_ARCH" = x86_64 ]; then
 else
     export EXILLA_MOZCONFIG="$PWD/tools/exilla/mozconfig-gecko"
 fi
+# ! OUR NAME AND OUR ICONS (30/11/2026): Firefox, Thunderbird, Nightly and
+# Daily are Mozilla's marks. The branding directory is made again every time
+# (tools/branding-exos.py); the mozconfigs pick it with --with-branding.
+if [ "${EXILLA_ALBERO:-firefox-main}" = thunderbird-main ]; then
+    python3 tools/branding-exos.py exbird thunderbird-main || exit 1
+else
+    python3 tools/branding-exos.py exilla firefox-main || exit 1
+fi
 # Node.js serve al browser per costruire (non gira dentro EX-OS): sta in
 # cross_build/<macchina>/costruzione-strumenti/node, scaricato da nodejs.org.
 export MACCHINA="${MACCHINA:-$(hostname | tr 'A-Z' 'a-z')}"

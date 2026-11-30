@@ -30,7 +30,7 @@
 #include "libc.h"
 
 /* +0.001 a ogni modifica: `exwin -version` la stampa. Vedi EX_VERSIONE in libc.h. */
-EX_VERSIONE("exwin", "0.002");
+EX_VERSIONE("exwin", "0.003");
 
 /* ! I PERCORSI SI CERCANO IN DUE POSTI. Su un sistema installato l'albero sta
  * nella radice; avviando dal CD sta sotto /cdrom. Cercare solo il primo
@@ -206,6 +206,14 @@ int main(int argc, char **argv)
      * non «eredita». Da qui nasce tutta la scrivania, quindi qui si decide se
      * le applicazioni grafiche sapranno chi le sta usando — a cominciare da
      * HOME. Vedi lo stesso commento in wserver.c e in pm.c. */
+    /* ! THE DESKTOP SPEAKS UTF-8, AND SAYS SO (exwin 0.003, voce 138, 30
+     * November 2026). ExWin draws UTF-8; the console stays CP437, so this
+     * is the session's, not the system's. Without it Qt (iconv by locale
+     * name, no nl_langinfo) found no codeset and read file names as
+     * Latin-1: "using Latin-1 for conversion, iconv_open failed" from VLC.
+     * C.UTF-8: the character set only, no language. A LANG already set
+     * stays. */
+    setenv("LANG", "C.UTF-8", 0);
     if (spawn_ex(sv[0], sv, environ, 0, 0) < 0) {
         printf("exwin: non riesco ad avviare %s\n", server);
         return 1;

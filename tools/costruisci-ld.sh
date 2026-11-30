@@ -55,4 +55,19 @@ rm -f "$D/libexos_avvio.a"
 ar rcs "$D/libexos_avvio.a" "$T/avvio.o" "$T/chk_locale.o" || exit 1
 cp "$T/ld-exos.so" "$D/ld-exos.so" || exit 1
 printf '/* -lc: the shared libc /lib/ld-exos.so and the program start (voce 105) */\nGROUP ( ld-exos.so libexos_avvio.a )\n' > "$D/libc.so"
+# ! /lib/libresolv.so.2 (30 November 2026): res_query and its family are in
+# the libc, as glibc does since 2.34; this object only NAMES the libc
+# (DT_NEEDED ld-exos.so), and dlsym on it finds them there (lib/libc_dl.c
+# searches what a module depends on). Thunderbird's DNS worker opens it by
+# name with ctypes (libresolv.so.2, then libresolv.so); Qt's QHostInfo too.
+# libresolv.so is for the linker (-lresolv), a script like libc.so: EX-OS
+# has no symbolic links.
+printf '/* libresolv.so.2: the resolver is in the libc (ld-exos.so) */\n' > "$T/resolv.c"
+gcc $CF -fPIC -c "$T/resolv.c" -o "$T/resolv.o" 2> /dev/null &&
+gcc $m -shared -nostdlib -Wl,-soname,libresolv.so.2 -Wl,--no-as-needed -Wl,--hash-style=both \
+    -Wl,-z,noexecstack "$T/resolv.o" "$T/ld-exos.so" -o "$D/libresolv.so.2" ||
+    { echo "[NO] libresolv.so.2 a $bit bit" >&2; exit 1; }
+readelf -dW "$D/libresolv.so.2" | grep -q 'NEEDED.*ld-exos.so' ||
+    { echo "[NO] libresolv.so.2 a $bit bit non nomina ld-exos.so" >&2; exit 1; }
+printf '/* -lresolv: the resolver is in the shared libc */\nGROUP ( ld-exos.so )\n' > "$D/libresolv.so"
 echo "[OK] ld-exos.so a $bit bit: $(wc -c < "$D/ld-exos.so") byte, in $D"

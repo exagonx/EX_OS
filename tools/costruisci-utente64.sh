@@ -272,6 +272,13 @@ if [ $# -eq 0 ]; then
                     -Idrivers/ar5k/ath5k -Ilib/include -Idrivers/net -Ilib/exwifi -c "$s" -o "$oo" >> "$r" 2>&1 || piu_ok=0
                 piu="$piu $oo"
             done ;;
+        wserver)
+            # the crystal pointers (voce 139): the user's module and its data
+            for s in drivers/wserver/cursori/ex_cursor.c drivers/wserver/cursori/ex_cursor_data.c; do
+                oo="$OGG/drv_wserver_$(basename "$s" .c).o"
+                gcc $CF -Idrivers/wserver/cursori -c "$s" -o "$oo" >> "$r" 2>&1 || piu_ok=0
+                piu="$piu $oo"
+            done ;;
         esac
         if [ $piu_ok -eq 1 ] && gcc $CF $INC -Idrivers/$n -c "drivers/$n/$n.c" -o "$o" >> "$r" 2>&1 &&
            $LD "$LIBD/start.o" "$o" $piu "$LIBD/libc.o" "$LIBD/libusb.a" "$LIBD/libexos.a" -o "$DRVD/$n.drv" >> "$r" 2>&1; then

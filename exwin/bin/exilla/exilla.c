@@ -59,7 +59,7 @@
 #include "exwin.h"
 #include "exdlg.h"
 
-#define VERSIONE_APP "0.009"   /* 0.009: no HOME = the user's home from getpwuid, not "/" */
+#define VERSIONE_APP "0.010"   /* 0.010: ex_spawn_big - the box and firefox.log again (since the shared libraries firefox is 460 KB, under the 8 MB of ex_spawn_program); 0.009: no HOME = the user's home from getpwuid, not "/" */
 EX_VERSIONE("exilla", VERSIONE_APP);
 
 #define PERC_MAX    512
@@ -240,7 +240,7 @@ static int avvia(int argc, char **argv)
      * ! Through ex_spawn_program (17 October 2026): firefox is hundreds of
      * megabytes, so the "loading, please wait" box with the hourglass shows
      * at once and stays until Firefox's window appears. */
-    if (ex_spawn_program(FIREFOX, av, "Exilla") < 0) {
+    if (ex_spawn_big(FIREFOX, av, "Exilla") < 0) {
         dillo("Firefox non parte (memoria insufficiente, o il file e' rovinato: netupdate -check).");
         return 1;
     }

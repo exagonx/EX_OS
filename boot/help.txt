@@ -1055,6 +1055,44 @@ sistema: `system -unload`, `chkdsk -r`, `system -load` - oppure
 l'avvio, prima di montarla.
 
 [problemi guasti]
+EXBIRD RESTA SU "Waiting for authorization in login popup" con Gmail (o un
+  altro account OAuth2): Thunderbird apre l'accesso a Google nel browser
+  del sistema, e prima del 30/11/2026 Gecko su EX-OS non trovava nessun
+  programma per gli indirizzi https:. Ora usa quello di Impostazioni >
+  Applicazioni (tipi.txt). EXBrowser non porta l'accesso fino in fondo:
+  con Exilla installato netupdate 0.055 gli da' http: e https: quando
+  installa Exilla (se non avevi gia' scelto). Rimedio: netupdate -check
+  -yes, netupdate -install:exilla, poi riapri Exbird. Oppure Impostazioni
+  > Applicazioni, https: con /exwin/app/exilla/exilla.
+I REGISTRI DI EXILLA E DI EXBIRD SCRIVEVANO I TASTI PREMUTI (prima del
+  30/11/2026: ~/.exilla/firefox.log, ~/.exbird/thunderbird.log, righe
+  "evento 4 ... tasto 0x.."): ci possono essere indirizzi o password
+  scritti. Dopo netupdate -check -yes cancellali:
+  rm ~/.exilla/firefox.log* ~/.exbird/thunderbird.log*
+EXBIRD RESTA SU "Looking up configuration" CON LA RUOTA CHE GIRA dopo nome e
+  indirizzo: Thunderbird chiede i record MX del dominio con res_query, che
+  EX-OS non aveva. Dal 30/11/2026 c'e' (libc e /lib/libresolv.so.2):
+  netupdate -check -yes, poi riapri Exbird. netupdate -verifica lo dice.
+IL REGISTRO DI EXILLA O DI EXBIRD (~/.exilla/firefox.log, ~/.exbird/
+  thunderbird.log) NON C'E' E NON COMPARE "si sta caricando": il lanciatore
+  avviava il programma senza attesa. exilla 0.010, exbird 0.002 ed
+  exwin.so 0.033 lo correggono: netupdate -check -yes.
+IN EXBIRD O IN EXILLA CI SONO PULSANTI VUOTI NELLE BARRE (la barra di
+  formattazione di una lettera nuova: grassetto, corsivo, elenchi): le
+  barre di Gecko erano testo bianco su bianco, EX-OS non dava i colori
+  -moz-headerbar. Corretto nelle costruzioni del 30/11/2026: netupdate
+  -check -yes (o -install:exbird di nuovo), poi riapri il programma.
+IL PUNTATORE E' ANCORA LA FRECCINA BIANCA, SENZA LA I SUL TESTO NE' LA
+  CLESSIDRA: wserver e' di prima della 0.022. netupdate -check -yes, poi
+  esci da ExWin e rientra (exwin).
+VLC DAL MENU MOSTRA SOLO LA FINESTRA APRI, SENZA LA SUA INTERFACCIA: vlcapri
+  0.001 (prima del 30/11/2026) avviava VLC senza interfaccia. Dal 0.002 apre
+  VLC con i suoi menu (vlc -I qt). netupdate -check -yes; se dice che manca
+  l'interfaccia Qt: netupdate -install:vlc.
+UN PROGRAMMA Qt DICE "using Latin-1 for conversion, iconv_open failed" E
+  NON APRE I FILE CON LE LETTERE ACCENTATE: senza LANG non sa che il testo e'
+  UTF-8. Dalla scrivania exwin 0.003 mette LANG=C.UTF-8 (riavvia ExWin dopo
+  netupdate); dalla console: export LANG=C.UTF-8 prima del programma.
 UN DRIVER O UNO STRUMENTO DICE "mmio_map ... fallita (-16)", "ioport_bind
   ... rifiutata" O "la scheda e' gia' guidata da un altro processo": dal
   kernel 0.374 una scheda e' di un driver solo. dmesg dice chi la tiene

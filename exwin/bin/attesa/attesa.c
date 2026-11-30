@@ -47,7 +47,7 @@
 #include "libc.h"
 #include "exwin.h"
 
-#define VERSIONE_APP "0.006"
+#define VERSIONE_APP "0.007"   /* 0.007: the crystal pointers - busy on the screen, the hourglass over the box (voce 139) */
 EX_VERSIONE("attesa", VERSIONE_APP);
 
 #define FIN_W      330
@@ -195,6 +195,7 @@ static void fine(void)
      * only when the process list fits its table: with Firefox's 150 threads
      * it did not (wserver 0.011), and the box stayed for minutes after this
      * line had been written. */
+    ex_pointer_busy(EX_POINTER_ARROW);
     ex_destroy(g_f);
     ex_quit(0);
 }
@@ -266,6 +267,8 @@ static void controlla_figlio(void)
     if ((st & 0xFF) == 0) { fine(); return; }
     snprintf(g_riga3, sizeof(g_riga3), "E' uscito con il codice %d.", st & 0xFF);
     g_finito = 1;
+    ex_pointer_busy(EX_POINTER_ARROW);
+    ex_window_pointer(g_f, EX_POINTER_ARROW);
     ex_set_timer(g_f, 0);
     disegna_testo();
 }
@@ -371,6 +374,12 @@ int main(int argc, char **argv)
 
     g_t0 = uptime_ms();
     proc(g_f, EXM_PAINT, 0, 0);
+    /* ! THE POINTER SAYS IT TOO (0.007, voce 139): arrow and small hourglass
+     * on the whole screen - the clicks still go - and the turning hourglass
+     * over this box, until the program's window appears or this ends (the
+     * server gives the arrow back when this process is gone). */
+    ex_pointer_busy(EX_POINTER_BUSY);
+    ex_window_pointer(g_f, EX_POINTER_WAIT);
 
     /* ! THE BOX FIRST, THE PROGRAM AFTER: the point is that something is on
      * the screen at once, before the system starts reading a file of
@@ -379,6 +388,8 @@ int main(int argc, char **argv)
     if (g_figlio < 0) {
         snprintf(g_riga3, sizeof(g_riga3), "Il file non si avvia (%d).", g_figlio);
         g_finito = 1;
+        ex_pointer_busy(EX_POINTER_ARROW);
+        ex_window_pointer(g_f, EX_POINTER_ARROW);
         disegna_testo();
     } else {
         ex_set_timer(g_f, PASSO_MS);

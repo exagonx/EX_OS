@@ -26,4 +26,13 @@ if [ ! -f /exwin/font/NotoSerifCJK-Regular.ttc ]; then
     echo "  ! Mancano i caratteri CJK con le grazie: netupdate -install:font-cjk"
     exit 1
 fi
+# ! THE LAUNCHER WANTS exwin.so 0.033 (ex_spawn_big, 30 November 2026): with
+# an older one it does not start at all (missing symbol).
+if [ -f /exwin/lib/exwin.so ]; then
+    grep "ex_spawn_big" /exwin/lib/exwin.so > /dev/null
+    if [ $? != 0 ]; then
+        echo "  ! /exwin/lib/exwin.so e' di prima della 0.033: Exilla non parte. netupdate -check -yes"
+        exit 1
+    fi
+fi
 exit 0

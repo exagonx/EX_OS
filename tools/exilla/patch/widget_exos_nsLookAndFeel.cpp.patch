@@ -1,6 +1,6 @@
 --- a/widget/exos/nsLookAndFeel.cpp
 +++ b/widget/exos/nsLookAndFeel.cpp
-@@ -0,0 +1,217 @@
+@@ -0,0 +1,236 @@
 +/* This Source Code Form is subject to the terms of the Mozilla Public
 + * License, v. 2.0. If a copy of the MPL was not distributed with this
 + * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
@@ -37,6 +37,25 @@
 +      return NS_OK;
 +    case ColorID::ThemedScrollbarThumbActive:
 +      aResult = scuro ? NS_RGB(0xC0, 0xC0, 0xC0) : NS_RGB(0x50, 0x50, 0x50);
++      return NS_OK;
++    // ! THE TOOLBARS WERE WHITE ON WHITE (30 November 2026): EX-OS answers
++    // -moz-platform: linux, so toolkit's toolbar.css paints every toolbar with
++    // -moz-headerbar / -moz-headerbartext, and the light stand-ins have no
++    // such colours (the fallback is white for both). Exbird's format bar
++    // showed 7 empty buttons. The dark ones exist (GenericDarkColor); the
++    // light ones are ExWin's dialog grey and black text.
++    case ColorID::MozHeaderbar:
++    case ColorID::MozHeaderbarinactive:
++      if (scuro) break;
++      aResult = NS_RGB(0xF0, 0xF0, 0xF0);
++      return NS_OK;
++    case ColorID::MozHeaderbartext:
++      if (scuro) break;
++      aResult = NS_RGB(0x00, 0x00, 0x00);
++      return NS_OK;
++    case ColorID::MozHeaderbarinactivetext:
++      if (scuro) break;
++      aResult = NS_RGB(0x40, 0x40, 0x40);
 +      return NS_OK;
 +    default:
 +      break;

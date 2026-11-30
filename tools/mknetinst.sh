@@ -395,6 +395,39 @@ if [ -f "$EXILLA_DIST/firefox" ] && [ -f "$EXILLA_LANCIA" ]; then
     EXILLA_MB=$(mb_di exilla)
 fi
 
+# --- Exbird: la posta (Thunderbird 161), un pacchetto come Exilla ------------
+#
+# ! NEVER IN THE BASE SYSTEM (the user, 30/11/2026): whoever wants it runs
+# netupdate -install:exbird. Same rules as Exilla: its own list
+# (pacchetti/exbird.txt), files over 16 MB in pieces, program and .so
+# stripped (the copies with symbols stay in cross_build). The name and the
+# icons are ours (tools/branding-exos.py): "Thunderbird" is Mozilla's mark.
+EXBIRD_DIST="${EXBIRD_DIST:-${EXOS_FUORI}/cross_build/thunderbird-obj/tb/dist/thunderbird}"
+EXBIRD_LANCIA=${EXOS_FUORI}/build/exbird/exbird
+if [ "$ARCH" = x86_64 ]; then
+    EXBIRD_DIST="${EXBIRD_DIST64:-${EXOS_FUORI}/cross_build/thunderbird-obj/tb64/dist/thunderbird}"
+    EXBIRD_LANCIA=${EXOS_FUORI}/build-64/exwin/bin/exbird
+fi
+EXBIRD_DOVE=exwin/app/exbird
+EXBIRD_CI_E=no
+EXBIRD_MB=0
+if [ -f "$EXBIRD_DIST/thunderbird" ] && [ -f "$EXBIRD_LANCIA" ]; then
+    EXBIRD_CI_E=si
+    E="$FUORI/file/$EXBIRD_DOVE"
+    mkdir -p "$E" "$FUORI/pacchetti"
+    # thunderbird-bin is a second copy nobody starts; pingsender is telemetry
+    ( cd "$EXBIRD_DIST" && find . -type f ! -name thunderbird ! -name thunderbird-bin \
+          ! -name pingsender -print0 | cpio -0 -pdm --quiet "$RADICE/$E" )
+    strip -o "$E/thunderbird" "$EXBIRD_DIST/thunderbird"
+    find "$E" -name '*.so' -type f -exec strip {} \;
+    cp "$EXBIRD_LANCIA" "$E/exbird"
+    cp exwin/bin/exbird/exbird_64.ico exwin/bin/exbird/exbird_128.ico "$E/"
+    mkdir -p "$E/defaults/pref"
+    cp tools/font-cjk/exos-cjk.js "$E/defaults/pref/"
+    elenco_a_parte exbird "$EXILLA_PEZZO" "$EXBIRD_DOVE"
+    EXBIRD_MB=$(mb_di exbird)
+fi
+
 # --- i caratteri cinesi, giapponesi e coreani: [font-cjk], voluto da Exilla ---
 #
 # ! NOVANTATRE MEGABYTE DI CARATTERI NON VANNO SU OGNI MACCHINA: come Exilla,
@@ -526,7 +559,21 @@ CAT="$FUORI/catalogo.txt"
         echo "elenco = pacchetti/exilla.txt"
         echo "elimpronta = $(sha256sum "$FUORI/pacchetti/exilla.txt" | cut -d' ' -f1)"
         echo "menu   = Internet/Exilla (Firefox) | /$EXILLA_DOVE/exilla | /$EXILLA_DOVE/exilla_64.ico | ram=2048"
+        # web addresses open in Exilla, if the user has not chosen (netupdate 0.055)
+        echo "tipi   = http: https:"
         [ "$FONT_CJK_CI_E" = si ] && echo "vuole  = font-cjk"
+    fi
+    if [ "$EXBIRD_CI_E" = si ]; then
+        echo ""
+        echo "# --- Exbird, la posta: l'elenco dei suoi file sta a parte (vedi mknetinst.sh) ---"
+        echo "[exbird]"
+        echo "nome   = Exbird"
+        echo "dice   = La posta di EX-OS (Thunderbird per EX-OS): vuole almeno 1 GB di memoria"
+        echo "prova  = $EXBIRD_DOVE/thunderbird"
+        echo "mbyte  = $EXBIRD_MB"
+        echo "elenco = pacchetti/exbird.txt"
+        echo "elimpronta = $(sha256sum "$FUORI/pacchetti/exbird.txt" | cut -d' ' -f1)"
+        echo "menu   = Internet/Exbird (posta) | /$EXBIRD_DOVE/exbird | /$EXBIRD_DOVE/exbird_64.ico | ram=1024"
     fi
     if [ "$FONT_CJK_CI_E" = si ]; then
         echo ""
@@ -721,6 +768,14 @@ if [ -s "$TEMP/archivi" ]; then
     while IFS='	' read -r id arcb arch srot; do
         echo "    $(printf '%-12s' "$id") $((arcb / 1024)) KB compresso, $((srot / 1024)) KB aperto"
     done < "$TEMP/archivi"
+fi
+if [ "$EXBIRD_CI_E" = si ]; then
+    echo ""
+    echo "  Exbird: $EXBIRD_MB MB, $(grep -vc '^#' "$FUORI/pacchetti/exbird.txt") file" \
+         "($(find "$FUORI/file/$EXBIRD_DOVE" -name '*.p[0-9][0-9][0-9]' | wc -l) pezzi). Si installa con:  netupdate -install:exbird"
+else
+    echo ""
+    echo "  ! SENZA EXBIRD: manca $EXBIRD_DIST/thunderbird o $EXBIRD_LANCIA (tools/thunderbird-exos/costruisci.sh package)"
 fi
 if [ "$EXILLA_CI_E" = si ]; then
     echo ""
