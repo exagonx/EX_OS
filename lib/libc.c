@@ -648,6 +648,7 @@ char *strsignal(int sig);
 char       *strdup(const char *s);
 int         tolower(int c);     /* strcasecmp, molto piu' su di dove sta */
 char       *getenv(const char *chiave);   /* tmp_componi legge TMPDIR */
+int         mkdir(const char *path, mode_t modo);   /* mkdtemp */
 
 /* Modi di access() */
 #define F_OK    0
@@ -754,8 +755,10 @@ void longjmp(jmp_parola *env, int val) __attribute__((noreturn));
 #define _SC_NPROCESSORS_ONLN   84
 #define _SC_PHYS_PAGES         85
 #define _SC_GETPW_R_SIZE_MAX   70
+#define _SC_GETGR_R_SIZE_MAX   69    /* (1/12/2026, CPython grp) */
 #define _SC_AVPHYS_PAGES       86
 #define _SC_SYMLOOP_MAX       173   /* (18/11/2026, Qt) */
+#define _SC_TTY_NAME_MAX      72    /* (1/12/2026, CPython) */
 
 typedef long clock_t;
 struct tms { clock_t tms_utime, tms_stime, tms_cutime, tms_cstime; };
@@ -5079,6 +5082,9 @@ static int32_t err_posix(int32_t r)
  * argomento — i permessi — EX-OS lo IGNORA, perche' non ha proprietari
  * ne' permessi sui file; leggerlo lo stesso e' l'unico modo di non
  * lasciare un argomento sullo stack che nessuno toglie. */
+#ifndef EXOS_LIBC_SO
+static int dirfd_dopo_open(int fd, const char *path, int flags);   /* below */
+#endif
 int open(const char *path, int flags, ...)
 {
     if (flags & O_CREAT) {
@@ -5089,8 +5095,15 @@ int open(const char *path, int flags, ...)
     }
     /* O_NOFOLLOW e O_NOCTTY: vedi libc.h. Il kernel non li conosce.
      * O_CLOEXEC goes through: the kernel keeps it since 0.349 */
-    flags &= ~(0x20000 | 0x100);
+    /* O_DIRECTORY (0x10000) is the libc's: see DIRECTORY DESCRIPTORS */
+#ifndef EXOS_LIBC_SO
+    return dirfd_dopo_open(err_posix(_syscall3(SYS_OPEN, (uintptr_t)path,
+                                     (uint32_t)(flags & ~(0x20000 | 0x100 | 0x10000)), 0)),
+                           path, flags);
+#else
+    flags &= ~(0x20000 | 0x100 | 0x10000);
     return err_posix(_syscall3(SYS_OPEN, (uintptr_t)path, (uint32_t)flags, 0));
+#endif
 }
 
 int creat(const char *path, mode_t mode)
@@ -5275,12 +5288,157 @@ static int     epoll_chiudi(int fd);
 ssize_t        send(int fd, const void *buf, size_t n, int flag);
 ssize_t        recv(int fd, void *buf, size_t n, int flag);
 
+#ifndef EXOS_LIBC_SO
+/* =============================================================================
+ * DIRECTORY DESCRIPTORS (1 December 2026, the user's choice: in the libc, by
+ * path; LibreOffice's boost filesystem, CPython, coreutils)
+ *
+ * The kernel opens a directory read-only since 0.279 (fstat, fsync, a
+ * descriptor like any other), but cannot say which path a descriptor has.
+ * So the libc remembers it when a directory is opened - open with
+ * O_DIRECTORY, or a read-only open that turns out to be one (Python's
+ * shutil.rmtree does open(dir, O_RDONLY)) - and openat, fstatat, unlinkat,
+ * mkdirat, renameat, readlinkat, fchownat, fchmodat, faccessat, utimensat,
+ * fchdir, fdopendir join it with the relative name. dup, dup2, fcntl's
+ * F_DUPFD carry it, close forgets it; fork copies the whole libc, so the
+ * child has it too.
+ *
+ * ! A DIRECTORY RENAMED WHILE OPEN KEEPS ITS OLD NAME HERE; Linux follows
+ * the directory itself. Accepted with the choice; the kernel could do it on
+ * the inode one day.
+ * ! No ceiling: the table doubles with the highest descriptor seen.
+ * ============================================================================= */
+char *realpath(const char *path, char *resolved);    /* below */
+int   fstat(int fd, struct stat *st);                 /* below */
+static char        **g_dirfd_perc;     /* by descriptor: its absolute path, or 0 */
+static int           g_dirfd_posti;
+static volatile int  g_dirfd_m;
+
+/* takes `abs` (malloc'd), frees it on failure */
+static int dirfd_metti(int fd, char *abs)
+{
+    if (fd < 0 || !abs) { free(abs); return -1; }
+    mutex_prendi(&g_dirfd_m);
+    if (fd >= g_dirfd_posti) {
+        int    posti = g_dirfd_posti ? g_dirfd_posti : 16, i;
+        char **n;
+
+        while (posti <= fd) posti *= 2;
+        n = (char **)realloc(g_dirfd_perc, (size_t)posti * sizeof(char *));
+        if (!n) { mutex_lascia(&g_dirfd_m); free(abs); errno = ENOMEM; return -1; }
+        for (i = g_dirfd_posti; i < posti; i++) n[i] = 0;
+        g_dirfd_perc = n;
+        g_dirfd_posti = posti;
+    }
+    free(g_dirfd_perc[fd]);
+    g_dirfd_perc[fd] = abs;
+    mutex_lascia(&g_dirfd_m);
+    return 0;
+}
+
+static void dirfd_togli(int fd)
+{
+    char *v = 0;
+
+    if (fd < 0 || fd >= g_dirfd_posti) return;
+    mutex_prendi(&g_dirfd_m);
+    if (fd < g_dirfd_posti) { v = g_dirfd_perc[fd]; g_dirfd_perc[fd] = 0; }
+    mutex_lascia(&g_dirfd_m);
+    free(v);
+}
+
+/* a malloc'd copy of fd's path, 0 if fd is not a directory we know */
+static char *dirfd_copia(int fd)
+{
+    char *c = 0;
+
+    if (fd < 0 || fd >= g_dirfd_posti) return 0;
+    mutex_prendi(&g_dirfd_m);
+    if (fd < g_dirfd_posti && g_dirfd_perc[fd]) {
+        size_t l = strlen(g_dirfd_perc[fd]) + 1;
+        c = (char *)malloc(l);
+        if (c) memcpy(c, g_dirfd_perc[fd], l);
+    }
+    mutex_lascia(&g_dirfd_m);
+    return c;
+}
+
+/* after dup and company: the copy is the same directory */
+static void dirfd_copia_su(int da, int a)
+{
+    if (a < 0 || da == a) return;
+    if (a < g_dirfd_posti) dirfd_togli(a);
+    if (da >= 0 && da < g_dirfd_posti) {
+        char *c = dirfd_copia(da);
+        if (c) dirfd_metti(a, c);
+    }
+}
+
+/* after a successful open: O_DIRECTORY must be a directory (else ENOTDIR,
+ * the descriptor closed); a directory opened read-only is remembered.
+ * Returns fd, or -1 with errno. */
+static int dirfd_dopo_open(int fd, const char *path, int flags)
+{
+    struct stat st;
+
+    if (fd < 0) return fd;
+    if (!(flags & 0x10000 /* O_DIRECTORY */) &&
+        ((flags & 3) != 0 /* O_RDONLY */ || (flags & 0x40 /* O_CREAT */))) return fd;
+    if (fstat(fd, &st) != 0 || !S_ISDIR(st.st_mode)) {
+        if (flags & 0x10000) {
+            _syscall1(SYS_CLOSE, (uint32_t)fd);
+            errno = ENOTDIR;
+            return -1;
+        }
+        return fd;
+    }
+    dirfd_metti(fd, realpath(path, NULL));
+    return fd;
+}
+
+/* The path an *at function works on: absolute or with AT_FDCWD as given,
+ * otherwise dirfd's directory joined with it. malloc'd; 0 and errno:
+ * EBADF for a descriptor not open, ENOTDIR for one that is not a directory,
+ * ENOSYS for a directory the libc did not see opened (inherited at exec). */
+static char *at_percorso(int dirfd, const char *path)
+{
+    char  *base, *r;
+    size_t lb, lp;
+
+    if (!path) { errno = EFAULT; return 0; }
+    lp = strlen(path);
+    if (path[0] == '/' || dirfd == -100 /* AT_FDCWD */) {
+        r = (char *)malloc(lp + 1);
+        if (!r) { errno = ENOMEM; return 0; }
+        memcpy(r, path, lp + 1);
+        return r;
+    }
+    base = dirfd_copia(dirfd);
+    if (!base) {
+        struct stat st;
+        if (fstat(dirfd, &st) != 0) { errno = EBADF; return 0; }
+        errno = S_ISDIR(st.st_mode) ? ENOSYS : ENOTDIR;
+        return 0;
+    }
+    if (lp == 0) return base;                    /* AT_EMPTY_PATH: the directory */
+    lb = strlen(base);
+    r = (char *)malloc(lb + 1 + lp + 1);
+    if (!r) { free(base); errno = ENOMEM; return 0; }
+    memcpy(r, base, lb);
+    if (lb == 0 || base[lb - 1] != '/') r[lb++] = '/';
+    memcpy(r + lb, path, lp + 1);
+    free(base);
+    return r;
+}
+#endif /* !EXOS_LIBC_SO: directory descriptors */
+
 int close(int fd)
 {
     if (E_PRESA(fd)) return presa_chiudi(fd);
     if (E_EPFD(fd))  return epoll_chiudi(fd);
 #ifndef EXOS_LIBC_SO
     if (E_SHMFD(fd) && g_shm_chiudi) return g_shm_chiudi(fd);
+    dirfd_togli(fd);
 #endif
     return err_posix(_syscall1(SYS_CLOSE, (uint32_t)fd));
 }
@@ -5306,7 +5464,15 @@ int dup(int fd)
         return -1;
     }
 #endif
+#ifndef EXOS_LIBC_SO
+    {
+        int n = (int)err_posix(_syscall1(SYS_DUP, (uint32_t)fd));
+        dirfd_copia_su(fd, n);
+        return n;
+    }
+#else
     return (int)err_posix(_syscall1(SYS_DUP, (uint32_t)fd));
+#endif
 }
 
 int dup2(int vecchio, int nuovo)
@@ -5315,7 +5481,15 @@ int dup2(int vecchio, int nuovo)
         errno = 95;
         return -1;
     }
+#ifndef EXOS_LIBC_SO
+    {
+        int n = (int)err_posix(_syscall2(SYS_DUP2, (uint32_t)vecchio, (uint32_t)nuovo));
+        dirfd_copia_su(vecchio, n);
+        return n;
+    }
+#else
     return (int)err_posix(_syscall2(SYS_DUP2, (uint32_t)vecchio, (uint32_t)nuovo));
+#endif
 }
 
 /* A lock as the kernel wants it (KFlock in kernel/include/syscall.h): the
@@ -5436,6 +5610,11 @@ int fcntl(int fd, int cmd, ...)
         if (!g_shm_dup || SHMFD_ZONA(fd) == 0) { errno = EBADF; return -1; }
         return (cmd == 3 /* F_GETFL */) ? 2 /* O_RDWR */ : 0;
     }
+    if (cmd == 0 /* F_DUPFD */ || cmd == 1030 /* F_DUPFD_CLOEXEC */) {
+        int n = (int)err_posix(_syscall3(SYS_FCNTL, (uint32_t)fd, (uint32_t)cmd, arg));
+        dirfd_copia_su(fd, n);
+        return n;
+    }
 #endif
     return (int)err_posix(_syscall3(SYS_FCNTL, (uint32_t)fd, (uint32_t)cmd, arg));
 }
@@ -5546,8 +5725,15 @@ int getpid(void)
  * è la convenzione dell'ioctl di Unix, dove il terzo argomento è
  * genericamente una parola e ogni comando decide come leggerla.
  * ============================================================================= */
-int ioctl(int fd, unsigned int request, void *arg)
+int ioctl(int fd, unsigned long req, ...)
 {
+    __builtin_va_list ap;
+    void *arg;
+    unsigned int request = (unsigned int)req;   /* the kernel's numbers are 32-bit */
+
+    __builtin_va_start(ap, req);
+    arg = __builtin_va_arg(ap, void *);
+    __builtin_va_end(ap);
     if (E_PRESA(fd)) return presa_ioctl(fd, request, arg);
     /* ! -1 AND errno, AS POSIX SAYS (25 October 2026). Until termios this gave
      * the kernel's -ENOTTY as it was, and errno stayed whatever it was: every
@@ -6772,7 +6958,19 @@ int pthread_attr_getstacksize(const pthread_attr_t *a, size_t *m)
 { if (!a || !m) return EINVAL; *m = a->pila; return 0; }
 int pthread_attr_getstack(const pthread_attr_t *a, void **b, size_t *m)
 { if (!a || !b || !m) return EINVAL; *b = a->pila_base; *m = a->pila_misura; return 0; }
-int pthread_attr_setguardsize(pthread_attr_t *a, size_t m) { (void)a; (void)m; return 0; }
+/* ! THE GUARD IS THE KERNEL'S (1 December 2026, CPython's stack limits):
+ * every thread slot is FILO_STACK_SIZE plus one page, and that page, unmapped,
+ * lies BELOW the stack SYS_THREAD_PILA reports (sched.c, proc_thread_crea).
+ * So: an attribute pthread_getattr_np filled has a guard of 0 inside the
+ * reported stack (all of it is usable: SpiderMonkey and backtrace rely on
+ * that base, and CPython adds the guard to it, glibc's way); a new one says
+ * the page a thread will get. setguardsize is accepted and changes nothing,
+ * as setstacksize: the kernel places the slot. No field in pthread_attr_t:
+ * the programs already built have the old size. */
+int pthread_attr_setguardsize(pthread_attr_t *a, size_t m)
+{ if (!a) return EINVAL; (void)m; return 0; }
+int pthread_attr_getguardsize(const pthread_attr_t *a, size_t *m)
+{ if (!a || !m) return EINVAL; *m = a->pila_base ? 0 : 4096; return 0; }
 int pthread_attr_setscope(pthread_attr_t *a, int x) { (void)a; (void)x; return 0; }
 int pthread_attr_setinheritsched(pthread_attr_t *a, int x) { (void)a; (void)x; return 0; }
 int pthread_attr_setschedpolicy(pthread_attr_t *a, int x) { (void)a; (void)x; return 0; }
@@ -7242,7 +7440,8 @@ int waitid(unsigned int tipo, unsigned int id, siginfo_t *info, int opzioni)  /*
  * cio' che fa chi cerca un file dentro una catena di percorsi.
  * ============================================================================= */
 struct __dir {
-    char      percorso[256];
+    char     *percorso;     /* malloc'd: no ceiling on the length (1/12/2026) */
+    int       fd;           /* dirfd's descriptor, or fdopendir's; -1 = none yet */
     DirEntry  voci[LISTDIR_MAX_BATCH];
     int       n;            /* voci valide nel buffer */
     int       i;            /* prossima da consegnare */
@@ -7270,9 +7469,11 @@ DIR *opendir(const char *path)
     d = (DIR *)malloc(sizeof(DIR));
     if (d == NULL) { errno = ENOMEM; return NULL; }
 
-    for (i = 0; i + 1 < sizeof(d->percorso) && path[i]; i++)
-        d->percorso[i] = path[i];
-    d->percorso[i] = '\0';
+    i = strlen(path);
+    d->percorso = (char *)malloc(i + 1);
+    if (d->percorso == NULL) { free(d); errno = ENOMEM; return NULL; }
+    memcpy(d->percorso, path, i + 1);
+    d->fd = -1;
 
     d->n = d->i = d->start = d->finito = 0;
     return d;
@@ -7332,9 +7533,37 @@ void rewinddir(DIR *d)
 int closedir(DIR *d)
 {
     if (d == NULL) { errno = EBADF; return -1; }
+#ifndef EXOS_LIBC_SO
+    if (d->fd >= 0) close(d->fd);
+#endif
+    free(d->percorso);
     free(d);
     return 0;
 }
+
+#ifndef EXOS_LIBC_SO
+/* fdopendir: the DIR of a directory descriptor, which it owns from now on
+ * (closedir closes it, as POSIX says). dirfd: the descriptor of a DIR,
+ * opened the first time it is asked. See DIRECTORY DESCRIPTORS. */
+DIR *fdopendir(int fd)
+{
+    char *p = at_percorso(fd, "");
+    DIR  *d;
+
+    if (!p) return NULL;
+    d = opendir(p);
+    free(p);
+    if (d) d->fd = fd;
+    return d;
+}
+
+int dirfd(DIR *d)
+{
+    if (d == NULL) { errno = EINVAL; return -1; }
+    if (d->fd < 0) d->fd = open(d->percorso, 0x10000 /* O_DIRECTORY */);
+    return d->fd;
+}
+#endif
 
 void qsort(void *base, size_t n, size_t dim,
            int (*cmp)(const void *, const void *));   /* further down */
@@ -7522,6 +7751,32 @@ int mkstemps(char *modello, int suffisso)
     errno = EEXIST;
     return -1;
 }
+
+/* mkdtemp (1 December 2026, NSS's sdb measures the disk in a directory of
+ * its own): the six X at the end become hex digits, then mkdir 0700. mkdir
+ * is the test and the claim at once - a name someone else took answers
+ * EEXIST and another is drawn, so there is no window as with mktemp. NULL
+ * and errno when no name can be had, the template's X left as drawn. */
+char *mkdtemp(char *modello)
+{
+    static const char cifre[] = "0123456789abcdef";
+    size_t len;
+    int    tentativi, j;
+
+    if (modello == NULL) { errno = EINVAL; return NULL; }
+    len = strlen(modello);
+    if (len < 6 || strcmp(modello + len - 6, "XXXXXX") != 0) { errno = EINVAL; return NULL; }
+    for (tentativi = 0; tentativi < 32; tentativi++) {
+        char *x = modello + len - 6;
+        unsigned long r = (unsigned long)random() ^ ((unsigned long)getpid() << 16);
+
+        for (j = 0; j < 6; j++, r >>= 4) x[j] = cifre[r & 0xf];
+        if (mkdir(modello, 0700) == 0) return modello;
+        if (errno != EEXIST) return NULL;
+    }
+    errno = EEXIST;
+    return NULL;
+}
 #endif
 
 /* ! mktemp E' LA VERSIONE INSICURA DI mkstemp, e lo e' per costruzione:
@@ -7651,6 +7906,26 @@ int chmod(const char *path, mode_t modo)
 
     if (r < 0) { errno = -r; return -1; }
     return 0;
+}
+
+int fchmodat(int dirfd, const char *path, mode_t modo, int flag)
+{
+    if (!path) { errno = EFAULT; return -1; }
+    if (flag & ~0x100 /* AT_SYMLINK_NOFOLLOW */) { errno = EINVAL; return -1; }
+#ifndef EXOS_LIBC_SO
+    {
+        char *p = at_percorso(dirfd, path);
+        int   r;
+
+        if (!p) return -1;
+        r = chmod(p, modo);
+        free(p);
+        return r;
+    }
+#else
+    if (dirfd != -100 /* AT_FDCWD */ && path[0] != '/') { errno = ENOSYS; return -1; }
+    return chmod(path, modo);
+#endif
 }
 
 int fchmod(int fd, mode_t modo)
@@ -8737,6 +9012,7 @@ long sysconf(int nome)
         case 83 /* _SC_NPROCESSORS_CONF */: return processori(1);   /* per NSPR, 30 settembre 2026 */
         case 75 /* _SC_THREAD_STACK_MIN */: return 16384;
         case _SC_GETPW_R_SIZE_MAX:  return 64 + 256;   /* getpwuid_r, vedi <pwd.h> */
+        case _SC_GETGR_R_SIZE_MAX:  return 128;        /* getgrgid_r: gr_mem, name (63), "x" */
         case _SC_PHYS_PAGES:
         case _SC_AVPHYS_PAGES: {                  /* per Gecko, 30 settembre 2026 */
             MemInfo mi;
@@ -8746,6 +9022,7 @@ long sysconf(int nome)
         }
         case _SC_ARG_MAX:           return 16 * 320;
         case _SC_SYMLOOP_MAX:       return 8;     /* _POSIX_SYMLOOP_MAX: there are no symlinks */
+        case _SC_TTY_NAME_MAX:      return 32;    /* ttyname: /dev/pts/N, /dev/ttyN fit in 24 */
         default:                    errno = EINVAL; return -1;
     }
 }
@@ -10723,9 +11000,20 @@ int utimensat(int dirfd, const char *path, const struct timespec ts[2], int flag
 {
     (void)flag;                         /* no symbolic links to not follow */
     if (!path) { errno = EFAULT; return -1; }
-    /* no directory descriptors on EX-OS, as faccessat */
+#ifndef EXOS_LIBC_SO
+    {
+        char *p = at_percorso(dirfd, path);
+        int   r;
+
+        if (!p) return -1;
+        r = tempi_k(p, -1, ts, 0);
+        free(p);
+        return r;
+    }
+#else
     if (dirfd != -100 /* AT_FDCWD */ && path[0] != '/') { errno = ENOSYS; return -1; }
     return tempi_k(path, -1, ts, 0);
+#endif
 }
 
 int futimens(int fd, const struct timespec ts[2])
@@ -11000,6 +11288,28 @@ int gettimeofday(struct timeval *tv, void *fuso)
 
     tv->tv_sec  = sec;
     tv->tv_usec = (long)(ms * 1000u);
+    return 0;
+}
+
+/* the same as lib/include/libc.h, field by field */
+struct timeb {
+    time_t         time;
+    unsigned short millitm;
+    short          timezone;
+    short          dstflag;
+};
+
+int ftime(struct timeb *tp)
+{
+    struct timeval tv;
+    int            fuso[2];
+
+    if (!tp) { errno = EFAULT; return -1; }
+    if (gettimeofday(&tv, fuso) < 0) return -1;
+    tp->time     = tv.tv_sec;
+    tp->millitm  = (unsigned short)(tv.tv_usec / 1000);
+    tp->timezone = (short)fuso[0];
+    tp->dstflag  = 0;
     return 0;
 }
 
@@ -12106,11 +12416,11 @@ void *dlopen(const char *nome, int flag)
     /* RTLD_LAZY/NOW/GLOBAL: everything is bound */
     if (nome == 0) return (void *)&g_dl_programma;
 
-    mutex_prendi(&g_dl_lucchetto);
+    dl_prendi();
     if (flag & DL_RTLD_NOLOAD) {               /* only if someone already loaded it */
         m = dl_gia(nome);
         if (m) m->conta++;
-        mutex_lascia(&g_dl_lucchetto);
+        dl_lascia();
         if (!m) dl_sbaglio("not loaded (RTLD_NOLOAD)", nome);
         return (void *)m;
     }
@@ -12123,7 +12433,7 @@ void *dlopen(const char *nome, int flag)
         if (!m) dl_lascia_coda(da);
         else if (dl_finisci(da, 0, 0, 0, 0, 0) != 0) m = 0;
     }
-    mutex_lascia(&g_dl_lucchetto);
+    dl_lascia();
     if (!m && g_dl_non_dyn)
         dl_sbaglio("not a shared object (an ET_EXEC: a program, or an EX-OS library "
                    "from before 19 November 2026)", nome);
@@ -12194,9 +12504,9 @@ int dlclose(void *h)
 {
     if (h && h != (void *)-1 && h != (void *)&g_dl_programma &&
         ((const DlModulo *)h)->magia == DL_MOD_MAGIA) {
-        mutex_prendi(&g_dl_lucchetto);
+        dl_prendi();
         dl_chiudi((DlModulo *)h);
-        mutex_lascia(&g_dl_lucchetto);
+        dl_lascia();
     }
     return 0;
 }
@@ -13174,6 +13484,28 @@ int fstat(int fd, struct stat *st)
             stat_da_grezzo(&g, st);
             return 0;
         }
+    }
+
+    /* ! THE CONSOLE IS A TERMINAL (1 December 2026, CPython): SYS_FSTAT
+     * answers ENOSYS for fds 0-2 on the console, and lseek fails there too,
+     * so fstat(1) gave -1. CPython checks fds 0-2 with fstat at start and,
+     * seeing them "closed", set sys.stdout and sys.stderr to None: print and
+     * tracebacks went nowhere, without a word. A terminal is a character
+     * device, as /dev/tty and a pty are for the kernel (stat_dispositivo);
+     * TIOCGWINSZ is the same question isatty asks. */
+    {
+        unsigned short ws[4];
+        int            e = errno;
+
+        if (ioctl(fd, 0x5413 /* TIOCGWINSZ */, ws) == 0) {
+            memset(st, 0, sizeof(*st));
+            st->st_ino     = 0xFFF00002u;         /* the console, apart from /dev/ptmx (1) */
+            st->st_mode    = S_IFCHR | 0620u;
+            st->st_nlink   = 1;
+            st->st_blksize = 1024;
+            return 0;
+        }
+        errno = e;
     }
 
     dim = fsize(fd);
@@ -14260,6 +14592,66 @@ void perror(const char *msg)
     funlockfile(stderr);
 }
 
+#ifndef EXOS_LIBC_SO    /* the floppy's libc.so: no room for what only ports call */
+/* <err.h>, as BSD and glibc (1 December 2026, libepoxy in LibreOffice):
+ * "program: message: error" on stderr, err/errx then exit(code). The
+ * program's name is argv[0] without its directory, as
+ * program_invocation_short_name. */
+static void err_scrivi(int con_errno, int e, const char *fmt, __builtin_va_list ap)
+{
+    const char *nome = __exos_argv0 ? __exos_argv0 : "";
+    const char *b = strrchr(nome, '/');
+
+    flockfile(stderr);
+    fputs(b ? b + 1 : nome, stderr);
+    fputs(": ", stderr);
+    if (fmt) {
+        vfprintf(stderr, fmt, ap);
+        if (con_errno) fputs(": ", stderr);
+    }
+    if (con_errno) fputs(strerror(e), stderr);
+    fputc('\n', stderr);
+    funlockfile(stderr);
+}
+
+void vwarn(const char *fmt, __builtin_va_list ap)  { err_scrivi(1, errno, fmt, ap); }
+void vwarnx(const char *fmt, __builtin_va_list ap) { err_scrivi(0, 0, fmt, ap); }
+void verr(int code, const char *fmt, __builtin_va_list ap)  { err_scrivi(1, errno, fmt, ap); exit(code); }
+void verrx(int code, const char *fmt, __builtin_va_list ap) { err_scrivi(0, 0, fmt, ap); exit(code); }
+
+void warn(const char *fmt, ...)
+{
+    __builtin_va_list ap;
+    int e = errno;
+
+    __builtin_va_start(ap, fmt); err_scrivi(1, e, fmt, ap); __builtin_va_end(ap);
+}
+
+void warnx(const char *fmt, ...)
+{
+    __builtin_va_list ap;
+
+    __builtin_va_start(ap, fmt); err_scrivi(0, 0, fmt, ap); __builtin_va_end(ap);
+}
+
+void err(int code, const char *fmt, ...)
+{
+    __builtin_va_list ap;
+    int e = errno;
+
+    __builtin_va_start(ap, fmt); err_scrivi(1, e, fmt, ap); __builtin_va_end(ap);
+    exit(code);
+}
+
+void errx(int code, const char *fmt, ...)
+{
+    __builtin_va_list ap;
+
+    __builtin_va_start(ap, fmt); err_scrivi(0, 0, fmt, ap); __builtin_va_end(ap);
+    exit(code);
+}
+#endif /* !EXOS_LIBC_SO: err.h */
+
 /* =============================================================================
  * Caratteri larghi — <wchar.h> e <wctype.h>
  *
@@ -15087,7 +15479,23 @@ ssize_t readlink(const char *percorso, char *buf, size_t n)
 
 int symlink(const char *b, const char *p)                  { (void)b; (void)p; errno = ENOSYS; return -1; }
 int link(const char *a, const char *b)                     { (void)a; (void)b; errno = ENOSYS; return -1; }
-int linkat(int a, const char *p1, int b, const char *p2, int f) { (void)a; (void)p1; (void)b; (void)p2; (void)f; errno = ENOSYS; return -1; }
+int linkat(int a, const char *p1, int b, const char *p2, int f)
+{
+#ifndef EXOS_LIBC_SO
+    char *p, *q;
+    int   r;
+
+    (void)f;                                  /* AT_SYMLINK_FOLLOW: no links to follow */
+    if (!(p = at_percorso(a, p1))) return -1;
+    if (!(q = at_percorso(b, p2))) { free(p); return -1; }
+    r = link(p, q);
+    free(p);
+    free(q);
+    return r;
+#else
+    (void)a; (void)p1; (void)b; (void)p2; (void)f; errno = ENOSYS; return -1;
+#endif
+}
 int lchown(const char *p, unsigned int u, unsigned int g)   { return chown(p, u, g); }
 /* ! fstat says owner 0:0 for every file (see stat_da_grezzo): giving a file
  * that same owner changes nothing anyone can see, and succeeds. It is what
@@ -15609,7 +16017,7 @@ int fork(void)
     for (i = g_atfork_n - 1; i >= 0; i--)
         if (g_atfork[i].prima) g_atfork[i].prima();
 #ifndef EXOS_LIBC_SO
-    mutex_prendi(&g_dl_lucchetto);
+    dl_prendi();
     mutex_prendi(&g_dl_tls_lucchetto);
 #endif
     mutex_prendi(&g_flussi_m);
@@ -15626,6 +16034,8 @@ int fork(void)
 #ifndef EXOS_LIBC_SO
         g_dl_tls_lucchetto = 0;
         g_dl_lucchetto     = 0;
+        g_dl_padrone       = 0;
+        g_dl_conta         = 0;
 #endif
         fork_nel_figlio();
         if (attesa[0] >= 0) {
@@ -15646,7 +16056,7 @@ int fork(void)
     mutex_lascia(&g_flussi_m);
 #ifndef EXOS_LIBC_SO
     mutex_lascia(&g_dl_tls_lucchetto);
-    mutex_lascia(&g_dl_lucchetto);
+    dl_lascia();
 #endif
     if (attesa[0] >= 0) {
         if (r > 0) {
@@ -15973,24 +16383,250 @@ long double wcstold(const wchar_t *s, wchar_t **fine) { return wcstod(s, fine); 
  * ============================================================================= */
 int faccessat(int dirfd, const char *path, int modo, int flag)
 {
+#ifndef EXOS_LIBC_SO
+    char *p;
+    int   r;
+
+    /* AT_EACCESS: one user per process, real and effective are the same */
+    if (flag & ~(0x200 | 0x100 | 0x1000)) { errno = EINVAL; return -1; }
+    if (path && !*path && !(flag & 0x1000)) { errno = ENOENT; return -1; }
+    if (!(p = at_percorso(dirfd, path))) return -1;
+    r = access(p, modo);
+    free(p);
+    return r;
+#else
     (void)flag;
     if (dirfd != -100 /* AT_FDCWD */ && (!path || path[0] != '/')) {
         errno = ENOSYS;
         return -1;
     }
     return access(path, modo);
+#endif
 }
 
-/* random: xorshift a 32 bit, con uno stato suo (rand() ha il proprio). */
-static unsigned int g_random_stato = 1;
-void srandom(unsigned int seme) { g_random_stato = seme ? seme : 1; }
+#ifndef EXOS_LIBC_SO
+/* =============================================================================
+ * The *at functions on the libc's directory descriptors (1 December 2026):
+ * the path through at_percorso (see DIRECTORY DESCRIPTORS), then the plain
+ * function. AT_SYMLINK_NOFOLLOW changes nothing: EX-OS has no symbolic
+ * links. AT_EMPTY_PATH with "" works on dirfd itself.
+ * ============================================================================= */
+int openat(int dirfd, const char *path, int flags, ...)
+{
+    int   modo = 0, r;
+    char *p;
+
+    if (flags & 0x40 /* O_CREAT */) {
+        __builtin_va_list ap;
+        __builtin_va_start(ap, flags);
+        modo = __builtin_va_arg(ap, int);
+        __builtin_va_end(ap);
+    }
+    if (path && !*path) { errno = ENOENT; return -1; }
+    if (!(p = at_percorso(dirfd, path))) return -1;
+    r = open(p, flags, modo);
+    free(p);
+    return r;
+}
+
+struct stat64;
+int stat64(const char *path, struct stat64 *st);
+int fstat64(int fd, struct stat64 *st);
+static int fstatat_comune(int dirfd, const char *path, int flag)
+{
+    if (flag & ~(0x100 | 0x800 | 0x1000)) { errno = EINVAL; return -1; }
+    if (!path) { errno = EFAULT; return -1; }
+    if (!*path) return (flag & 0x1000) ? 1 : (errno = ENOENT, -1);
+    return 0;
+}
+
+int __exos_fstatat3(int dirfd, const char *path, struct stat *st, int flag)
+{
+    char *p;
+    int   r = fstatat_comune(dirfd, path, flag);
+
+    if (r < 0) return -1;
+    if (r == 1) return dirfd == -100 ? stat(".", st) : fstat(dirfd, st);
+    if (!(p = at_percorso(dirfd, path))) return -1;
+    r = stat(p, st);
+    free(p);
+    return r;
+}
+
+int __exos_fstatat64_3(int dirfd, const char *path, struct stat64 *st, int flag)
+{
+    char *p;
+    int   r = fstatat_comune(dirfd, path, flag);
+
+    if (r < 0) return -1;
+    if (r == 1) return dirfd == -100 ? stat64(".", st) : fstat64(dirfd, st);
+    if (!(p = at_percorso(dirfd, path))) return -1;
+    r = stat64(p, st);
+    free(p);
+    return r;
+}
+
+/* the plain names, for who links without the headers (Rust's libc crate) */
+int fstatat(int dirfd, const char *path, struct stat *st, int flag)
+{
+    return __exos_fstatat3(dirfd, path, st, flag);
+}
+
+int fstatat64(int dirfd, const char *path, struct stat64 *st, int flag)
+{
+    return __exos_fstatat64_3(dirfd, path, st, flag);
+}
+
+int unlinkat(int dirfd, const char *path, int flag)
+{
+    char *p;
+    int   r;
+
+    if (flag & ~0x200) { errno = EINVAL; return -1; }
+    if (!(p = at_percorso(dirfd, path))) return -1;
+    r = (flag & 0x200 /* AT_REMOVEDIR */) ? rmdir(p) : unlink(p);
+    free(p);
+    return r;
+}
+
+int mkdirat(int dirfd, const char *path, mode_t modo)
+{
+    char *p;
+    int   r;
+
+    if (!(p = at_percorso(dirfd, path))) return -1;
+    r = mkdir(p, modo);
+    free(p);
+    return r;
+}
+
+int renameat(int da_fd, const char *da, int a_fd, const char *a)
+{
+    char *p, *q;
+    int   r;
+
+    if (!(p = at_percorso(da_fd, da))) return -1;
+    if (!(q = at_percorso(a_fd, a))) { free(p); return -1; }
+    r = rename(p, q);
+    free(p);
+    free(q);
+    return r;
+}
+
+/* RENAME_NOREPLACE (1): EEXIST if the target is there. RENAME_EXCHANGE (2)
+ * swaps two names in one step, which the file systems of EX-OS cannot do:
+ * EINVAL, as Linux on a file system without it. */
+int renameat2(int da_fd, const char *da, int a_fd, const char *a, unsigned int flag)
+{
+    if (flag & ~1u) { errno = EINVAL; return -1; }
+    if (flag & 1u) {
+        struct stat st;
+        char *q = at_percorso(a_fd, a);
+        int   c;
+
+        if (!q) return -1;
+        c = stat(q, &st);
+        free(q);
+        if (c == 0) { errno = EEXIST; return -1; }
+    }
+    return renameat(da_fd, da, a_fd, a);
+}
+
+ssize_t readlinkat(int dirfd, const char *path, char *buf, size_t n)
+{
+    char   *p;
+    ssize_t r;
+
+    if (!(p = at_percorso(dirfd, path))) return -1;
+    r = readlink(p, buf, n);
+    free(p);
+    return r;
+}
+
+int fchownat(int dirfd, const char *path, unsigned int uid, unsigned int gid, int flag)
+{
+    char *p;
+    int   r;
+
+    if (flag & ~(0x100 | 0x1000)) { errno = EINVAL; return -1; }
+    if (path && !*path && (flag & 0x1000)) return fchown(dirfd, uid, gid);
+    if (path && !*path) { errno = ENOENT; return -1; }
+    if (!(p = at_percorso(dirfd, path))) return -1;
+    r = chown(p, uid, gid);
+    free(p);
+    return r;
+}
+
+int symlinkat(const char *bersaglio, int dirfd, const char *path)
+{
+    char *p;
+    int   r;
+
+    if (!(p = at_percorso(dirfd, path))) return -1;
+    r = symlink(bersaglio, p);
+    free(p);
+    return r;
+}
+
+int fchdir(int fd)
+{
+    char *p = at_percorso(fd, "");
+    int   r;
+
+    if (!p) return -1;
+    r = chdir(p);
+    free(p);
+    return r;
+}
+#endif /* !EXOS_LIBC_SO: the *at functions */
+
+/* random: xorshift a 32 bit, con uno stato suo (rand() ha il proprio).
+ * ! THE STATE IS IN A BUFFER THE CALLER MAY GIVE (1 December 2026,
+ * fontconfig's FcRandom): initstate(seme, buf, n) makes buf the current
+ * state, seeded, and gives back the previous one; setstate(buf) goes back to
+ * a buffer initstate prepared. As POSIX: n < 8 is EINVAL, the first 8 bytes
+ * hold the state (a mark and the 32-bit word), copied with memcpy, so any
+ * alignment of buf is fine. */
+#define RANDOM_SEGNO 0x52414e44u            /* "RAND": a buffer initstate prepared */
+static unsigned int g_random_proprio[2] = { RANDOM_SEGNO, 1 };
+static char *g_random_buf = (char *)g_random_proprio;
+static unsigned int random_leggi(void)
+{
+    unsigned int s[2];
+    memcpy(s, g_random_buf, sizeof s);
+    return s[1];
+}
+static void random_scrivi(unsigned int x)
+{
+    unsigned int s[2] = { RANDOM_SEGNO, x };
+    memcpy(g_random_buf, s, sizeof s);
+}
+void srandom(unsigned int seme) { random_scrivi(seme ? seme : 1); }
 long random(void)
 {
-    unsigned int x = g_random_stato;
+    unsigned int x = random_leggi();
 
     x ^= x << 13; x ^= x >> 17; x ^= x << 5;
-    g_random_stato = x;
+    random_scrivi(x);
     return (long)(x & 0x7FFFFFFFu);
+}
+char *initstate(unsigned int seme, char *buf, size_t n)
+{
+    char *prima = g_random_buf;
+    if (!buf || n < 8) { errno = EINVAL; return NULL; }
+    g_random_buf = buf;
+    srandom(seme);
+    return prima;
+}
+char *setstate(char *buf)
+{
+    unsigned int s[2];
+    char *prima = g_random_buf;
+    if (!buf) { errno = EINVAL; return NULL; }
+    memcpy(s, buf, sizeof s);
+    if (s[0] != RANDOM_SEGNO) { errno = EINVAL; return NULL; }   /* not from initstate */
+    g_random_buf = buf;
+    return prima;
 }
 
 /* =============================================================================
@@ -16345,35 +16981,109 @@ void endpwent(void) { g_pwent_n = 0; }
  * (see the header); without /boot/utenti, the caller's only. */
 struct group { char *gr_name; char *gr_passwd; gid_t gr_gid; char **gr_mem; };
 
-static struct group *gruppo_di(const char *nome, gid_t gid)
+/* ! THE GROUPS IN THE CALLER'S BUFFER (1 December 2026, CPython's grp module
+ * wants getgrent and the _r forms): n >= 0 is the n-th group (getgrent),
+ * n < 0 searches by name or gid. The buffer holds the gr_mem array (one NULL:
+ * nobody else is in a user's group) and the name. 1 found, 0 not there,
+ * -ERANGE when the buffer is short. Without /boot/utenti: the caller's group
+ * only, with $USER's name. */
+static int gruppo_trova(const char *nome, gid_t gid, int n, struct group *gr, char *buf, size_t dim)
 {
-    static struct group gr;
-    static char  n[64];
-    static char *membri[1];
-    VoceUtente   v;
-    int          i, r;
-    const char  *u = getenv("USER");
+    VoceUtente  v;
+    int         i, r;
+    const char *u = getenv("USER");
+    char        n_[64];
+    gid_t       g;
+    size_t      allinea = (sizeof(char *) - ((uintptr_t)buf % sizeof(char *))) % sizeof(char *);
 
-    for (i = 0; (r = utente_n(i, &v)) == 1; i++)
-        if (nome ? strcmp(nome, v.nome) == 0 : v.gid == (unsigned int)gid) break;
-    if (r == 0) return 0;
-    if (r == 1) {
-        strcpy(n, v.nome);
-        gr.gr_gid = (gid_t)v.gid;
+    if (n >= 0) {
+        r = utente_n(n, &v);
+        if (r == 0 || (r < 0 && n > 0)) return 0;
     } else {
-        strncpy(n, u && *u ? u : "utente", 63); n[63] = 0;
-        gr.gr_gid = (gid_t)getgid();
-        if (nome ? strcmp(nome, n) != 0 : gid != gr.gr_gid) return 0;
+        for (i = 0; (r = utente_n(i, &v)) == 1; i++)
+            if (nome ? strcmp(nome, v.nome) == 0 : v.gid == (unsigned int)gid) break;
+        if (r == 0) return 0;
     }
-    gr.gr_name = n;
-    gr.gr_passwd = (char *)"x";
-    membri[0] = 0;
-    gr.gr_mem = membri;
-    return &gr;
+    if (r == 1) {
+        strncpy(n_, v.nome, 63); n_[63] = 0;
+        g = (gid_t)v.gid;
+    } else {
+        strncpy(n_, u && *u ? u : "utente", 63); n_[63] = 0;
+        g = (gid_t)getgid();
+        if (n < 0 && (nome ? strcmp(nome, n_) != 0 : gid != g)) return 0;
+    }
+    if (dim < allinea + sizeof(char *) + strlen(n_) + 3) return -ERANGE;
+    gr->gr_mem = (char **)(void *)(buf + allinea);
+    gr->gr_mem[0] = 0;
+    gr->gr_name = buf + allinea + sizeof(char *);
+    strcpy(gr->gr_name, n_);
+    gr->gr_passwd = gr->gr_name + strlen(n_) + 1;
+    strcpy(gr->gr_passwd, "x");
+    gr->gr_gid = g;
+    return 1;
 }
 
-struct group *getgrgid(gid_t gid)        { return gruppo_di(NULL, gid); }
-struct group *getgrnam(const char *nome) { return nome ? gruppo_di(nome, 0) : 0; }
+static struct group g_gruppo;
+static char         g_gruppo_buf[sizeof(char *) * 2 + 64 + 2];
+
+struct group *getgrgid(gid_t gid)
+{ return gruppo_trova(NULL, gid, -1, &g_gruppo, g_gruppo_buf, sizeof g_gruppo_buf) == 1 ? &g_gruppo : 0; }
+struct group *getgrnam(const char *nome)
+{ return nome && gruppo_trova(nome, 0, -1, &g_gruppo, g_gruppo_buf, sizeof g_gruppo_buf) == 1 ? &g_gruppo : 0; }
+
+int getgrgid_r(gid_t gid, struct group *gr, char *buf, size_t dim, struct group **ris)
+{
+    int r;
+
+    *ris = 0;
+    r = gruppo_trova(NULL, gid, -1, gr, buf, dim);
+    if (r < 0) return -r;
+    if (r == 1) *ris = gr;
+    return 0;
+}
+
+int getgrnam_r(const char *nome, struct group *gr, char *buf, size_t dim, struct group **ris)
+{
+    int r;
+
+    *ris = 0;
+    if (!nome) return 0;
+    r = gruppo_trova(nome, 0, -1, gr, buf, dim);
+    if (r < 0) return -r;
+    if (r == 1) *ris = gr;
+    return 0;
+}
+
+static int g_grent_n;       /* the next entry getgrent gives */
+
+struct group *getgrent(void)
+{
+    if (gruppo_trova(NULL, 0, g_grent_n, &g_gruppo, g_gruppo_buf, sizeof g_gruppo_buf) != 1) return 0;
+    g_grent_n++;
+    return &g_gruppo;
+}
+
+void setgrent(void) { g_grent_n = 0; }
+void endgrent(void) { g_grent_n = 0; }
+
+/* the groups of a user: the one given (the user's from passwd, by custom)
+ * and the user's own group if it is another; -1 and the count needed when
+ * *quanti is short, as glibc */
+int getgrouplist(const char *utente, gid_t gruppo, gid_t *gruppi, int *quanti)
+{
+    gid_t  tutti[2];
+    int    n = 0, i;
+    struct group gr, *ris;
+    char   buf[sizeof g_gruppo_buf];
+
+    tutti[n++] = gruppo;
+    if (utente && getgrnam_r(utente, &gr, buf, sizeof buf, &ris) == 0 && ris && ris->gr_gid != gruppo)
+        tutti[n++] = ris->gr_gid;
+    for (i = 0; i < n && i < *quanti; i++) gruppi[i] = tutti[i];
+    i = *quanti;
+    *quanti = n;
+    return n > i ? -1 : n;
+}
 
 /* Nessun gruppo supplementare. */
 int getgroups(int dim, gid_t elenco[]) { (void)dim; (void)elenco; return 0; }
@@ -16384,6 +17094,80 @@ int getgroups(int dim, gid_t elenco[]) { (void)dim; (void)elenco; return 0; }
 off_t ftello(FILE *f) { return (off_t)ftell(f); }
 
 int fseeko(FILE *f, off_t off, int da) { return fseek(f, (long)off, da); }
+
+#ifndef EXOS_LIBC_SO    /* uchar.h: for ports, as iconv */
+/* <uchar.h>. char32_t is wchar_t's code point. For char16_t a character
+ * above U+FFFF is a surrogate pair kept in mbstate_t's one int: a UTF-8
+ * state cut between calls always has its two low bits set (bytes missing),
+ * so a pending surrogate is marked by a high bit with the low bits clear -
+ * U16_BASSO: the low half mbrtoc16 still owes, U16_ALTO: the high half
+ * c16rtomb received. */
+#define U16_BASSO 0x40000000
+#define U16_ALTO  0x20000000
+static mbstate_t g_mbrtoc16_st, g_c16rtomb_st, g_mbrtoc32_st;
+size_t wcrtomb(char *dst, wchar_t c, mbstate_t *stato);   /* below */
+
+size_t mbrtoc32(__CHAR32_TYPE__ *dst, const char *src, size_t n, mbstate_t *stato)
+{
+    wchar_t w;
+    size_t  r;
+
+    if (stato == NULL) stato = &g_mbrtoc32_st;
+    if (src == NULL) return mbrtowc(NULL, "", 1, stato);
+    r = mbrtowc(&w, src, n, stato);
+    if (dst && r != (size_t)-1 && r != (size_t)-2) *dst = (__CHAR32_TYPE__)w;
+    return r;
+}
+
+size_t c32rtomb(char *dst, __CHAR32_TYPE__ c, mbstate_t *stato)
+{
+    return wcrtomb(dst, (wchar_t)c, stato);
+}
+
+size_t mbrtoc16(__CHAR16_TYPE__ *dst, const char *src, size_t n, mbstate_t *stato)
+{
+    wchar_t w;
+    size_t  r;
+
+    if (stato == NULL) stato = &g_mbrtoc16_st;
+    if (stato->__st & U16_BASSO) {               /* the second half, no byte read */
+        if (dst) *dst = (__CHAR16_TYPE__)((stato->__st >> 4) & 0xFFFF);
+        stato->__st = 0;
+        return (size_t)-3;
+    }
+    if (src == NULL) { src = ""; n = 1; dst = NULL; }
+    r = mbrtowc(&w, src, n, stato);
+    if (r == (size_t)-1 || r == (size_t)-2) return r;
+    if ((unsigned long)w > 0xFFFF) {
+        unsigned long v = (unsigned long)w - 0x10000;
+        if (dst) *dst = (__CHAR16_TYPE__)(0xD800 + (v >> 10));
+        stato->__st = (int)(U16_BASSO | ((0xDC00 + (v & 0x3FF)) << 4));
+    } else if (dst) {
+        *dst = (__CHAR16_TYPE__)w;
+    }
+    return r;
+}
+
+size_t c16rtomb(char *dst, __CHAR16_TYPE__ c, mbstate_t *stato)
+{
+    unsigned int u = (unsigned int)c;
+
+    if (stato == NULL) stato = &g_c16rtomb_st;
+    if (dst == NULL) { stato->__st = 0; return 1; }  /* back to the start: one NUL */
+    if (stato->__st & U16_ALTO) {
+        unsigned int alto = ((unsigned int)stato->__st >> 4) & 0xFFFF;
+        stato->__st = 0;
+        if (u < 0xDC00 || u > 0xDFFF) { errno = EILSEQ; return (size_t)-1; }
+        return wcrtomb(dst, (wchar_t)(0x10000 + ((alto - 0xD800) << 10) + (u - 0xDC00)), NULL);
+    }
+    if (u >= 0xD800 && u <= 0xDBFF) {            /* the first half: nothing written yet */
+        stato->__st = (int)(U16_ALTO | (u << 4));
+        return 0;
+    }
+    if (u >= 0xDC00 && u <= 0xDFFF) { errno = EILSEQ; return (size_t)-1; }
+    return wcrtomb(dst, (wchar_t)u, NULL);
+}
+#endif /* !EXOS_LIBC_SO: uchar.h */
 
 /* "C": a byte, a character (Latin-1). "C.UTF-8": UTF-8 (see mbstowcs). */
 size_t wcrtomb(char *dst, wchar_t c, mbstate_t *stato)

@@ -133,6 +133,34 @@ typedef struct DlModulo {
 
 static DlTab *volatile g_dlm_tab;          /* every module loaded; 0 = free slot */
 static volatile int g_dl_lucchetto;      /* one dlopen at a time (the libc's mutex) */
+/* ! THE LOADER'S LOCK IS RECURSIVE (1 December 2026, NSS on EX-OS): dlclose
+ * held it while it ran the library's DT_FINI_ARRAY, and softoken's
+ * destructor unloads freebl - dlclose again, from the same thread, on the
+ * same lock: NSS_Shutdown never returned (certutil stayed blocked after its
+ * last line; NSS_DISABLE_UNLOAD=1 got past it, which proved where). glibc's
+ * dl_load_lock is recursive for this: a constructor or destructor may call
+ * dlopen, dlclose, dlsym. The owner is flusso_chi(), as for flockfile. */
+static volatile unsigned int g_dl_padrone;
+static volatile int          g_dl_conta;
+
+static unsigned int flusso_chi(void);
+
+static void dl_prendi(void)
+{
+    unsigned int io = flusso_chi();
+
+    if (g_dl_conta > 0 && g_dl_padrone == io) { g_dl_conta++; return; }
+    mutex_prendi(&g_dl_lucchetto);
+    g_dl_padrone = io;
+    g_dl_conta   = 1;
+}
+
+static void dl_lascia(void)
+{
+    if (--g_dl_conta > 0) return;
+    g_dl_padrone = 0;
+    mutex_lascia(&g_dl_lucchetto);
+}
 static volatile int g_dl_tls_lucchetto;  /* the TLS table: a constructor run by
                                           * dlopen may touch a __thread */
 static int       g_dl_non_dyn;            /* the last candidate was an ELF but not ET_DYN */

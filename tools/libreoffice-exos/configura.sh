@@ -20,8 +20,17 @@
 # cross_build/terze-parti/libreoffice/external, checked by LibreOffice
 # against the sha256 in download.lst.
 #
-# ! FOR NOW: Java and Python off, the help and the translations out (steps 6
-# of voce 144); the windows through the Qt 5 port (qpa-exwin).
+# ! FOR NOW: Java and Python off (Python until tools/python-exos is done),
+# the help and the translations out (steps 6 of voce 144); the windows
+# through the Qt 5 port (qpa-exwin).
+#
+# ! PKG-CONFIG SEES ONLY EX-OS (1 December 2026): the first configure took
+# fontconfig and freetype from the host's /usr/include. PKG_CONFIG_LIBDIR is
+# $OBJ/pc, written here for the shared libraries of the sysroot (fontconfig
+# brings its own .pc); LibreOffice unsets it for its build-machine side.
+# Those libraries come from the system (--with-system-*), one shared copy as
+# for every port. HarfBuzz is the system's since it is built with Graphite2
+# and ICU (tools/harfbuzz-exos, tools/graphite-exos).
 # =============================================================================
 R=$(cd "$(dirname "$0")/../.." && pwd)
 BIT=${1:-64}
@@ -45,17 +54,74 @@ EXT=$TC/terze-parti/libreoffice/external
 [ -x "$QTB/bin/qmake" ] || { echo "manca $QTB/bin/qmake: tools/qt5-exos/costruisci.sh $BIT"; exit 1; }
 mkdir -p "$OBJ" "$EXT"
 export PATH="$CROSS/bin:$PATH"
+SR=$CROSS/$T
+PC=$OBJ/pc
+rm -rf "$PC"; mkdir -p "$PC"
+pc() {      # NAME VERSION "CFLAGS" "LIBS" ["REQUIRES"]
+    printf 'Name: %s\nDescription: %s (EX-OS sysroot)\nVersion: %s\nRequires: %s\nCflags: %s\nLibs: %s\n' \
+        "$1" "$1" "$2" "${5:-}" "$3" "$4" > "$PC/$1.pc"
+}
+[ -f "$SR/lib/pkgconfig/fontconfig.pc" ] || { echo "manca fontconfig nel sysroot: tools/fontconfig-exos/costruisci.sh $BIT"; exit 1; }
+cp "$SR/lib/pkgconfig/fontconfig.pc" "$PC/"
+pc freetype2 26.5.20 "-I$SR/include/freetype2" "-lfreetype"
+pc zlib      1.3.2   "" "-lz"
+pc expat     2.9.0   "" "-lexpat"
+pc libpng    1.6.59  "-I$SR/include/libpng16" "-lpng16"
+pc libzstd   1.5.7   "" "-lzstd"
+pc icu-uc    79.1    "" "-licuuc"
+pc icu-i18n  79.1    "" "-licui18n" "icu-uc"
+[ -f "$SR/lib/pkgconfig/graphite2.pc" ] || { echo "manca graphite2 nel sysroot: tools/graphite-exos/costruisci.sh $BIT"; exit 1; }
+cp "$SR/lib/pkgconfig/graphite2.pc" "$PC/"
+[ -f "$SR/lib/libharfbuzz-icu.so.0" ] || { echo "manca libharfbuzz-icu: tools/harfbuzz-exos/costruisci.sh $BIT"; exit 1; }
+pc harfbuzz        15.0.0 "-I$SR/include/harfbuzz" "-lharfbuzz" "freetype2 graphite2"
+pc harfbuzz-icu    15.0.0 "" "-lharfbuzz-icu" "harfbuzz icu-uc"
+pc harfbuzz-subset 15.0.0 "" "-lharfbuzz-subset" "harfbuzz"
+# NSS and NSPR of the system (tools/nss-exos, tools/nspr-exos: the user's
+# choice of 1 December 2026, one shared copy instead of LibreOffice's own)
+for f in nss nspr; do
+    [ -f "$SR/lib/pkgconfig/$f.pc" ] || { echo "manca $f nel sysroot: tools/$f-exos/costruisci.sh $BIT"; exit 1; }
+    cp "$SR/lib/pkgconfig/$f.pc" "$PC/"
+done
+# OpenSSL of the system (4.1, shared; LibreOffice would build its own 3.5
+# for postgresql, openldap, mariadb)
+[ -f "$SR/include/openssl/opensslv.h" ] || { echo "manca OpenSSL nel sysroot"; exit 1; }
+OSV=$(sed -n 's/.*define OPENSSL_VERSION_STR "\(.*\)"/\1/p' "$SR/include/openssl/opensslv.h")
+pc libcrypto "$OSV" "" "-lcrypto"
+pc libssl    "$OSV" "" "-lssl" "libcrypto"
+pc openssl   "$OSV" "" "" "libssl libcrypto"
+# Python of the system for pyuno (tools/python-exos, CPython 3.15 for EX-OS)
+[ -f "$SR/include/python3.15/Python.h" ] || { echo "manca Python nel sysroot: tools/python-exos/costruisci.sh $BIT"; exit 1; }
+# a cross configure cannot ask that Python: LibreOffice takes the three
+# variables (configure.ac, "How to find out the cross-compilation Python")
+PYV=3.15
+# EXOS_SOLO_POSIX: the libc hides EX-OS's own names (MemInfo, Mutex, the
+# environ macro...) from LibreOffice and its libraries, as for CPython and NSS
+SOLO=-DEXOS_SOLO_POSIX
+export PKG_CONFIG_LIBDIR=$PC
+unset PKG_CONFIG_PATH PKG_CONFIG_SYSROOT_DIR
+# the sysroot's include and lib are the system's, as /usr/include on Linux:
+# pkg-config leaves them out. Given as -isystem they came before libstdc++'s
+# headers, and <cstdlib>'s #include_next <stdlib.h> found nothing after it.
+# The variable replaces pkg-config's own list and reaches the build
+# machine's configure too: its system dirs stay in.
+SYSI=$(env -u PKG_CONFIG_LIBDIR pkg-config --variable pc_system_includedirs pkg-config 2>/dev/null); SYSI=${SYSI:-/usr/include}
+SYSL=$(env -u PKG_CONFIG_LIBDIR pkg-config --variable pc_system_libdirs pkg-config 2>/dev/null); SYSL=${SYSL:-/usr/lib:/lib}
+export PKG_CONFIG_SYSTEM_INCLUDE_PATH=$SR/include:$SYSI PKG_CONFIG_SYSTEM_LIBRARY_PATH=$SR/lib:$SYSL
 cd "$OBJ" || exit 1
 export QT5DIR=$QTB
 "$SRC/autogen.sh" \
     --build=x86_64-pc-linux-gnu --host=$T \
-    CC="$T-gcc$MARCH" CXX="$T-g++$MARCH" AR=$T-ar NM=$T-nm OBJDUMP=$T-objdump RANLIB=$T-ranlib STRIP=$T-strip \
+    PYTHON_VERSION=$PYV PYTHON_CFLAGS="-I$SR/include/python$PYV" PYTHON_LIBS="-lpython$PYV" \
+    CC="$T-gcc$MARCH $SOLO" CXX="$T-g++$MARCH $SOLO" AR=$T-ar NM=$T-nm OBJDUMP=$T-objdump RANLIB=$T-ranlib STRIP=$T-strip \
     --with-external-tar="$EXT" \
     --enable-qt5 --disable-gtk3 --disable-kf5 --disable-qt6 --disable-kf6 \
-    --without-java --disable-python --without-help --without-myspell-dicts \
+    --without-java --enable-python=system --without-help --without-myspell-dicts \
     --without-doxygen --disable-cups --disable-dbus --disable-gstreamer-1-0 \
     --disable-online-update --disable-skia --disable-odk --without-gssapi \
     --with-parallelism="$(nproc)" \
+    --with-system-zlib --with-system-expat --with-system-libpng \
+    --with-system-zstd --with-system-icu \
+    --with-system-graphite --with-system-harfbuzz --with-system-nss --with-system-openssl \
     --with-build-platform-configure-options="--disable-python" \
     "$@" 2>&1 | tee "$OBJ/configura.log"
 exit "${PIPESTATUS[0]}"

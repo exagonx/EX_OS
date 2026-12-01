@@ -1,0 +1,144 @@
+# tools/python-exos/exos-3.15.2.patch - Odioso Python di merda: CPython 3.15.2
+# for EX-OS (sys.platform "exos"), made with: git -C cpython diff v3.15.2
+diff --git a/configure b/configure
+index 6f7ff1b04a..bc281756b4 100755
+--- a/configure
++++ b/configure
+@@ -4169,6 +4169,11 @@ then
+ 	*-gnu)
+ 		ac_sys_system=GNU
+ 		;;
++	*-*-exos*)
++		# Odioso Python di merda: EX-OS is a platform of its own,
++		# sys.platform "exos" (the user's choice, 1 December 2026)
++		ac_sys_system=EXOS
++		;;
+ 	*-*-vxworks*)
+ 	    ac_sys_system=VxWorks
+ 	    ;;
+@@ -4676,6 +4681,10 @@ printf "%s\n" "$IPHONEOS_DEPLOYMENT_TARGET" >&6; }
+ 			_host_ident=$host_cpu
+ 		esac
+ 		;;
++	*-*-exos*)
++		# Odioso Python di merda: exos-x86_64, exos-i386
++		_host_ident=$host_cpu
++		;;
+ 	*-*-vxworks*)
+ 		_host_ident=$host_cpu
+ 		;;
+@@ -7813,7 +7822,7 @@ printf "%s\n" "#define Py_ENABLE_SHARED 1" >>confdefs.h
+         PY3LIBRARY=libpython3.so
+       fi
+       ;;
+-    Linux*|GNU*|NetBSD*|FreeBSD*|DragonFly*|OpenBSD*|VxWorks*)
++    Linux*|GNU*|NetBSD*|FreeBSD*|DragonFly*|OpenBSD*|VxWorks*|EXOS*)
+       LDLIBRARY='libpython$(LDVERSION).so'
+       BLDLIBRARY='-L. -lpython$(LDVERSION)'
+       RUNSHARED=LD_LIBRARY_PATH=`pwd`${LD_LIBRARY_PATH:+:${LD_LIBRARY_PATH}}
+@@ -14234,7 +14243,7 @@ then
+ 	Emscripten*|WASI*)
+ 		LDSHARED='$(CC) -shared'
+ 		LDCXXSHARED='$(CXX) -shared';;
+-	Linux*|GNU*|QNX*|VxWorks*|Haiku*)
++	Linux*|GNU*|QNX*|VxWorks*|Haiku*|EXOS*)
+ 		LDSHARED='$(CC) -shared'
+ 		LDCXXSHARED='$(CXX) -shared';;
+ 	FreeBSD*)
+@@ -14319,7 +14328,7 @@ then
+ 		 then CCSHARED="-fPIC";
+ 		 else CCSHARED="+z";
+ 		 fi;;
+-	Linux*|GNU*) CCSHARED="-fPIC";;
++	Linux*|GNU*|EXOS*) CCSHARED="-fPIC";;
+ 	Emscripten*|WASI*)
+ 		if test "x$enable_wasm_dynamic_linking" = xyes
+ then :
+@@ -14357,7 +14366,7 @@ then
+ 	    LINKFORSHARED="-Wl,-E -Wl,+s";;
+ #	    LINKFORSHARED="-Wl,-E -Wl,+s -Wl,+b\$(BINLIBDEST)/lib-dynload";;
+ 	Linux-android*) LINKFORSHARED="-pie -Xlinker -export-dynamic";;
+-	Linux*|GNU*) LINKFORSHARED="-Xlinker -export-dynamic";;
++	Linux*|GNU*|EXOS*) LINKFORSHARED="-Xlinker -export-dynamic";;
+ 	# -u libsys_s pulls in all symbols in libsys
+ 	Darwin/*|iOS/*)
+ 		LINKFORSHARED="$extra_undefs -framework CoreFoundation"
+@@ -32387,6 +32396,7 @@ CPPFLAGS=$save_CPPFLAGS
+ # gh-59705: Maximum length in bytes of a thread name
+ case "$ac_sys_system" in
+   Linux*) _PYTHREAD_NAME_MAXLEN=15;;  # Linux and Android
++  EXOS*) _PYTHREAD_NAME_MAXLEN=15;;  # Odioso Python di merda: pthread_setname_np, 16 bytes
+   SunOS*) _PYTHREAD_NAME_MAXLEN=31;;
+   NetBSD*) _PYTHREAD_NAME_MAXLEN=15;; # gh-131268
+   Darwin) _PYTHREAD_NAME_MAXLEN=63;;
+diff --git a/configure.ac b/configure.ac
+index 99238054b9..ef306466d8 100644
+--- a/configure.ac
++++ b/configure.ac
+@@ -351,6 +351,11 @@ then
+ 	*-gnu)
+ 		ac_sys_system=GNU
+ 		;;
++	*-*-exos*)
++		# Odioso Python di merda: EX-OS is a platform of its own,
++		# sys.platform "exos" (the user's choice, 1 December 2026)
++		ac_sys_system=EXOS
++		;;
+ 	*-*-vxworks*)
+ 	    ac_sys_system=VxWorks
+ 	    ;;
+@@ -824,6 +829,10 @@ if test "$cross_compiling" = yes; then
+ 			_host_ident=$host_cpu
+ 		esac
+ 		;;
++	*-*-exos*)
++		# Odioso Python di merda: exos-x86_64, exos-i386
++		_host_ident=$host_cpu
++		;;
+ 	*-*-vxworks*)
+ 		_host_ident=$host_cpu
+ 		;;
+@@ -1617,7 +1626,7 @@ if test $enable_shared = "yes"; then
+         PY3LIBRARY=libpython3.so
+       fi
+       ;;
+-    Linux*|GNU*|NetBSD*|FreeBSD*|DragonFly*|OpenBSD*|VxWorks*)
++    Linux*|GNU*|NetBSD*|FreeBSD*|DragonFly*|OpenBSD*|VxWorks*|EXOS*)
+       LDLIBRARY='libpython$(LDVERSION).so'
+       BLDLIBRARY='-L. -lpython$(LDVERSION)'
+       RUNSHARED=LD_LIBRARY_PATH=`pwd`${LD_LIBRARY_PATH:+:${LD_LIBRARY_PATH}}
+@@ -3665,7 +3674,7 @@ then
+ 	Emscripten*|WASI*)
+ 		LDSHARED='$(CC) -shared'
+ 		LDCXXSHARED='$(CXX) -shared';;
+-	Linux*|GNU*|QNX*|VxWorks*|Haiku*)
++	Linux*|GNU*|QNX*|VxWorks*|Haiku*|EXOS*)
+ 		LDSHARED='$(CC) -shared'
+ 		LDCXXSHARED='$(CXX) -shared';;
+ 	FreeBSD*)
+@@ -3746,7 +3755,7 @@ then
+ 		 then CCSHARED="-fPIC";
+ 		 else CCSHARED="+z";
+ 		 fi;;
+-	Linux*|GNU*) CCSHARED="-fPIC";;
++	Linux*|GNU*|EXOS*) CCSHARED="-fPIC";;
+ 	Emscripten*|WASI*)
+ 		AS_VAR_IF([enable_wasm_dynamic_linking], [yes], [
+ 			CCSHARED="-fPIC"
+@@ -3779,7 +3788,7 @@ then
+ 	    LINKFORSHARED="-Wl,-E -Wl,+s";;
+ #	    LINKFORSHARED="-Wl,-E -Wl,+s -Wl,+b\$(BINLIBDEST)/lib-dynload";;
+ 	Linux-android*) LINKFORSHARED="-pie -Xlinker -export-dynamic";;
+-	Linux*|GNU*) LINKFORSHARED="-Xlinker -export-dynamic";;
++	Linux*|GNU*|EXOS*) LINKFORSHARED="-Xlinker -export-dynamic";;
+ 	# -u libsys_s pulls in all symbols in libsys
+ 	Darwin/*|iOS/*)
+ 		LINKFORSHARED="$extra_undefs -framework CoreFoundation"
+@@ -8078,6 +8087,7 @@ _RESTORE_VAR([CPPFLAGS])
+ # gh-59705: Maximum length in bytes of a thread name
+ case "$ac_sys_system" in
+   Linux*) _PYTHREAD_NAME_MAXLEN=15;;  # Linux and Android
++  EXOS*) _PYTHREAD_NAME_MAXLEN=15;;  # Odioso Python di merda: pthread_setname_np, 16 bytes
+   SunOS*) _PYTHREAD_NAME_MAXLEN=31;;
+   NetBSD*) _PYTHREAD_NAME_MAXLEN=15;; # gh-131268
+   Darwin) _PYTHREAD_NAME_MAXLEN=63;;

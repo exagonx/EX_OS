@@ -45,6 +45,10 @@
  * ipc/chromium in Gecko non compilava senza _POSIX_MONOTONIC_CLOCK). Solo
  * quelle vere: dichiararne una che manca sarebbe peggio che tacerla. */
 #define _POSIX_VERSION          200809L
+/* the X/Open level, as glibc (1 December 2026, LibreOffice's boost: without
+ * it no BOOST_HAS_GETTIMEOFDAY, no microsec_clock): gettimeofday,
+ * nl_langinfo, mkstemp... are in the libc */
+#define _XOPEN_VERSION          700
 #define _POSIX_TIMERS           200809L   /* clock_gettime, nanosleep */
 #define _POSIX_MONOTONIC_CLOCK  200809L   /* CLOCK_MONOTONIC */
 #define _POSIX_THREADS          200809L   /* pthread (tappa 1 di Exilla) */

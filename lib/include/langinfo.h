@@ -15,6 +15,9 @@
 #ifndef EXOS_LANGINFO_H
 #define EXOS_LANGINFO_H
 #include <nl_types.h>
+#ifdef __cplusplus
+extern "C" {
+#endif
 typedef struct __exos_locale *locale_t;   /* as <locale.h> */
 
 #define EXOS_NL(cat, i) (((cat) << 16) | (i))
@@ -36,7 +39,21 @@ enum { RADIXCHAR = EXOS_NL(1, 0), THOUSEP };
 #define THOUSANDS_SEP THOUSEP
 enum { CRNCYSTR = EXOS_NL(4, 15) };
 enum { YESEXPR = EXOS_NL(5, 0), NOEXPR, YESSTR, NOSTR };
+/* each name also a macro of itself, as glibc: LibreOffice's nlsupport.cxx
+ * tests #if !defined(CODESET) and would pick glibc's _NL_CTYPE_CODESET_NAME */
+#define CODESET   CODESET
+#define RADIXCHAR RADIXCHAR
+#define THOUSEP   THOUSEP
+#define CRNCYSTR  CRNCYSTR
+#define YESEXPR   YESEXPR
+#define NOEXPR    NOEXPR
+#define D_T_FMT   D_T_FMT
+#define D_FMT     D_FMT
+#define T_FMT     T_FMT
 
 char *nl_langinfo(nl_item item);
 char *nl_langinfo_l(nl_item item, locale_t l);
+#ifdef __cplusplus
+}
+#endif
 #endif

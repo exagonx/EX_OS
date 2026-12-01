@@ -19,6 +19,11 @@
 # utilities; the newer raster/vector/gpu libraries are left out (nobody asks
 # for them). with_libstdcxx=false is upstream's default: HarfBuzz uses no
 # libstdc++ at all, so it does not depend on libstdc++.so.
+# ! WITH GRAPHITE2 AND ICU (1 December 2026, voce 144): LibreOffice takes
+# the system HarfBuzz only if hb_graphite2_* is there and harfbuzz-icu
+# exists. libharfbuzz.so.0 now needs libgraphite2.so.3 ([graphite] in
+# tools/iso/strumenti.txt, wanted by [harfbuzz]); libharfbuzz-icu.so.0 is a
+# library of its own, so Qt and VLC do not drag ICU along.
 #
 # The archive: harfbuzz-15.0.0.tar.xz from
 # https://github.com/harfbuzz/harfbuzz/releases/tag/15.0.0, sha256 equal to
@@ -32,12 +37,14 @@ ARCHIVIO=$TP/harfbuzz/harfbuzz-$VER.tar.xz
 costruisci() {
     lib_per "$1"
     lib_sorgente
+    lib_pc "$B/pc" graphite2 1.3.15 "-I$CROSS/$T/include" "-L$CROSS/$T/lib -lgraphite2"
+    lib_pc "$B/pc" icu-uc 79.1 "-I$CROSS/$T/include" "-L$CROSS/$T/lib -licuuc"
     lib_pc "$B/pc" freetype2 26.5.20 "-I$CROSS/$T/include/freetype2 -I$CROSS/$T/include" "-L$CROSS/$T/lib -lfreetype"
     lib_meson_cross "$B/pc"
     meson setup "$B/obj" "$SRC" --cross-file "$B/exos.meson" --prefix=/exos --libdir=lib \
         --buildtype=release --wrap-mode=nodownload -Ddefault_library=static \
         -Dfreetype=enabled -Dglib=disabled -Dgobject=disabled -Dcairo=disabled -Dchafa=disabled \
-        -Dicu=disabled -Dpng=disabled -Dzlib=disabled -Draster=disabled -Dvector=disabled -Dgpu=disabled \
+        -Dicu=enabled -Dgraphite2=enabled -Dpng=disabled -Dzlib=disabled -Draster=disabled -Dvector=disabled -Dgpu=disabled \
         -Dsubset=enabled -Dtests=disabled -Dintrospection=disabled -Ddocs=disabled -Dutilities=disabled \
         -Dbenchmark=disabled > "$B/configura.log" 2>&1 || { tail -30 "$B/configura.log"; exit 1; }
     grep -q "FreeType *: YES\|freetype.*: YES" "$B/configura.log" ||
@@ -46,7 +53,10 @@ costruisci() {
     DESTDIR="$OUT" meson install -C "$B/obj" --no-rebuild > "$B/installa.log" 2>&1 || { tail -20 "$B/installa.log"; exit 1; }
     # meson puts it in $OUT/exos already (DESTDIR + prefix)
     rm -rf "$DEST/share" "$DEST/lib/pkgconfig" "$DEST/lib/cmake"
-    lib_condivisa harfbuzz 0 "-lfreetype -lm"
+    grep -q "Graphite2 *: YES\|graphite2.*: YES" "$B/configura.log" ||
+        { grep -i graphite "$B/configura.log"; echo "harfbuzz: senza Graphite2"; exit 1; }
+    lib_condivisa harfbuzz 0 "-lfreetype -lgraphite2 -lm"
+    lib_condivisa harfbuzz-icu 0 "-lharfbuzz -licuuc -lm"
     lib_condivisa harfbuzz-subset 0 "-lharfbuzz -lm"
     lib_fine
 }

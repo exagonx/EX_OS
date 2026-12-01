@@ -22,6 +22,10 @@
 #define EXTASKBAR_H
 
 #include "extaskbar_abi.h"
+#include <string.h>          /* strcmp, in the inline helpers below */
+#ifdef __cplusplus
+extern "C" {
+#endif
 
 #define EXTB_RICORDA 8
 
@@ -62,4 +66,7 @@ static __inline__ void extaskbar_voce(const char *nome, unsigned int larghezza,
     }
 }
 
+#ifdef __cplusplus
+}
+#endif
 #endif

@@ -30,19 +30,9 @@
 #include "../libc.h"
 #include "../exos_stat.h"
 
-/* Bit dei permessi: su ext2 e ext4 quelli dell'inode (vedi sopra). */
-#define S_IRWXU     0700
-#define S_IRUSR     0400
-#define S_IWUSR     0200
-#define S_IXUSR     0100
-#define S_IRWXG     0070
-#define S_IRGRP     0040
-#define S_IWGRP     0020
-#define S_IXGRP     0010
-#define S_IRWXO     0007
-#define S_IROTH     0004
-#define S_IWOTH     0002
-#define S_IXOTH     0001
+/* Bit dei permessi: su ext2 e ext4 quelli dell'inode (vedi sopra). Sono
+ * in libc.h: ripetuti qui con altri zeri erano "redefined" in ogni programma
+ * che include i due (un errore con -Werror). */
 
 /* Tipi che EX-OS non crea: collegamenti simbolici, pipe con un nome,
  * dispositivi nel filesystem. Su un ext2 fatto con Linux stat() riporta
@@ -62,7 +52,7 @@
 /* The dates of a file (kernel 0.373): seconds kept, nanoseconds not (ext
  * keeps seconds, FAT two of them, and the access only as a day). In tv_nsec,
  * UTIME_NOW = now, UTIME_OMIT = leave it; ts NULL = both now. utimensat:
- * dirfd AT_FDCWD, or any with an absolute path (no directory descriptors). */
+ * dirfd AT_FDCWD or a directory descriptor (see openat in libc.h). */
 #define UTIME_NOW   ((1l << 30) - 1l)
 #define UTIME_OMIT  ((1l << 30) - 2l)
 #ifdef __cplusplus

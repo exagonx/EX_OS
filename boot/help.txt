@@ -267,6 +267,19 @@ VECCHIO di quello gia' installato": qualcuno ripropone un albero vecchio;
 per tornare indietro davvero, -indietro. La serie installata e' in
 /boot/netupdate.serie.
 
+[netupdate app.txt non trovato 404]
+netupdate: app.txt (o app/<nome>.txt) non si trova sul server
+
+Dalla 0.050 netupdate legge le applicazioni da app.txt e dalle liste
+app/<nome>.txt; versione.txt ne dichiara l'impronta. Se il server risponde
+che non ci sono, il repository e' stato pubblicato a meta': fino al 1/12/2026
+exagonx/pubblica.sh (repo-update.sh senza -ricrea) non caricava app.txt, le
+liste e i file delle applicazioni (VLC, Apache, Qt...). Il sistema installato
+e' a posto e non va toccato: chi pubblica rilancia ./exagonx/repo-update.sh
+(caricano i file mancanti, il kernel e netupdate gia' uguali restano), poi
+netupdate -check. Un netupdate piu' vecchio della 0.050 aggiorna se stesso e
+il kernel da catalogo.txt ed elenco.txt, e al giro dopo usa app.txt.
+
 [sudo su troppi tentativi password]
 sudo: "troppi tentativi sbagliati: riprova fra qualche minuto"
 

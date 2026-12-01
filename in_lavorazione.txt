@@ -10752,8 +10752,42 @@ tools/netinst/velocita tolto da netinst.
          ExWin (voce 116) invece dell'inibitore di dbus/X11.
       E. IL PACCHETTO: netinst [libreoffice], icona di cristallo, voce nel
          menu, verifica di netupdate, help problemi.
-      IN CORSO: fontconfig per EX-OS; poi CPython; poi il configure col
-      pkg-config chiuso e le librerie di sistema; make a 64 e a 32.
+      FATTO (1/12 pomeriggio): fontconfig 2.18.4, graphite2 1.3.15, harfbuzz
+      con Graphite2 e ICU (libharfbuzz-icu a parte), libffi 3.8.2 (provata in
+      QEMU 5/5 a 32 e 64), libc initstate/setstate e
+      pthread_attr_getguardsize; configura.sh col pkg-config chiuso e le
+      librerie di sistema (anche harfbuzz e graphite), configure a posto;
+      external/curl --without-ssl per il lato della macchina che costruisce.
+      CPython: scelta dell'utente sys.platform "exos"; patch dal clone,
+      Python 3.15.2 della macchina che costruisce fatto.
+      FATTO (1/12 sera): CPython 3.15.2 per EX-OS a 32 e 64 bit,
+      tools/prova_python.sh 17 su 17 (la libc: ioctl variadica, gruppi _r,
+      fstat della console, mkdtemp...). NSPR 4.41 e NSS 3.134 di sistema
+      (scelta dell'utente: --with-system-nss), tools/nspr-exos e
+      tools/nss-exos a 32 e 64 bit. certutil restava fermo: il lucchetto di
+      dlopen/dlclose nella libc non era ricorsivo (il distruttore di
+      softoken fa dlclose di freebl), ora lo e'. configure di LibreOffice
+      a posto con NSS e Python di sistema (pyuno).
+      IN CORSO: make di LibreOffice a 64 bit (prova_nss 5 su 5 a 32 e 64).
+      FATTO (1/12 notte): descrittori di cartella nella libc (scelta
+      dell'utente: nella libc, col percorso; boost filesystem): open con
+      O_DIRECTORY o in sola lettura di una cartella ricorda il percorso,
+      openat, fstatat, unlinkat, mkdirat, renameat, renameat2, readlinkat,
+      fchownat, symlinkat, linkat, fchdir, fdopendir, dirfd; faccessat,
+      fchmodat e utimensat sul descrittore; opendir senza il tetto di 256
+      byte; tools/prova_dirfd.sh 19 su 19 a 32 e 64 bit. uchar.h, err.h,
+      sys/timeb.h nella libc (prova_uchar 13 su 13); extern "C" in audio.h,
+      dns.h, extaskbar.h, rete.h, langinfo.h; epoxy solo EGL, mariadb senza
+      GSSAPI, raptor, postgresql col modello linux, libtiff e coinmp col
+      libtool di exos.
+      SCELTA DELL'UTENTE (1/12): __unix__, __unix e unix nel GCC di EX-OS
+      (tools/gcc-exos/exos.h ed exos64.h), GCC ricostruito a 32 e 64 bit
+      DOPO la costruzione di LibreOffice; poi togliere la patch di boost
+      (external/boost/exos.patch.0) e riprovare i porting gia' fatti.
+      DOPO: LibreOffice a 32; readline, mpdecimal, uuid per Python (da
+      chiedere); pacchetti [python] [nss] e [libreoffice] (ICU,
+      libharfbuzz-icu, fontconfig, libffi), verifiche di netupdate, icona e
+      voce di menu.
 
   143. GESTIONE RISORSE COME IL TASK MANAGER DI WINDOWS 10, E IL TASTO DESTRO
       SULL'OROLOGIO DELLA BARRA (l'utente, 1/12/2026, messa in coda, non

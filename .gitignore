@@ -500,6 +500,8 @@ __pycache__/
 /libreoffice/
 /fontconfig/
 /cpython/
+/graphite/
+/libffi/
 
 # =============================================================================
 # MARIADB — the sources of the MariaDB server (mariadb-server, 25 October 2026)
@@ -648,3 +650,5 @@ __pycache__/
 /exwin/bin/exbrowser/psl_tabella.h
 # notes between the agents working on the tree: local, not for the repository
 /collaborazione.txt
+/nss/
+/nspr/

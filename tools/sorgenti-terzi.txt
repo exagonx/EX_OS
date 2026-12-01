@@ -37,3 +37,19 @@ mesa|https://gitlab.freedesktop.org/mesa/mesa.git|^mesa-[0-9]+\.[0-9]+\.[0-9]+$|
 libreoffice|https://git.libreoffice.org/core|^libreoffice-[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$|s/^libreoffice-//|-|libreoffice
 fontconfig|https://gitlab.freedesktop.org/fontconfig/fontconfig.git|^[0-9]+\.[0-9]+\.[0-9]+$|s/^//|https://gitlab.freedesktop.org/api/v4/projects/890/packages/generic/fontconfig/@V@/fontconfig-@V@.tar.xz|fontconfig
 python|https://github.com/python/cpython.git|^v3\.[0-9]+\.[0-9]+$|s/^v//|https://www.python.org/ftp/python/@V@/Python-@V@.tar.xz|cpython
+# graphite (1/12/2026): no signature upstream; graphite2-minimal-<V>.tgz is
+# checked against GRAPHITE_SHA256SUM in download.lst of the LibreOffice archive
+# (GPG, terze-parti/libreoffice/KEYS), by hand: see tools/graphite-exos/costruisci.sh
+graphite|https://github.com/silnrsi/graphite.git|^[0-9]+\.[0-9]+\.[0-9]+$|s/^//|-|graphite
+# libffi (1/12/2026): GitHub publishes only the asset digest (API); the
+# archive is checked against it by hand and, by -clone, file by file against
+# the v<V> tag (the user chose 3.8.2 so). 3.8.2: the archive differs from
+# the tag only in config.sub/config.guess (newer) and README.md (no Status
+# badges), seen by hand on 1/12/2026
+libffi|https://github.com/libffi/libffi.git|^v[0-9]+\.[0-9]+\.[0-9]+$|s/^v//|-|libffi
+# nss, nspr (1/12/2026, the user chose the system NSS for LibreOffice): Mozilla
+# publishes only a SHA256SUMS per release directory on ftp.mozilla.org, no GPG;
+# the archive is checked against it by hand (as libffi), the version compared
+# here. NSPR's EX-OS port comes from Exilla (firefox-main/nsprpub)
+nss|https://github.com/nss-dev/nss.git|^NSS_3_[0-9]+(_[0-9]+)?_RTM$|s/^NSS_//;s/_RTM$//;s/_/./g|-|nss
+nspr|https://github.com/mozilla/nspr.git|^NSPR_4_[0-9]+(_[0-9]+)?_RTM$|s/^NSPR_//;s/_RTM$//;s/_/./g|-|nspr

@@ -33,6 +33,15 @@ if [ -f /lib/libc.so ]; then
     echo "    usano /lib/ld-exos.so. Un programma tuo costruito su libc.so va"
     echo "    ricostruito (exide lo fa con la riga nuova); dopo, rm /lib/libc.so."
 fi
+# ! DIRECTORY DESCRIPTORS (1 December 2026, voce 144): openat, fdopendir &
+# c. in the shared libc; Python and LibreOffice built after need them.
+grep "fdopendir" /lib/ld-exos.so > /dev/null
+if [ $? != 0 ]; then
+    echo "  ! /lib/ld-exos.so e' piu' vecchia dei descrittori di cartella"
+    echo "    (openat, fdopendir): Python e LibreOffice non partono."
+    echo "    netupdate -check -yes."
+    exit 1
+fi
 # ! THE IMAGE AND FONT LIBRARIES (6 November 2026): until then the 64-bit
 # system had no /exwin/lib/eximg.so and exfont.so, and a JPG or PNG
 # wallpaper, the images in Immagini and the TrueType fonts were not read.

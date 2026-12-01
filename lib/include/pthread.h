@@ -150,6 +150,7 @@ int pthread_attr_setstacksize(pthread_attr_t *a, size_t misura);
 int pthread_attr_getstacksize(const pthread_attr_t *a, size_t *misura);
 int pthread_attr_getstack(const pthread_attr_t *a, void **base, size_t *misura);
 int pthread_attr_setguardsize(pthread_attr_t *a, size_t misura);
+int pthread_attr_getguardsize(const pthread_attr_t *a, size_t *misura); /* 0 after pthread_getattr_np: the guard page is below the stack */
 int pthread_attr_setscope(pthread_attr_t *a, int ambito);
 int pthread_attr_setinheritsched(pthread_attr_t *a, int eredita);
 int pthread_attr_setschedpolicy(pthread_attr_t *a, int politica);

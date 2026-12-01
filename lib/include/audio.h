@@ -47,6 +47,9 @@
 
 #ifndef AUDIO_H
 #define AUDIO_H
+#ifdef __cplusplus
+extern "C" {
+#endif
 
 /* =============================================================================
  * Le schede PCI riconosciute
@@ -95,4 +98,7 @@ int             audio_isa_quanti(void);
  * ========================================================================== */
 int audio_richiedi(void);
 
+#ifdef __cplusplus
+}
+#endif
 #endif /* AUDIO_H */

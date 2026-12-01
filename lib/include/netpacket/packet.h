@@ -26,4 +26,14 @@ struct sockaddr_ll {
 #define ARPHRD_ETHER     1
 #define ARPHRD_LOOPBACK  772
 
+/* sll_pkttype, Linux's values (1/12/2026: CPython's socket module reads them
+ * from an address; EX-OS still opens no AF_PACKET socket) */
+#define PACKET_HOST       0
+#define PACKET_BROADCAST  1
+#define PACKET_MULTICAST  2
+#define PACKET_OTHERHOST  3
+#define PACKET_OUTGOING   4
+#define PACKET_LOOPBACK   5
+#define PACKET_FASTROUTE  6
+
 #endif /* EXOS_NETPACKET_PACKET_H */

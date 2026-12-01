@@ -23,4 +23,15 @@ if [ ! -f /exos/qt5/lib/fonts/DejaVuSans.ttf ]; then
     echo "  ! qt5: mancano i caratteri in /exos/qt5/lib/fonts: netupdate -install:qt5"
     exit 1
 fi
+# 1 December 2026 (voce 144): HarfBuzz is built with Graphite2, and
+# libharfbuzz.so.0 needs libgraphite2.so.3. A plain -check updates harfbuzz
+# but brings a NEW dependency only with -yesall: without it no Qt program
+# starts ("libgraphite2.so.3 ... not found").
+if [ -f /exos/lib/libharfbuzz.so.0 ]; then
+    if [ ! -f /exos/lib/libgraphite2.so.3 ]; then
+        echo "  ! qt5: HarfBuzz vuole /exos/lib/libgraphite2.so.3, che non c'e':"
+        echo "    netupdate -install:graphite (o netupdate -check -yesall)"
+        exit 1
+    fi
+fi
 exit 0

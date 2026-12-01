@@ -36,6 +36,9 @@
 
 #ifndef RETE_H
 #define RETE_H
+#ifdef __cplusplus
+extern "C" {
+#endif
 
 /* Anelli della catena, in ordine. Il numero è anche l'indice del passo. */
 #define RETE_PASSO_PCI      0
@@ -102,4 +105,7 @@ const ReteScheda *rete_riconosci(unsigned short venditore,
 const ReteScheda *rete_scheda(int i);
 int               rete_schede_note(void);
 
+#ifdef __cplusplus
+}
+#endif
 #endif /* RETE_H */

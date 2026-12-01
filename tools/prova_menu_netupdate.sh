@@ -109,6 +109,9 @@ for l in open(v, "rb").read().split(b"\n"):
     out.append(l)
 nuovo(v, b"\n".join(out))
 PY
+# ! SIGNED AGAIN, as a real publish (netupdate refuses a versione.txt whose
+# signature is not the system's key: tools/prova_verifiche.sh does the same)
+python3 "$RADICE/tools/netinst/firma.py" firma "$D/srv/nuovo/$NOME/versione.txt" || exit 1
 # the user's .cfg (the published one and two entries made in the manager),
 # and the old .txt next to it
 python3 -I - "$RADICE/exwin/lib/applicazioni.cfg" "$D/srv/utente.cfg" <<'PY' || exit 1
@@ -148,7 +151,8 @@ grep -a "applicazioni\|come prima" "$D/b.txt" | sed 's/^/      /' | head -8
 python3 -I - "$D/menu.txt" <<'PY' > "$D/giudizi.txt"
 import re, sys
 t = open(sys.argv[1], errors="replace").read().replace("\r", "")
-menu, _, nasc = t.partition("<hiddenprogram>")
+# the tag on a line of its own: the header comment of the .cfg names it too
+menu, nasc = (re.split(r"(?m)^[ \t]*<hiddenprogram>[ \t]*$", t, maxsplit=1) + [""])[:2]
 def prog(testo, nome):
     m = re.search(r"<program>(?:(?!</program>).)*<programname=" + re.escape(nome) + r">(?:(?!</program>).)*</program>", testo, re.S)
     return m.group(0) if m else ""

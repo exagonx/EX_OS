@@ -194,9 +194,12 @@ lib_condivisa_sua() {
     lib_controlla "$1" "$2" "$3"
 }
 
-# the checks of a shared object, and its ld script
+# the checks of a shared object, and its ld script.
+# A 4th argument is the exact file (1/12/2026, NSPR and NSS): their sonames
+# are libnspr4.so, libnss3.so with no number after .so, as on Linux; such a
+# library is itself what -lNAME finds, so no ld script is written over it
 lib_controlla() {
-    local so=lib$1.so.$2
+    local so=${4:-lib$1.so.$2}
     # ! A .so THAT EXPORTS NOTHING: built with -fvisibility=hidden and the
     # export marks of its static build (expat, 3 November 2026)
     if [ "$("$CROSS/bin/$T-nm" -D --defined-only "$DEST/lib/$so" | wc -l)" -lt 2 ]; then
@@ -223,6 +226,10 @@ PY
         for d in $3; do
             case $d in -l*) ;; *) continue ;; esac
             f=$(ls "$DEST/lib/lib${d#-l}.so".[0-9]* "$CROSS/$T/lib/lib${d#-l}.so".[0-9]* 2>/dev/null | head -1)
+            # NSPR/NSS: the soname is lib*.so itself, an ELF and not an ld script
+            for f in $f "$DEST/lib/lib${d#-l}.so" "$CROSS/$T/lib/lib${d#-l}.so"; do
+                [ -f "$f" ] && head -c4 "$f" | grep -q ELF && break
+            done
             [ -n "$f" ] && "$CROSS/bin/$T-nm" -D --defined-only "$f" | awk '{print $3}'
         done
     } | sed 's/@.*//' | sort -u | comm -13 - <("$CROSS/bin/$T-nm" -D --undefined-only "$DEST/lib/$so" \
@@ -231,7 +238,7 @@ PY
         echo "lib_condivisa: $so usa simboli che nessuno gli da':"; echo "$mancano" | head -20 | sed 's/^/        /'
         exit 1
     fi
-    lib_per_ld "$DEST/lib" "$1" "$so"
+    [ "$so" = "lib$1.so" ] || lib_per_ld "$DEST/lib" "$1" "$so"
 }
 
 # a fresh copy for each architecture: zlib, bzip2, lz4 and zstd build in

@@ -197,6 +197,19 @@ typedef struct {
     int __st;
 } mbstate_t;
 
+/* <uchar.h> (C11; 1 December 2026, ICU through LibreOffice): char32_t is a
+ * Unicode code point as wchar_t, char16_t UTF-16 - a character above U+FFFF
+ * comes as two calls of mbrtoc16 (the second returns (size_t)-3) and goes
+ * as two of c16rtomb. In C++ the two types are keywords. */
+#ifndef __cplusplus
+typedef __CHAR16_TYPE__ char16_t;
+typedef __CHAR32_TYPE__ char32_t;
+#endif
+size_t  mbrtoc16(__CHAR16_TYPE__ *dst, const char *src, size_t n, mbstate_t *stato);
+size_t  c16rtomb(char *dst, __CHAR16_TYPE__ c, mbstate_t *stato);
+size_t  mbrtoc32(__CHAR32_TYPE__ *dst, const char *src, size_t n, mbstate_t *stato);
+size_t  c32rtomb(char *dst, __CHAR32_TYPE__ c, mbstate_t *stato);
+
 size_t  mbstowcs(wchar_t *dst, const char *src, size_t n);
 size_t  mbrtowc(wchar_t *dst, const char *src, size_t n, mbstate_t *stato);
 size_t  wcstombs(char *dst, const wchar_t *src, size_t n);
@@ -232,6 +245,16 @@ void   *memchr(const void *s, int c, size_t n);
 #define errno   (*__errno_dove())
 int *__errno_dove(void);
 char *strerror(int err);
+/* <err.h>: "program: message: strerror(errno)" on stderr; err and errx
+ * then exit(code). BSD and glibc have them. */
+void    warn(const char *fmt, ...);
+void    warnx(const char *fmt, ...);
+void    err(int code, const char *fmt, ...) __attribute__((noreturn));
+void    errx(int code, const char *fmt, ...) __attribute__((noreturn));
+void    vwarn(const char *fmt, __builtin_va_list ap);
+void    vwarnx(const char *fmt, __builtin_va_list ap);
+void    verr(int code, const char *fmt, __builtin_va_list ap) __attribute__((noreturn));
+void    verrx(int code, const char *fmt, __builtin_va_list ap) __attribute__((noreturn));
 int     strerror_r(int err, char *buf, size_t n);   /* XSI: 0 o ERANGE */
 void        perror(const char *msg);
 
@@ -716,7 +739,10 @@ typedef struct {
     unsigned short ypixel;
 } TtyWinSize;
 
-int     ioctl(int fd, unsigned int request, void *arg);
+/* ! VARIADIC AS POSIX (1 December 2026, CPython's fcntl.ioctl passes an int):
+ * the third argument is read as a pointer-sized value. Binary-compatible with
+ * the old fixed form: same stack slots on i386, same registers on x86_64. */
+int     ioctl(int fd, unsigned long request, ...);
 int     tty_getsize(TtyWinSize *ws);
 int     tty_raw(int on);       /* 1 = raw, 0 = cooked */
 int     tty_clear(void);
@@ -1103,6 +1129,15 @@ time_t     mktime(struct tm *tm);
 /* timegm: mktime in UTC, senza fuso. */
 time_t     timegm(struct tm *tm);
 int        gettimeofday(struct timeval *tv, void *fuso);
+/* <sys/timeb.h> (1 December 2026, LibreOffice's clucene): the old BSD clock,
+ * on gettimeofday; timezone in minutes west of UTC, dstflag 0 */
+struct timeb {
+    time_t         time;
+    unsigned short millitm;
+    short          timezone;
+    short          dstflag;
+};
+int        ftime(struct timeb *tp);
 
 /* La differenza fra due istanti, in secondi. Su EX-OS time_t e' un intero
  * di secondi e la sottrazione basterebbe: c'e' perche' lo standard non
@@ -1351,6 +1386,8 @@ unsigned int uptime_ms(void);
  * direttamente indirizzabile come estesa. Vedi il commento esteso in
  * kernel/include/syscall.h.
  * ============================================================================= */
+/* EX-OS's own: hidden from third-party code (afdko has its own MemInfo) */
+#ifndef EXOS_SOLO_POSIX
 typedef struct {
     unsigned int conv_total_kb, conv_free_kb;
     unsigned int uma_total_kb,  uma_free_kb;
@@ -1366,6 +1403,7 @@ typedef struct {
 
 /* Riempie *mi. Ritorna 0, o un valore negativo in caso di errore. */
 int meminfo(MemInfo *mi);
+#endif /* !EXOS_SOLO_POSIX */
 
 /* =============================================================================
  * I processori della macchina, come li ha trovati il kernel all'avvio.
@@ -1845,6 +1883,9 @@ int truncate64(const char *path, off64_t size);
  * (non ci sono sessioni: vedi setsid). */
 #define O_NOCTTY    0x100
 #define O_NOFOLLOW  0x20000
+/* O_DIRECTORY (1/12/2026): ENOTDIR if not a directory; the libc remembers
+ * the path of a directory it opens, for openat & c. (see below) */
+#define O_DIRECTORY 0x10000
 /* O_CLOEXEC reaches the kernel (0.349): the descriptor closes at exec */
 #define O_CLOEXEC   0x80000
 /* (18/11/2026, Qt) every open is already large (lseek64 at 32 bit): 0 as on
@@ -1992,6 +2033,10 @@ typedef struct {
 #define S_IRUSR     0000400
 #define S_IWUSR     0000200
 #define S_IXUSR     0000100
+/* the old BSD names, as glibc (clucene opens with S_IREAD | S_IWRITE) */
+#define S_IREAD     S_IRUSR
+#define S_IWRITE    S_IWUSR
+#define S_IEXEC     S_IXUSR
 #define S_IRWXG     0000070
 #define S_IRGRP     0000040
 #define S_IWGRP     0000020
@@ -2121,6 +2166,9 @@ int     diventa_root(const char *nome, const char *password);
  * quanto detto sopra. */
 int     chmod(const char *path, mode_t modo);
 int     fchmod(int fd, mode_t modo);
+/* fchmodat: on a directory descriptor too (see openat); AT_SYMLINK_NOFOLLOW
+ * is chmod, EX-OS has no symbolic links */
+int     fchmodat(int dirfd, const char *path, mode_t modo, int flag);
 int     fchown(int fd, unsigned int uid, unsigned int gid);
 mode_t  umask(mode_t maschera);
 
@@ -2161,6 +2209,9 @@ long    fsize(int fd);
  * questa costante come dimensione del proprio blocco rende quell'idioma
  * sempre vero. */
 #define LISTDIR_MAX_BATCH 16
+/* ! HIDDEN FROM THIRD-PARTY CODE (EXOS_SOLO_POSIX, 1 December 2026): CPython
+ * has a DirEntry of its own (posixmodule.c, os.scandir). */
+#ifndef EXOS_SOLO_POSIX
 /* ! `ident` E' L'IDENTITA' DEL FILE, la stessa di Stat.st_ident, ed e' cio'
  * che readdir() mette in d_ino. Prima non c'era e d_ino valeva zero su ogni
  * voce: GNU make — che come ogni Unix legge lo zero come «voce cancellata» —
@@ -2179,6 +2230,7 @@ typedef struct {
  * path: NULL/""/"/" per la root, "/NOME" per una subdirectory.
  * Ritorna il numero di entry scritte in buf (>=0), o <0 in caso di errore. */
 int     listdir(const char *path, DirEntry *buf, int max);
+#endif /* !EXOS_SOLO_POSIX */
 
 /* =============================================================================
  * I NOMI DEGLI ERRORI
@@ -2287,6 +2339,11 @@ int     listdir(const char *path, DirEntry *buf, int max);
 #define EPFNOSUPPORT     96
 #define ESOCKTNOSUPPORT  94   /* the socket type is not supported (Linux's number) */
 #define ETOOMANYREFS    109
+#define EUSERS           87   /* too many users (Linux's number; LibreOffice's sal names it) */
+/* Linux's numbers; LibreOffice's sal translates them, EX-OS returns none */
+#define ESHUTDOWN       108
+#define ESTALE          116
+#define EDQUOT          122
 #define EHOSTUNREACH    113
 #define EALREADY        114
 #define EINPROGRESS     115
@@ -2557,15 +2614,36 @@ int            alphasort(const struct dirent **a, const struct dirent **b);
  * File temporanei, interrogazioni, rinomina
  * ============================================================================= */
 #define F_OK    0
-/* faccessat: EX-OS non ha descrittori di directory; si accetta AT_FDCWD (o un
- * percorso assoluto), e i flag non cambiano niente: non ci sono utenti
- * reali ed effettivi diversi ne' collegamenti simbolici. Solo in libc.a. */
+/* The *at functions (1 December 2026): dirfd is AT_FDCWD or a directory
+ * opened with open/openat (O_DIRECTORY or read-only), whose path the libc
+ * remembers; a directory descriptor inherited across exec gives ENOSYS.
+ * AT_SYMLINK_NOFOLLOW changes nothing (no symbolic links), nor AT_EACCESS
+ * (real and effective user are one). AT_EMPTY_PATH with "" = dirfd itself.
+ * ! A directory renamed while open keeps its old name here. Not in the
+ * floppy's libc.so. */
 #define AT_FDCWD            (-100)
 #define AT_SYMLINK_NOFOLLOW 0x100
 #define AT_EACCESS          0x200
 #define AT_REMOVEDIR        0x200
 #define AT_SYMLINK_FOLLOW   0x400
+#define AT_NO_AUTOMOUNT     0x800
+#define AT_EMPTY_PATH       0x1000
+#define RENAME_NOREPLACE    1
+#define RENAME_EXCHANGE     2   /* EINVAL: no file system of EX-OS can swap */
 int     faccessat(int dirfd, const char *path, int modo, int flag);
+int     openat(int dirfd, const char *path, int flags, ...);
+int     fstatat(int dirfd, const char *path, struct stat *st, int flag) EXOS_STAT2(fstatat);
+int     fstatat64(int dirfd, const char *path, struct stat64 *st, int flag) __asm__("__exos_fstatat64_3");
+int     unlinkat(int dirfd, const char *path, int flag);
+int     mkdirat(int dirfd, const char *path, mode_t modo);
+int     renameat(int da_fd, const char *da, int a_fd, const char *a);
+int     renameat2(int da_fd, const char *da, int a_fd, const char *a, unsigned int flag);
+ssize_t readlinkat(int dirfd, const char *path, char *buf, size_t n);
+int     fchownat(int dirfd, const char *path, unsigned int uid, unsigned int gid, int flag);
+int     symlinkat(const char *bersaglio, int dirfd, const char *path);
+int     fchdir(int fd);
+DIR    *fdopendir(int fd);      /* closedir closes fd */
+int     dirfd(DIR *d);
 /* pipe2: pipe() e poi i flag (O_NONBLOCK, e O_CLOEXEC dal kernel 0.349).
  * Solo in libc.a. */
 int     pipe2(int fd[2], int flag);
@@ -2576,6 +2654,7 @@ int     pipe2(int fd[2], int flag);
 char   *tmpnam(char *buf);
 int     mkstemp(char *modello);      /* il modello finisce per XXXXXX */
 int     mkstemps(char *modello, int suffisso);   /* XXXXXX poi un suffisso; solo in libc.a */
+char   *mkdtemp(char *modello);      /* XXXXXX: crea la directory (0700) e ne rende il nome; solo in libc.a */
 /* ! mktemp NON crea il file: da' solo il nome, e fra il nome e l'uso ci
  * puo' entrare qualcun altro. E' cosi' su ogni Unix — si usi mkstemp. */
 char   *mktemp(char *modello);
@@ -2917,14 +2996,20 @@ struct lconv *localeconv(void);
 #define _SC_PAGE_SIZE           _SC_PAGESIZE
 /* Quanto buffer chiede getpwuid_r (vedi <pwd.h>): 64 + 256. */
 #define _SC_GETPW_R_SIZE_MAX    70
+#define _SC_GETGR_R_SIZE_MAX    69   /* getgrgid_r: Linux's number (1/12/2026) */
 /* No symlinks on EX-OS: the POSIX minimum, 8 (18/11/2026, Qt's time zones) */
 #define _SC_SYMLOOP_MAX         173
+/* the longest name ttyname gives, /dev/pts/N (1/12/2026, CPython's os.ttyname) */
+#define _SC_TTY_NAME_MAX        72
 
 long    sysconf(int nome);
 
-/* srandom/random: un generatore a se', distinto da rand(). Solo in libc.a. */
+/* srandom/random: un generatore a se', distinto da rand(). initstate e
+ * setstate (1/12/2026): the state in the caller's buffer, at least 8 bytes. */
 void    srandom(unsigned int seme);
 long    random(void);
+char   *initstate(unsigned int seme, char *buf, size_t n);
+char   *setstate(char *buf);
 
 /* alarm, setitimer, getitimer (kernel 0.317): SIGALRM from the kernel, at
  * 10 ms resolution. One alarm per process: alarm and ITIMER_REAL are the same
@@ -3115,7 +3200,9 @@ int sigsuspend(const sigset_t *maschera);
  *       if (n < MAX) break;      // ultima pagina
  *   }
  */
+#ifndef EXOS_SOLO_POSIX
 int     listdir_from(const char *path, DirEntry *buf, int max, int start);
+#endif
 
 /* Programmi che usano la libc implementano main() invece di _start().
  * La libc fornisce _start (naked, weak): legge argc/argv dallo stack
@@ -3559,7 +3646,8 @@ typedef struct {
 int     mmio_map(MmioZona *m);
 
 /* mmio_map with MMIO_CONDIVISA, leaving m->byte as the caller wrote it */
-static inline int mmio_map_condivisa(MmioZona *m)
+/* __inline__, not inline: -std=c89 programs (argon2 in LibreOffice) include this */
+static __inline__ int mmio_map_condivisa(MmioZona *m)
 {
     MmioZona c = *m;
     int      r;
@@ -4327,6 +4415,7 @@ typedef unsigned int    in_addr_t;
 #define AF_UNIX         1
 #define AF_LOCAL        AF_UNIX
 #define AF_INET         2
+#define AF_IPX          4       /* the name only (LibreOffice's sal): no socket of it */
 #define AF_INET6        10
 /* (0.373) the family of getifaddrs' hardware entries (<netpacket/packet.h>);
  * no socket of it can be opened */
@@ -4335,6 +4424,7 @@ typedef unsigned int    in_addr_t;
 #define PF_UNIX         AF_UNIX
 #define PF_INET         AF_INET
 #define PF_INET6        AF_INET6
+#define PF_IPX          AF_IPX
 
 #define SOCK_STREAM     1
 #define SOCK_DGRAM      2
@@ -4355,6 +4445,7 @@ typedef unsigned int    in_addr_t;
 #define SO_REUSEADDR    2
 #define SO_TYPE         3
 #define SO_ERROR        4
+#define SO_DONTROUTE    5       /* accepted, as the others: one network, nothing to route */
 #define SO_BROADCAST    6
 #define SO_SNDBUF       7
 #define SO_RCVBUF       8
@@ -4429,6 +4520,26 @@ typedef unsigned int    in_addr_t;
 #define INADDR_BROADCAST ((in_addr_t)0xFFFFFFFF)
 #define INADDR_NONE      ((in_addr_t)0xFFFFFFFF)
 #define INADDR_LOOPBACK  ((in_addr_t)0x7F000001)   /* ordine dell'host */
+/* the old classes of IPv4 addresses, as glibc's <netinet/in.h> (sal) */
+#define IN_CLASSA(a)        ((((in_addr_t)(a)) & 0x80000000) == 0)
+#define IN_CLASSA_NET       0xff000000
+#define IN_CLASSA_NSHIFT    24
+#define IN_CLASSA_HOST      (0xffffffff & ~IN_CLASSA_NET)
+#define IN_CLASSA_MAX       128
+#define IN_CLASSB(a)        ((((in_addr_t)(a)) & 0xc0000000) == 0x80000000)
+#define IN_CLASSB_NET       0xffff0000
+#define IN_CLASSB_NSHIFT    16
+#define IN_CLASSB_HOST      (0xffffffff & ~IN_CLASSB_NET)
+#define IN_CLASSB_MAX       65536
+#define IN_CLASSC(a)        ((((in_addr_t)(a)) & 0xe0000000) == 0xc0000000)
+#define IN_CLASSC_NET       0xffffff00
+#define IN_CLASSC_NSHIFT    8
+#define IN_CLASSC_HOST      (0xffffffff & ~IN_CLASSC_NET)
+#define IN_CLASSD(a)        ((((in_addr_t)(a)) & 0xf0000000) == 0xe0000000)
+#define IN_MULTICAST(a)     IN_CLASSD(a)
+#define IN_EXPERIMENTAL(a)  ((((in_addr_t)(a)) & 0xe0000000) == 0xe0000000)
+#define IN_BADCLASS(a)      ((((in_addr_t)(a)) & 0xf0000000) == 0xf0000000)
+#define IN_LOOPBACKNET      127
 #define INET_ADDRSTRLEN  16
 #define INET6_ADDRSTRLEN 46
 

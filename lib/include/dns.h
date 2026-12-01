@@ -39,6 +39,9 @@
 
 #ifndef DNS_H
 #define DNS_H
+#ifdef __cplusplus
+extern "C" {
+#endif
 
 /* Risolve `nome` in un indirizzo IPv4.
  *
@@ -75,4 +78,7 @@ int dns_risolvi_entro(const char *nome, unsigned char *ip, unsigned char *da,
  * occasioni di accettare "999.1.2.3" in modo diverso. */
 int ip_da_stringa(const char *s, unsigned char *out);
 
+#ifdef __cplusplus
+}
+#endif
 #endif /* DNS_H */

@@ -1,0 +1,190 @@
+# tools/nss-exos/exos-3.134.patch - NSS 3.134 for EX-OS: coreconf/EXOS.mk, freebl
+# with the x86 assembly and -Bsymbolic as Linux, and from Exilla random numbers
+# from arc4random and endian.h for libcrux; made with: git -C nss diff NSS_3_134_RTM
+diff --git a/coreconf/EXOS.mk b/coreconf/EXOS.mk
+new file mode 100644
+index 000000000..fc6984d3f
+--- /dev/null
++++ b/coreconf/EXOS.mk
+@@ -0,0 +1,86 @@
++#
++# This Source Code Form is subject to the terms of the Mozilla Public
++# License, v. 2.0. If a copy of the MPL was not distributed with this
++# file, You can obtain one at http://mozilla.org/MPL/2.0/.
++#
++# EX-OS (1/12/2026, tools/nss-exos): a POSIX system of its own, ELF shared
++# objects, pthreads in the libc. Built from Linux.mk, with what differs:
++#   - the defines of Exilla's NSS (coreconf/config.gypi): EXOS and
++#     HAVE_BSD_FLOCK, not LINUX (that one pulls glibc's corners);
++#   - no -lpthread, -ldl, -lc: all of it is the libc, and a shared object on
++#     EX-OS takes the libc from the program (lib/libc_esportati.h), so no
++#     -z defs either: libc symbols are undefined at link time by design;
++#   - freebl standalone (FREEBL_NO_DEPEND), as on Linux 2.6 and later.
++# Called with OS_ARCH=EXOS OS_TEST=x86_64|i686 OS_RELEASE= on make's line.
++
++CC     ?= gcc
++CCC    ?= g++
++RANLIB ?= ranlib
++LD     ?= ld
++
++include $(CORE_DEPTH)/coreconf/UNIX.mk
++
++USE_PTHREADS = 1
++IMPL_STRATEGY = _PTH
++
++DEFAULT_COMPILER = gcc
++DEFINES += -D_DEFAULT_SOURCE -D_BSD_SOURCE -D_POSIX_SOURCE -DSDB_MEASURE_USE_TEMP_DIR
++# EXOS_SOLO_POSIX: the libc hides its own names (its sha256() is NSS's OID)
++DEFINES += -DEXOS -DHAVE_BSD_FLOCK -D_REENTRANT -DEXOS_SOLO_POSIX
++
++ifeq ($(OS_TEST),x86_64)
++ifeq ($(USE_64),1)
++	CPU_ARCH	= x86_64
++	ARCHFLAG	= -m64
++else
++	OS_REL_CFLAGS	= -Di386
++	CPU_ARCH	= x86
++	ARCHFLAG	= -m32 -march=pentium-mmx -mtune=pentium-mmx
++endif
++else
++ifeq (,$(filter-out i%86,$(OS_TEST)))
++	OS_REL_CFLAGS	= -Di386
++	CPU_ARCH	= x86
++	# the base CPU of EX-OS (tools/librerie-exos/comune.sh, MARCH)
++	ARCHFLAG	= -march=pentium-mmx -mtune=pentium-mmx
++else
++	CPU_ARCH	= $(OS_TEST)
++endif
++endif
++
++ifdef BUILD_OPT
++	OPTIMIZER = -O2
++endif
++
++ifndef COMPILER_TAG
++COMPILER_TAG := _$(CC_NAME)
++endif
++
++OS_CFLAGS		= $(DSO_CFLAGS) $(OS_REL_CFLAGS) $(ARCHFLAG) -pipe -ffunction-sections -fdata-sections -DHAVE_STRERROR
++OS_LIBS			=
++
++DSO_CFLAGS		= -fPIC
++DSO_LDOPTS		= -shared $(ARCHFLAG) -Wl,--gc-sections
++LDFLAGS		   += $(ARCHFLAG) -z noexecstack
++
++CPU_TAG = _$(CPU_ARCH)
++
++# the seed only from unix_urandom.c (arc4random on EX-OS), as Exilla's NSS:
++# gyp's only_dev_random is 1 by default
++NSS_SEED_ONLY_DEV_URANDOM = 1
++
++ifndef FREEBL_NO_DEPEND
++FREEBL_NO_DEPEND = 1
++FREEBL_LOWHASH = 1
++endif
++
++USE_SYSTEM_ZLIB = 1
++ZLIB_LIBS = -lz
++
++MKSHLIB         = $(CC) $(DSO_LDOPTS) -Wl,-soname -Wl,$(@:$(OBJDIR)/%.so=%.so)
++
++ifdef MAPFILE
++	MKSHLIB += -Wl,--version-script,$(MAPFILE)
++endif
++PROCESS_MAP_FILE = grep -v ';-' $< | \
++        sed -e 's,;+,,' -e 's; DATA ;;' -e 's,;;,,' -e 's,;.*,;,' > $@
+diff --git a/coreconf/config.mk b/coreconf/config.mk
+index 146489e1e..78f9f3e8d 100644
+--- a/coreconf/config.mk
++++ b/coreconf/config.mk
+@@ -31,7 +31,7 @@ endif
+ #######################################################################
+ 
+ TARGET_OSES = FreeBSD NetBSD OpenUNIX QNX Darwin OpenBSD \
+-              AIX WINNT Linux Android
++              AIX WINNT Linux Android EXOS
+ 
+ ifeq (,$(filter-out $(TARGET_OSES),$(OS_TARGET)))
+ include $(CORE_DEPTH)/coreconf/$(OS_TARGET).mk
+diff --git a/lib/freebl/Makefile b/lib/freebl/Makefile
+index 057b458d2..fdda56784 100644
+--- a/lib/freebl/Makefile
++++ b/lib/freebl/Makefile
+@@ -293,7 +293,9 @@ else ifeq ($(CPU_ARCH),x86)
+ endif
+ endif # Darwin
+ 
+-ifeq ($(OS_TARGET),Linux)
++# EX-OS (1/12/2026): the same x86 assembly and AES-NI/PCLMUL as Linux, chosen
++# at run time by CPUID as there
++ifneq (,$(filter Linux EXOS,$(OS_TARGET)))
+ ifeq ($(CPU_ARCH),x86_64)
+     # Lower case s on mpi_amd64_common due to make implicit rules.
+     ASFILES  = arcfour-amd64-gas.s mpi_amd64_common.s
+@@ -388,7 +390,7 @@ endif
+ # to bind the blapi function references in FREEBLVector vector
+ # (ldvector.c) to the blapi functions defined in the freebl
+ # shared libraries.
+-ifeq (,$(filter-out FreeBSD Linux NetBSD OpenBSD, $(OS_TARGET)))
++ifeq (,$(filter-out FreeBSD Linux NetBSD OpenBSD EXOS, $(OS_TARGET)))
+     MKSHLIB += -Wl,-Bsymbolic
+ endif
+ 
+@@ -795,7 +797,7 @@ endif  # FREEBL_CHILD_BUILD
+ 
+ # Bugzilla Bug 333917: the non-x86 code in desblapi.c seems to violate
+ # ANSI C's strict aliasing rules.
+-ifeq ($(OS_TARGET),Linux)
++ifneq (,$(filter Linux EXOS,$(OS_TARGET)))
+ ifneq ($(CPU_ARCH),x86)
+ $(OBJDIR)/$(PROG_PREFIX)desblapi$(OBJ_SUFFIX): desblapi.c | $$(@D)/d
+ ifdef NEED_ABSOLUTE_PATH
+diff --git a/lib/freebl/libcrux/karamel/krml/lowstar_endianness.h b/lib/freebl/libcrux/karamel/krml/lowstar_endianness.h
+index 5a897cf64..c23531516 100644
+--- a/lib/freebl/libcrux/karamel/krml/lowstar_endianness.h
++++ b/lib/freebl/libcrux/karamel/krml/lowstar_endianness.h
+@@ -14,7 +14,7 @@
+ /* ... for Linux */
+ #if defined(__linux__) || defined(__CYGWIN__) ||              \
+     defined(__USE_SYSTEM_ENDIAN_H__) || defined(__GLIBC__) || \
+-    defined(ESP_PLATFORM)
++    defined(ESP_PLATFORM) || defined(__exos__)
+ #include <endian.h>
+ 
+ /* ... for OSX */
+diff --git a/lib/freebl/manifest.mn b/lib/freebl/manifest.mn
+index 39633d5b4..dd4077615 100644
+--- a/lib/freebl/manifest.mn
++++ b/lib/freebl/manifest.mn
+@@ -22,7 +22,7 @@ MODULE = nss
+ #
+ #
+ include $(CORE_DEPTH)/coreconf/arch.mk
+-ifeq ($(OS_ARCH),Linux)
++ifneq (,$(filter Linux EXOS,$(OS_ARCH)))
+ ifneq ($(OS_TARGET),Android)
+ ifeq (2.6,$(firstword $(sort 2.6 $(OS_RELEASE))))
+ ifndef FREEBL_NO_DEPEND
+diff --git a/lib/freebl/unix_urandom.c b/lib/freebl/unix_urandom.c
+index 3f92920bf..c8d04dd66 100644
+--- a/lib/freebl/unix_urandom.c
++++ b/lib/freebl/unix_urandom.c
+@@ -33,7 +33,17 @@ RNG_SystemRNG(void *dest, size_t maxLen)
+     size_t fileBytes = 0;
+     unsigned char *buffer = dest;
+ 
+-#if defined(__OpenBSD__) || (defined(__FreeBSD__) && __FreeBSD_version >= 1200000) || (defined(LINUX) && defined(__GLIBC__) && ((__GLIBC__ > 2) || ((__GLIBC__ == 2) && (__GLIBC_MINOR__ >= 25))))
++#if defined(EXOS)
++    /* EX-OS: the kernel only collects a small seed and answers EAGAIN to
++     * frequent getentropy() calls; the libc arc4random is the ChaCha20
++     * DRBG seeded from it (it waits for the first seed, never fails). */
++    (void)fd;
++    (void)bytes;
++    (void)fileBytes;
++    (void)buffer;
++    arc4random_buf(dest, maxLen);
++    return maxLen;
++#elif defined(__OpenBSD__) || (defined(__FreeBSD__) && __FreeBSD_version >= 1200000) || (defined(LINUX) && defined(__GLIBC__) && ((__GLIBC__ > 2) || ((__GLIBC__ == 2) && (__GLIBC_MINOR__ >= 25))))
+     int result;
+ 
+     while (fileBytes < maxLen) {

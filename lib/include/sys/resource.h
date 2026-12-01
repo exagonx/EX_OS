@@ -40,6 +40,8 @@ typedef unsigned long rlim_t;
 #define RLIMIT_NOFILE   7
 #define RLIMIT_MEMLOCK  8
 #define RLIMIT_AS       9
+/* how many there are: getrlimit answers 0..9, EINVAL past them (1/12/2026, CPython) */
+#define RLIM_NLIMITS    10
 
 struct rlimit {
     rlim_t rlim_cur;
