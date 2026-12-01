@@ -52,7 +52,7 @@
 
 /* +0.001 a ogni modifica, aggiunta o prova: `exide -version` la stampa.
  * Vedi EX_VERSIONE in libc.h; la stessa stringa la mostra «Informazioni su». */
-#define VERSIONE_APP "0.030"
+#define VERSIONE_APP "0.031"
 EX_VERSIONE("exide", VERSIONE_APP);
 
 /* -----------------------------------------------------------------------------
@@ -177,6 +177,8 @@ static const Strumento g_strum[] = {
     { "tab",       "Linguette",     "Tabs",     200, 24, { "Selected", 0, 0 },          { "Scelta", 0, 0 } },
     { "scrollbar", "Scorrimento",   "ScrollBar", 16,120, { "Scrolled", 0, 0 },          { "Scorso", 0, 0 } },
     { "image",     "Immagine",      "Image",     64, 64, { 0, 0, 0 },                   { 0, 0, 0 } },
+    /* (0.031, voce 141) Changed is a check: int, 0 accepts (see ARRIVA_GRIGLIA) */
+    { "grid",      "Griglia",       "Grid",     320,160, { "Changed", "Selected", "HeaderClick" }, { 0, 0, 0 } },
 };
 
 #define STRUM_N ((int)(sizeof(g_strum) / sizeof(g_strum[0])))
@@ -199,6 +201,7 @@ static const char *const g_strum_dice[] = {
     "Le linguette per cambiare pagina.",
     "Una barra di scorrimento.",
     "Un'immagine o un'icona.",
+    "Righe e colonne come un foglio di calcolo; le colonne nella proprieta' colonne.",
 };
 #define DICE_PUNTATORE "Sceglie e sposta gli oggetti gia' sulla maschera."
 
@@ -248,7 +251,80 @@ typedef struct {
      * un editore di testo. */
     char         icona[ICONA_MAX];
     ExIcon      ic;                /* solo per il disegnatore, non si salva */
+
+    /* (0.031, voce 141) a grid's columns, "Name:type:width, ...", as an
+     * index into g_colonne (0 = none), and how many empty rows it is born
+     * with. ! AN INDEX AND NOT A POINTER: the undo and the designer's
+     * clipboard copy Ctrl whole, and two copies of one malloc'd string would
+     * be freed twice. The strings in g_colonne are never freed: a few bytes
+     * per edit. No fixed length. */
+    unsigned int colonne;
+    int          righe;
 } Ctrl;
+
+static char       **g_colonne = 0;
+static unsigned int g_colonne_n = 0, g_colonne_posti = 0;
+
+static const char *colonne_di(const Ctrl *c)
+{
+    return (c->colonne && c->colonne <= g_colonne_n) ? g_colonne[c->colonne - 1] : "";
+}
+
+static int colonne_metti(Ctrl *c, const char *s)
+{
+    char  *n;
+    size_t l = strlen(s);
+
+    if (l == 0) { c->colonne = 0; return 1; }
+    if (g_colonne_n == g_colonne_posti) {
+        unsigned int posti = g_colonne_posti ? g_colonne_posti * 2 : 16;
+        char **v = (char **)realloc(g_colonne, posti * sizeof(char *));
+
+        if (!v) return 0;
+        g_colonne = v;
+        g_colonne_posti = posti;
+    }
+    n = (char *)malloc(l + 1);
+    if (!n) return 0;
+    memcpy(n, s, l + 1);
+    g_colonne[g_colonne_n++] = n;
+    c->colonne = g_colonne_n;
+    return 1;
+}
+
+/* One column out of the spec: "Nome:testo:120". Returns where the next one
+ * starts, 0 at the end. tipo is an EX_GRID_* value, larg 0 = the default. */
+static const char *colonna_leggi(const char *s, char *titolo, unsigned int max, int *tipo, int *larg)
+{
+    char         t[16];
+    unsigned int n = 0, k;
+
+    while (*s == ' ' || *s == ',') s++;
+    if (!*s) return 0;
+    while (*s && *s != ':' && *s != ',' && n + 1 < max) titolo[n++] = *s++;
+    while (n > 0 && titolo[n - 1] == ' ') n--;
+    titolo[n] = '\0';
+    *tipo = EX_GRID_TEXT;
+    *larg = 0;
+    if (*s == ':') {
+        s++;
+        for (k = 0; *s && *s != ':' && *s != ',' && k + 1 < sizeof(t); s++)
+            if (*s != ' ') t[k++] = (char)((*s >= 'A' && *s <= 'Z') ? *s + 32 : *s);
+        t[k] = '\0';
+        if (!strcmp(t, "intero") || !strcmp(t, "int"))           *tipo = EX_GRID_INT;
+        else if (!strcmp(t, "decimale") || !strcmp(t, "double")) *tipo = EX_GRID_DOUBLE;
+        else if (!strcmp(t, "data") || !strcmp(t, "date"))       *tipo = EX_GRID_DATE;
+        else if (!strcmp(t, "sino") || !strcmp(t, "bool"))       *tipo = EX_GRID_BOOL;
+        if (*s == ':') { s++; *larg = atoi(s); while (*s && *s != ',') s++; }
+    }
+    while (*s && *s != ',') s++;
+    return s;
+}
+
+static const char *const g_tipo_colonna[5] = { "testo", "intero", "decimale", "data", "sino" };
+static const char *const g_tipo_colonna_c[5] = {
+    "EX_GRID_TEXT", "EX_GRID_INT", "EX_GRID_DOUBLE", "EX_GRID_DATE", "EX_GRID_BOOL"
+};
 
 static Ctrl g_ctrl[CTRL_MAX];
 static int  g_sel = -1;             /* il controllo scelto, -1 = nessuno */
@@ -695,6 +771,14 @@ static void miniatura(int tipo, int x, int y)
         ex_fill_rect(g_f, x + 10, y + 11, 9, 4, ex_tema_colore(EX_TC_FONDO));
         ex_fill_rect(g_f, x + 11, y + 6, 7, 3, ex_tema_colore(EX_TC_FONDO));
         break;
+    case 15:                                    /* grid */
+        ex_fill_rect(g_f, x, y, 28, 15, EX_WHITE);
+        ex_draw_sunken(g_f, x, y, 28, 15);
+        ex_fill_rect(g_f, x + 2, y + 2, 24, 3, ex_tema_colore(EX_TC_FONDO));
+        ex_fill_rect(g_f, x + 2, y + 2, 4, 11, ex_tema_colore(EX_TC_FONDO));
+        for (i = 0; i < 3; i++) ex_fill_rect(g_f, x + 2, y + 5 + i * 3, 24, 1, EX_DARK_GRAY);
+        for (i = 0; i < 3; i++) ex_fill_rect(g_f, x + 6 + i * 7, y + 2, 1, 11, EX_DARK_GRAY);
+        break;
     default:                                    /* image */
         ex_fill_rect(g_f, x + 2, y, 24, 15, 0x0090B8E0);
         ex_draw_rect(g_f, x + 2, y, 24, 15, EX_DARK_GRAY);
@@ -885,6 +969,62 @@ static void disegna_controllo_nudo(const Ctrl *c, int ox, int oy)
         ex_fill_rect(g_f, x, y + c->h - 1, c->w, 1, EX_SHADOW);
         ex_draw_raised(g_f, x, y, (int)strlen(c->testo) * 8 + 16, c->h);
         ex_draw_text(g_f, x + 8, y + 3, c->testo, EX_BLACK);
+    } else if (strcmp(cl, "grid") == 0) {
+        /* (0.031) the name above if there is one, headers with the column
+         * titles, row numbers, and the lines: what the program will show */
+        const char *sp = colonne_di(c);
+        char        tit[48];
+        int         tipo, larg, cx, ty = y, k, nr;
+        unsigned int col = 0;
+
+        ex_fill_rect(g_f, x, y, c->w, c->h, EX_WHITE);
+        if (c->testo[0]) {
+            ex_fill_rect(g_f, x, y, c->w, 20, ex_tema_colore(EX_TC_FONDO));
+            ex_draw_text(g_f, x, y + 1, c->testo, EX_BLACK);
+            ty += 20;
+        }
+        ex_draw_sunken(g_f, x, ty, c->w, y + c->h - ty);
+        /* ! NO ex_set_clip HERE: the canvas has its own, and taking it away
+         * would let the next controls spill out of the canvas. Cut by hand. */
+        ex_fill_rect(g_f, x + 1, ty + 1, 26, 18, ex_tema_colore(EX_TC_FONDO));
+        ex_draw_raised(g_f, x + 1, ty + 1, 26, 18);
+        cx = x + 27;
+        for (;;) {
+            if (sp[0]) {
+                sp = colonna_leggi(sp, tit, sizeof(tit), &tipo, &larg);
+                if (!sp) break;
+            } else {
+                /* no columns yet: the letters, as the toolkit draws them */
+                if (col > 25) break;
+                tit[0] = (char)('A' + col); tit[1] = '\0';
+                larg = 0;
+            }
+            if (cx >= x + c->w - 1) break;
+            if (larg <= 0) larg = 80;
+            {
+                int vis = x + c->w - 1 - cx < larg ? x + c->w - 1 - cx : larg;
+
+                ex_fill_rect(g_f, cx, ty + 1, vis, 18, ex_tema_colore(EX_TC_FONDO));
+                ex_draw_raised(g_f, cx, ty + 1, vis, 18);
+                if ((int)strlen(tit) * 8 <= vis - 2)
+                    ex_draw_text(g_f, cx + (vis - (int)strlen(tit) * 8) / 2, ty + 2, tit, EX_BLACK);
+                if (vis == larg)
+                    ex_fill_rect(g_f, cx + larg - 1, ty + 19, 1, y + c->h - ty - 20, 0x00C8C8C8);
+            }
+            cx += larg;
+            col++;
+        }
+        nr = c->righe > 0 ? c->righe : 3;
+        for (k = 0; k < nr && ty + 19 + (k + 1) * 18 <= y + c->h - 1; k++) {
+            char num[12];
+            int  ry = ty + 19 + k * 18;
+
+            ex_fill_rect(g_f, x + 1, ry, 26, 18, ex_tema_colore(EX_TC_FONDO));
+            ex_draw_raised(g_f, x + 1, ry, 26, 18);
+            sprintf(num, "%d", k + 1);
+            ex_draw_text(g_f, x + 24 - (int)strlen(num) * 8, ry + 1, num, EX_BLACK);
+            ex_fill_rect(g_f, x + 27, ry + 17, c->w - 28, 1, 0x00C8C8C8);
+        }
     } else {
         /* lista, areatesto, areacodice: un buco bianco con dentro la prima riga */
         ex_fill_rect(g_f, x, y, c->w, c->h, EX_WHITE);
@@ -1061,12 +1201,15 @@ static void principale_ridisegna(void)
 /* ! «visibile» E «attivo» (7 ottobre 2026, chiesti dall'utente) STANNO DOPO
  * L'ICONA, per la stessa ragione: le righe che c'erano restano dove sono. Le
  * hanno tutti i controlli, e valgono «si» finche' non si scrive «no». */
-#define PROP_N  12
+/* (0.031) «colonne» and «righe» at the end, for the grid only. */
+#define PROP_N  14
 
 static const char *const g_prop_nome[PROP_N] = {
     "nome", "testo", "x", "y", "larghezza", "altezza", "id", "evento", "icona",
-    "visibile", "attivo", "sulmouse"
+    "visibile", "attivo", "sulmouse", "colonne", "righe"
 };
+
+static int e_griglia(int tipo) { return strcmp(g_strum[tipo].classe, "grid") == 0; }
 
 /* «si», «no» e i loro parenti: 1, 0, o -1 se non e' nessuno dei due. */
 static int si_o_no(const char *v)
@@ -1133,8 +1276,31 @@ static void prop_valore(int k, char *out, unsigned int max)
     case 9:  strcpy(out, c->nascosto ? "no" : "si"); break;
     case 10: strcpy(out, c->spento   ? "no" : "si"); break;
     case 11: strcpy(out, c->sulmouse ? "si" : "no"); break;
+    case 12:
+        if (!e_griglia(c->tipo)) strncpy(out, "(non ne ha)", max - 1);
+        else if (c->colonne)     strncpy(out, colonne_di(c), max - 1);
+        else                     strncpy(out, "(A, B, C...)", max - 1);
+        out[max - 1] = '\0';
+        break;
+    case 13:
+        if (!e_griglia(c->tipo)) { strncpy(out, "(non ne ha)", max - 1); out[max - 1] = '\0'; }
+        else sprintf(out, "%d", c->righe);
+        break;
     default: break;
     }
+}
+
+/* What goes into the value box: the whole of it. The list shows the start of
+ * a long column spec; the box must hold all of it, or Applica would cut it. */
+static const char *prop_valore_casella(int k)
+{
+    static char v[64];
+
+    if (k == 12 && g_sel >= 0 && g_ctrl[g_sel].usato && e_griglia(g_ctrl[g_sel].tipo) &&
+        g_ctrl[g_sel].colonne)
+        return colonne_di(&g_ctrl[g_sel]);
+    prop_valore(k, v, sizeof(v));
+    return v;
 }
 
 /* Le proprieta' della MASCHERA, che si vedono quando non c'e' nessun controllo
@@ -1189,8 +1355,7 @@ static void prop_mostra(void)
         sprintf(riga, "%-10s %s", g_prop_nome[k], val);
         ex_list_add(g_lst_prop, riga);
     }
-    prop_valore((int)ex_list_get_selected(g_lst_prop), val, sizeof(val));
-    ex_set_text(g_val, val);
+    ex_set_text(g_val, prop_valore_casella((int)ex_list_get_selected(g_lst_prop)));
     val_segna((int)ex_list_get_selected(g_lst_prop));
 }
 
@@ -1226,7 +1391,7 @@ static const char *classe_di_prima(int t)
     static const char *const ita[] = {
         "pulsante", "etichetta", "testo", "spunta", "radio", "riquadro",
         "separatore", "intestazione", "lista", "areatesto", "areacodice",
-        "combo", "tab", "scorrimento", "immagine"
+        "combo", "tab", "scorrimento", "immagine", "griglia"
     };
     return (t >= 0 && t < (int)(sizeof(ita) / sizeof(ita[0]))) ? ita[t] : "";
 }
@@ -1388,6 +1553,26 @@ static void prop_applica_k(int k)
         if (k == 9) c->nascosto = !n;
         else if (k == 10) c->spento = !n;
         else c->sulmouse = n;
+        break;
+    case 12: {
+        /* every column must read: a title, then testo, intero, decimale,
+         * data or sino, then a width; "(A, B, C...)" applied again = none */
+        const char *q = v;
+        char        tit[64];
+        int         tipo, larg, quante = 0;
+
+        if (!e_griglia(c->tipo)) { dico("questo controllo non ha colonne"); return; }
+        if (v[0] == '(') { c->colonne = 0; break; }
+        while ((q = colonna_leggi(q, tit, sizeof(tit), &tipo, &larg)) != 0) {
+            if (!tit[0]) { dico("ogni colonna vuole un titolo: Nome:testo:120, Pezzi:intero"); return; }
+            quante++;
+        }
+        if (!colonne_metti(c, quante ? v : "")) { dico("memoria finita"); return; }
+        break;
+    }
+    case 13:
+        if (!e_griglia(c->tipo)) { dico("questo controllo non ha righe"); return; }
+        c->righe = atoi(v) < 0 ? 0 : atoi(v);
         break;
     default: break;                 /* l'evento, k == 7, e' gia' passato sopra */
     }
@@ -2218,6 +2403,21 @@ static int dis_salva(void)
                 sprintf(riga, "s %d %d %d\n", !c->nascosto, !c->spento, c->sulmouse);
                 write(fd, riga, strlen(riga));
             }
+            /* (0.031) a grid: «r» with its rows, one «k» per column (type,
+             * width, title last since it may have spaces) - a line each, so
+             * no line grows past what dis_carica reads */
+            if (e_griglia(c->tipo)) {
+                const char *q = colonne_di(c);
+                char        tit[64];
+                int         tipo, larg;
+
+                sprintf(riga, "r %d\n", c->righe);
+                write(fd, riga, strlen(riga));
+                while ((q = colonna_leggi(q, tit, sizeof(tit), &tipo, &larg)) != 0) {
+                    sprintf(riga, "k %s %d %s\n", g_tipo_colonna[tipo], larg, tit);
+                    write(fd, riga, strlen(riga));
+                }
+            }
         }
     }
     close(fd);
@@ -2334,6 +2534,29 @@ static int dis_carica(void)
                 continue;
             }
 
+            if (strcmp(w, "r") == 0) {      /* a grid's rows (0.031) */
+                if (ultimo >= 0) g_ctrl[ultimo].righe = atoi(s);
+                continue;
+            }
+            if (strcmp(w, "k") == 0) {      /* a grid's column (0.031) */
+                if (ultimo >= 0) {
+                    char tipo[16], larg[16], *nuova;
+                    const char *prima = colonne_di(&g_ctrl[ultimo]);
+                    size_t l;
+
+                    s = parola(s, tipo, sizeof(tipo));
+                    s = parola(s, larg, sizeof(larg));
+                    l = strlen(prima) + strlen(s) + strlen(tipo) + strlen(larg) + 8;
+                    nuova = (char *)malloc(l);
+                    if (nuova) {
+                        snprintf(nuova, l, "%s%s%s:%s:%s", prima, prima[0] ? ", " : "", s, tipo, larg);
+                        taglia_coda(nuova);
+                        colonne_metti(&g_ctrl[ultimo], nuova);
+                        free(nuova);
+                    }
+                }
+                continue;
+            }
             if (strcmp(w, "s") == 0) {      /* visibile e attivo: vedi dove si scrive */
                 if (ultimo >= 0) {
                     s = parola(s, w, sizeof(w)); g_ctrl[ultimo].nascosto = (w[0] == '0');
@@ -2428,6 +2651,9 @@ static void nome_handler(const Ctrl *c, char *out)
 #define ARRIVA_SULMOUSE  1      /* EXM_MOUSE_OVER */
 #define ARRIVA_CAMBIATO  2      /* EXM_CHANGED: casella, area testo, area codice */
 #define ARRIVA_INVIO     3      /* EXM_KEY con Invio, e il fuoco sulla casella */
+/* (0.031) a grid's Changed: not a message but the check before the change,
+ * ex_grid_on_change(grid, handler); the handler returns 0 to accept. */
+#define ARRIVA_GRIGLIA   4
 
 static int come_arriva(const Ctrl *c)
 {
@@ -2439,6 +2665,7 @@ static int come_arriva(const Ctrl *c)
     if (!strcmp(e, "MouseOver")) return ARRIVA_SULMOUSE;
     if (testo && !strcmp(e, "Changed")) return ARRIVA_CAMBIATO;
     if (!strcmp(cl, "textbox") && !strcmp(e, "Enter")) return ARRIVA_INVIO;
+    if (!strcmp(cl, "grid") && !strcmp(e, "Changed")) return ARRIVA_GRIGLIA;
     return ARRIVA_COMANDO;
 }
 
@@ -2542,7 +2769,11 @@ static int gen_h(void)
     for (i = 0; i < CTRL_MAX; i++)
         if (g_ctrl[i].usato && ha_evento(&g_ctrl[i])) {
             nome_handler(&g_ctrl[i], hn);
-            sprintf(riga, "void %s(void);\n", hn);
+            if (come_arriva(&g_ctrl[i]) == ARRIVA_GRIGLIA)
+                sprintf(riga, "int %s(ExWindow grid, unsigned int row, unsigned int col,\n"
+                              "%*sconst char *text);\n", hn, (int)strlen(hn) + 5, "");
+            else
+                sprintf(riga, "void %s(void);\n", hn);
             SCRIVI(riga);
         }
     for (i = 0; i < CTRL_MAX; i++)
@@ -2665,6 +2896,31 @@ static int gen_c(void)
                 sprintf(riga, "    ex_set_enabled(%s, 0);\n", c->nome);
                 SCRIVI(riga);
             }
+            /* (0.031) a grid: its columns, rows, name and check */
+            if (e_griglia(c->tipo)) {
+                const char *q = colonne_di(c);
+                char        tit[64];
+                int         tipo, larg, n = 0;
+
+                while ((q = colonna_leggi(q, tit, sizeof(tit), &tipo, &larg)) != 0) {
+                    sprintf(riga, "    ex_grid_set_col(%s, %d, \"%s\", %s, %d);\n",
+                            c->nome, n++, tit, g_tipo_colonna_c[tipo], larg);
+                    SCRIVI(riga);
+                }
+                if (c->righe > 0) {
+                    sprintf(riga, "    ex_grid_set_rows(%s, %d);\n", c->nome, c->righe);
+                    SCRIVI(riga);
+                }
+                if (c->testo[0]) {
+                    sprintf(riga, "    ex_grid_show_name(%s, 1);\n", c->nome);
+                    SCRIVI(riga);
+                }
+                if (ha_evento(c) && come_arriva(c) == ARRIVA_GRIGLIA) {
+                    nome_handler(c, hn);
+                    sprintf(riga, "    ex_grid_on_change(%s, %s);\n", c->nome, hn);
+                    SCRIVI(riga);
+                }
+            }
         }
 
         /* Quel che la finestra deve chiedere al toolkit perche' gli eventi
@@ -2709,7 +2965,14 @@ static int gen_c(void)
             if (come_arriva(c) != ARRIVA_COMANDO) continue;
             nome_id(c, idn);
             nome_handler(c, hn);
-            sprintf(riga, "        case %s: %s(); return 0;\n", idn, hn);
+            if (e_griglia(c->tipo))
+                sprintf(riga, "        case %s:\n"
+                              "            if (EX_GRID_EVENT(lp) == %s) %s();\n"
+                              "            return 0;\n", idn,
+                        !strcmp(g_strum[c->tipo].evento[c->evento], "HeaderClick")
+                            ? "EX_GRID_HEADER" : "EX_GRID_SELECT", hn);
+            else
+                sprintf(riga, "        case %s: %s(); return 0;\n", idn, hn);
             SCRIVI(riga);
         }
 
@@ -2846,11 +3109,12 @@ static int mio_c_assicura(void)
 /* Cerca `void NOME(` dentro finestra.c. Rende la riga (da 0) o -1. */
 static int handler_riga(const char *nome)
 {
-    char p[PERC_MAX], buf[512], riga[256], cerca[NOME_MAX + 40];
+    char p[PERC_MAX], buf[512], riga[256], cerca[NOME_MAX + 40], cerca_int[NOME_MAX + 40];
     int  fd, n, i, num = 0;
     unsigned int col = 0;
 
     sprintf(cerca, "void %s(", nome);
+    sprintf(cerca_int, "int %s(", nome);       /* a grid's Changed (0.031) */
     percorso(p, "finestra.c");
     fd = open(p, O_RDONLY, 0);
     if (fd < 0) return -1;
@@ -2863,7 +3127,7 @@ static int handler_riga(const char *nome)
             }
             riga[col] = '\0';
             col = 0;
-            if (strstr(riga, cerca)) { close(fd); return num; }
+            if (strstr(riga, cerca) || strstr(riga, cerca_int)) { close(fd); return num; }
             num++;
         }
     close(fd);
@@ -2937,7 +3201,7 @@ static void sulmouse_assicura(const Ctrl *c)
 
 static int handler_assicura(const Ctrl *c)
 {
-    char p[PERC_MAX], hn[NOME_MAX + 32], testo[256];
+    char p[PERC_MAX], hn[NOME_MAX + 32], testo[512];
     int  fd, riga;
 
     if (!ha_evento(c)) return -1;
@@ -2967,8 +3231,16 @@ static int handler_assicura(const Ctrl *c)
 
     /* Una riga vuota e rientrata fra le graffe: e' li' che il doppio clic
      * porta il cursore (vedi ed_dentro). */
-    sprintf(testo, "\n/* %s: %s */\nvoid %s(void)\n{\n    \n}\n",
-            c->nome, g_strum[c->tipo].evento[c->evento], hn);
+    if (come_arriva(c) == ARRIVA_GRIGLIA)
+        sprintf(testo, "\n/* %s: %s - before the cell changes: return 0 accepts\n"
+                       " * text, anything else refuses it and the cell stays as it was */\n"
+                       "int %s(ExWindow grid, unsigned int row, unsigned int col, const char *text)\n"
+                       "{\n    \n    (void)grid; (void)row; (void)col; (void)text;\n"
+                       "    return 0;\n}\n",
+                c->nome, g_strum[c->tipo].evento[c->evento], hn);
+    else
+        sprintf(testo, "\n/* %s: %s */\nvoid %s(void)\n{\n    \n}\n",
+                c->nome, g_strum[c->tipo].evento[c->evento], hn);
     write(fd, testo, strlen(testo));
     close(fd);
 
@@ -5906,9 +6178,8 @@ static long proc(ExWindow f, unsigned int msg, unsigned int wp, long lp)
 
             /* Senza controllo scelto l'elenco e' quello della maschera, e i
              * valori vanno letti da li': prop_valore risponderebbe vuoto. */
-            if (g_sel < 0 || !g_ctrl[g_sel].usato) fprop_valore(k, v, sizeof(v));
-            else                                   prop_valore(k, v, sizeof(v));
-            ex_set_text(g_val, v);
+            if (g_sel < 0 || !g_ctrl[g_sel].usato) { fprop_valore(k, v, sizeof(v)); ex_set_text(g_val, v); }
+            else ex_set_text(g_val, prop_valore_casella(k));
             val_segna(k);
             ex_set_focus(g_val);
             break;

@@ -50,35 +50,49 @@ if [ -f /exwin/bin/pm ]; then
         exit 1
     fi
 fi
-# ! THE START MENU IN GROUPS (voce 80, 7 November 2026, netupdate 0.046):
-# Applicazioni, Internet, Strumenti, Multimedia, Giochi. The old menu had
-# the everyday programs at the top, outside the groups ("File manager |"
-# at the start of a line); netupdate replaces the file and keeps what the
-# user added (menu_ricupera), so that line cannot come back after it.
-if [ -f /exwin/lib/applicazioni.txt ]; then
+# ! THE START MENU AS A TREE (voce 140, pm 0.034, netupdate 0.056, 1
+# December 2026): /exwin/lib/applicazioni.cfg, groups inside groups,
+# <autostart>, hidden programs. pm and netupdate turn the old
+# applicazioni.txt into it the first time (the user's lines kept, the old
+# file in applicazioni.txt.old); an older pm does not read it at all.
+if [ -f /exwin/bin/pm ]; then
     if [ -f /bin/grep ]; then
-        grep "^File manager  *|" /exwin/lib/applicazioni.txt > /dev/null
+        VECCHIO=0
+        /exwin/bin/pm -version | grep "0\.0[0-2][0-9]" > /dev/null
         if [ $? = 0 ]; then
-            echo "  ! Il menu di avvio e' ancora quello senza il gruppo Applicazioni."
-            echo "    netupdate -check -yes, poi riapri il menu (le tue voci restano)."
+            VECCHIO=1
+        fi
+        /exwin/bin/pm -version | grep "0\.03[0-3]" > /dev/null
+        if [ $? = 0 ]; then
+            VECCHIO=1
+        fi
+        if [ $VECCHIO = 1 ]; then
+            echo "  ! /exwin/bin/pm e' di prima della 0.034: non legge il menu ad albero"
+            echo "    (applicazioni.cfg). netupdate -check -yes, poi esci da exwin e rientra."
             exit 1
+        fi
+    fi
+    if [ ! -f /exwin/lib/applicazioni.cfg ]; then
+        if [ -f /exwin/lib/applicazioni.txt ]; then
+            echo "  - Il menu Avvio e' ancora il vecchio applicazioni.txt: diventa"
+            echo "    applicazioni.cfg al prossimo avvio di exwin o al prossimo netupdate."
         fi
     fi
 fi
 # ! EXPACKAGE (3 November 2026, voce 49): the program and its line in the
-# start menu. A menu kept from before has no Strumenti/ExPackage line.
+# start menu. A menu kept from before has no ExPackage line.
 if [ -f /exwin/bin/pm ]; then
     if [ ! -f /exwin/bin/expackage ]; then
         echo "  ! Manca /exwin/bin/expackage (i pacchetti dalla scrivania)."
         echo "    netupdate -check -yes."
         exit 1
     fi
-    if [ -f /exwin/lib/applicazioni.txt ]; then
+    if [ -f /exwin/lib/applicazioni.cfg ]; then
         if [ -f /bin/grep ]; then
-            grep "/exwin/bin/expackage" /exwin/lib/applicazioni.txt > /dev/null
+            grep "<programpath=/exwin/bin/expackage>" /exwin/lib/applicazioni.cfg > /dev/null
             if [ $? != 0 ]; then
-                echo "  - Nel menu di avvio manca ExPackage. Aggiungi a /exwin/lib/applicazioni.txt:"
-                echo "    Strumenti/ExPackage    | /exwin/bin/expackage | /exwin/icon/baseapp/archivi_64.ico"
+                echo "  - Nel menu di avvio manca ExPackage: Impostazioni > Sistema >"
+                echo "    Applicazioni del menu..., Nuovo programma, /exwin/bin/expackage."
             fi
         fi
     fi
@@ -168,6 +182,61 @@ if [ -f /exwin/bin/wserver ]; then
         fi
     fi
 fi
+# ! THE GRID (voce 141, exwin.so 0.034, 1 December 2026): the "grid" control,
+# rows and columns like a spreadsheet. A program made with it does not start
+# with an older exwin.so (ex_grid_* missing).
+if [ -f /exwin/lib/exwin.so ]; then
+    if [ -f /bin/grep ]; then
+        grep "ex_grid_set_row_tag" /exwin/lib/exwin.so > /dev/null
+        if [ $? != 0 ]; then
+            echo "  - /exwin/lib/exwin.so e' di prima della 0.034: manca la griglia (i programmi"
+            echo "    che la usano non partono). netupdate -check -yes"
+        fi
+    fi
+fi
+# ! THE TREE (voce 140, exwin.so 0.035, 1 December 2026): the "tree" control.
+# A program made with it does not start with an older exwin.so.
+if [ -f /exwin/lib/exwin.so ]; then
+    if [ -f /bin/grep ]; then
+        grep "ex_tree_add" /exwin/lib/exwin.so > /dev/null
+        if [ $? != 0 ]; then
+            echo "  - /exwin/lib/exwin.so e' di prima della 0.035: manca l'albero (i programmi"
+            echo "    che lo usano non partono). netupdate -check -yes"
+        fi
+    fi
+fi
+# ! RESIZING BY THE SIDES (voce 142, wserver 0.023, 1 December 2026): a window
+# is taken by any side or corner, in a band 4 px outside its frame, with the
+# crystal arrow of that side. An older wserver resizes only from the
+# bottom-right grip.
+if [ -f /exwin/bin/wserver ]; then
+    if [ -f /bin/grep ]; then
+        /exwin/bin/wserver -version | grep "0\.02[012]" > /dev/null
+        if [ $? = 0 ]; then
+            echo "  - /exwin/bin/wserver e' di prima della 0.023: le finestre si ridimensionano"
+            echo "    solo dall'angolo in basso a destra. netupdate -check -yes, poi esci da exwin e rientra."
+        fi
+    fi
+fi
+# exdb.so (voce 141 step 3): a grid's rows from MariaDB or a CSV file. A
+# mariadb:// source also wants libmariadb.so.3 of [mariadb-connector].
+if [ ! -f /exwin/lib/exdb.so ]; then
+    echo "  - manca /exwin/lib/exdb.so: le griglie non si collegano a MariaDB o ai file CSV."
+    echo "    netupdate -check -yes"
+elif [ ! -f /exos/lib/libmariadb.so.3 ]; then
+    echo "  (per le griglie su MariaDB serve anche libmariadb.so.3: netupdate -install:mariadb-connector)"
+fi
+# exide 0.031: the Grid tool. An older exide does not have it and drops the
+# grid's columns when it saves a project made with it.
+if [ -f /exwin/bin/exide ]; then
+    if [ -f /bin/grep ]; then
+        grep "ex_grid_on_change" /exwin/bin/exide > /dev/null
+        if [ $? != 0 ]; then
+            echo "  - /exwin/bin/exide e' di prima della 0.031: niente strumento Griglia, e un"
+            echo "    progetto con una griglia salvato da li' perde le colonne. netupdate -check -yes"
+        fi
+    fi
+fi
 # ! THE KERNEL IN ONE PIECE (voce 134, ext4.mod 0.011, 30 November 2026):
 # up to 0.010 a write on a fragmented group took its holes even when another
 # group had room in a row, and /boot/kernel.new came out in more than 12
@@ -208,6 +277,28 @@ if [ -f /bin/uname ]; then
         if [ $VECCHIO = 1 ]; then
             echo "  - Gira un kernel di prima della 0.374: dopo il riavvio una scheda e'"
             echo "    di un driver solo (un secondo programma riceve EBUSY, vedi dmesg)."
+        fi
+    fi
+fi
+# ! EXEC GIVES BACK THE HARDWARE (kernel 0.375, 1 December 2026): a driver
+# that exec'd a plain program left it its ports and its claims; a port
+# window refused for room stayed claimed; at most 8 windows. Only the running
+# kernel does it: after the update, a reboot.
+if [ -f /bin/uname ]; then
+    if [ -f /bin/grep ]; then
+        uname -a | grep "exos 0\.3[0-6][0-9] " > /dev/null
+        if [ $? = 0 ]; then
+            VECCHIO=1
+        else
+            VECCHIO=0
+        fi
+        uname -a | grep "exos 0\.37[0-4] " > /dev/null
+        if [ $? = 0 ]; then
+            VECCHIO=1
+        fi
+        if [ $VECCHIO = 1 ]; then
+            echo "  - Gira un kernel di prima della 0.375: un driver che fa exec lascia le"
+            echo "    sue porte al programma nuovo. Riavvia per il kernel nuovo."
         fi
     fi
 fi

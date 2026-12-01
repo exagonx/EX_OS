@@ -1183,7 +1183,15 @@
  * own ranges (PCI config, VGA, keyboard/EC, CMOS, ISA DMA, the legacy hole)
  * stay common. Released at reap. A second e1000.drv used to reset the card
  * under the first one. */
-#define EXOS_VERSION    "0.374"
+/* 0.374 -> 0.375 (the user's check of hw_rivendica, 30/11/2026,
+ * tools/prova_hw_proprieta.sh): exec gives back the hardware - a driver
+ * that exec'd a plain program left it its ports (ioport_in answered) and
+ * its claims (a new driver got EBUSY); now no windows, claims, IRQ, and the
+ * I/O bitmap closed. ioport_bind finds room before claiming (a window
+ * refused for room stayed claimed), and the windows are a list that grows:
+ * no more 8 at most. Dead by a fault and 4 drivers racing on 4 processors
+ * were already right. */
+#define EXOS_VERSION    "0.375"
 
 /* Autore e contatto */
 #define EXOS_AUTHOR     "Graziano Falcone"

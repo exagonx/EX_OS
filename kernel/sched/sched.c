@@ -3447,6 +3447,16 @@ void proc_reap_zombie(Process *p)
     /* and the ports and MMIO windows of its group, if it was the last */
     if (proc_gruppo_vivi(p->tgid ? p->tgid : child_pid) == 0)
         hw_risorse_rilascia(p->tgid ? p->tgid : child_pid);
+    /* its list of port windows (a kmalloc since 30/11/2026) */
+    if (p->io_finestre) {
+        IoFinestra *v = p->io_finestre;
+        uintptr_t   fl = read_eflags();
+
+        interrupts_disable();
+        p->io_finestre = NULL; p->io_finestre_n = 0; p->io_finestre_posti = 0;
+        if (fl & (1u << 9)) interrupts_enable();
+        kfree(v);
+    }
 
     /* its affinity, and the processors reserved to its group (0.319) */
     aff_togli(p);

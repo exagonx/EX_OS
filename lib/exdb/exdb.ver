@@ -1,0 +1,20 @@
+/* lib/exdb/exdb.ver - what exdb.so offers to programs (voce 141, step 3).
+ * ! A NEW PUBLIC FUNCTION GOES HERE TOO, or programs will not link to it. */
+{
+    global:
+        ex_db_open;
+        ex_db_open_profile;
+        ex_db_error;
+        ex_db_last_error;
+        ex_db_exec;
+        ex_db_close;
+        ex_db_query;
+        ex_db_rows_free;
+        ex_grid_bind;
+        ex_grid_refresh;
+        ex_grid_save;
+        ex_grid_unbind;
+        ex_grid_db;
+    local:
+        *;
+};

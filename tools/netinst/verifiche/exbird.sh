@@ -25,7 +25,11 @@ if [ ! -f /exwin/app/exbird/exbird ]; then
     echo "  ! Manca il lanciatore /exwin/app/exbird/exbird: netupdate -check -yes"
     exit 1
 fi
-grep "Exbird" /exwin/lib/applicazioni.txt > /dev/null
+MENU=/exwin/lib/applicazioni.cfg
+if [ ! -f $MENU ]; then
+    MENU=/exwin/lib/applicazioni.txt
+fi
+grep "Exbird" $MENU > /dev/null
 if [ $? != 0 ]; then
     echo "  ! Exbird non e' nel menu Avvio > Internet: netupdate -install:exbird"
     exit 1

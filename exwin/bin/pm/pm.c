@@ -41,25 +41,13 @@
 #include "wifid_proto.h"      /* the WiFi icon (@WIFI) */
 
 /* +0.001 a ogni modifica: `pm -version` la stampa. Vedi EX_VERSIONE in libc.h. */
-#define VERSIONE_APP "0.033"
+#define VERSIONE_APP "0.034"
 EX_VERSIONE("pm", VERSIONE_APP);
 
 #define BARRA_H     28
 #define MENU_W      220
 #define VOCE_H      24
-/* ! ERANO 16, E IL SISTEMA DI BASE LE RIEMPIVA TUTTE (9 ottobre 2026): la
- * diciassettesima - Exilla, aggiunta da netupdate - stava nel file e non
- * compariva nel menu, senza un messaggio. 48 lascia posto ai pacchetti; gli
- * identificatori delle voci (ID_VOCE + n) restano sotto ID_CAT. */
-#define APP_MAX     48
-
 #define ID_AVVIO    1
-#define ID_VOCE     100     /* ID_VOCE + n = la voce n del menu */
-/* ! LE CATEGORIE HANNO UNA FASCIA LORO, E LONTANA. ID_CAT + n non deve poter
- * cadere dentro ID_VOCE + n, o premere una categoria avvierebbe un programma:
- * quarantotto applicazioni al massimo (APP_MAX), quindi duecento e' fuori portata
- * con margine. */
-#define ID_CAT      200     /* ID_CAT + n = la categoria n */
 #define ICONA_LATO   16     /* in una voce alta 24, con l'aria intorno */
 #define ID_ESCI     90
 #define ID_SPEGNI   91
@@ -98,68 +86,66 @@ EX_VERSIONE("pm", VERSIONE_APP);
 #define ID_P_TIENI       140
 #define ID_P_TORNA       141
 
-/* La finestra che gestisce l'elenco. */
-#define ID_G_LISTA  1
-#define ID_G_AGG    2
-#define ID_G_TOGLI  3
-#define ID_G_AUTO   4
-#define ID_G_SALVA  5
-#define ID_G_CHIUDI 6
+/* The menu manager window (voce 140): the tree and the chosen item's card. */
+#define ID_M_ALBERO   1
+#define ID_M_NOME     2
+#define ID_M_PERC     3
+#define ID_M_PERC_SF  4
+#define ID_M_ICONA    5
+#define ID_M_ICONA_SF 6
+#define ID_M_RAM      7
+#define ID_M_AUTO     8
+#define ID_M_SEC      9
+#define ID_M_NASC     10
+#define ID_M_GRUPPO   11
+#define ID_M_PROG     12
+#define ID_M_TOGLI    13
+#define ID_M_SALVA    14
+#define ID_M_APPLICA  15
+#define ID_M_CHIUDI   16
 
-#define GEST_W      460
-#define GEST_H      356
+#define GEST_W      640
+#define GEST_H      440
 
-
-typedef struct {
-    char nome[32];
-    char percorso[96];
-
-    /* ! IL PERCORSO DELL'ICONA, NON L'ICONA, e la differenza conta: qui si
-     * tiene una riga di file, e l'icona si apre quando il menu si disegna la
-     * prima volta. Aprirle tutte all'avvio vorrebbe dire leggere e
-     * decodificare venti file per una scrivania che magari nessuno apre. */
-    char icona[96];
-    ExIcon ic;                 /* 0 = non ancora aperta, o non c'e' */
-
-    /* Vuota = la voce sta in cima al menu; piena = sta dentro quella
-     * categoria, che nel menu si apre di lato. */
-    char categoria[32];
-
-    /* ! QUANTA MEMORIA VUOLE, in megabyte; 0 = non lo dice (@AVVISO-MEMORIA,
-     * 10 ottobre 2026). E' il quarto campo della riga, «ram=2048»: chi
-     * avvia la voce su una macchina che ne ha meno viene avvisato PRIMA, e
-     * sceglie lui. L'utente: «un avviso per i programmi che richiedono piu'
-     * RAM di quanta ce n'e' fisicamente». */
-    unsigned int ram_mb;
-} App;
-
-static App          g_app[APP_MAX];
-static unsigned int g_app_n = 0;
-static unsigned int g_da_cdrom = 0;
-
-/* L'applicazione che parte da sola, e da dove si e' letto l'elenco.
+/* =============================================================================
+ * ! THE MENU IS A TREE (voce 140, the user, 30/11/2026): groups inside
+ * groups, programs that start by themselves (<autostart[=seconds]>), hidden
+ * programs. It lives in /exwin/lib/applicazioni.cfg and exwin.so reads and
+ * writes it (ex_appmenu_*, lib/exwin/appmenu.c, the same source netupdate
+ * uses). No fixed number of items, groups or levels: until pm 0.033 there
+ * were 8 KB of file and 48 items (APP_MAX), and Exilla, Exbird, VLC and the
+ * user's own programs were getting there.
  *
- * ! IL PERCORSO DEL FILE SI RICORDA, e non si ricalcola al momento di
- * salvare: l'elenco puo' venire da /exwin o da /cdrom, e riscrivere «quello
- * che avrei cercato per primo» vorrebbe dire, avviando dal CD, provare a
- * scrivere in un posto da cui non si e' letto. */
-static char g_avvio[96]  = "";
-static char g_elenco[96] = "";
+ * Each program's icon is opened the first time the menu draws it and kept in
+ * its node (data = icon + 1; 1 = tried and not there, so it is not tried at
+ * every drawing).
+ * ============================================================================= */
+static ExAppMenu   *g_am = 0;
+static int          g_da_cdrom = 0;     /* the list came from /cdrom: paths too */
+static char        *g_elenco = 0;       /* the .cfg it is saved to */
+static int          g_da_txt = 0;       /* it was read from the old .txt */
 
 static ExWindow g_barra, g_menu = 0;
+static int      g_da_tastiera = 0;      /* il menu e' stato aperto coi tasti */
 
-/* Le voci del menu e dell'elenco di lato, per sceglierle coi tasti: vedi
- * «IL MENU DALLA TASTIERA» piu' sotto. */
-#define VOCI_MAX 64
-static ExWindow     g_mv[VOCI_MAX], g_sv[VOCI_MAX];
-static unsigned int g_mv_id[VOCI_MAX], g_sv_id[VOCI_MAX];
-static int          g_mv_n = 0, g_sv_n = 0, g_mv_sel = 0, g_sv_sel = 0;
-static int          g_da_tastiera = 0;      /* il menu e' stato aperto coi tasti */
+/* The menu's levels: 0 = the menu, 1.. = the side list of each group opened
+ * (any depth). Each keeps its window, its group, its rows in screen order
+ * (for the keys: "chosen" = has the focus) and the chosen one. */
+typedef struct {
+    ExWindow      fin;
+    ExAppNode    *gruppo;
+    ExWindow     *voce;
+    unsigned int *id;
+    int           n, posti, sel, y;
+} Livello;
+static Livello *g_liv = 0;
+static int      g_liv_n = 0, g_liv_posti = 0;
 
-/* Il sottomenu di una categoria, e quale: vedi sotto_apri(). */
-static ExWindow   g_sotto = 0;
-static unsigned int g_sotto_cat = 0;
-static int          g_menu_y = 0;       /* dove comincia il menu, per il lato */
+/* The node behind each row: id = ID_NODO + index, far above the fixed ids.
+ * Emptied when the menu closes. */
+#define ID_NODO 0x10000u
+static ExAppNode  **g_nodi = 0;
+static unsigned int g_nodi_n = 0, g_nodi_posti = 0;
 
 /* ! «RIAVVIA» SI RICORDA, NON SI ESEGUE SUBITO. Il perche' sta accanto a
  * ID_RIAVVIA in barra_proc: prima la scrivania se ne va per bene, poi la
@@ -167,533 +153,594 @@ static int          g_menu_y = 0;       /* dove comincia il menu, per il lato */
 static int g_riavvia = 0;
 static unsigned int g_sw, g_sh;
 
-/* -----------------------------------------------------------------------------
- * L'elenco delle applicazioni
- *
- * ! UNA RIGA SBAGLIATA SI SALTA, NON FERMA TUTTO. Un file di elenco e' una
- * cosa che si modifica a mano: un refuso non deve lasciare senza scrivania chi
- * lo ha fatto, deve solo far mancare quella voce.
- * --------------------------------------------------------------------------- */
-static void taglia(char *s)
-{
-    int i = (int)strlen(s);
+static void menu_chiudi(void);
 
-    while (i > 0 && (s[i-1] == ' ' || s[i-1] == '\t' ||
-                     s[i-1] == '\n' || s[i-1] == '\r')) s[--i] = '\0';
+/* A path of the list as it is on this boot: under /cdrom when the list came
+ * from the CD (the root is not the CD then). malloc'd; free it. */
+static char *percorso_vero(const char *p)
+{
+    char *b;
+    int   n;
+
+    if (!p) p = "";
+    if (!g_da_cdrom || strncmp(p, "/exwin/", 7) != 0) return strdup(p);
+    n = snprintf(0, 0, "/cdrom%s", p);
+    b = (char *)malloc((size_t)n + 1);
+    if (b) snprintf(b, (size_t)n + 1, "/cdrom%s", p);
+    return b;
 }
 
-static void applicazioni_leggi(const char *percorso)
+/* A program's icon, opened once; a group's is its first program's. */
+static ExIcon icona_nodo(ExAppNode *a)
 {
-    int fd = open(percorso, O_RDONLY);
+    ExAppNode *c;
 
-    if (fd >= 0 && strncmp(percorso, "/cdrom", 6) == 0) g_da_cdrom = 1;
-    if (fd >= 0) {
-        strncpy(g_elenco, percorso, sizeof(g_elenco) - 1);
-        g_elenco[sizeof(g_elenco) - 1] = '\0';
-    }
-    /* ! IL FILE SI LEGGE IN UN BOCCONE, E IL BOCCONE DEV'ESSERE PIU' GRANDE
-     * DEL FILE. Erano 2048 byte, e il 22 settembre 2026 il file e' arrivato a
-     * 2897 aggiungendo le righe che spiegano icone e categorie: la read si
-     * fermava a meta' del commento in testa e le VOCI, che stanno in fondo,
-     * non si leggevano nemmeno. Il menu si apriva senza una sola applicazione
-     * e senza dire niente — il difetto piu' fastidioso di tutti, perche'
-     * somiglia a «il file non c'e'».
-     *
-     * ! E ADESSO SI LEGGE FINCHE' C'E', poi si DICE se non ci stava. Un tetto
-     * resta (non si alloca), ma un tetto superato che si annuncia e' un
-     * limite; un tetto superato in silenzio e' un guasto. */
-    char buf[8192];
-    int n, i, r = 0, letti = 0;
-    char riga[160];
+    if (!a) return 0;
+    if (a->group) {
+        for (c = a->first; c; c = c->next) {
+            ExIcon ic = icona_nodo(c);
 
-    if (fd < 0) return;
-
-    while (letti < (int)sizeof(buf) - 1) {
-        int q = (int)read(fd, buf + letti, (unsigned int)((int)sizeof(buf) - 1 - letti));
-
-        if (q <= 0) break;
-        letti += q;
-    }
-    n = letti;
-
-    /* Se il file continua oltre il buffer, le voci che restano fuori
-     * sparirebbero senza un perche': lo si scrive sulla seriale, che qui e'
-     * l'unico posto dove si possa dire qualcosa. */
-    {
-        char resto[8];
-
-        if (read(fd, resto, 1) == 1)
-            log_seriale("pm: applicazioni.txt e' piu' lungo di 8 KB: "
-                        "le voci in fondo non le vedo");
-    }
-
-    close(fd);
-    if (n <= 0) return;
-    buf[n] = '\0';
-
-    for (i = 0; i <= n; i++) {
-        if (buf[i] != '\n' && buf[i] != '\0') {
-            if (r + 1 < (int)sizeof(riga)) riga[r++] = buf[i];
-            continue;
+            if (ic) return ic;
         }
-        riga[r] = '\0';
-        r = 0;
-
-        {
-            char *barra = strchr(riga, '|');
-            char *p;
-
-            /* ! LE DIRETTIVE SI RICONOSCONO PRIMA DELLE VOCI, e si distinguono
-             * per l'assenza della barra verticale: un'applicazione che si
-             * chiamasse «avvio» resta una voce, perche' la barra ce l'ha. */
-            if (riga[0] == '@') {
-                if (strncmp(riga, "@avvio", 6) == 0) {
-                    char *q = riga + 6;
-
-                    while (*q == ' ' || *q == '\t') q++;
-                    taglia(q);
-                    strncpy(g_avvio, q, sizeof(g_avvio) - 1);
-                    g_avvio[sizeof(g_avvio) - 1] = '\0';
-                }
-                continue;
-            }
-
-            if (riga[0] == '#' || riga[0] == '\0' || !barra) continue;
-            if (g_app_n >= APP_MAX) {
-                log_seriale("pm: applicazioni.txt ha piu' voci di quante ne tengo: "
-                            "le ultime non sono nel menu\n");
-                break;
-            }
-
-            *barra = '\0';
-            p = barra + 1;
-            while (*p == ' ' || *p == '\t') p++;
-
-            /* ! IL TERZO CAMPO E' FACOLTATIVO, e le righe vecchie restano
-             * righe buone: un file scritto prima che le icone esistessero si
-             * legge tale e quale, e quelle voci semplicemente non ne hanno
-             * una. Un formato nuovo che invalidasse il file di ieri sarebbe
-             * un aggiornamento che spegne la scrivania. */
-            {
-                char *b2 = strchr(p, '|');
-                char *ico = 0;
-
-                unsigned int ram = 0;
-
-                if (b2) {
-                    char *b3;
-
-                    *b2 = '\0';
-                    ico = b2 + 1;
-                    /* il quarto campo, se c'e': ram=<megabyte> */
-                    b3 = strchr(ico, '|');
-                    if (b3) {
-                        char *q = b3 + 1;
-
-                        *b3 = '\0';
-                        while (*q == ' ' || *q == '\t') q++;
-                        if (strncmp(q, "ram=", 4) == 0) ram = (unsigned int)atoi(q + 4);
-                    }
-                    while (*ico == ' ' || *ico == '\t') ico++;
-                    taglia(ico);
-                }
-
-                taglia(riga);
-                taglia(p);
-                if (riga[0] == '\0' || p[0] == '\0') continue;
-
-                memset(&g_app[g_app_n], 0, sizeof(App));
-
-                /* ! LA CATEGORIA E' UNA BARRA NEL NOME, e non una direttiva
-                 * nuova: «Grafica/Editor» vuol dire la voce «Editor» dentro
-                 * «Grafica». Un file che elenca le voci in ordine descrive
-                 * gia' un albero se i nomi lo dicono, e chi lo apre con un
-                 * editore di testo capisce cos'e' senza leggere niente. */
-                {
-                    char *slash = strchr(riga, '/');
-
-                    if (slash) {
-                        *slash = '\0';
-                        taglia(riga);
-                        strncpy(g_app[g_app_n].categoria, riga,
-                                sizeof(g_app[0].categoria) - 1);
-                        memmove(riga, slash + 1, strlen(slash + 1) + 1);
-                        taglia(riga);
-                        if (riga[0] == '\0') continue;
-                    }
-                }
-
-                strncpy(g_app[g_app_n].nome, riga, sizeof(g_app[0].nome) - 1);
-                strncpy(g_app[g_app_n].percorso, p, sizeof(g_app[0].percorso) - 1);
-                if (ico && ico[0])
-                    strncpy(g_app[g_app_n].icona, ico, sizeof(g_app[0].icona) - 1);
-                g_app[g_app_n].ram_mb = ram;
-                g_app_n++;
-            }
-        }
-    }
-}
-
-/* -----------------------------------------------------------------------------
- * Riscrivere l'elenco
- *
- * ! IL FILE SI RISCRIVE INTERO, E I COMMENTI SI RIMETTONO. Un file di
- * configurazione che dopo la prima modifica da un programma perde le righe che
- * spiegano com'e' fatto e' un file che nessuno sa piu' correggere a mano — e
- * questo si corregge a mano proprio quando il program manager non parte.
- * Rimetterli e' una dozzina di righe scritte qui.
- *
- * ! E NON SI SCRIVE SOPRA QUELLO CHE NON SI E' RIUSCITI A SCRIVERE. Si crea un
- * file accanto e lo si sposta al posto del vecchio: se la scrittura fallisce a
- * meta' — disco pieno, corrente che va via — l'elenco di prima e' ancora
- * intero. Riscrivere in luogo lascerebbe una scrivania senza applicazioni e
- * nessun indizio sul perche'.
- * --------------------------------------------------------------------------- */
-static const char INTESTAZIONE[] =
-    "# L'elenco delle applicazioni grafiche di EX-OS.\n"
-    "#\n"
-    "# Una riga per applicazione:   nome mostrato | percorso dell'eseguibile\n"
-    "# Le righe che cominciano con # e quelle vuote si saltano.\n"
-    "#\n"
-    "# Le direttive cominciano con @ e non hanno la barra verticale:\n"
-    "#   @avvio <percorso>   l'applicazione che parte da sola con la scrivania\n"
-    "#\n"
-    "# Lo riscrive Impostazioni, scheda Sistema, \"Applicazioni del menu...\",\n"
-    "# e resta modificabile a mano.\n"
-    "\n";
-
-static int scrivi_tutto(int fd, const char *s)
-{
-    int n = (int)strlen(s), fatti = 0, k;
-
-    while (fatti < n) {
-        k = (int)write(fd, s + fatti, (unsigned int)(n - fatti));
-        if (k <= 0) return 0;
-        fatti += k;
-    }
-    return 1;
-}
-
-/* ! QUALE PASSO E' FALLITO SI DICE, e non si lascia indovinare. «Non salvato»
- * puo' voler dire quattro cose diverse — non posso creare, non posso scrivere,
- * non posso rinominare, non so nemmeno dove — e sono quattro riparazioni
- * diverse. Il numero che finisce nel messaggio e' errno. */
-static char g_perche[64] = "";
-
-/* Rende 1 se ha salvato, 0 se no. */
-static int applicazioni_scrivi(void)
-{
-    char         tmp[112];
-    int          fd;
-    unsigned int i;
-    int          ok = 1;
-
-    g_perche[0] = '\0';
-
-    if (g_elenco[0] == '\0') { strcpy(g_perche, "non so da dove l'ho letto"); return 0; }
-
-    strncpy(tmp, g_elenco, sizeof(tmp) - 5);
-    tmp[sizeof(tmp) - 5] = '\0';
-    strcat(tmp, ".nuo");
-
-    fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC, 0644);
-    if (fd < 0) { sprintf(g_perche, "non creo il file accanto (%d)", errno); return 0; }
-
-    ok = scrivi_tutto(fd, INTESTAZIONE);
-
-    if (ok && g_avvio[0]) {
-        char r[128];
-
-        sprintf(r, "@avvio %s\n\n", g_avvio);
-        ok = scrivi_tutto(fd, r);
-    }
-
-    for (i = 0; ok && i < g_app_n; i++) {
-        char r[260];
-
-        /* ! SI RISCRIVE TUTTO QUEL CHE SI E' LETTO, categoria e icona
-         * comprese: un file riscritto da questo programma che perdesse i
-         * campi che non sa mostrare sarebbe un programma che cancella il
-         * lavoro di chi ha scritto il file a mano. */
-        {
-            char nome[80], coda[32];
-
-            if (g_app[i].categoria[0]) snprintf(nome, sizeof(nome), "%s/%s", g_app[i].categoria, g_app[i].nome);
-            else                       snprintf(nome, sizeof(nome), "%s", g_app[i].nome);
-            coda[0] = '\0';
-            if (g_app[i].ram_mb) snprintf(coda, sizeof(coda), " | ram=%u", g_app[i].ram_mb);
-            /* il quarto campo vuole il terzo, anche vuoto */
-            if (g_app[i].icona[0] || g_app[i].ram_mb)
-                snprintf(r, sizeof(r), "%s | %s | %s%s\n", nome, g_app[i].percorso, g_app[i].icona, coda);
-            else
-                snprintf(r, sizeof(r), "%s | %s\n", nome, g_app[i].percorso);
-        }
-        ok = scrivi_tutto(fd, r);
-    }
-
-    close(fd);
-
-    if (!ok) {
-        sprintf(g_perche, "non scrivo (%d)", errno);
-        unlink(tmp);
         return 0;
     }
-    /* ! LO SCAMBIO E' ATOMICO, E NON SI CANCELLA PRIMA. Fino alla 0.184 il
-     * rename di EX-OS non sostituiva, quindi qui bisognava togliere di mezzo
-     * la destinazione — e fra il togliere e lo scambiare l'elenco NON
-     * ESISTEVA. Adesso vfs_rename sostituisce tenendo il lucchetto del
-     * filesystem per tutta l'operazione: quella finestra non c'e' piu', e non
-     * si poteva chiuderla da qui.
-     *
-     * Se lo scambio fallisce, il file nuovo resta accanto col suffisso .nuo e
-     * quello vecchio e' intatto: si ripara rinominandolo a mano. */
-    if (rename(tmp, g_elenco) != 0) {
-        sprintf(g_perche, "non rinomino (%d)", errno);
-        return 0;
+    if (!a->data) {
+        char  *p = a->icon ? percorso_vero(a->icon) : 0;
+        ExIcon ic = p ? ex_icon_open(p) : 0;
+
+        free(p);
+        a->data = (void *)(uintptr_t)(ic + 1u);
     }
-    return 1;
+    return (ExIcon)((uintptr_t)a->data - 1u);
+}
+
+static void icone_chiudi(ExAppNode *in)
+{
+    ExAppNode *c;
+
+    for (c = in->first; c; c = c->next) {
+        if (c->group) icone_chiudi(c);
+        else if ((uintptr_t)c->data > 1u) ex_icon_close((ExIcon)((uintptr_t)c->data - 1u));
+        c->data = 0;
+    }
+}
+
+static void menu_libera(ExAppMenu *m)
+{
+    if (!m) return;
+    icone_chiudi(&m->menu);
+    icone_chiudi(&m->hidden);
+    ex_appmenu_free(m);
+}
+
+/* ! SI CERCA IN DUE POSTI, E L'ORDINE CONTA: su un sistema installato
+ * l'albero sta in /exwin; avviando dal CD sta sotto /cdrom quando la radice
+ * non e' il CD. In ognuno prima il .cfg, poi il vecchio .txt.
+ *
+ * ! A .cfg THAT DOES NOT READ DOES NOT LEAVE A DESKTOP WITHOUT A MENU: the
+ * reason and the line go to the serial log and in the manager window, and
+ * the .txt is read if it is still there. */
+static char g_menu_errore[300] = "";
+
+static ExAppMenu *menu_leggi(void)
+{
+    static const char *const radici[2] = { "", "/cdrom" };
+    struct stat st;
+    char        cfg[64], txt[64];
+    ExAppMenu  *m = 0;
+    int         r;
+
+    g_menu_errore[0] = '\0';
+    /* EXWIN_MENU=<file>: that file instead, read and saved (a test on a
+     * writable disk, a menu of one's own) */
+    if (getenv("EXWIN_MENU") && getenv("EXWIN_MENU")[0]) {
+        char e[260];
+
+        g_da_cdrom = g_da_txt = 0;
+        free(g_elenco);
+        g_elenco = strdup(getenv("EXWIN_MENU"));
+        m = ex_appmenu_load(g_elenco, e, sizeof(e));
+        if (!m) {
+            snprintf(g_menu_errore, sizeof(g_menu_errore), "%s, %s", g_elenco, e);
+            log_seriale("pm: il menu non si legge:");
+            log_seriale(g_menu_errore);
+            m = ex_appmenu_new();
+        }
+        return m;
+    }
+    for (r = 0; r < 2 && !m; r++) {
+        int ha_cfg, ha_txt;
+
+        snprintf(cfg, sizeof(cfg), "%s%s", radici[r], EX_APPMENU_CFG);
+        snprintf(txt, sizeof(txt), "%s%s", radici[r], EX_APPMENU_TXT);
+        ha_cfg = stat(cfg, &st) == 0;
+        ha_txt = stat(txt, &st) == 0;
+        if (!ha_cfg && !ha_txt) continue;
+        g_da_cdrom = r == 1;
+        g_da_txt = 0;
+        free(g_elenco);
+        g_elenco = strdup(cfg);
+        if (ha_cfg) {
+            char e[260];
+
+            m = ex_appmenu_load(cfg, e, sizeof(e));
+            if (!m) {
+                snprintf(g_menu_errore, sizeof(g_menu_errore), "%s, %s", cfg, e);
+                log_seriale("pm: il menu non si legge:");
+                log_seriale(g_menu_errore);
+            }
+        }
+        if (!m && ha_txt) {
+            m = ex_appmenu_load_txt(txt, 0, 0);
+            if (m) g_da_txt = 1;
+        }
+    }
+    if (!m) m = ex_appmenu_new();
+    return m;
+}
+
+/* The menu at start. ! THE OLD .txt BECOMES THE .cfg the first time (voce
+ * 140): the user's items kept, the .txt renamed .old. Not from the CD, which
+ * is read-only. */
+static void elenco_carica(void)
+{
+    char        e[260];
+    struct stat st;
+
+    g_am = menu_leggi();
+    if (g_am && g_da_txt && !g_da_cdrom && !g_menu_errore[0] && g_elenco &&
+        ex_appmenu_save(g_am, g_elenco, e, sizeof(e)) == 0) {
+        if (rename(EX_APPMENU_TXT, EX_APPMENU_TXT ".old") == 0)
+            log_seriale("pm: applicazioni.txt convertito in applicazioni.cfg (il vecchio in .old)");
+        g_da_txt = 0;
+    } else if (g_am && !g_da_txt && !g_da_cdrom && !g_menu_errore[0] && g_elenco &&
+               strcmp(g_elenco, EX_APPMENU_CFG) == 0 && stat(EX_APPMENU_TXT, &st) == 0) {
+        /* both: a netupdate older than 0.056 brought the .cfg and kept
+         * writing the .txt. What the .txt has more goes into the .cfg. */
+        ExAppMenu *v = ex_appmenu_load_txt(EX_APPMENU_TXT, 0, 0);
+
+        if (v) {
+            if (ex_appmenu_merge(g_am, v, 0, EX_MERGE_AUTOSTART) >= 0 &&
+                ex_appmenu_save(g_am, g_elenco, e, sizeof(e)) == 0 &&
+                rename(EX_APPMENU_TXT, EX_APPMENU_TXT ".old") == 0)
+                log_seriale("pm: le voci di applicazioni.txt unite ad applicazioni.cfg (il vecchio in .old)");
+            ex_appmenu_free(v);
+        }
+    }
 }
 
 /* =============================================================================
- * «Applicazioni...» — aggiungere e togliere voci dal menu
+ * THE MENU MANAGER - Impostazioni > Sistema > "Applicazioni del menu..."
+ * (voce 140, the user: "a tree, groups as folders (menu and hidden); groups
+ * and items are created, renamed, moved, deleted; a chosen item shows its
+ * card: name, path (Browse), icon (with the preview), RAM, 'starts by itself'
+ * and the seconds, 'hidden'. Written with Save/Apply, not at every click").
  *
- * ! LA VOCE STA NEL MENU E NON IN UN PROGRAMMA A PARTE, ed e' la richiesta
- * presa alla lettera: un programma esterno per gestire il menu sarebbe una
- * voce del menu che serve a gestire il menu, cioe' qualcosa che si puo'
- * togliere per sbaglio lasciando la scrivania senza modo di rimettercela.
- * Dentro il program manager c'e' sempre.
- *
- * ! E LE MODIFICHE VALGONO SUBITO, SENZA RIAVVIARE LA SCRIVANIA. L'elenco in
- * memoria e' lo stesso che disegna il menu: si tocca quello, e il menu dopo e'
- * gia' diverso. Salvare serve a farlo durare, non a farlo valere.
+ * It works on a copy read from the file (g_ed): Chiudi without saving leaves
+ * the menu as it was. Each tree item's data is its node; each node's data is
+ * its tree item.
  * ============================================================================= */
-static ExWindow g_gest = 0, g_gest_lista = 0, g_gest_stato = 0, g_gest_dove = 0;
+static ExWindow   g_gest = 0, g_g_albero, g_g_nome, g_g_perc, g_g_icona, g_g_ram,
+                  g_g_auto, g_g_sec, g_g_nasc, g_g_anteprima, g_g_stato;
+static ExWindow   g_g_perc_sf, g_g_icona_sf;
+static ExAppMenu *g_ed = 0;
+static ExAppNode *g_ed_sel = 0;
+static int        g_ed_cambiato = 0;
+static ExIcon     g_g_ic = 0;
 
-static void gest_mostra(void)
+static void gest_dico(const char *t)
 {
-    unsigned int i;
-    char         r[160];
+    if (g_g_stato) ex_set_text(g_g_stato, t);
+}
 
-    if (!g_gest_lista) return;
+static ExAppNode *nodo_dell(ExTreeItem it)
+{
+    return it ? (ExAppNode *)(uintptr_t)ex_tree_get_data(g_g_albero, it) : 0;
+}
 
-    ex_list_clear(g_gest_lista);
+static ExTreeItem item_del(ExAppNode *n)
+{
+    return n ? (ExTreeItem)(uintptr_t)n->data : 0;
+}
 
-    for (i = 0; i < g_app_n; i++) {
-        /* ! IL SEGNO DELL'AVVIO AUTOMATICO SI VEDE NELL'ELENCO, e non in un
-         * pannello a parte: la domanda «quale parte da sola?» si fa guardando
-         * la stessa riga su cui si sta per premere «Togli». */
-        int automatica = (g_avvio[0] != '\0' &&
-                          strcmp(g_avvio, g_app[i].percorso) == 0);
+static int nascosto(const ExAppNode *n)
+{
+    while (n && n->parent) n = n->parent;
+    return n == &g_ed->hidden;
+}
 
-        sprintf(r, "%s %-18s %s", automatica ? "*" : " ",
-                g_app[i].nome, g_app[i].percorso);
-        ex_list_add(g_gest_lista, r);
-    }
+static void albero_rami(ExTreeItem su, ExAppNode *in)
+{
+    ExAppNode *c;
 
-    /* Un avvio automatico che NON e' fra le voci si mostra lo stesso: e' una
-     * configurazione legittima (un pannello, un orologio) e nasconderla
-     * vorrebbe dire un programma che parte e nessun posto dove vederlo. */
-    if (g_avvio[0]) {
-        unsigned int k;
-        int          fra_le_voci = 0;
+    for (c = in->first; c; c = c->next) {
+        ExTreeItem it = ex_tree_add(g_g_albero, su, c->name);
 
-        for (k = 0; k < g_app_n; k++)
-            if (strcmp(g_avvio, g_app[k].percorso) == 0) fra_le_voci = 1;
-
-        if (!fra_le_voci) {
-            sprintf(r, "* (solo avvio)      %s", g_avvio);
-            ex_list_add(g_gest_lista, r);
+        ex_tree_set_data(g_g_albero, it, (unsigned long)(uintptr_t)c);
+        c->data = (void *)(uintptr_t)it;
+        if (c->group) {
+            ex_tree_set_folder(g_g_albero, it, 1);
+            albero_rami(it, c);
         }
     }
 }
 
-static void gest_dico(const char *t)
+/* The tree from the copy, the chosen node chosen again. */
+static void albero_fai(void)
 {
-    if (g_gest_stato) ex_set_text(g_gest_stato, t);
+    ExTreeItem r1, r2;
+
+    ex_tree_clear(g_g_albero);
+    r1 = ex_tree_add(g_g_albero, 0, "Menu Avvio");
+    r2 = ex_tree_add(g_g_albero, 0, "Nascosti (non nel menu)");
+    ex_tree_set_data(g_g_albero, r1, (unsigned long)(uintptr_t)&g_ed->menu);
+    ex_tree_set_data(g_g_albero, r2, (unsigned long)(uintptr_t)&g_ed->hidden);
+    ex_tree_set_folder(g_g_albero, r1, 1);
+    ex_tree_set_folder(g_g_albero, r2, 1);
+    g_ed->menu.data = (void *)(uintptr_t)r1;
+    g_ed->hidden.data = (void *)(uintptr_t)r2;
+    albero_rami(r1, &g_ed->menu);
+    albero_rami(r2, &g_ed->hidden);
+    ex_tree_expand(g_g_albero, r1, 1);
+    ex_tree_select(g_g_albero, g_ed_sel ? item_del(g_ed_sel) : r1);
 }
 
-static void gest_aggiungi(void)
+/* The preview row: the item as the menu will show it. The icon is opened
+ * again only when its path changed. */
+static char *g_g_vnome = 0, *g_g_vico = 0;     /* what the preview shows */
+
+static int cambiato(char **visto, const char *ora)
 {
-    char perc[96] = "/exwin/bin/";
-    char nome[32] = "";
+    if (!ora) ora = "";
+    if (*visto && strcmp(*visto, ora) == 0) return 0;
+    free(*visto);
+    *visto = strdup(ora);
+    return 1;
+}
 
-    if (!ex_dlg_apri(perc, sizeof(perc))) { gest_dico("aggiunta annullata"); return; }
-    if (g_app_n >= APP_MAX) { gest_dico("l'elenco e' pieno"); return; }
+static void anteprima(void)
+{
+    const char *ico = ex_get_text(g_g_icona), *nome = ex_get_text(g_g_nome);
 
-    /* Il nome proposto e' l'ultimo pezzo del percorso: quasi sempre e' quello
-     * giusto, e chi vuole un altro lo corregge invece di batterlo tutto. */
-    {
-        int i = (int)strlen(perc);
+    if (cambiato(&g_g_vico, ico)) {
+        char *p = (ico && ico[0]) ? percorso_vero(ico) : 0;
 
-        while (i > 0 && perc[i - 1] != '/') i--;
-        strncpy(nome, perc + i, sizeof(nome) - 1);
-        nome[sizeof(nome) - 1] = '\0';
+        if (g_g_ic) { ex_icon_close(g_g_ic); g_g_ic = 0; }
+        if (p) g_g_ic = ex_icon_open(p);
+        free(p);
+        ex_set_icon(g_g_anteprima, g_g_ic, ICONA_LATO);
     }
-
-    if (!ex_dlg_riga("Nome nel menu", "Come si deve chiamare la voce:",
-                     nome, sizeof(nome))) {
-        gest_dico("aggiunta annullata");
-        return;
+    if (cambiato(&g_g_vnome, nome)) {
+        ex_set_text(g_g_anteprima, nome);
+        /* the tree follows the name being typed; the node takes it on Apply */
+        if (g_ed_sel && g_ed_sel->parent && nome && nome[0])
+            ex_tree_set_text(g_g_albero, item_del(g_ed_sel), nome);
     }
-    if (nome[0] == '\0') { gest_dico("senza nome non si aggiunge"); return; }
+}
 
-    strncpy(g_app[g_app_n].nome, nome, sizeof(g_app[0].nome) - 1);
-    g_app[g_app_n].nome[sizeof(g_app[0].nome) - 1] = '\0';
-    strncpy(g_app[g_app_n].percorso, perc, sizeof(g_app[0].percorso) - 1);
-    g_app[g_app_n].percorso[sizeof(g_app[0].percorso) - 1] = '\0';
-    g_app_n++;
+static void gest_scheda(ExAppNode *n)
+{
+    char num[24];
+    int  prog = n && !n->group && n->parent;
+    int  gruppo = n && n->group && n->parent;
 
-    gest_mostra();
-    gest_dico("aggiunta: ricordati di salvare");
+    g_ed_sel = n;
+    ex_set_text(g_g_nome, (prog || gruppo) ? n->name : "");
+    ex_set_text(g_g_perc, prog && n->path ? n->path : "");
+    ex_set_text(g_g_icona, prog && n->icon ? n->icon : "");
+    snprintf(num, sizeof(num), "%u", prog ? n->ram : 0u);
+    ex_set_text(g_g_ram, prog && n->ram ? num : "");
+    ex_set_checked(g_g_auto, prog && n->autostart >= 0);
+    snprintf(num, sizeof(num), "%d", prog && n->autostart > 0 ? n->autostart : 0);
+    ex_set_text(g_g_sec, num);
+    ex_set_checked(g_g_nasc, (prog || gruppo) && nascosto(n));
+    ex_enable(g_g_nome, prog || gruppo);
+    ex_enable(g_g_perc, prog);
+    ex_enable(g_g_perc_sf, prog);
+    ex_enable(g_g_icona, prog);
+    ex_enable(g_g_icona_sf, prog);
+    ex_enable(g_g_ram, prog);
+    ex_enable(g_g_auto, prog);
+    ex_enable(g_g_sec, prog);
+    ex_enable(g_g_nasc, prog || gruppo);
+    anteprima();
+}
+
+/* The card into the node. 0 if something is not right (said in the status). */
+static int gest_scheda_prendi(void)
+{
+    ExAppNode  *n = g_ed_sel;
+    const char *nome;
+
+    if (!n || !n->parent) return 1;
+    nome = ex_get_text(g_g_nome);
+    if (!nome || !nome[0]) { gest_dico("Il nome non puo' essere vuoto."); return 0; }
+    if (strcmp(nome, n->name) != 0) {
+        ex_appmenu_set(n, EX_APP_NAME, nome);
+        ex_tree_set_text(g_g_albero, item_del(n), nome);
+        g_ed_cambiato = 1;
+    }
+    if (!n->group) {
+        const char  *pe = ex_get_text(g_g_perc), *ic = ex_get_text(g_g_icona);
+        unsigned int ram = (unsigned int)atoi(ex_get_text(g_g_ram));
+        int          au = ex_is_checked(g_g_auto) ? atoi(ex_get_text(g_g_sec)) : -1;
+
+        if (!pe || !pe[0]) { gest_dico("Manca il programma da avviare."); return 0; }
+        if (au < -1) au = 0;
+        if (!n->path || strcmp(pe, n->path) != 0) { ex_appmenu_set(n, EX_APP_PATH, pe); g_ed_cambiato = 1; }
+        if (strcmp(ic ? ic : "", n->icon ? n->icon : "") != 0) { ex_appmenu_set(n, EX_APP_ICON, ic); g_ed_cambiato = 1; }
+        if (ram != n->ram) { n->ram = ram; g_ed_cambiato = 1; }
+        if (au != n->autostart) { n->autostart = au; g_ed_cambiato = 1; }
+    }
+    return 1;
+}
+
+/* Where a new item goes: inside the chosen group, else after the chosen
+ * program in its group; with nothing chosen, at the end of the menu. */
+static ExAppNode *dove_nuovo(ExAppNode **dopo)
+{
+    ExAppNode *n = g_ed_sel;
+
+    *dopo = 0;
+    if (!n) return &g_ed->menu;
+    if (n->group) return n;
+    *dopo = n;
+    return n->parent;
+}
+
+static void gest_nuovo(int gruppo)
+{
+    char       v[4096] = "";
+    ExAppNode *dopo, *in, *n;
+
+    if (!gest_scheda_prendi()) return;
+    in = dove_nuovo(&dopo);
+    if (gruppo) {
+        if (!ex_dlg_chiedi("Nuovo gruppo", "Nome del gruppo:", "Crea", v, 200) || !v[0]) return;
+        n = ex_appmenu_add(in, dopo, 1, v);
+    } else {
+        const char *base;
+
+        strcpy(v, "/exwin/bin/");
+        if (!ex_dlg_apri(v, sizeof(v)) || !v[0]) return;
+        base = strrchr(v, '/');
+        n = ex_appmenu_add(in, dopo, 0, base ? base + 1 : v);
+        if (n) ex_appmenu_set(n, EX_APP_PATH, v);
+    }
+    if (!n) { gest_dico("Memoria finita."); return; }
+    g_ed_sel = n;
+    g_ed_cambiato = 1;
+    albero_fai();
+    gest_scheda(n);
+    gest_dico(gruppo ? "Gruppo creato: i programmi si trascinano dentro." :
+                       "Programma aggiunto: nome, icona e il resto qui accanto.");
 }
 
 static void gest_togli(void)
 {
-    unsigned int s = ex_list_get_selected(g_gest_lista);
-    unsigned int k;
+    ExAppNode *n = g_ed_sel, *dopo;
 
-    if (s >= g_app_n) { gest_dico("scegli prima una voce"); return; }
+    if (!n || !n->parent) { gest_dico("Scegli prima una voce."); return; }
+    if (n->group && n->first) {
+        char t[300];
 
-    /* ! TOGLIENDO LA VOCE CHE PARTE DA SOLA SI TOGLIE ANCHE L'AVVIO. Lasciarlo
-     * puntato a un programma che non e' piu' nel menu non sarebbe sbagliato in
-     * se' — l'avvio e' indipendente — ma qui l'utente ha detto «via questa», e
-     * un programma che continua a partire dopo che lo si e' tolto e' l'ultima
-     * cosa che si aspetta. */
-    if (g_avvio[0] && strcmp(g_avvio, g_app[s].percorso) == 0) g_avvio[0] = '\0';
-
-    for (k = s; k + 1 < g_app_n; k++) g_app[k] = g_app[k + 1];
-    g_app_n--;
-
-    gest_mostra();
-    gest_dico("tolta: ricordati di salvare");
+        snprintf(t, sizeof(t), "Togliere il gruppo \"%s\" e le %u voci che contiene?",
+                 n->name, ex_appmenu_count(n));
+        if (!ex_dlg_conferma("Togli", t, "Togli", "Annulla")) return;
+    }
+    dopo = n->prev ? n->prev : n->parent;
+    ex_appmenu_remove(n);
+    g_ed_sel = dopo;
+    g_ed_cambiato = 1;
+    albero_fai();
+    gest_scheda(g_ed_sel);
+    gest_dico("Tolto (non ancora salvato).");
 }
 
-static void gest_auto(void)
+/* An item dragged in the tree: the same move in the copy, or refused. */
+static void gest_spostato(void)
 {
-    unsigned int s = ex_list_get_selected(g_gest_lista);
+    ExTreeItem it = ex_tree_get_selected(g_g_albero), su = ex_tree_parent(g_g_albero, it);
+    ExTreeItem prima = ex_tree_prev(g_g_albero, it);
+    ExAppNode *n = nodo_dell(it), *in = nodo_dell(su);
 
-    if (s >= g_app_n) { gest_dico("scegli prima una voce"); return; }
-
-    /* Premuta sulla voce che gia' parte da sola: la si toglie. E' l'unico modo
-     * ovvio di dire «nessuna» senza aggiungere un pulsante che serve una volta
-     * nella vita. */
-    if (g_avvio[0] && strcmp(g_avvio, g_app[s].percorso) == 0) {
-        g_avvio[0] = '\0';
-        gest_dico("nessun avvio automatico: ricordati di salvare");
+    /* the card of the item that was chosen before the drag, kept */
+    if (g_ed_sel) gest_scheda_prendi();
+    if (!n || !n->parent || !in || !in->group ||
+        ex_appmenu_move(n, in, nodo_dell(prima)) != 0) {
+        gest_dico("Li' non si sposta: dentro un gruppo, in Menu Avvio o in Nascosti.");
     } else {
-        strncpy(g_avvio, g_app[s].percorso, sizeof(g_avvio) - 1);
-        g_avvio[sizeof(g_avvio) - 1] = '\0';
-        gest_dico("partira' da sola: ricordati di salvare");
+        g_ed_cambiato = 1;
+        gest_dico("Spostato (non ancora salvato).");
     }
-
-    gest_mostra();
+    g_ed_sel = n;
+    albero_fai();
+    gest_scheda(n);
 }
 
-static void gest_salva(void)
+static void gest_nascondi(void)
 {
-    if (applicazioni_scrivi()) { gest_dico("salvato."); return; }
+    ExAppNode *n = g_ed_sel, *dove;
 
-    /* ! IL MOTIVO NON SI RICAVA DA g_da_cdrom, E QUI CI SI E' SBAGLIATI UNA
-     * VOLTA. Quella variabile dice solo se il percorso comincia con /cdrom —
-     * ma avviando DAL CD la radice E' il CD, quindi l'elenco si legge da
-     * /exwin/lib/... e la variabile resta falsa. Il messaggio che si
-     * appoggiava a lei diceva la cosa sbagliata proprio nel caso piu' comune:
-     * provare il sistema da CD.
-     *
-     * Le due cause vere sono «il supporto e' di sola lettura» e «non ho i
-     * permessi», e da qui non si distinguono senza chiederlo al sistema. Si
-     * dicono tutt'e due: chi legge sa quale delle due lo riguarda. */
-    {
-        char m[128];
+    if (!n || !n->parent) return;
+    if (!gest_scheda_prendi()) { ex_set_checked(g_g_nasc, nascosto(n)); return; }
+    dove = ex_is_checked(g_g_nasc) ? &g_ed->hidden : &g_ed->menu;
+    if (nascosto(n) == (dove == &g_ed->hidden)) return;
+    ex_appmenu_move(n, dove, dove->last);
+    g_ed_cambiato = 1;
+    albero_fai();
+    gest_scheda(n);
+    gest_dico(dove == &g_ed->hidden ? "Ora e' fra i nascosti: non compare nel menu." :
+                                      "Ora e' in fondo al menu.");
+}
 
-        sprintf(m, "non salvato: %s", g_perche[0] ? g_perche
-                                    : "sola lettura, o permessi mancanti");
-        gest_dico(m);
+/* Write the copy, then the menu reads it again. */
+static int gest_salva(void)
+{
+    char e[300], t[400];
+
+    if (!gest_scheda_prendi()) return 0;
+    if (g_da_cdrom || !g_elenco) {
+        gest_dico("Non salvato: avviando dal CD il menu e' di sola lettura.");
+        return 0;
     }
+    if (ex_appmenu_save(g_ed, g_elenco, e, sizeof(e)) != 0) {
+        snprintf(t, sizeof(t), "Non salvato: %s", e);
+        gest_dico(t);
+        return 0;
+    }
+    if (g_da_txt) { rename(EX_APPMENU_TXT, EX_APPMENU_TXT ".old"); g_da_txt = 0; }
+    menu_chiudi();
+    menu_libera(g_am);
+    g_am = menu_leggi();
+    g_ed_cambiato = 0;
+    snprintf(t, sizeof(t), "Salvato in %s: il menu e' gia' quello nuovo.", g_elenco);
+    gest_dico(t);
+    return 1;
+}
+
+static void gest_via(void)
+{
+    if (g_g_ic) { ex_icon_close(g_g_ic); g_g_ic = 0; }
+    free(g_g_vnome); g_g_vnome = 0;
+    free(g_g_vico);  g_g_vico = 0;
+    if (g_gest) ex_destroy(g_gest);
+    g_gest = 0;
+    ex_appmenu_free(g_ed);
+    g_ed = 0;
+    g_ed_sel = 0;
 }
 
 static long gest_proc(ExWindow f, unsigned int msg, unsigned int wp, long lp)
 {
     switch (msg) {
     case EXM_CLOSE:
-        ex_destroy(g_gest);
-        g_gest = g_gest_lista = g_gest_stato = g_gest_dove = 0;
+        if (g_ed_cambiato && !ex_dlg_conferma("Applicazioni del menu",
+                "Le modifiche non salvate si perdono.", "Chiudi", "Annulla")) return 0;
+        gest_via();
+        return 0;
+
+    case EXM_TIMER:
+        /* ! A TEXT BOX SAYS NOTHING WHILE ONE TYPES: the preview looks twice
+         * a second, and redraws only what changed */
+        anteprima();
         return 0;
 
     case EXM_COMMAND:
-        if (wp == ID_G_AGG)    { gest_aggiungi(); break; }
-        if (wp == ID_G_TOGLI)  { gest_togli();    break; }
-        if (wp == ID_G_AUTO)   { gest_auto();     break; }
-        if (wp == ID_G_SALVA)  { gest_salva();    break; }
-        if (wp == ID_G_CHIUDI) {
-            ex_destroy(g_gest);
-            g_gest = g_gest_lista = g_gest_stato = g_gest_dove = 0;
-            return 0;
+        if (wp == ID_M_ALBERO) {
+            int e = EX_TREE_EVENT(lp);
+
+            if (e == EX_TREE_SELECT) {
+                ExAppNode *n = nodo_dell(ex_tree_get_selected(g_g_albero));
+
+                if (n != g_ed_sel) {
+                    ExAppNode *prima = g_ed_sel;
+
+                    if (!gest_scheda_prendi()) {     /* stay on the item until it is right */
+                        g_ed_sel = prima;
+                        ex_tree_select(g_g_albero, item_del(prima));
+                        return 0;
+                    }
+                    gest_scheda(n);
+                }
+            } else if (e == EX_TREE_MOVED) gest_spostato();
+            break;
         }
-        if (wp == ID_G_LISTA)  break;      /* una riga scelta: niente da fare */
+        if (wp == ID_M_GRUPPO) { gest_nuovo(1); break; }
+        if (wp == ID_M_PROG)   { gest_nuovo(0); break; }
+        if (wp == ID_M_TOGLI)  { gest_togli();  break; }
+        if (wp == ID_M_NASC)   { gest_nascondi(); break; }
+        if (wp == ID_M_NOME || wp == ID_M_ICONA) { anteprima(); break; }
+        if (wp == ID_M_PERC_SF || wp == ID_M_ICONA_SF) {
+            char v[4096];
+            ExWindow c = wp == ID_M_PERC_SF ? g_g_perc : g_g_icona;
+            const char *ora = ex_get_text(c);
+
+            snprintf(v, sizeof(v), "%s", ora && ora[0] ? ora :
+                     (wp == ID_M_PERC_SF ? "/exwin/bin/" : "/exwin/icon/"));
+            if (ex_dlg_apri(v, sizeof(v)) && v[0]) { ex_set_text(c, v); anteprima(); }
+            break;
+        }
+        if (wp == ID_M_APPLICA) { gest_salva(); break; }
+        if (wp == ID_M_SALVA)   { if (gest_salva()) { gest_via(); return 0; } break; }
+        if (wp == ID_M_CHIUDI)  { return gest_proc(f, EXM_CLOSE, 0, 0); }
         return 0;
 
     default:
         return ex_default_proc(f, msg, wp, lp);
     }
-
     ex_default_proc(f, EXM_PAINT, 0, 0);
     return 0;
 }
 
 static void gest_apri(void)
 {
-    int x, y;
+    int x, y, cx = 300, cw = GEST_W - 300 - 10;
 
-    /* Gia' aperta: si porta davanti invece di aprirne una seconda, che sarebbe
-     * due elenchi della stessa cosa che si contraddicono. */
+    /* Gia' aperta: si porta davanti invece di aprirne una seconda. */
     if (g_gest) { ex_show(g_gest, 1); return; }
+    g_ed = menu_leggi();
+    if (!g_ed) return;
+    g_ed_sel = 0;
+    g_ed_cambiato = 0;
 
     x = (int)g_sw > GEST_W ? ((int)g_sw - GEST_W) / 2 : 0;
     y = (int)g_sh > GEST_H ? ((int)g_sh - GEST_H) / 2 : 0;
+    g_gest = ex_create("window", "Applicazioni del menu", EX_CAPTION | EX_BORDER | EX_CLOSEBOX,
+                       x, y, GEST_W, GEST_H, 0, 0, gest_proc);
+    if (!g_gest) { ex_appmenu_free(g_ed); g_ed = 0; return; }
 
-    g_gest = ex_create("window", "Applicazioni del menu",
-                     EX_CAPTION | EX_BORDER | EX_CLOSEBOX,
-                     x, y, GEST_W, GEST_H, 0, 0, gest_proc);
-    if (!g_gest) return;
+    g_g_albero = ex_create("tree", "", EX_CHILD, 8, 8, 282, GEST_H - 112, g_gest, ID_M_ALBERO, 0);
+    ex_tree_allow_drag(g_g_albero, 1);
 
-    g_gest_lista = ex_create("list", "", EX_CHILD,
-                           6, 6, GEST_W - 12, GEST_H - 126,
-                           g_gest, ID_G_LISTA, 0);
+    ex_create("label", "Nome", EX_CHILD, cx, 12, 90, 16, g_gest, 0, 0);
+    g_g_nome = ex_create("textbox", "", EX_CHILD, cx + 92, 8, cw - 92, 24, g_gest, ID_M_NOME, 0);
+    ex_create("label", "Programma", EX_CHILD, cx, 44, 90, 16, g_gest, 0, 0);
+    g_g_perc = ex_create("textbox", "", EX_CHILD, cx + 92, 40, cw - 92 - 74, 24, g_gest, ID_M_PERC, 0);
+    g_g_perc_sf = ex_create("button", "Sfoglia", EX_CHILD, cx + cw - 70, 40, 70, 24, g_gest, ID_M_PERC_SF, 0);
+    ex_create("label", "Icona", EX_CHILD, cx, 76, 90, 16, g_gest, 0, 0);
+    g_g_icona = ex_create("textbox", "", EX_CHILD, cx + 92, 72, cw - 92 - 74, 24, g_gest, ID_M_ICONA, 0);
+    g_g_icona_sf = ex_create("button", "Sfoglia", EX_CHILD, cx + cw - 70, 72, 70, 24, g_gest, ID_M_ICONA_SF, 0);
+    ex_create("label", "Nel menu", EX_CHILD, cx, 108, 90, 16, g_gest, 0, 0);
+    g_g_anteprima = ex_create("menuitem", "", EX_CHILD, cx + 92, 104, MENU_W - 8, VOCE_H - 2, g_gest, 0, 0);
+    ex_create("label", "Memoria (MB)", EX_CHILD, cx, 140, 90, 16, g_gest, 0, 0);
+    g_g_ram = ex_create("textbox", "", EX_CHILD, cx + 92, 136, 80, 24, g_gest, ID_M_RAM, 0);
+    g_g_auto = ex_create("checkbox", "Parte da solo, dopo", EX_CHILD,
+                         cx, 172, 168, 20, g_gest, ID_M_AUTO, 0);
+    g_g_sec = ex_create("textbox", "0", EX_CHILD, cx + 172, 168, 44, 24, g_gest, ID_M_SEC, 0);
+    ex_create("label", "secondi", EX_CHILD, cx + 222, 172, cw - 222, 16, g_gest, 0, 0);
+    ex_create("label", "(con la scrivania, anche se nascosto)", EX_CHILD, cx + 20, 194, cw - 20, 16,
+              g_gest, 0, 0);
+    g_g_nasc = ex_create("checkbox", "Nascosto: non nel menu", EX_CHILD, cx, 220, cw, 20,
+                         g_gest, ID_M_NASC, 0);
 
-    ex_create("button", "Aggiungi...", EX_CHILD,
-            6, GEST_H - 114, 110, 24, g_gest, ID_G_AGG, 0);
-    ex_create("button", "Togli", EX_CHILD,
-            122, GEST_H - 114, 80, 24, g_gest, ID_G_TOGLI, 0);
-    ex_create("button", "Avvio automatico", EX_CHILD,
-            208, GEST_H - 114, 150, 24, g_gest, ID_G_AUTO, 0);
+    ex_create("button", "Nuovo gruppo", EX_CHILD, 8, GEST_H - 98, 120, 26, g_gest, ID_M_GRUPPO, 0);
+    ex_create("button", "Nuovo programma", EX_CHILD, 134, GEST_H - 98, 140, 26, g_gest, ID_M_PROG, 0);
+    ex_create("button", "Togli", EX_CHILD, 280, GEST_H - 98, 80, 26, g_gest, ID_M_TOGLI, 0);
+    ex_create("label", "Trascina per spostare.", EX_CHILD, 368, GEST_H - 92, GEST_W - 376, 16,
+              g_gest, 0, 0);
+    g_g_stato = ex_create("label", "", EX_CHILD, 8, GEST_H - 62, GEST_W - 16, 16, g_gest, 0, 0);
+    ex_create("button", "Salva", EX_CHILD, GEST_W - 270, GEST_H - 34, 80, 26, g_gest, ID_M_SALVA, 0);
+    ex_create("button", "Applica", EX_CHILD, GEST_W - 182, GEST_H - 34, 80, 26, g_gest, ID_M_APPLICA, 0);
+    ex_create("button", "Chiudi", EX_CHILD, GEST_W - 94, GEST_H - 34, 86, 26, g_gest, ID_M_CHIUDI, 0);
 
-    ex_create("label", "L'asterisco segna cio' che parte da solo.", EX_CHILD,
-            6, GEST_H - 86, GEST_W - 12, 16, g_gest, 0, 0);
+    albero_fai();
+    gest_scheda(0);
+    ex_set_timer(g_gest, 500);
+    if (g_menu_errore[0]) {
+        char t[360];
 
-    /* ! IL PERCORSO DEL FILE HA UN'ETICHETTA SUA, e non divide la riga con i
-     * messaggi. Prima erano la stessa: aprendo si leggeva il percorso, al
-     * primo messaggio spariva — e proprio quando serviva sapere QUALE file non
-     * si era riuscito a scrivere. */
-    g_gest_dove = ex_create("label", "", EX_CHILD,
-                          6, GEST_H - 66, GEST_W - 12, 16, g_gest, 0, 0);
+        snprintf(t, sizeof(t), "Il file non si legge (%s): qui c'e' %s.", g_menu_errore,
+                 g_da_txt ? "il vecchio applicazioni.txt" : "un menu vuoto");
+        gest_dico(t);
+    } else if (g_elenco) {
+        char t[300];
 
-    /* ! E LO STATO PRENDE TUTTA LA LARGHEZZA, su una riga sua. Stretto accanto
-     * ai pulsanti, un messaggio un po' lungo finiva SOTTO di loro: si leggeva
-     * «non salvato: non riesco a scrivere» e il resto spariva sotto «Salva». */
-    g_gest_stato = ex_create("label", "", EX_CHILD,
-                           6, GEST_H - 46, GEST_W - 12, 16, g_gest, 0, 0);
-
-    ex_create("button", "Salva", EX_CHILD,
-            GEST_W - 176, GEST_H - 28, 80, 24, g_gest, ID_G_SALVA, 0);
-    ex_create("button", "Chiudi", EX_CHILD,
-            GEST_W - 90, GEST_H - 28, 80, 24, g_gest, ID_G_CHIUDI, 0);
-
-    gest_mostra();
-    if (g_gest_dove && g_elenco[0]) ex_set_text(g_gest_dove, g_elenco);
+        snprintf(t, sizeof(t), "%s%s", g_elenco, g_da_txt ? " (si crea al primo salvataggio)" : "");
+        gest_dico(t);
+    }
     ex_default_proc(g_gest, EXM_PAINT, 0, 0);
 }
-
 /* -----------------------------------------------------------------------------
  * Il menu di avvio
  *
@@ -978,53 +1025,6 @@ static void arresta(int cosa)
     ex_set_timer(g_arr, 1000);
 }
 
-static void menu_chiudi(void)
-{
-    /* ! IL SOTTOMENU SE NE VA COL PADRE. E' una finestra a se', quindi
-     * chiudere il menu senza chiudere lui lascerebbe sullo schermo un elenco
-     * che non appartiene piu' a niente - e che a premerlo avvierebbe ancora i
-     * suoi programmi. */
-    if (g_sotto) { ex_destroy(g_sotto); g_sotto = 0; }
-    if (g_menu)  { ex_destroy(g_menu);  g_menu = 0; }
-    g_mv_n = 0;
-    g_da_tastiera = 0;
-}
-
-/* =============================================================================
- * LE CATEGORIE, E IL SOTTOMENU CHE SI APRE DI LATO
- *
- * ! LE CATEGORIE NON SONO UN ELENCO A PARTE: si ricavano dalle voci, nell'ordine
- * in cui compaiono nel file. Tenerne una seconda lista vorrebbe dire una lista
- * da tenere d'accordo con la prima, e una categoria rimasta vuota perche'
- * qualcuno ha tolto l'ultima applicazione che c'era dentro.
- * ========================================================================== */
-static char         g_cat[APP_MAX][32];
-static unsigned int g_cat_n;
-
-static void categorie_raccogli(void)
-{
-    unsigned int i, k;
-
-    g_cat_n = 0;
-    for (i = 0; i < g_app_n; i++) {
-        if (!g_app[i].categoria[0]) continue;
-
-        for (k = 0; k < g_cat_n; k++)
-            if (strcmp(g_cat[k], g_app[i].categoria) == 0) break;
-
-        if (k == g_cat_n && g_cat_n < APP_MAX) {
-            strncpy(g_cat[g_cat_n], g_app[i].categoria, sizeof(g_cat[0]) - 1);
-            g_cat[g_cat_n][sizeof(g_cat[0]) - 1] = '\0';
-            g_cat_n++;
-        }
-    }
-}
-
-/* L'icona di una voce, aperta la prima volta che serve.
- *
- * ! SI APRE UNA VOLTA SOLA ANCHE SE NON C'E'. Un percorso sbagliato rende 0, e
- * senza questa memoria il menu riproverebbe ad aprire quel file a ogni
- * disegno: una lettura fallita per voce, ogni volta. */
 /* ! THE MENU'S ICONS ARE A CHOICE (pm 0.028, voce 80, the user, 7 November
  * 2026): «in a certain context» the plain list is right, so a checkbox in
  * Impostazioni > Scrivania turns them off; ON by default, a fresh install
@@ -1059,42 +1059,108 @@ static ExWindow     g_ss_c_tipo = 0, g_ss_c_minuti = 0, g_ss_c_testo = 0,
                     g_ss_c_schermo = 0, g_ss_avviso = 0;
 static void ss_avvia(void);
 
-static ExIcon icona_di(App *a)
-{
-    if (a->ic == 0 && a->icona[0]) {
-        a->ic = ex_icon_open(a->icona);
-        if (a->ic == 0) a->icona[0] = '\0';   /* non ci si riprova */
-    }
-    return a->ic;
-}
-
-/* L'icona che rappresenta una categoria: quella della sua prima voce.
- *
- * ! UNA CATEGORIA NON HA UN FILE SUO, e darle una riga nel formato vorrebbe
- * dire un secondo tipo di riga da spiegare a chi scrive il file a mano. La
- * prima voce che ci sta dentro e' una scelta che si capisce da sola. */
-static ExIcon icona_categoria(unsigned int c)
-{
-    unsigned int i;
-
-    for (i = 0; i < g_app_n; i++)
-        if (strcmp(g_app[i].categoria, g_cat[c]) == 0)
-            return icona_di(&g_app[i]);
-    return 0;
-}
-
 /* =============================================================================
  * IL MENU DALLA TASTIERA (9 ottobre 2026)
  *
  * Il tasto Windows o Ctrl+Esc lo aprono; le frecce su e giu' scelgono, la
- * freccia a destra (o Invio, o lo spazio) entra in una categoria, quella a
+ * freccia a destra (o Invio, o lo spazio) entra in un gruppo, quella a
  * sinistra o Esc ne esce, Invio o lo spazio avviano, Esc chiude.
  *
  * Le voci sono bottoni del toolkit, e «scelta» vuol dire «ha il fuoco»: cosi'
  * il riquadro lo disegna il toolkit, ed e' lo stesso che si vede col Tab.
- * Qui si tiene solo l'elenco, nell'ordine in cui le voci stanno sullo schermo:
- * uno per il menu e uno per l'elenco di lato.
+ * Ogni livello tiene le sue righe nell'ordine in cui stanno sullo schermo
+ * (voce 140: i gruppi dentro i gruppi aprono un livello in piu', di lato).
  * ============================================================================= */
+static int liv_di(ExWindow f)
+{
+    int i;
+
+    for (i = 0; i < g_liv_n; i++) if (g_liv[i].fin == f) return i;
+    return -1;
+}
+
+static void liv_voce(Livello *L, ExWindow b, unsigned int id)
+{
+    if (L->n == L->posti) {
+        int           np = L->posti ? L->posti * 2 : 16;
+        ExWindow     *nv = (ExWindow *)realloc(L->voce, (size_t)np * sizeof(ExWindow));
+        unsigned int *ni;
+
+        if (!nv) return;
+        L->voce = nv;
+        ni = (unsigned int *)realloc(L->id, (size_t)np * sizeof(unsigned int));
+        if (!ni) return;
+        L->id = ni;
+        L->posti = np;
+    }
+    L->voce[L->n] = b;
+    L->id[L->n++] = id;
+}
+
+static Livello *liv_nuovo(ExWindow fin, ExAppNode *g, int y)
+{
+    Livello *L;
+
+    if (g_liv_n == g_liv_posti) {
+        int      np = g_liv_posti ? g_liv_posti * 2 : 4;
+        Livello *nl = (Livello *)realloc(g_liv, (size_t)np * sizeof(Livello));
+
+        if (!nl) return 0;
+        g_liv = nl;
+        g_liv_posti = np;
+    }
+    L = &g_liv[g_liv_n++];
+    memset(L, 0, sizeof(*L));
+    L->fin = fin;
+    L->gruppo = g;
+    L->y = y;
+    return L;
+}
+
+/* Closes the levels from `da` on; 0 = the whole menu. ! A SIDE LIST GOES
+ * WITH ITS PARENT: left on the screen it would belong to nothing, and still
+ * start its programs. */
+static void livelli_chiudi(int da)
+{
+    if (da < 0) da = 0;
+    while (g_liv_n > da) {
+        Livello *L = &g_liv[--g_liv_n];
+
+        if (L->fin) ex_destroy(L->fin);
+        free(L->voce);
+        free(L->id);
+        memset(L, 0, sizeof(*L));
+    }
+    if (da == 0) {
+        g_menu = 0;
+        g_da_tastiera = 0;
+        g_nodi_n = 0;
+    }
+}
+
+static void menu_chiudi(void)
+{
+    livelli_chiudi(0);
+}
+
+static unsigned int nodo_id(ExAppNode *n)
+{
+    if (g_nodi_n == g_nodi_posti) {
+        unsigned int np = g_nodi_posti ? g_nodi_posti * 2 : 32;
+        ExAppNode  **nn = (ExAppNode **)realloc(g_nodi, (size_t)np * sizeof(ExAppNode *));
+
+        if (!nn) return 0;
+        g_nodi = nn;
+        g_nodi_posti = np;
+    }
+    g_nodi[g_nodi_n] = n;
+    return ID_NODO + g_nodi_n++;
+}
+
+static ExAppNode *nodo_di(unsigned int id)
+{
+    return (id >= ID_NODO && id - ID_NODO < g_nodi_n) ? g_nodi[id - ID_NODO] : 0;
+}
 
 /* (0.032, voce 122) a "menuitem" of exwin.so: the icon in a square button
  * on the left, the name beside it, a triangle on the groups (EX_SUBMENU) */
@@ -1102,12 +1168,9 @@ static ExWindow crea_voce_st(const char *testo, int x, int y, int w, int h,
                              ExWindow padre, unsigned int id, unsigned int st)
 {
     ExWindow b = ex_create("menuitem", testo, EX_CHILD | st, x, y, w, h, padre, id, 0);
+    int      l = liv_di(padre);
 
-    if (b && padre == g_sotto && g_sotto) {
-        if (g_sv_n < VOCI_MAX) { g_sv[g_sv_n] = b; g_sv_id[g_sv_n++] = id; }
-    } else if (b) {
-        if (g_mv_n < VOCI_MAX) { g_mv[g_mv_n] = b; g_mv_id[g_mv_n++] = id; }
-    }
+    if (b && l >= 0) liv_voce(&g_liv[l], b, id);
     return b;
 }
 
@@ -1117,132 +1180,81 @@ static ExWindow crea_voce(const char *testo, int x, int y, int w, int h,
     return crea_voce_st(testo, x, y, w, h, padre, id, 0);
 }
 
-static void sotto_chiudi(void)
+/* One row of the tree: a group opens a list beside it, a program starts. */
+static void voce_nodo(ExAppNode *c, ExWindow fin, int riga)
 {
-    if (g_sotto) { ex_destroy(g_sotto); g_sotto = 0; }
-    g_sv_n = 0;
+    unsigned int id = nodo_id(c);
+    ExWindow     b;
+
+    if (!id) return;
+    b = crea_voce_st(c->name, 4, 4 + riga * VOCE_H, MENU_W - 8, VOCE_H - 2, fin, id,
+                     c->group ? EX_SUBMENU : 0);
+    if (b && g_vedi_icone) ex_set_icon(b, icona_nodo(c), ICONA_LATO);
 }
 
 static long menu_proc(ExWindow f, unsigned int msg, unsigned int wp, long lp);
 
-/* Apre l'elenco di una categoria ACCANTO alla sua voce.
+/* Apre l'elenco di un gruppo ACCANTO alla sua voce, al livello `l`.
  *
- * ! SI APRE AL CLIC E NON AL PASSAGGIO DEL PUNTATORE, e non e' una scelta di
- * gusto: il server manda il bottone giu' e il bottone su, non il movimento
- * (WIN_EV_MOUSE_MOSSO e' nel protocollo e non lo manda ancora nessuno). Un
- * sottomenu che si aprisse al passaggio, qui, non si aprirebbe mai.
- *
- * ! E STA ACCANTO, NON SOPRA: il menu principale resta visibile, cosi' si vede
- * DA DOVE si e' scesi. E' la stessa forma dei menu a cascata di ogni scrivania
- * dal 1990 in poi. */
-static void sotto_apri(unsigned int c, int y_voce)
+ * ! SI APRE AL CLIC E NON AL PASSAGGIO DEL PUNTATORE (il server manda il
+ * movimento solo a chi lo chiede), e STA ACCANTO, NON SOPRA: il menu resta
+ * visibile, cosi' si vede DA DOVE si e' scesi - i menu a cascata di ogni
+ * scrivania dal 1990 in poi. Un gruppo dentro un gruppo apre un elenco in
+ * piu', di fianco al suo. */
+static void gruppo_apri(ExAppNode *g, int l, int y_voce)
 {
-    unsigned int i, n = 0;
-    int h, y;
+    ExAppNode *c;
+    ExWindow   fin;
+    int        n = 0, h, x, y, riga = 0;
 
-    sotto_chiudi();
-    if (c >= g_cat_n) return;
+    livelli_chiudi(l);
+    for (c = g->first; c; c = c->next) n++;
+    h = (n ? n : 1) * VOCE_H + 8;
 
-    for (i = 0; i < g_app_n; i++)
-        if (strcmp(g_app[i].categoria, g_cat[c]) == 0) n++;
-    if (n == 0) return;
-
-    h = (int)n * VOCE_H + 8;
-
-    /* ! SI ALZA SE NON CI STA, invece di finire sotto il bordo dello schermo.
-     * Una categoria in fondo al menu con dentro otto voci uscirebbe dallo
-     * schermo, e le ultime non si potrebbero premere. */
+    /* ! SI ALZA SE NON CI STA, invece di finire sotto il bordo dello schermo. */
     y = y_voce;
     if (y + h > (int)g_sh - BARRA_H) y = (int)g_sh - BARRA_H - h - 2;
     if (y < 0) y = 0;
+    x = 4 + l * (MENU_W + 2);
+    if (x + MENU_W > (int)g_sw) x = (int)g_sw - MENU_W;
+    if (x < 0) x = 0;
 
-    g_sotto = ex_create("window", "", EX_BORDER | EX_TOPMOST,
-                      4 + MENU_W + 2, y, MENU_W, h, 0, 0, menu_proc);
-    if (!g_sotto) return;
-
-    g_sotto_cat = c;
-    g_sv_n = 0;
-    g_sv_sel = 0;
-
-    n = 0;
-    for (i = 0; i < g_app_n; i++) {
-        ExWindow b;
-
-        if (strcmp(g_app[i].categoria, g_cat[c]) != 0) continue;
-
-        b = crea_voce(g_app[i].nome,
-                    4, 4 + (int)n * VOCE_H, MENU_W - 8, VOCE_H - 2,
-                    g_sotto, ID_VOCE + i);
-        if (g_vedi_icone) ex_set_icon(b, icona_di(&g_app[i]), ICONA_LATO);
-        n++;
-    }
-
-    ex_default_proc(g_sotto, EXM_PAINT, 0, 0);
-    ex_update(g_sotto);
+    fin = ex_create("window", "", EX_BORDER | EX_TOPMOST, x, y, MENU_W, h, 0, 0, menu_proc);
+    if (!fin) return;
+    if (!liv_nuovo(fin, g, y)) { ex_destroy(fin); return; }
+    if (!g->first)
+        ex_create("label", "(vuoto)", EX_CHILD, 12, 8, MENU_W - 24, VOCE_H - 8, fin, 0, 0);
+    for (c = g->first; c; c = c->next) voce_nodo(c, fin, riga++);
+    ex_default_proc(fin, EXM_PAINT, 0, 0);
+    ex_update(fin);
 }
 
 static void menu_apri(void)
 {
-    unsigned int i, riga = 0;
-    int h;
+    ExAppNode *c;
+    int        righe = 0, riga = 0, h;
 
     if (g_menu) { menu_chiudi(); return; }   /* premuto due volte: si chiude */
 
-    categorie_raccogli();
-
-    /* ! «ESCI» E «SPEGNI» CI SONO ANCHE SENZA APPLICAZIONI. Un menu che si
+    /* ! «ESCI» E «SPEGNI» CI SONO ANCHE SENZA APPLICAZIONI: un menu che si
      * rifiutasse di aprirsi perche' l'elenco e' vuoto lascerebbe senza modo
-     * di uscire dalla grafica — e uscire e' proprio cio' che si vuole fare
-     * quando non c'e' niente da avviare. */
-    /* Quattro voci fisse adesso — «Applicazioni...», «Informazioni su»,
-     * «Esci», «Spegni». */
-    /* Sei voci sotto la riga: Informazioni, Impostazioni, Registro, Esci,
-     * Riavvia, Spegni. Il numero sta qui e non sparso nelle posizioni.
-     * ! «Applicazioni...» non c'e' piu' (pm 0.028, voce 80, l'utente): e'
-     * diventato un pulsante della scheda Sistema di Impostazioni, e nel menu
-     * «Applicazioni...» e' ora il GRUPPO dei programmi di tutti i giorni. */
-    /* Quante righe in cima: una per categoria, piu' le voci che non ne hanno
-     * nessuna. Le altre stanno nei sottomenu e non occupano posto qui. */
+     * di uscire dalla grafica. Sei voci sotto la riga: Informazioni,
+     * Impostazioni, Registro, Esci, Riavvia, Spegni. In cima le voci del
+     * menu nell'ordine del file (voce 140): i gruppi aprono un elenco di
+     * lato, i programmi partono. */
+    for (c = g_am ? g_am->menu.first : 0; c; c = c->next) righe++;
+    h = righe * VOCE_H + 8 + 6 * VOCE_H + 6;
+
     {
-        unsigned int fuori = 0;
+        int y = (int)g_sh - BARRA_H - h - 2;
 
-        for (i = 0; i < g_app_n; i++)
-            if (!g_app[i].categoria[0]) fuori++;
-
-        h = (int)((g_cat_n + fuori) * VOCE_H) + 8 + 6 * VOCE_H + 6;
+        if (y < 0) y = 0;
+        g_menu = ex_create("window", "", EX_BORDER | EX_TOPMOST,
+                           4, y, MENU_W, h, 0, 0, menu_proc);
+        if (!g_menu) return;
+        if (!liv_nuovo(g_menu, g_am ? &g_am->menu : 0, y)) { ex_destroy(g_menu); g_menu = 0; return; }
     }
-
-    g_menu_y = (int)g_sh - BARRA_H - h - 2;
-    g_menu = ex_create("window", "", EX_BORDER | EX_TOPMOST,
-                     4, g_menu_y, MENU_W, h, 0, 0, menu_proc);
-    if (!g_menu) return;
-    g_mv_n = 0;
-    g_mv_sel = 0;
-
-    /* ! PRIMA LE CATEGORIE, POI LE VOCI SCIOLTE. Le prime aprono un elenco, le
-     * seconde avviano un programma: mescolarle vorrebbe dire due gesti diversi
-     * a righe alterne. La freccia in fondo al nome dice quali sono quali. */
-    for (i = 0; i < g_cat_n; i++) {
-        ExWindow  b;
-
-        b = crea_voce_st(g_cat[i],
-                    4, 4 + (int)riga * VOCE_H, MENU_W - 8, VOCE_H - 2,
-                    g_menu, ID_CAT + i, EX_SUBMENU);
-        if (g_vedi_icone) ex_set_icon(b, icona_categoria(i), ICONA_LATO);
-        riga++;
-    }
-
-    for (i = 0; i < g_app_n; i++) {
-        ExWindow b;
-
-        if (g_app[i].categoria[0]) continue;    /* sta in un sottomenu */
-
-        b = crea_voce(g_app[i].nome,
-                    4, 4 + (int)riga * VOCE_H, MENU_W - 8, VOCE_H - 2,
-                    g_menu, ID_VOCE + i);
-        if (g_vedi_icone) ex_set_icon(b, icona_di(&g_app[i]), ICONA_LATO);
-        riga++;
-    }
+    for (c = g_am ? g_am->menu.first : 0; c; c = c->next) voce_nodo(c, g_menu, riga++);
 
     /* Una riga a separare le applicazioni da cio' che spegne le cose: sono
      * due categorie diverse, e un clic sbagliato costa molto di piu' da una
@@ -2059,29 +2071,29 @@ static void impostazioni_apri(void)
     ex_default_proc(g_impost, EXM_PAINT, 0, 0);
 }
 
-static void avvia(unsigned int n)
+static void avvia(ExAppNode *a)
 {
     char *argv[2];
 
-    if (n >= g_app_n) return;
-
-    argv[0] = g_app[n].percorso;
+    if (!a || a->group || !a->path) return;
+    argv[0] = percorso_vero(a->path);
     argv[1] = 0;
+    if (!argv[0]) return;
 
     /* @AVVISO-MEMORIA: la soglia sta un decimo sotto quel che la voce chiede,
      * perche' una macchina «da 2 GB» ne dichiara qualcuno in meno. Chi e'
      * stato avvisato qui non deve esserlo una seconda volta dal programma:
      * glielo dice EXWIN_RAM_DETTO. */
-    if (g_app[n].ram_mb) {
+    if (a->ram) {
         MemInfo mi;
 
-        if (meminfo(&mi) == 0 && mi.total_kb / 1024u < g_app[n].ram_mb - g_app[n].ram_mb / 10u) {
+        if (meminfo(&mi) == 0 && mi.total_kb / 1024u < a->ram - a->ram / 10u) {
             char t[280];
 
             snprintf(t, sizeof(t), "Questa macchina ha %u MB di memoria. %s ne vuole almeno "
                      "%u: con meno parte, ma e' lento e puo' fermarsi.",
-                     mi.total_kb / 1024u, g_app[n].nome, g_app[n].ram_mb);
-            if (!ex_dlg_conferma("Memoria", t, "Avvia lo stesso", "Annulla")) return;
+                     mi.total_kb / 1024u, a->name, a->ram);
+            if (!ex_dlg_conferma("Memoria", t, "Avvia lo stesso", "Annulla")) { free(argv[0]); return; }
             setenv("EXWIN_RAM_DETTO", "1", 1);
         }
     }
@@ -2095,62 +2107,66 @@ static void avvia(unsigned int n)
      * dov'e' la casa di chi l'ha premuta, o si tiene i suoi file dove capita. */
     /* A big program goes through the waiting box (ex_spawn_program,
      * @ATTESA-CARICAMENTO): the person sees at once that the click worked. */
-    if (ex_spawn_program(argv[0], argv, strrchr(g_app[n].nome, '/') ?
-                         strrchr(g_app[n].nome, '/') + 1 : g_app[n].nome) < 0) {
+    if (ex_spawn_program(argv[0], argv, strrchr(a->name, '/') ?
+                         strrchr(a->name, '/') + 1 : a->name) < 0) {
         char m[160];
         sprintf(m, "pm: non riesco ad avviare %s", argv[0]);
         log_seriale(m);
     }
     unsetenv("EXWIN_RAM_DETTO");
+    free(argv[0]);
 }
 
-/* Mette il fuoco sulla voce scelta del menu (lato = 0) o dell'elenco di lato. */
-static void voce_scegli(int lato)
+/* Puts the focus on the chosen row of level l. */
+static void voce_scegli(int l)
 {
-    ExWindow fin = lato ? g_sotto : g_menu;
+    Livello *L;
 
-    if (!fin) return;
-    if (lato) { if (g_sv_n > 0) ex_set_focus(g_sv[g_sv_sel]); }
-    else      { if (g_mv_n > 0) ex_set_focus(g_mv[g_mv_sel]); }
-    ex_activate(fin);
-    ex_default_proc(fin, EXM_PAINT, 0, 0);
-    ex_update(fin);
+    if (l < 0 || l >= g_liv_n) return;
+    L = &g_liv[l];
+    if (L->n > 0) ex_set_focus(L->voce[L->sel]);
+    ex_activate(L->fin);
+    ex_default_proc(L->fin, EXM_PAINT, 0, 0);
+    ex_update(L->fin);
 }
 
 static long menu_proc(ExWindow f, unsigned int msg, unsigned int wp, long lp);
 
-/* Un tasto arrivato al menu o all'elenco di lato. 1 se era per noi. */
+/* A key for the menu: it goes to the deepest level that has rows. 1 if it
+ * was ours. */
 static int menu_tasto(unsigned int tasto)
 {
     unsigned int k = tasto & KBD_KEY_MASK;
-    int lato = (g_sotto != 0 && g_sv_n > 0);
+    int          l = g_liv_n - 1;
+    Livello     *L;
 
-    if (!g_menu || g_mv_n == 0) return 0;
+    if (!g_menu || l < 0) return 0;
+    while (l > 0 && g_liv[l].n == 0) l--;     /* an empty group: its parent */
+    L = &g_liv[l];
+    if (L->n == 0) return 0;
 
     if (k == KBD_K_DOWN || k == KBD_K_UP) {
-        int passo = (k == KBD_K_DOWN) ? 1 : -1;
-
-        if (lato) g_sv_sel = (g_sv_sel + passo + g_sv_n) % g_sv_n;
-        else      g_mv_sel = (g_mv_sel + passo + g_mv_n) % g_mv_n;
-        voce_scegli(lato);
+        L->sel = (L->sel + (k == KBD_K_DOWN ? 1 : -1) + L->n) % L->n;
+        voce_scegli(l);
         return 1;
     }
-    if (k == 27u || (lato && k == KBD_K_LEFT)) {
-        if (lato) { sotto_chiudi(); voce_scegli(0); }
-        else      menu_chiudi();
+    if (k == 27u || (l > 0 && k == KBD_K_LEFT)) {
+        if (l > 0) { livelli_chiudi(l); voce_scegli(l - 1); }
+        else menu_chiudi();
         return 1;
     }
-    if (k == '\n' || k == '\r' || k == ' ' || (!lato && k == KBD_K_RIGHT)) {
-        unsigned int id = lato ? g_sv_id[g_sv_sel] : g_mv_id[g_mv_sel];
-        int categoria = (!lato && id >= ID_CAT && id < ID_CAT + APP_MAX);
+    if (k == '\n' || k == '\r' || k == ' ' || k == KBD_K_RIGHT) {
+        unsigned int id = L->id[L->sel];
+        ExAppNode   *n = nodo_di(id);
+        int          gruppo = n && n->group;
 
-        if (k == KBD_K_RIGHT && !categoria) return 1;   /* a destra non c'e' niente */
-        if (categoria && g_sotto && g_sotto_cat == id - ID_CAT) {
-            voce_scegli(1);                             /* e' gia' aperta: ci si entra */
-            return 1;
+        if (k == KBD_K_RIGHT && !gruppo) return 1;   /* a destra non c'e' niente */
+        if (gruppo && g_liv_n > l + 1 && g_liv[l + 1].gruppo == n) {
+            if (g_liv[l + 1].n) { g_liv[l + 1].sel = 0; voce_scegli(l + 1); }
+            return 1;                                 /* e' gia' aperto: ci si entra */
         }
-        menu_proc(lato ? g_sotto : g_menu, EXM_COMMAND, id, 0);
-        if (categoria && g_sotto) { g_sv_sel = 0; voce_scegli(1); }
+        menu_proc(L->fin, EXM_COMMAND, id, 0);
+        if (gruppo && g_liv_n > l + 1 && g_liv[l + 1].n) { g_liv[l + 1].sel = 0; voce_scegli(l + 1); }
         return 1;
     }
     return 0;
@@ -2166,15 +2182,16 @@ static long menu_proc(ExWindow f, unsigned int msg, unsigned int wp, long lp)
          * questa apre l'elenco accanto, e il menu deve restare per far vedere
          * da dove si e' scesi. Per questo il controllo sta PRIMA della
          * chiusura, invece che fra le altre voci. */
-        if (wp >= ID_CAT && wp < ID_CAT + APP_MAX) {
-            unsigned int c = wp - ID_CAT;
+        ExAppNode *scelto = nodo_di(wp);
 
-            /* Premuta due volte: si richiude, come il pulsante «Avvio». */
-            if (g_sotto && g_sotto_cat == c) { sotto_chiudi(); return 0; }
+        if (scelto && scelto->group) {
+            int l = liv_di(f), r;
 
-            /* La voce `c` sta alla riga `c` del menu (le categorie sono le
-             * prime): il sottomenu si apre alla sua altezza. */
-            sotto_apri(c, g_menu_y + 4 + (int)c * VOCE_H);
+            if (l < 0) return 0;
+            /* Premuto due volte: si richiude, come il pulsante «Avvio». */
+            if (g_liv_n > l + 1 && g_liv[l + 1].gruppo == scelto) { livelli_chiudi(l + 1); return 0; }
+            for (r = 0; r < g_liv[l].n; r++) if (g_liv[l].id[r] == wp) break;
+            gruppo_apri(scelto, l + 1, g_liv[l].y + 4 + r * VOCE_H);
             return 0;
         }
 
@@ -2258,11 +2275,9 @@ static long menu_proc(ExWindow f, unsigned int msg, unsigned int wp, long lp)
             return 0;
         }
 
-        /* ! QUI SOTTO CI ARRIVA SOLO CIO' CHE NON E' UNA VOCE FISSA, e il
-         * controllo serve: `avvia` prende `wp - ID_VOCE` senza segno, quindi
-         * un id piu' piccolo di ID_VOCE diventerebbe un numero enorme. Il
-         * confronto lo ferma prima. */
-        if (wp >= ID_VOCE) avvia(wp - ID_VOCE);
+        /* Here only what is not a fixed entry: a program of the menu, whose
+         * node was taken before the menu closed (nodo_di). */
+        if (scelto) avvia(scelto);
         return 0;
     }
     return ex_default_proc(f, msg, wp, lp);
@@ -2323,6 +2338,110 @@ static const char *base_di(const char *p)
     return b;
 }
 
+/* The first program of the menu (then of the hidden ones) whose path - or
+ * its last component, if `base` - is `chi`: its icon. */
+static ExIcon icona_in(ExAppNode *in, const char *chi, int base)
+{
+    ExAppNode *c;
+    ExIcon     ic;
+
+    for (c = in->first; c; c = c->next) {
+        if (c->group) { if ((ic = icona_in(c, chi, base)) != 0) return ic; continue; }
+        if (c->path && strcmp(base ? base_di(c->path) : c->path, chi) == 0) {
+            ic = icona_nodo(c);
+            if (ic) return ic;
+        }
+    }
+    return 0;
+}
+
+static ExIcon icona_cerca(const char *chi, int base)
+{
+    ExIcon ic;
+
+    if (!g_am || !chi || !chi[0]) return 0;
+    ic = icona_in(&g_am->menu, chi, base);
+    return ic ? ic : icona_in(&g_am->hidden, chi, base);
+}
+
+/* =============================================================================
+ * PROGRAMS THAT START BY THEMSELVES (voce 140, the user, 30/11/2026):
+ * <autostart> when the desktop is ready, <autostart=30> 30 seconds after; as
+ * many as wanted, in the menu or hidden, in the order of the file. It takes
+ * the place of the old single "@avvio". The delays are checked by the bar's
+ * timer (every 2 s), so a delay is late by 2 s at most.
+ *
+ * ! IF IT DOES NOT START IT IS SAID: nobody asked for it at that moment, and
+ * failing in silence would look like the line was never read.
+ * ============================================================================= */
+typedef struct { char *path; unsigned int quando; } Avvio;
+static Avvio       *g_avvii = 0;
+static unsigned int g_avvii_n = 0, g_avvii_posti = 0;
+
+static void avvio_ora(const char *path)
+{
+    char *av[2], msg[300];
+
+    av[0] = percorso_vero(path);
+    av[1] = 0;
+    if (!av[0]) return;
+    if (ex_spawn_program(av[0], av, 0) < 0) {
+        snprintf(msg, sizeof(msg), "pm: avvio automatico fallito: %s", av[0]);
+        log_seriale(msg);
+        printf("%s\n", msg);
+    } else {
+        snprintf(msg, sizeof(msg), "pm: avvio automatico: %s", av[0]);
+        log_seriale(msg);
+        printf("%s\n", msg);
+    }
+    free(av[0]);
+}
+
+static void avvii_raccogli(ExAppNode *in, unsigned int ora)
+{
+    ExAppNode *c;
+
+    for (c = in->first; c; c = c->next) {
+        if (c->group) { avvii_raccogli(c, ora); continue; }
+        if (c->autostart < 0 || !c->path) continue;
+        if (c->autostart == 0) { avvio_ora(c->path); continue; }
+        if (g_avvii_n == g_avvii_posti) {
+            unsigned int np = g_avvii_posti ? g_avvii_posti * 2 : 8;
+            Avvio       *na = (Avvio *)realloc(g_avvii, np * sizeof(Avvio));
+
+            if (!na) continue;
+            g_avvii = na;
+            g_avvii_posti = np;
+        }
+        g_avvii[g_avvii_n].path = strdup(c->path);
+        g_avvii[g_avvii_n].quando = ora + (unsigned int)c->autostart * 1000u;
+        if (g_avvii[g_avvii_n].path) g_avvii_n++;
+    }
+}
+
+static void avvii_prepara(void)
+{
+    unsigned int ora = uptime_ms();
+
+    if (!g_am) return;
+    avvii_raccogli(&g_am->menu, ora);
+    avvii_raccogli(&g_am->hidden, ora);
+}
+
+/* From the bar's timer: the delayed ones whose time came, in order. */
+static void avvii_controlla(void)
+{
+    unsigned int i = 0, ora = uptime_ms();
+
+    while (i < g_avvii_n) {
+        if ((int)(ora - g_avvii[i].quando) < 0) { i++; continue; }
+        avvio_ora(g_avvii[i].path);
+        free(g_avvii[i].path);
+        memmove(&g_avvii[i], &g_avvii[i + 1], (g_avvii_n - i - 1) * sizeof(Avvio));
+        g_avvii_n--;
+    }
+}
+
 static ExIcon icona_del_pid(unsigned int pid)
 {
     ProcInfo     pi[PROCINFO_MAX_BATCH];
@@ -2344,9 +2463,7 @@ static ExIcon icona_del_pid(unsigned int pid)
     }
     if (!nome || !nome[0]) return 0;
 
-    for (i = 0; i < g_app_n; i++)
-        if (strcmp(base_di(g_app[i].percorso), nome) == 0) return icona_di(&g_app[i]);
-    return 0;
+    return icona_cerca(nome, 1);
 }
 
 static void vb_disponi(void)
@@ -2744,7 +2861,7 @@ static long barra_proc(ExWindow f, unsigned int msg, unsigned int wp, long lp)
      * nuovo, lo chiude. */
     if (msg == EXM_SYSTEM && wp == 1) {
         menu_apri();
-        if (g_menu) { g_da_tastiera = 1; g_mv_sel = 0; voce_scegli(0); }
+        if (g_menu) { g_da_tastiera = 1; g_liv[0].sel = 0; voce_scegli(0); }
         return 0;
     }
 
@@ -2776,6 +2893,7 @@ static long barra_proc(ExWindow f, unsigned int msg, unsigned int wp, long lp)
 
     if (msg == EXM_TIMER) {
         foto_controlla(); raccogli_figli(); wifi_controlla(f); ss_controlla();
+        avvii_controlla();
         return 0;
     }
 
@@ -2966,14 +3084,10 @@ static unsigned int desk_firma_agg(unsigned int h, const char *s)
     return (h ^ '|') * 16777619u;
 }
 
-/* The program's icon from applicazioni.txt, matching the path. */
+/* The program's icon from the menu, matching the path. */
 static ExIcon desk_icona_app(const char *prog)
 {
-    unsigned int i;
-
-    for (i = 0; i < g_app_n; i++)
-        if (strcmp(g_app[i].percorso, prog) == 0) return icona_di(&g_app[i]);
-    return 0;
+    return icona_cerca(prog, 0);
 }
 
 static void desk_lnk_leggi(VoceDesk *v)
@@ -3856,24 +3970,7 @@ int main(int argc, char **argv)
      * kernel monta il lettore come radice solo quando non c'e' il floppy.
      * Cercare solo il primo vorrebbe dire una scrivania senza applicazioni
      * ogni volta che si prova il CD — e il menu vuoto non dice perche'. */
-    applicazioni_leggi("/exwin/lib/applicazioni.txt");
-    if (g_app_n == 0 && g_avvio[0] == '\0')
-        applicazioni_leggi("/cdrom/exwin/lib/applicazioni.txt");
-
-    /* ! E I PERCORSI DELLE APPLICAZIONI SEGUONO L'ELENCO. Se l'elenco l'abbiamo
-     * trovato sul CD, anche i programmi stanno li': un elenco che dice
-     * /exwin/bin/filemgr letto da /cdrom fa premere una voce che non avvia
-     * niente. */
-    if (g_app_n && g_da_cdrom) {
-        unsigned int k;
-        for (k = 0; k < g_app_n; k++)
-            if (strncmp(g_app[k].percorso, "/exwin/", 7) == 0) {
-                char t[96];
-                strcpy(t, "/cdrom");
-                strncat(t, g_app[k].percorso, sizeof(t) - 8);
-                strncpy(g_app[k].percorso, t, sizeof(g_app[0].percorso) - 1);
-            }
-    }
+    elenco_carica();
 
     /* La scrivania: una finestra come le altre, con lo stile che la tiene
      * sotto. E' il motivo per cui uno sfondo non e' un caso a parte. */
@@ -3963,7 +4060,7 @@ int main(int argc, char **argv)
 
     ex_default_proc(g_barra, EXM_PAINT, 0, 0);
 
-    printf("pm: scrivania attiva, %u applicazioni nel menu\n", g_app_n);
+    printf("pm: scrivania attiva, %u applicazioni nel menu\n", g_am ? ex_appmenu_count(&g_am->menu) : 0u);
 
     /* A video mode on trial (svga.drv -prova): 30 seconds to keep it. */
     video_prova_chiedi();
@@ -4009,36 +4106,7 @@ int main(int argc, char **argv)
      * esplicitamente in quel momento: se fallisse in silenzio, chi lo ha
      * configurato penserebbe che la direttiva non sia stata nemmeno letta.
      * ===================================================================== */
-    if (g_avvio[0]) {
-        char *av[2];
-        char  perc[96];
-
-        strncpy(perc, g_avvio, sizeof(perc) - 1);
-        perc[sizeof(perc) - 1] = '\0';
-
-        /* I percorsi seguono l'elenco, come per le voci: vedi sopra. */
-        if (g_da_cdrom && strncmp(perc, "/exwin/", 7) == 0) {
-            char t[96];
-
-            strcpy(t, "/cdrom");
-            strncat(t, g_avvio, sizeof(t) - 8);
-            strncpy(perc, t, sizeof(perc) - 1);
-            perc[sizeof(perc) - 1] = '\0';
-        }
-
-        av[0] = perc;
-        av[1] = 0;
-
-        if (ex_spawn_program(av[0], av, 0) < 0) {
-            char msg[160];
-
-            sprintf(msg, "pm: avvio automatico fallito: %s", perc);
-            log_seriale(msg);
-            printf("pm: avvio automatico fallito: %s\n", perc);
-        } else {
-            printf("pm: avvio automatico: %s\n", perc);
-        }
-    }
+    avvii_prepara();
 
     while (ex_get_message(&m)) ex_dispatch(&m);
 

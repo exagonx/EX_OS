@@ -3595,6 +3595,24 @@ static int32_t exec_con_argv(const char *kpath, char **uargv, char **uenvp)
         }
     }
     shm_cleanup_process(proc);
+    /* ! THE HARDWARE GOES WITH THE OLD PROGRAM (30 November 2026). A driver
+     * that exec'd a plain program left it its ports - ioport_in answered
+     * the new program, which is no driver - and its claims, so the card was
+     * held by a program that cannot drive it and a new driver got EBUSY
+     * (tools/prova_hw_proprieta.sh). The new image starts with nothing, as
+     * at birth: no windows, no claims, no IRQ, the I/O bitmap closed on this
+     * processor now (elf_load already put io_diretto to 0). The MMIO
+     * windows went with the old space above. */
+    proc->io_finestre_n = 0;
+    hw_risorse_rilascia(proc->tgid ? proc->tgid : proc->pid);
+    irq_unbind_process(proc->pid);
+    {
+        uintptr_t flag = read_eflags();
+
+        interrupts_disable();
+        ioport_mappa_per(proc);
+        if (flag & 0x200u) interrupts_enable();
+    }
     /* ! THE DESCRIPTORS GO NOW, THE OTHER THREADS GONE (0.349): what has
      * FD_CLOEXEC closes, as on every Unix (before, fork + exec handed the
      * new program the pipe that should have closed: syscall.h). And the
@@ -7389,6 +7407,30 @@ int32_t sys_ioport_bind(InterruptFrame *frame)
         return ERR(EINVAL);
     }
 
+    /* ! ROOM FIRST, THEN THE CLAIM (30 November 2026). The claim came
+     * first, and a window refused afterwards (no room) stayed claimed: the
+     * card was nobody's to use and every other driver got EBUSY
+     * (tools/prova_hw_proprieta.sh). The list doubles; it is swapped with
+     * interrupts off because sched_switch_to reads it (ioport_mappa_per). */
+    for (i = 0; i < self->io_finestre_n; i++)
+        if (self->io_finestre[i].base == base && self->io_finestre[i].count == count) break;
+    if (i == self->io_finestre_n && self->io_finestre_n >= self->io_finestre_posti) {
+        uint32_t    posti = self->io_finestre_posti ? self->io_finestre_posti * 2u : 4u;
+        IoFinestra *nuove = (IoFinestra *)kmalloc(posti * sizeof(IoFinestra));
+        IoFinestra *vecchie;
+        uintptr_t   flag;
+
+        if (nuove == NULL) return ERR(ENOMEM);
+        flag = read_eflags();
+        interrupts_disable();
+        for (i = 0; i < self->io_finestre_n; i++) nuove[i] = self->io_finestre[i];
+        vecchie = self->io_finestre;
+        self->io_finestre = nuove;
+        self->io_finestre_posti = posti;
+        if (flag & 0x200u) interrupts_enable();
+        if (vecchie) kfree(vecchie);
+    }
+
     /* one card, one driver (0.374): see hw_rivendica */
     rc = hw_rivendica(self, HW_PORTE, base, base + count, cond);
     if (rc != 0) return rc;
@@ -7407,12 +7449,6 @@ int32_t sys_ioport_bind(InterruptFrame *frame)
     for (i = 0; i < self->io_finestre_n; i++) {
         if (self->io_finestre[i].base  == base &&
             self->io_finestre[i].count == count) return 0;
-    }
-
-    if (self->io_finestre_n >= IO_FINESTRE_MAX) {
-        klog(LOG_WARN, "SYSCALL ioport_bind: PID %u ha gia' %u finestre",
-             self->pid, self->io_finestre_n);
-        return ERR(ENOSPC);
     }
 
     self->io_finestre[self->io_finestre_n].base  = base;

@@ -132,6 +132,58 @@ EXWIN_CONTROL(MenuItem,  "menuitem");
 
 #undef EXWIN_CONTROL
 
+/* The grid (exwin.so 0.034): the C functions, with the handle inside. */
+class Grid : public Object {
+public:
+    Grid(ExWindow parent, const char *title, int x, int y, int w, int h_, unsigned int id = 0)
+    { h = ex_create("grid", title, EX_CHILD, x, y, w, h_, parent, id, 0); }
+
+    int  set_col(unsigned int c, const char *title, int type, int width = 0)
+                                                { return ex_grid_set_col(h, c, title, type, width); }
+    int  set_rows(unsigned int n)               { return ex_grid_set_rows(h, n); }
+    unsigned int rows() const                   { return ex_grid_rows(h); }
+    unsigned int cols() const                   { return ex_grid_cols(h); }
+    int  add_row()                              { return ex_grid_add_row(h); }
+    int  set_text(unsigned int r, unsigned int c, const char *t) { return ex_grid_set_text(h, r, c, t); }
+    int  get_text(unsigned int r, unsigned int c, char *buf, unsigned int n) const
+                                                { return ex_grid_get_text(h, r, c, buf, n); }
+    int  set_int(unsigned int r, unsigned int c, long v)        { return ex_grid_set_int(h, r, c, v); }
+    int  get_int(unsigned int r, unsigned int c, long *v) const { return ex_grid_get_int(h, r, c, v); }
+    int  set_double(unsigned int r, unsigned int c, double v)   { return ex_grid_set_double(h, r, c, v); }
+    int  get_double(unsigned int r, unsigned int c, double *v) const { return ex_grid_get_double(h, r, c, v); }
+    void show_name(bool v = true)               { ex_grid_show_name(h, v ? 1 : 0); }
+    void on_change(ExGridCheck fn)              { ex_grid_on_change(h, fn); }
+    int  set_row_tag(unsigned int r, unsigned long t) { return ex_grid_set_row_tag(h, r, t); }
+    unsigned long row_tag(unsigned int r) const { return ex_grid_get_row_tag(h, r); }
+};
+
+/* The tree (exwin.so 0.035). */
+class Tree {
+public:
+    ExWindow h;
+    Tree(ExWindow w = 0) : h(w) {}
+    ExTreeItem add(ExTreeItem parent, const char *t)          { return ex_tree_add(h, parent, t); }
+    ExTreeItem insert(ExTreeItem p, ExTreeItem after, const char *t) { return ex_tree_insert(h, p, after, t); }
+    int  remove(ExTreeItem i)                                 { return ex_tree_remove(h, i); }
+    void clear()                                              { ex_tree_clear(h); }
+    unsigned int count() const                                { return ex_tree_count(h); }
+    int  set_text(ExTreeItem i, const char *t)                { return ex_tree_set_text(h, i, t); }
+    int  get_text(ExTreeItem i, char *b, unsigned int n) const { return ex_tree_get_text(h, i, b, n); }
+    int  set_data(ExTreeItem i, unsigned long d)              { return ex_tree_set_data(h, i, d); }
+    unsigned long data(ExTreeItem i) const                    { return ex_tree_get_data(h, i); }
+    int  set_icon(ExTreeItem i, ExIcon ic)                    { return ex_tree_set_icon(h, i, ic); }
+    int  set_folder(ExTreeItem i, bool on = true)             { return ex_tree_set_folder(h, i, on ? 1 : 0); }
+    int  expand(ExTreeItem i, bool on = true)                 { return ex_tree_expand(h, i, on ? 1 : 0); }
+    ExTreeItem selected() const                               { return ex_tree_get_selected(h); }
+    ExTreeItem event_item() const                             { return ex_tree_event_item(h); }
+    int  select(ExTreeItem i)                                 { return ex_tree_select(h, i); }
+    ExTreeItem parent(ExTreeItem i) const                     { return ex_tree_parent(h, i); }
+    ExTreeItem first_child(ExTreeItem i) const                { return ex_tree_first_child(h, i); }
+    ExTreeItem next(ExTreeItem i) const                       { return ex_tree_next(h, i); }
+    int  move(ExTreeItem i, ExTreeItem p, ExTreeItem after)   { return ex_tree_move(h, i, p, after); }
+    void allow_drag(bool on = true)                           { ex_tree_allow_drag(h, on ? 1 : 0); }
+};
+
 /* The message loop, as in C but in one line. */
 inline int run()
 {
@@ -141,6 +193,33 @@ inline int run()
 }
 
 inline void quit(int code = 0) { ex_quit(code); }
+
+/* The Start menu file (voce 140, ex_appmenu_* in appmenu.h): owns the tree,
+ * frees it when it goes. Not copied; moved with release(). */
+class AppMenu {
+public:
+    ExAppMenu *m;
+    AppMenu() : m(ex_appmenu_new()) {}
+    explicit AppMenu(ExAppMenu *p) : m(p) {}
+    ~AppMenu()                                     { ex_appmenu_free(m); }
+    bool ok() const                                { return m != 0; }
+    ExAppMenu *release()                           { ExAppMenu *p = m; m = 0; return p; }
+    bool load(const char *path, char *err = 0, unsigned int n = 0)
+        { ex_appmenu_free(m); m = ex_appmenu_load(path, err, n); return m != 0; }
+    bool load_system(int *from_txt = 0, char *err = 0, unsigned int n = 0)
+        { ex_appmenu_free(m); m = ex_appmenu_load_system(from_txt, err, n); return m != 0; }
+    bool save(const char *path, char *err = 0, unsigned int n = 0) const
+        { return ex_appmenu_save(m, path, err, n) == 0; }
+    ExAppNode *menu()                              { return m ? &m->menu : 0; }
+    ExAppNode *hidden()                            { return m ? &m->hidden : 0; }
+    ExAppNode *find(const char *path)              { return ex_appmenu_find(m, path); }
+    ExAppNode *add_line(const char *line)          { return ex_appmenu_add_line(m, line); }
+    int  merge(const AppMenu &src, int (*keep)(const char *) = 0, int how = 0)
+        { return ex_appmenu_merge(m, src.m, keep, how); }
+private:
+    AppMenu(const AppMenu &);
+    AppMenu &operator=(const AppMenu &);
+};
 
 /* The Italian names of before 3 October 2026, deprecated. */
 typedef Object    Oggetto;

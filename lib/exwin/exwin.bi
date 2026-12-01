@@ -221,11 +221,140 @@ declare function ex_draw_image cdecl alias "ex_draw_image" ( _
 
 declare sub ex_screen_size cdecl alias "ex_screen_size" (byval larghezza as ulong ptr, byval altezza as ulong ptr)
 
+'' --- La griglia (exwin.so 0.034, voce 141) ----------------------------------
+''
+'' ex_create("grid", "Nome", EX_CHILD, x, y, w, h, finestra, id, 0); vedi
+'' exwin.h. Ogni colonna ha un tipo; righe e colonne contano da 0.
+'' ! long in FreeBASIC e' 32 bit anche a 64, il long di C a 64 bit no: per
+'' ex_grid_set_int e ex_grid_get_int si usa integer, che segue la macchina.
+const EX_GRID_TEXT = 0
+const EX_GRID_INT = 1
+const EX_GRID_DOUBLE = 2
+const EX_GRID_DATE = 3
+const EX_GRID_BOOL = 4
+const EX_GRID_SELECT = 1
+const EX_GRID_CHANGED = 2
+const EX_GRID_HEADER = 3
+#define EX_GRID_EVENT(lp) (cint((lp) and &hFF))
+type ExGridCheck as function cdecl (byval g as ExWindow, byval r as ulong, _
+    byval c as ulong, byval t as const zstring ptr) as long
+declare function ex_grid_set_cols cdecl alias "ex_grid_set_cols" (byval g as ExWindow, byval n as ulong) as long
+declare function ex_grid_cols cdecl alias "ex_grid_cols" (byval g as ExWindow) as ulong
+declare function ex_grid_set_col cdecl alias "ex_grid_set_col" (byval g as ExWindow, byval c as ulong, _
+    byval titolo as const zstring ptr, byval tipo as long, byval larg as long) as long
+declare function ex_grid_get_col_width cdecl alias "ex_grid_get_col_width" (byval g as ExWindow, byval c as ulong) as long
+declare function ex_grid_set_col_readonly cdecl alias "ex_grid_set_col_readonly" (byval g as ExWindow, byval c as ulong, byval si as long) as long
+declare function ex_grid_set_rows cdecl alias "ex_grid_set_rows" (byval g as ExWindow, byval n as ulong) as long
+declare function ex_grid_rows cdecl alias "ex_grid_rows" (byval g as ExWindow) as ulong
+declare function ex_grid_add_row cdecl alias "ex_grid_add_row" (byval g as ExWindow) as long
+declare function ex_grid_insert_row cdecl alias "ex_grid_insert_row" (byval g as ExWindow, byval r as ulong) as long
+declare function ex_grid_delete_row cdecl alias "ex_grid_delete_row" (byval g as ExWindow, byval r as ulong) as long
+declare sub ex_grid_clear cdecl alias "ex_grid_clear" (byval g as ExWindow)
+declare function ex_grid_set_text cdecl alias "ex_grid_set_text" (byval g as ExWindow, byval r as ulong, _
+    byval c as ulong, byval t as const zstring ptr) as long
+declare function ex_grid_get_text cdecl alias "ex_grid_get_text" (byval g as ExWindow, byval r as ulong, _
+    byval c as ulong, byval buf as zstring ptr, byval misura as ulong) as long
+declare function ex_grid_set_int cdecl alias "ex_grid_set_int" (byval g as ExWindow, byval r as ulong, _
+    byval c as ulong, byval v as integer) as long
+declare function ex_grid_get_int cdecl alias "ex_grid_get_int" (byval g as ExWindow, byval r as ulong, _
+    byval c as ulong, byval v as integer ptr) as long
+declare function ex_grid_set_double cdecl alias "ex_grid_set_double" (byval g as ExWindow, byval r as ulong, _
+    byval c as ulong, byval v as double) as long
+declare function ex_grid_get_double cdecl alias "ex_grid_get_double" (byval g as ExWindow, byval r as ulong, _
+    byval c as ulong, byval v as double ptr) as long
+declare function ex_grid_get_cursor cdecl alias "ex_grid_get_cursor" (byval g as ExWindow, byval r as ulong ptr, byval c as ulong ptr) as long
+declare function ex_grid_set_cursor cdecl alias "ex_grid_set_cursor" (byval g as ExWindow, byval r as ulong, byval c as ulong) as long
+declare sub ex_grid_show_name cdecl alias "ex_grid_show_name" (byval g as ExWindow, byval si as long)
+declare sub ex_grid_show_headers cdecl alias "ex_grid_show_headers" (byval g as ExWindow, byval colonne as long, byval numeri as long)
+declare sub ex_grid_on_change cdecl alias "ex_grid_on_change" (byval g as ExWindow, byval fn as ExGridCheck)
+declare function ex_grid_is_editing cdecl alias "ex_grid_is_editing" (byval g as ExWindow) as long
+declare function ex_grid_set_row_tag cdecl alias "ex_grid_set_row_tag" (byval g as ExWindow, byval r as ulong, byval tag as uinteger) as long
+declare function ex_grid_get_row_tag cdecl alias "ex_grid_get_row_tag" (byval g as ExWindow, byval r as ulong) as uinteger
+
+'' The tree (exwin.so 0.035); ExTreeItem is a C unsigned long: uinteger
+'' ! The events are EX_TREE_EV_*, not EX_TREE_SELECT as in C: FreeBASIC does
+'' not see case, and EX_TREE_SELECT would be ex_tree_select.
+const EX_TREE_EV_SELECT = 1
+const EX_TREE_EV_ACTIVATE = 2
+const EX_TREE_EV_EXPAND = 3
+const EX_TREE_EV_MOVED = 4
+#define EX_TREE_LAST (not cuint(0))
+#define EX_TREE_EVENT(lp) ((lp) and &hFF)
+declare function ex_tree_add cdecl alias "ex_tree_add" (byval t as ExWindow, byval parent as uinteger, byval testo as const zstring ptr) as uinteger
+declare function ex_tree_insert cdecl alias "ex_tree_insert" (byval t as ExWindow, byval parent as uinteger, byval dopo as uinteger, byval testo as const zstring ptr) as uinteger
+declare function ex_tree_remove cdecl alias "ex_tree_remove" (byval t as ExWindow, byval i as uinteger) as long
+declare sub ex_tree_clear cdecl alias "ex_tree_clear" (byval t as ExWindow)
+declare function ex_tree_count cdecl alias "ex_tree_count" (byval t as ExWindow) as ulong
+declare function ex_tree_set_text cdecl alias "ex_tree_set_text" (byval t as ExWindow, byval i as uinteger, byval testo as const zstring ptr) as long
+declare function ex_tree_get_text cdecl alias "ex_tree_get_text" (byval t as ExWindow, byval i as uinteger, byval buf as zstring ptr, byval n as ulong) as long
+declare function ex_tree_set_data cdecl alias "ex_tree_set_data" (byval t as ExWindow, byval i as uinteger, byval d as uinteger) as long
+declare function ex_tree_get_data cdecl alias "ex_tree_get_data" (byval t as ExWindow, byval i as uinteger) as uinteger
+declare function ex_tree_set_icon cdecl alias "ex_tree_set_icon" (byval t as ExWindow, byval i as uinteger, byval ic as ulong) as long
+declare function ex_tree_set_folder cdecl alias "ex_tree_set_folder" (byval t as ExWindow, byval i as uinteger, byval si as long) as long
+declare function ex_tree_is_folder cdecl alias "ex_tree_is_folder" (byval t as ExWindow, byval i as uinteger) as long
+declare function ex_tree_expand cdecl alias "ex_tree_expand" (byval t as ExWindow, byval i as uinteger, byval si as long) as long
+declare function ex_tree_is_expanded cdecl alias "ex_tree_is_expanded" (byval t as ExWindow, byval i as uinteger) as long
+declare function ex_tree_get_selected cdecl alias "ex_tree_get_selected" (byval t as ExWindow) as uinteger
+declare function ex_tree_event_item cdecl alias "ex_tree_event_item" (byval t as ExWindow) as uinteger
+declare function ex_tree_select cdecl alias "ex_tree_select" (byval t as ExWindow, byval i as uinteger) as long
+declare function ex_tree_parent cdecl alias "ex_tree_parent" (byval t as ExWindow, byval i as uinteger) as uinteger
+declare function ex_tree_first_child cdecl alias "ex_tree_first_child" (byval t as ExWindow, byval i as uinteger) as uinteger
+declare function ex_tree_next cdecl alias "ex_tree_next" (byval t as ExWindow, byval i as uinteger) as uinteger
+declare function ex_tree_prev cdecl alias "ex_tree_prev" (byval t as ExWindow, byval i as uinteger) as uinteger
+declare function ex_tree_move cdecl alias "ex_tree_move" (byval t as ExWindow, byval i as uinteger, byval p as uinteger, byval dopo as uinteger) as long
+declare sub ex_tree_allow_drag cdecl alias "ex_tree_allow_drag" (byval t as ExWindow, byval si as long)
+
+'' The Start menu file /exwin/lib/applicazioni.cfg (voce 140, appmenu.h)
+type ExAppNode
+    group as long                 '' 1 = <submenu>, 0 = <program>
+    name as zstring ptr
+    path as zstring ptr
+    icon as zstring ptr
+    ram as ulong                  '' MB, 0 = not said
+    autostart as long             '' -1 = no, else seconds after the desktop
+    other as zstring ptr
+    data_ as any ptr
+    parent as ExAppNode ptr
+    first as ExAppNode ptr
+    last as ExAppNode ptr
+    next_ as ExAppNode ptr
+    prev as ExAppNode ptr
+end type
+type ExAppMenu
+    menu as ExAppNode
+    hidden as ExAppNode
+end type
+#define EX_APPMENU_CFG "/exwin/lib/applicazioni.cfg"
+#define EX_APPMENU_TXT "/exwin/lib/applicazioni.txt"
+#define EX_APP_NAME 0
+#define EX_APP_PATH 1
+#define EX_APP_ICON 2
+#define EX_MERGE_AUTOSTART 1
+#define EX_MERGE_HIDDEN    2
+declare function ex_appmenu_load cdecl alias "ex_appmenu_load" (byval path as const zstring ptr, byval err_ as zstring ptr, byval n as ulong) as ExAppMenu ptr
+declare function ex_appmenu_load_txt cdecl alias "ex_appmenu_load_txt" (byval path as const zstring ptr, byval err_ as zstring ptr, byval n as ulong) as ExAppMenu ptr
+declare function ex_appmenu_load_system cdecl alias "ex_appmenu_load_system" (byval from_txt as long ptr, byval err_ as zstring ptr, byval n as ulong) as ExAppMenu ptr
+declare function ex_appmenu_save cdecl alias "ex_appmenu_save" (byval m as const ExAppMenu ptr, byval path as const zstring ptr, byval err_ as zstring ptr, byval n as ulong) as long
+declare function ex_appmenu_new cdecl alias "ex_appmenu_new" () as ExAppMenu ptr
+declare sub ex_appmenu_free cdecl alias "ex_appmenu_free" (byval m as ExAppMenu ptr)
+declare function ex_appmenu_add cdecl alias "ex_appmenu_add" (byval in_ as ExAppNode ptr, byval after as ExAppNode ptr, byval group as long, byval name_ as const zstring ptr) as ExAppNode ptr
+declare function ex_appmenu_group cdecl alias "ex_appmenu_group" (byval in_ as ExAppNode ptr, byval path as const zstring ptr, byval create as long) as ExAppNode ptr
+declare function ex_appmenu_find cdecl alias "ex_appmenu_find" (byval m as ExAppMenu ptr, byval path as const zstring ptr) as ExAppNode ptr
+declare sub ex_appmenu_remove cdecl alias "ex_appmenu_remove" (byval n as ExAppNode ptr)
+declare function ex_appmenu_move cdecl alias "ex_appmenu_move" (byval n as ExAppNode ptr, byval in_ as ExAppNode ptr, byval after as ExAppNode ptr) as long
+declare function ex_appmenu_set cdecl alias "ex_appmenu_set" (byval n as ExAppNode ptr, byval field as long, byval s as const zstring ptr) as long
+declare function ex_appmenu_count cdecl alias "ex_appmenu_count" (byval in_ as const ExAppNode ptr) as ulong
+declare function ex_appmenu_add_line cdecl alias "ex_appmenu_add_line" (byval m as ExAppMenu ptr, byval line_ as const zstring ptr) as ExAppNode ptr
+declare function ex_appmenu_merge cdecl alias "ex_appmenu_merge" (byval dst as ExAppMenu ptr, byval src as const ExAppMenu ptr, byval keep as function cdecl (byval as const zstring ptr) as long, byval how as long) as long
+declare function ex_appmenu_text cdecl alias "ex_appmenu_text" (byval m as const ExAppMenu ptr, byval l as ulong ptr) as zstring ptr
+
 
 '' =============================================================================
 '' I NOMI ITALIANI, come alias deprecati (3 ottobre 2026): l'API e' in inglese
 '' (tools/exwin-inglese/mappa.txt). Con EXWIN_SENZA_NOMI_ITALIANI definito
 '' prima dell'#include non ci sono.
+'' ! EX_TITOLO and EX_VISIBILE (the styles) are not here: FreeBASIC does not
+'' see case, and they are ex_titolo and ex_visibile. Use EX_CAPTION, EX_VISIBLE.
 '' =============================================================================
 #ifndef EXWIN_SENZA_NOMI_ITALIANI
 #define ExFinestra               ExWindow
@@ -375,10 +504,8 @@ declare sub ex_screen_size cdecl alias "ex_screen_size" (byval larghezza as ulon
 #define EX_ROTELLA_RIGHE         EX_WHEEL_LINES
 #define EX_APRIRE                EX_IS_OPEN
 #define EX_COL                   EX_COLUMN
-#define EX_TITOLO                EX_CAPTION
 #define EX_BORDO                 EX_BORDER
 #define EX_CHIUDI                EX_CLOSEBOX
-#define EX_VISIBILE              EX_VISIBLE
 #define EX_SFONDO                EX_BACKGROUND
 #define EX_SOPRA                 EX_TOPMOST
 #define EX_MODALE                EX_MODAL

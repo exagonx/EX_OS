@@ -427,7 +427,7 @@ PROGRAMMI_FLOPPY := shell id date_prog chmod shutdown ls mem stack ps_prog kill_
 # =============================================================================
 PROGRAMMI_CD := sync_prog guardia polltest modulo wifid extaskbar prova64 sha256sum cattura grep readlink aggiungi dmesg smpprova cpu ahci cdinstall swaptest libctest filiprova hello netdetect nettest ping ipcfg dhcp host tcptest tcpserv crypttest ftp ftpswap soccorso scarica telnet telnetd sshd senderror netspeed xcp winprova exwincmd audio netupdate wifi blkscan automount eject fbprova memprova gfedit zip_prog tar_prog runbas_prog shmtest help_prog kbprova
 # Le applicazioni grafiche non stanno in PROGRAMMI_CD: hanno un albero loro.
-PROGRAMMI_EXWIN := exwin_so exdlg_so exsuono_so exzip_so eximg_so exfont_so exhttp_so exhtml_so excss_so exjs_so exdom_so wserver pm filemgr exeditor term fontprova finestreprova orologio exbrowser exide archivi calctor pennello immagini exklondike exspider exmajong exgo explayer exvolume exwifi expackage exilla exbird vlcapri scegli salvaschermo
+PROGRAMMI_EXWIN := exwin_so exdlg_so exsuono_so exzip_so exdb_so eximg_so exfont_so exhttp_so exhtml_so excss_so exjs_so exdom_so wserver pm filemgr exeditor term fontprova finestreprova orologio exbrowser exide archivi calctor pennello immagini exklondike exspider exmajong exgo explayer exvolume exwifi expackage exilla exbird vlcapri scegli salvaschermo
 
 # I driver, con la stessa regola dei programmi. Quelli di base stanno gia'
 # dentro PROGRAMMI_FLOPPY (floppy_drv, kbd_drv): sul floppy servono a
@@ -803,6 +803,7 @@ EXDOM_SO   := $(BUILD_EXWIN_LIB_PRIMA)/exdom.so
 EXWIN_SO   := $(BUILD_EXWIN_LIB_PRIMA)/exwin.so
 EXDLG_SO   := $(BUILD_EXWIN_LIB_PRIMA)/exdlg.so
 EXZIP_SO   := $(BUILD_EXWIN_LIB_PRIMA)/exzip.so
+EXDB_SO    := $(BUILD_EXWIN_LIB_PRIMA)/exdb.so
 EXIMG_SO   := $(BUILD_EXWIN_LIB_PRIMA)/eximg.so
 LD_SO     := -shared --gc-sections --hash-style=both -z noexecstack -z separate-code \
              -Bsymbolic-functions -z defs -z text
@@ -1331,7 +1332,7 @@ NETUPDATE_CHIAVE := bin/netupdate/chiave_netupdate.h
 $(NETUPDATE_BIN): $(NETUPDATE_SRC) $(NETUPDATE_LD) $(EXHTTP_SRC) $(EXHTTP_HTTP) $(EXHTTP_HDR) \
                   $(DNS_SRC) $(RETE_SRC) $(IP_PROTO) $(EXTLS_CLIENT) lib/programma.ld \
                   $(EXIMG_INFLATE) $(LIBC_HDR) $(LIBC_SRC) $(LIBC_START) $(SEGNO_FLAG) \
-                  $(NETUPDATE_FIRMA) $(NETUPDATE_CHIAVE)
+                  $(NETUPDATE_FIRMA) $(NETUPDATE_CHIAVE) lib/exwin/appmenu.c lib/exwin/appmenu.h
 	@echo "=== Compilazione /bin/netupdate ==="
 	@mkdir -p $(BUILD_BIN_CD) $(BUILD_OBJ)
 	$(CC) $(CFLAGS_USER) -I lib/include -I lib/exhttp -I lib/eximg -I lib/excrypt -c $(NETUPDATE_SRC) -o $(BUILD_OBJ)/netupdate_main.o
@@ -1831,6 +1832,8 @@ sis_drv: dirs $(SIS_OUT)
 
 # --- /bin/winprova: la prova del toolkit ExWin -------------------------------
 EXWIN_SRC := lib/exwin/exwin.c
+# included by exwin.c at its end (the grid, exwin.so 0.034)
+EXWIN_PEZZI := lib/exwin/griglia.c lib/exwin/albero.c lib/exwin/appmenu.c
 # the themes (debug/implementazione_TEMA001): the engine and the ten themes,
 # compiled into exwin.so (and later into wserver for the window frames)
 EXTEMA_SRC := lib/exwin/extema.c $(sort $(wildcard lib/exwin/temi/*.c))
@@ -1838,7 +1841,7 @@ EXTEMA_HDR := lib/exwin/extema.h
 # ! TRE HEADER PER TRE LINGUAGGI, UNA LIBRERIA SOLA. exwin.hpp e exwin.bi non
 # sono due toolkit in piu': avvolgono le stesse funzioni C. Se ex_crea()
 # cambia, il C++ non compila piu' e lo si scopre subito.
-EXWIN_HDR := lib/exwin/exwin.h lib/exwin/exwin.hpp lib/exwin/exwin.bi
+EXWIN_HDR := lib/exwin/exwin.h lib/exwin/exwin.hpp lib/exwin/exwin.bi lib/exwin/appmenu.h
 
 # ! LE DIRECTORY DI /exwin SI DICHIARANO QUI, PRIMA DI CHI LE USA. Stavano piu'
 # in basso, accanto alle applicazioni, e la libreria condivisa — che viene
@@ -2287,7 +2290,7 @@ exdom_so: dirs $(EXDOM_SO)
 EXLIB_HDR     := lib/include/exlib.h
 
 
-$(EXWIN_SO): $(EXWIN_SRC) $(EXWIN_HDR) $(EXTEMA_SRC) $(EXTEMA_HDR) \
+$(EXWIN_SO): $(EXWIN_SRC) $(EXWIN_PEZZI) $(EXWIN_HDR) $(EXTEMA_SRC) $(EXTEMA_HDR) \
              $(EXLIB_HDR) $(WIN_PROTO) $(FONT_SRC) $(EXIMG_HDR) \
              $(EXFONT_SRC) $(EXFONT_HDR) \
              $(LIBC_HDR) lib/exwin/exwin.ver $(LD_EXOS_SO) $(SEGNO_FLAG)
@@ -2482,6 +2485,27 @@ $(EXZIP_SO): $(EXZIP_SRC) $(EXZIP_HDR) \
 
 .PHONY: exzip_so
 exzip_so: dirs $(EXZIP_SO)
+
+# --- /exwin/lib/exdb.so: rows for the grid from MariaDB, CSV... (voce 141) ---
+# libmariadb.so.3 is opened with dlopen when a program first asks for a
+# mariadb:// source: only its header is needed here (Connector/C,
+# tools/mariadb-connector-c-exos/costruisci.sh).
+EXDB_SRC   := lib/exdb/exdb.c
+EXDB_HDR   := lib/exdb/exdb.h
+EXDB_MYSQL := $(EXOS_FUORI)/cross_build/mariadb-connector-c-exos32/exos/include/mysql
+
+$(EXDB_SO): $(EXDB_SRC) $(EXDB_HDR) lib/exdb/exdb.ver $(EXWIN_SO) $(EXWIN_HDR) \
+            $(LIBC_HDR) $(LD_EXOS_SO) $(SEGNO_FLAG)
+	@echo "=== Compilazione libreria condivisa /exwin/lib/exdb.so ==="
+	@[ -f $(EXDB_MYSQL)/mysql.h ] || { echo "manca $(EXDB_MYSQL)/mysql.h: bash tools/mariadb-connector-c-exos/costruisci.sh 32"; exit 1; }
+	@mkdir -p $(BUILD_EXWIN_LIB) $(BUILD_OBJ)
+	$(CC) $(CFLAGS_SO) -I lib/include -I lib/exdb -I lib/exwin -I drivers/wserver -I drivers/kbd -I $(EXDB_MYSQL) -c $(EXDB_SRC) -o $(BUILD_OBJ)/sodb_main.o
+	$(LD) -m $(CROSS_LD_EMU) $(LD_SO) -soname exdb.so --version-script lib/exdb/exdb.ver \
+	    $(BUILD_OBJ)/sodb_main.o $(EXWIN_SO) $(LIBC_SO_DIN) -o $@
+	@echo "[OK] exdb.so compilata: $@"
+
+.PHONY: exdb_so
+exdb_so: dirs $(EXDB_SO)
 
 # --- verifica-testi: niente UTF-8 in cio' che va a schermo -------------------
 #
@@ -2687,7 +2711,7 @@ winprova: dirs $(WINPROVA_BIN)
 #   /exwin/lib    l'elenco delle applicazioni, e cio' che condividono
 #   /exwin/dev    i pezzi grafici che vogliono il varco dei driver
 # =============================================================================
-EXWIN_APPLIST := exwin/lib/applicazioni.txt
+EXWIN_APPLIST := exwin/lib/applicazioni.cfg
 # Con che cosa si apre un file, per estensione: lo legge il file manager
 # (@IMMAGINI). Si copia accanto all'elenco delle applicazioni.
 EXWIN_TIPI    := exwin/lib/tipi.txt
@@ -3496,7 +3520,7 @@ EXWIN_OUT := $(PM_BIN) $(FILEMGR_BIN) $(EDIT_BIN) $(TERM_BIN) $(FONTPROVA_BIN) $
              $(OROLOGIO_BIN) $(ATTESA_BIN) $(BROWSER_BIN) $(EXIDE_BIN) $(ARCHIVI_BIN) $(CALCTOR_BIN) \
              $(PENNELLO_BIN) $(IMMAGINI_BIN) $(EXPLAYER_BIN) $(EXVOLUME_BIN) $(EXWIFI_BIN) $(EXPACKAGE_BIN) $(GIOCHI_BIN) \
              $(EXHTTP_SO) \
-             $(EXWIN_SO) $(EXDLG_SO) $(EXZIP_SO) $(EXSUONO_SO) \
+             $(EXWIN_SO) $(EXDLG_SO) $(EXZIP_SO) $(EXSUONO_SO) $(EXDB_SO) \
              $(EXTTF_SO) \
              $(EXIMG_SO)
 
@@ -6935,7 +6959,7 @@ ESOS_STUB := lib/exwin/exwin.h      lib/include/exlib.h \
 $(ISO_IMG): Makefile $(BINARI_ESTERNI) $(ISO_MKISO) $(ISO_PROVE) $(ESOS_STUB) $(VLCAPRI_BIN) \
             lib/programma.ld \
             $(LIBC_SRC) $(LIBC_HDR) $(LIBC_START) \
-            $(EXWIN_HDR) $(EXWIN_SRC) $(EXTEMA_HDR) $(EXTEMA_SRC) $(WIN_PROTO) \
+            $(EXWIN_HDR) $(EXWIN_SRC) $(EXWIN_PEZZI) $(EXDB_HDR) $(EXTEMA_HDR) $(EXTEMA_SRC) $(WIN_PROTO) \
             $(ISO_DOC) $(FB_CD_FILE) $(FB_CD_DOC) $(LIBC_HDR) $(LIBC_DIN)
 	@echo "=== Creazione CD degli strumenti ==="
 	@# ! IL CONTROLLO CHE SAREBBE SERVITO. Qui dentro finiscono binari
@@ -6961,7 +6985,7 @@ $(ISO_IMG): Makefile $(BINARI_ESTERNI) $(ISO_MKISO) $(ISO_PROVE) $(ESOS_STUB) $(
 	@# della libreria: non c'e' un .a perche' ogni programma di EX-OS e' un
 	@# eseguibile statico che si tira dietro cio' che usa, esattamente come
 	@# fa gia' con libc.c.
-	@cp $(EXWIN_HDR) $(EXWIN_SRC) $(ISO_ROOT)/exos/include/ 2>/dev/null || true
+	@cp $(EXWIN_HDR) $(EXWIN_SRC) $(EXWIN_PEZZI) $(EXDB_HDR) $(ISO_ROOT)/exos/include/ 2>/dev/null || true
 	@# exwin.c draws with the themes: the engine and the ten themes beside it
 	@cp $(EXTEMA_HDR) $(EXTEMA_SRC) $(ISO_ROOT)/exos/include/ 2>/dev/null || true
 	@cp $(WIN_PROTO) $(ISO_ROOT)/exos/include/ 2>/dev/null || true
@@ -8843,7 +8867,7 @@ usb:
 sdk-fresco: $(LIBC_DIN)
 	@if [ -d $(ISO_ROOT)/exos/include ]; then \
 	    cp -r lib/include/. $(ISO_ROOT)/exos/include/; \
-	    cp $(EXWIN_HDR) $(EXWIN_SRC) $(WIN_PROTO) $(ISO_ROOT)/exos/include/; \
+	    cp $(EXWIN_HDR) $(EXWIN_SRC) $(EXWIN_PEZZI) $(EXDB_HDR) $(WIN_PROTO) $(ISO_ROOT)/exos/include/; \
 	    cp $(EXTEMA_HDR) $(EXTEMA_SRC) $(ISO_ROOT)/exos/include/; \
 	    for f in $(ESOS_STUB); do cp $$f $(ISO_ROOT)/exos/include/; done; \
 	    cp lib/programma.ld $(ISO_ROOT)/exos/programma.ld; \

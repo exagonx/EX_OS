@@ -138,6 +138,8 @@ typedef struct {
 #define CL_MDIFIGLIO   18
 #define CL_IMMAGINE    19
 #define CL_VOCEMENU    20   /* 0.029, voce 122: icon button, name beside it, triangle */
+#define CL_GRIGLIA     21   /* 0.034, voce 141: rows and columns, griglia.c */
+#define CL_ALBERO      22   /* 0.035, voce 140: the tree, albero.c */
 
 /* =============================================================================
  * ! AGGIUNGERE UN CONTROLLO: I SETTE POSTI, E SONO SEMPRE QUESTI
@@ -421,6 +423,21 @@ static int g_scorri_presa = 0;
 /* La finestra MDI che si sta trascinando, e dove la si e' presa. */
 static ExWindow g_mdi_trascina = 0;
 static int        g_mdi_dx = 0, g_mdi_dy = 0;
+
+/* (0.036, voce 142) The MDI child taken by a side or a corner, as the server
+ * does for windows: a band MDI_FASCIA px outside its frame, the edge follows
+ * the pointer's motion from the press. Only children with EX_RESIZABLE, the
+ * same rule as top-level windows; EXM_SIZE to the child on release. */
+#define MDI_FASCIA       4
+#define MDI_ANGOLO      14
+#define LATO_S           1
+#define LATO_D           2
+#define LATO_A           4
+#define LATO_B           8
+static ExWindow     g_mdi_ridim = 0;
+static unsigned int g_mdi_lati = 0;
+static int          g_mdi_px = 0, g_mdi_py = 0;
+static int          g_mdi_x0 = 0, g_mdi_y0 = 0, g_mdi_w0 = 0, g_mdi_h0 = 0;
 
 /* =============================================================================
  * L'AREA DI TESTO MULTIRIGA — CL_AREA
@@ -978,6 +995,10 @@ static unsigned int classe_da_nome(const char *c)
     if (strcmp(c, "image")        == 0) return CL_IMMAGINE;
     if (strcmp(c, "menuitem")     == 0) return CL_VOCEMENU;
     if (strcmp(c, "vocemenu")     == 0) return CL_VOCEMENU;
+    if (strcmp(c, "grid")         == 0) return CL_GRIGLIA;
+    if (strcmp(c, "griglia")      == 0) return CL_GRIGLIA;
+    if (strcmp(c, "tree")         == 0) return CL_ALBERO;
+    if (strcmp(c, "albero")       == 0) return CL_ALBERO;
     if (strcmp(c, "finestra")     == 0) return CL_FINESTRA;
     if (strcmp(c, "pulsante")     == 0) return CL_PULSANTE;
     if (strcmp(c, "etichetta")    == 0) return CL_ETICHETTA;
@@ -1108,7 +1129,8 @@ static int accetta_fuoco(const Oggetto *o)
            o->classe == CL_TERMINALE || o->classe == CL_LISTA ||
            o->classe == CL_AREA || o->classe == CL_SPUNTA ||
            o->classe == CL_RADIO || o->classe == CL_SCORRI ||
-           o->classe == CL_COMBO || o->classe == CL_TAB;
+           o->classe == CL_COMBO || o->classe == CL_TAB ||
+           o->classe == CL_GRIGLIA || o->classe == CL_ALBERO;
 }
 
 static void fuoco_metti(ExWindow f, ExWindow c)
@@ -3538,13 +3560,90 @@ static unsigned int *retro_nuovo(unsigned int *zona, unsigned int passo,
     return b;
 }
 
+/* One zone, cut to the clip rectangle (cx, cy, cw, ch); nothing if empty or
+ * the message is full. */
+static void zona_metti(WinPuntZona *z, unsigned int *n, int x, int y, int w, int h,
+                       unsigned int forma, int cx, int cy, int cw, int ch)
+{
+    if (*n >= WIN_PUNT_ZONE_MAX) return;
+    if (x < cx) { w -= cx - x; x = cx; }
+    if (y < cy) { h -= cy - y; y = cy; }
+    if (x + w > cx + cw) w = cx + cw - x;
+    if (y + h > cy + ch) h = cy + ch - y;
+    if (w <= 0 || h <= 0) return;
+    z[*n].x = x;
+    z[*n].y = y;
+    z[*n].w = (unsigned int)w;
+    z[*n].h = (unsigned int)h;
+    z[*n].forma = forma;
+    (*n)++;
+}
+
+static void griglia_zone(Oggetto *o, WinPuntZona *z, unsigned int *n);
+
+/* The controls of window r that sit in MDI child `fig` (0 = in none): text
+ * boxes get the beam, grids the left-right arrow on their header edges. */
+static void zone_controlli(Oggetto *r, ExWindow fig, WinPuntZona *z, unsigned int *n)
+{
+    int i;
+
+    for (i = 0; i < (int)g_ogg_posti && *n < WIN_PUNT_ZONE_MAX; i++) {
+        Oggetto *o = &(*OGG(i));
+        int ox, oy;
+
+        if (!o->usato || o->padre == 0 || !(o->stile & EX_VISIBLE)) continue;
+        if (o->stile & EX_DISABLED) continue;
+        if (o->classe != CL_TESTO && o->classe != CL_AREA && o->classe != CL_TERMINALE &&
+            o->classe != CL_GRIGLIA) continue;
+        if (radice((ExWindow)(i + 1)) != r) continue;
+        if (mdi_di((ExWindow)(i + 1)) != fig) continue;
+        if (o->classe == CL_GRIGLIA) { griglia_zone(o, z, n); continue; }
+        origine(o, &ox, &oy);
+        zona_metti(z, n, ox + o->x, oy + o->y, o->w, o->h, WIN_PUNT_TESTO,
+                   ox + o->x, oy + o->y, o->w, o->h);
+    }
+}
+
+/* The zones of an MDI child: its band (four sides, then the four corners,
+ * which win), an arrow over the rest of it so that what lies below does not
+ * show through, then its own controls. */
+static void zone_mdi(Oggetto *r, Oggetto *c, ExWindow fig, WinPuntZona *z, unsigned int *n)
+{
+    Oggetto *o = ogg(fig);
+    int ox, oy, x0, y0, x1, y1, cx, cy, F = MDI_FASCIA, A = MDI_ANGOLO;
+
+    origine(c, &cx, &cy);
+    cx += c->x;
+    cy += c->y;
+    origine(o, &ox, &oy);
+    x0 = ox + o->x; y0 = oy + o->y; x1 = x0 + o->w; y1 = y0 + o->h;
+    if (o->stile & EX_RESIZABLE) {
+        zona_metti(z, n, x0 - F, y0 - F, F + MDI_BORDO, y1 - y0 + 2 * F, WIN_PUNT_OE, cx, cy, c->w, c->h);
+        zona_metti(z, n, x1 - MDI_BORDO, y0 - F, F + MDI_BORDO, y1 - y0 + 2 * F, WIN_PUNT_OE, cx, cy, c->w, c->h);
+        zona_metti(z, n, x0 - F, y0 - F, x1 - x0 + 2 * F, F + MDI_BORDO, WIN_PUNT_NS, cx, cy, c->w, c->h);
+        zona_metti(z, n, x0 - F, y1 - MDI_BORDO, x1 - x0 + 2 * F, F + MDI_BORDO, WIN_PUNT_NS, cx, cy, c->w, c->h);
+        zona_metti(z, n, x0 - F, y0 - F, F + A, F + MDI_BORDO, WIN_PUNT_NOSE, cx, cy, c->w, c->h);
+        zona_metti(z, n, x0 - F, y0 - F, F + MDI_BORDO, F + A, WIN_PUNT_NOSE, cx, cy, c->w, c->h);
+        zona_metti(z, n, x1 - A, y1 - MDI_BORDO, A + F, F + MDI_BORDO, WIN_PUNT_NOSE, cx, cy, c->w, c->h);
+        zona_metti(z, n, x1 - MDI_BORDO, y1 - A, F + MDI_BORDO, A + F, WIN_PUNT_NOSE, cx, cy, c->w, c->h);
+        zona_metti(z, n, x1 - A, y0 - F, A + F, F + MDI_BORDO, WIN_PUNT_NESO, cx, cy, c->w, c->h);
+        zona_metti(z, n, x1 - MDI_BORDO, y0 - F, F + MDI_BORDO, F + A, WIN_PUNT_NESO, cx, cy, c->w, c->h);
+        zona_metti(z, n, x0 - F, y1 - MDI_BORDO, F + A, F + MDI_BORDO, WIN_PUNT_NESO, cx, cy, c->w, c->h);
+        zona_metti(z, n, x0 - F, y1 - A, F + MDI_BORDO, A + F, WIN_PUNT_NESO, cx, cy, c->w, c->h);
+        zona_metti(z, n, x0 + MDI_BORDO, y0 + MDI_BORDO, x1 - x0 - 2 * MDI_BORDO,
+                   y1 - y0 - 2 * MDI_BORDO, WIN_PUNT_FRECCIA, cx, cy, c->w, c->h);
+    } else
+        zona_metti(z, n, x0, y0, x1 - x0, y1 - y0, WIN_PUNT_FRECCIA, cx, cy, c->w, c->h);
+    zone_controlli(r, fig, z, n);
+}
+
 /* =============================================================================
- * punt_zone - the text controls of a window, told to the server with their
- * pointer shape (exwin.so 0.032, voce 139). The server shows the text beam
- * over them by itself: no message at every mouse move, as the user's README
- * of the crystal pointers asks. Sent from ex_update, and only when the list
- * changed (a fingerprint of it): a window that redraws its text at every key
- * sends nothing more.
+ * punt_zone - the controls of a window, told to the server with their pointer
+ * shape (exwin.so 0.032, voce 139; 0.036 grids and MDI children, voce 142).
+ * The server shows the shape over them by itself: no message at every mouse
+ * move, as the user's README of the crystal pointers asks. The last zone that
+ * contains the pointer wins, so MDI children go from the bottom one up. Sent
+ * from ex_update, and only when the list changed (a fingerprint of it).
  * ============================================================================= */
 static void punt_zone(Oggetto *r)
 {
@@ -3554,21 +3653,31 @@ static void punt_zone(Oggetto *r)
     unsigned int n = 0, imp = 2166136261u, k;
     int i;
 
+    zone_controlli(r, 0, z, &n);
     for (i = 0; i < (int)g_ogg_posti && n < WIN_PUNT_ZONE_MAX; i++) {
-        Oggetto *o = &(*OGG(i));
-        int ox, oy;
+        Oggetto *c = &(*OGG(i));
+        unsigned int ultimo = 0;
+        int primo = 1;
 
-        if (!o->usato || o->padre == 0 || !(o->stile & EX_VISIBLE)) continue;
-        if (o->stile & EX_DISABLED) continue;
-        if (o->classe != CL_TESTO && o->classe != CL_AREA && o->classe != CL_TERMINALE) continue;
+        if (!c->usato || c->classe != CL_MDI || !(c->stile & EX_VISIBLE)) continue;
         if (radice((ExWindow)(i + 1)) != r) continue;
-        origine(o, &ox, &oy);
-        z[n].x = ox + o->x;
-        z[n].y = oy + o->y;
-        z[n].w = (unsigned int)o->w;
-        z[n].h = (unsigned int)o->h;
-        z[n].forma = WIN_PUNT_TESTO;
-        n++;
+        /* the children by rising z: each time the lowest above the last */
+        for (;;) {
+            int j, scelto = -1;
+
+            for (j = 0; j < (int)g_ogg_posti; j++) {
+                Oggetto *o = &(*OGG(j));
+
+                if (!o->usato || o->classe != CL_MDIFIGLIO || o->padre != (ExWindow)(i + 1)) continue;
+                if (!(o->stile & EX_VISIBLE)) continue;
+                if (!primo && o->z <= ultimo) continue;
+                if (scelto < 0 || o->z < (*OGG(scelto)).z) scelto = j;
+            }
+            if (scelto < 0) break;
+            ultimo = (*OGG(scelto)).z;
+            primo = 0;
+            zone_mdi(r, c, (ExWindow)(scelto + 1), z, &n);
+        }
     }
     for (k = 0; k < n * sizeof(WinPuntZona); k++)
         imp = (imp ^ ((unsigned char *)z)[k]) * 16777619u;
@@ -3705,6 +3814,28 @@ static void lista_barra_disegna(const Oggetto *o, Lista *L, int x, int y);
 static int  g_lista_barra = 0;      /* 1: a list's thumb is being dragged */
 static int  g_lista_presa = 0;
 static void disegna_figli(ExWindow padre);
+/* The grid (0.034, voce 141): lib/exwin/griglia.c, included at the end. */
+static int  griglia_nuova(Oggetto *o);
+static void griglia_via(Oggetto *o);
+static void griglia_disegna(Oggetto *o, int x, int y);
+static int  griglia_tasto(Oggetto *o, unsigned int k);
+static long griglia_giu(Oggetto *o, int px, int py, int doppio);
+static int  griglia_trascina(Oggetto *o, int px, int py);
+static void griglia_su(void);
+static void griglia_altrove(ExWindow f, ExWindow c);
+static int  griglia_rotella(Oggetto *o, int passo);
+static void griglia_destro(Oggetto *o, int px, int py);
+static int  griglia_e_editore(const Oggetto *o);
+static int  griglia_tasto_ed(Oggetto *eo, unsigned int k);
+static int  albero_nuovo(Oggetto *o);
+static void albero_via(Oggetto *o);
+static void albero_disegna(Oggetto *o, int x, int y);
+static int  albero_tasto(Oggetto *o, unsigned int k);
+static long albero_giu(Oggetto *o, int px, int py, int doppio);
+static int  albero_trascina(Oggetto *o, int px, int py);
+static long albero_su(Oggetto *o);
+static int  albero_rotella(Oggetto *o, int passo);
+static void albero_destro(Oggetto *o, int px, int py);
 
 static int ridisegna_controllo(Oggetto *o)
 {
@@ -5447,6 +5578,13 @@ static void disegna_oggetto_nudo(Oggetto *o)
         break;
     }
 
+    case CL_ALBERO:
+        albero_disegna(o, x, y);
+        break;
+    case CL_GRIGLIA:
+        griglia_disegna(o, x, y);
+        break;
+
     case CL_LISTA: {
         Lista *L = lista_di(o);
         Oggetto *r = radice(o->padre);
@@ -6042,6 +6180,77 @@ static void manda_comando(ExWindow controllo, unsigned int id, long lp)
     if (o && o->proc) o->proc(d, EXM_COMMAND, id, lp);
 }
 
+/* Which sides of which MDI child the point takes (0 = none): the frame and
+ * MDI_FASCIA beyond it of a child with EX_RESIZABLE. The child highest in z
+ * among those the point touches decides, as on the screen. */
+static unsigned int mdi_lati_in(ExWindow cont, int x, int y, ExWindow *fig)
+{
+    unsigned int zmax = 0, lati = 0;
+    int          i, trovato = 0;
+
+    *fig = 0;
+    for (i = 0; i < (int)g_ogg_posti; i++) {
+        Oggetto     *o = &(*OGG(i));
+        int          ox, oy, x0, y0, x1, y1, ridim;
+        unsigned int l = 0;
+
+        if (!o->usato || o->classe != CL_MDIFIGLIO || o->padre != cont) continue;
+        if (!(o->stile & EX_VISIBLE)) continue;
+        origine(o, &ox, &oy);
+        x0 = ox + o->x; y0 = oy + o->y; x1 = x0 + o->w; y1 = y0 + o->h;
+        ridim = (o->stile & EX_RESIZABLE) != 0;
+        if (ridim) {
+            if (x < x0 - MDI_FASCIA || x >= x1 + MDI_FASCIA ||
+                y < y0 - MDI_FASCIA || y >= y1 + MDI_FASCIA) continue;
+        } else if (x < x0 || x >= x1 || y < y0 || y >= y1) continue;
+        if (ridim && !(x >= x0 + MDI_BORDO && x < x1 - MDI_BORDO &&
+                       y >= y0 + MDI_BORDO && y < y1 - MDI_BORDO)) {
+            if (x < x0 + MDI_ANGOLO) l |= LATO_S;
+            else if (x >= x1 - MDI_ANGOLO) l |= LATO_D;
+            if (y < y0 + MDI_ANGOLO) l |= LATO_A;
+            else if (y >= y1 - MDI_ANGOLO) l |= LATO_B;
+        }
+        if (trovato && o->z < zmax) continue;
+        trovato = 1;
+        zmax = o->z;
+        lati = l;
+        *fig = l ? (ExWindow)(i + 1) : 0;
+    }
+    return lati;
+}
+
+/* The resize while the button is down: live, it is all in our memory. Left
+ * and top move the origin; the child stays inside its container. */
+static void mdi_ridimensiona(int x, int y)
+{
+    Oggetto *o = ogg(g_mdi_ridim), *c;
+    int dx, dy, nx, ny, nw, nh;
+    int minw = 80, minh = MDI_BARRA_H + 2 * MDI_BORDO + 16;
+
+    if (!o || !(c = ogg(o->padre))) return;
+    dx = x - g_mdi_px; dy = y - g_mdi_py;
+    nx = g_mdi_x0; ny = g_mdi_y0; nw = g_mdi_w0; nh = g_mdi_h0;
+    if (g_mdi_lati & LATO_D) nw = g_mdi_w0 + dx;
+    if (g_mdi_lati & LATO_B) nh = g_mdi_h0 + dy;
+    if (g_mdi_lati & LATO_S) nw = g_mdi_w0 - dx;
+    if (g_mdi_lati & LATO_A) nh = g_mdi_h0 - dy;
+    if (nw < minw) nw = minw;
+    if (nh < minh) nh = minh;
+    if (g_mdi_lati & LATO_S) {
+        nx = g_mdi_x0 + g_mdi_w0 - nw;
+        if (nx < 0) { nx = 0; nw = g_mdi_x0 + g_mdi_w0; }
+    }
+    if (g_mdi_lati & LATO_A) {
+        ny = g_mdi_y0 + g_mdi_h0 - nh;
+        if (ny < 0) { ny = 0; nh = g_mdi_y0 + g_mdi_h0; }
+    }
+    if ((g_mdi_lati & LATO_D) && nx + nw > c->w) nw = c->w - nx;
+    if ((g_mdi_lati & LATO_B) && ny + nh > c->h) nh = c->h - ny;
+    if (nw < minw) nw = minw;
+    if (nh < minh) nh = minh;
+    o->x = nx; o->y = ny; o->w = nw; o->h = nh;
+}
+
 static int mdi_clic(ExWindow f, int x, int y, ExWindow *chiudi)
 {
     ExWindow cont = mdi_contenitore_in(f, x, y);
@@ -6051,6 +6260,25 @@ static int mdi_clic(ExWindow f, int x, int y, ExWindow *chiudi)
 
     *chiudi = 0;
     if (cont == 0) return 0;
+
+    /* (0.036) a side or a corner of a resizable child, before its inside */
+    {
+        ExWindow     rf;
+        unsigned int l = mdi_lati_in(cont, x, y, &rf);
+
+        if (l) {
+            Oggetto *ro = ogg(rf);
+
+            if (mdi_attivo(cont) != rf) ro->z = ++g_mdi_z;
+            mdi_fuoco_dentro(f, rf);
+            g_mdi_ridim = rf;
+            g_mdi_lati  = l;
+            g_mdi_px = x;      g_mdi_py = y;
+            g_mdi_x0 = ro->x;  g_mdi_y0 = ro->y;
+            g_mdi_w0 = ro->w;  g_mdi_h0 = ro->h;
+            return 1;
+        }
+    }
 
     fig = mdi_figlio_in(cont, x, y);
     if (fig == 0) return 1;             /* il ripiano vuoto: si consuma */
@@ -6431,6 +6659,15 @@ ExWindow ex_create(const char *classe, const char *titolo, unsigned int stile,
         return (ExWindow)(i + 1);
     }
 
+    if (cl == CL_ALBERO) {
+        if (!albero_nuovo(o)) { o->usato = 0; return 0; }
+        return (ExWindow)(i + 1);
+    }
+    if (cl == CL_GRIGLIA) {
+        if (!griglia_nuova(o)) { o->usato = 0; return 0; }
+        return (ExWindow)(i + 1);
+    }
+
     if (cl == CL_LISTA) {
         Lista *L = 0;
         int j;
@@ -6734,8 +6971,11 @@ void ex_destroy(ExWindow f)
         if (A) A->usato = 0;
         if (M) M->usato = 0;
     }
+    if (o->classe == CL_GRIGLIA) griglia_via(o);
+    if (o->classe == CL_ALBERO) albero_via(o);
     if (g_combo_aperto == f) g_combo_aperto = 0;
     if (g_mdi_trascina == f) g_mdi_trascina = 0;
+    if (g_mdi_ridim == f) g_mdi_ridim = 0;
 
     o->usato = 0;
 
@@ -7400,6 +7640,8 @@ static int rotella_controllo(ExWindow f, int x, int y, int scatti)
         Area *A = area_di(o);
         return A ? rotella_sposta(&A->top, passo, A->n, A->righe) || 1 : 0;
     }
+    if (o->classe == CL_GRIGLIA) return griglia_rotella(o, passo) || 1;
+    if (o->classe == CL_ALBERO) return albero_rotella(o, passo) || 1;
     if (o->classe == CL_SCORRI) {
         unsigned int prima = o->valore;
         scorri_muovi(o, passo);
@@ -7965,6 +8207,9 @@ static int tasto_al_fuoco(ExWindow f, unsigned int k)
     if (c == '\t' && !(k & (KBD_MOD_SHIFT | KBD_MOD_CTRL)) && o && o->classe == CL_AREA &&
         area_di(o) && area_di(o)->tab > 1) {
         /* to the area, below */
+    } else if (c == '\t' && !(k & KBD_MOD_CTRL) && o &&
+               (o->classe == CL_GRIGLIA || griglia_e_editore(o))) {
+        /* (0.034) Tab moves between cells, as in a spreadsheet; Ctrl+Tab leaves */
     } else if (c == '\t') {
         if (r->tab_contenuto && !(k & KBD_MOD_SHIFT) &&
             (r->fuoco == 0 || !fuoco_ce_dopo(f))) {
@@ -8013,6 +8258,11 @@ static int tasto_al_fuoco(ExWindow f, unsigned int k)
         }
         return term_tasto(t, c);
     }
+
+    /* (0.034) a grid and its cell editor take their Ctrl keys too */
+    if (o && o->classe == CL_GRIGLIA) return griglia_tasto(o, k);
+    if (o && o->classe == CL_ALBERO && !(k & KBD_MOD_CTRL)) return albero_tasto(o, k);
+    if (o && griglia_e_editore(o)) return griglia_tasto_ed(o, k);
 
     /* the text box takes its own Ctrl keys (copy, cut, paste, select all) */
     if (o && o->classe == CL_TESTO) return casella_tasto(o, k);
@@ -8979,6 +9229,11 @@ static int prendi_msg(ExMsg *m, int bloccante)
             ExWindow c = controllo_in(f, (int)e.x, (int)e.y);
             Oggetto   *co = ogg(c);
 
+            if (co && co->classe == CL_ALBERO) albero_destro(co, (int)e.x, (int)e.y);
+            if (co && co->classe == CL_GRIGLIA) {
+                griglia_destro(co, (int)e.x, (int)e.y);
+                ridisegna_finestra(f);
+            }
             /* su una lista si sceglie prima la riga sotto il puntatore */
             if (co && co->classe == CL_LISTA) {
                 Lista *L = lista_di(co);
@@ -9091,6 +9346,11 @@ static int prendi_msg(ExMsg *m, int bloccante)
                 ridisegna_finestra(f);
                 continue;
             }
+            if (g_mdi_ridim) {
+                mdi_ridimensiona((int)e.x, (int)e.y);
+                ridisegna_finestra(f);
+                continue;
+            }
 
             /* ! IL PULSANTE SI ALZA SE IL DITO SCIVOLA VIA, e si riabbassa se
              * torna. Senza, «scivolare fuori per annullare» resterebbe una
@@ -9157,6 +9417,14 @@ static int prendi_msg(ExMsg *m, int bloccante)
                 }
                 continue;
             }
+            if (co && co->classe == CL_GRIGLIA) {
+                if (griglia_trascina(co, (int)e.x, (int)e.y)) ridisegna_finestra(f);
+                continue;
+            }
+            if (co && co->classe == CL_ALBERO) {
+                if (albero_trascina(co, (int)e.x, (int)e.y)) ridisegna_finestra(f);
+                continue;
+            }
             if (co && co->classe == CL_LISTA && g_lista_barra) {
                 lista_barra_trascina(co, (int)e.y);
                 if (!ridisegna_controllo(co)) ridisegna_finestra(f);
@@ -9189,7 +9457,47 @@ static int prendi_msg(ExMsg *m, int bloccante)
             foglio_via();                       /* the dragged rows' sheet */
             g_area_barra = 0;                   /* a thumb, if one was held */
             g_lista_barra = 0;
+            griglia_su();
             g_mdi_trascina = 0;
+            /* (0.036) an MDI child resized: its new client size, as EXM_SIZE
+             * gives it to a window */
+            if (g_mdi_ridim) {
+                ExWindow rf = g_mdi_ridim;
+                Oggetto *ro = ogg(rf);
+
+                g_mdi_ridim = 0;
+                if (ro && ro->proc && (ro->w != g_mdi_w0 || ro->h != g_mdi_h0)) {
+                    int cx, cy, cw, ch;
+
+                    mdi_client(ro, &cx, &cy, &cw, &ch);
+                    m->finestra = rf;
+                    m->msg      = EXM_SIZE;
+                    m->wp       = 0;
+                    m->lp       = (long)(((unsigned int)cw & 0xFFFF) |
+                                         (((unsigned int)ch & 0xFFFF) << 16));
+                    return 1;
+                }
+                continue;
+            }
+            /* (0.035) a tree: a drag that ends on another item moves it */
+            {
+                Oggetto *ta = ogg(g_trascinato);
+
+                if (ta && ta->classe == CL_ALBERO) {
+                    ExWindow th = g_trascinato;
+                    long     ev = albero_su(ta);
+
+                    ridisegna_finestra(f);
+                    if (ev) {
+                        g_trascinato = 0;
+                        m->finestra = destinatario(th);
+                        m->msg = EXM_COMMAND;
+                        m->wp  = ta->id;
+                        m->lp  = ev;
+                        return 1;
+                    }
+                }
+            }
             /* =================================================================
              * ! QUI PARTE IL COMANDO, ed e' il rilascio a farlo partire.
              *
@@ -9371,6 +9679,7 @@ static int prendi_msg(ExMsg *m, int bloccante)
             /* Si chiede SEMPRE, anche quando la risposta non serve: e' la
              * chiamata stessa che si segna il clic per la volta dopo. */
             doppio = doppio_clic(c, (int)e.x, (int)e.y, e.tempo);
+            griglia_altrove(f, c);
 
             /* ! UN PULSANTE NON SI PRENDE LA TASTIERA, e la differenza si vede
              * usando il file manager: premuto «Su» col mouse, le frecce non
@@ -9528,6 +9837,31 @@ static int prendi_msg(ExMsg *m, int bloccante)
                 g_trascinato = c;
                 ridisegna_finestra(f);
                 continue;
+            }
+
+            if (co && co->classe == CL_ALBERO) {
+                long ev = albero_giu(co, (int)e.x, (int)e.y, doppio);
+
+                g_trascinato = c;
+                ridisegna_finestra(f);
+                if (!ev || !ogg(c)) continue;
+                m->finestra = destinatario(c);
+                m->msg = EXM_COMMAND;
+                m->wp  = co->id;
+                m->lp  = ev;
+                return 1;
+            }
+            if (co && co->classe == CL_GRIGLIA) {
+                long ev = griglia_giu(co, (int)e.x, (int)e.y, doppio);
+
+                g_trascinato = c;
+                ridisegna_finestra(f);
+                if (!ev || !ogg(c)) continue;
+                m->finestra = destinatario(c);
+                m->msg = EXM_COMMAND;
+                m->wp  = co->id;
+                m->lp  = ev;
+                return 1;
             }
 
             if (co && co->classe == CL_LISTA) {
@@ -10126,7 +10460,7 @@ void ex_item_rename(ExWindow c, unsigned int i, const char *testo)
  * modifica di lib/exwin. 0.001 = le tendine laterali e questa funzione;
  * 0.002 = ex_enable() ed EX_DISABLED; 0.003 = 192 oggetti, e il ridisegno
  * dell'applicazione quando si apre una tendina. */
-#define EXWIN_VERSIONE "0.033"   /* 0.033: ex_spawn_big, l'avviso "si sta caricando" e il registro anche per un programma piccolo con librerie grandi (Exilla, Exbird); 0.032: i puntatori di cristallo - le aree di testo dicono al server dove mostrare la I (WIN_MSG_PUNTATORE_ZONE), ex_window_pointer, ex_pointer_busy (voce 139); 0.031: il Terminale sceglie il testo col mouse e lo copia (Ctrl+Shift+C, Ctrl+Ins), doppio clic una parola; 0.030: gli appunti nel server a finestre, senza tetto, gli stessi di Exilla e Thunderbird (ex_clipboard_take); 0.029: il controllo "menuitem" (icona in un pulsante quadrato, nome accanto, triangolino con EX_SUBMENU; voce 122); 0.028: ex_window_frame, schermo intero e senza telaio (voce 121); 0.027: il foglio accanto al puntatore quando si trascinano righe di una lista, tre fogli per piu' righe (voce 114); 0.026: i temi (extema.c, debug/implementazione_TEMA001), il classico rifinito, ex_tema_colore e ex_tema_nome; 0.025: ex_update_rect (debug/bug_EXIDE001), gli appunti di misura sbagliata rifiutati (debug/bug_SHM001); 0.024: ex_open_file apre le cartelle col programma del tipo "/" (il file manager); 0.023: i programmi per tipo scelti in Impostazioni (ex_types, ex_type_set, ex_type_program, /boot/tipi.cfg); 0.022: tabulazioni nelle aree (ex_textarea_set_tab, ex_textarea_get_column), voci di menu spente (ex_menu_enable) */
+#define EXWIN_VERSIONE "0.036"   /* 0.036: ridimensionare dai bordi (voce 142) - le finestre MDI figlie con EX_RESIZABLE si prendono da ogni lato e angolo con la freccia di cristallo, EXM_SIZE al rilascio; il bordo delle colonne della griglia mostra la freccia sinistra-destra; 0.035: l'albero, classe "tree" (ex_tree_*, albero.c, voce 140): voci con figli senza tetto, cartelle che si aprono, icone, tasti, rotella, spostamento trascinando se il programma lo permette; 0.034: la griglia, classe "grid" (ex_grid_*, griglia.c, voce 141): colonne coi tipi, intestazioni e numeri di riga come un foglio di calcolo, modifica nella cella, controllo del programma prima del cambio, Ctrl+C/X/V a righe e colonne, larghezza delle colonne trascinando; 0.033: ex_spawn_big, l'avviso "si sta caricando" e il registro anche per un programma piccolo con librerie grandi (Exilla, Exbird); 0.032: i puntatori di cristallo - le aree di testo dicono al server dove mostrare la I (WIN_MSG_PUNTATORE_ZONE), ex_window_pointer, ex_pointer_busy (voce 139); 0.031: il Terminale sceglie il testo col mouse e lo copia (Ctrl+Shift+C, Ctrl+Ins), doppio clic una parola; 0.030: gli appunti nel server a finestre, senza tetto, gli stessi di Exilla e Thunderbird (ex_clipboard_take); 0.029: il controllo "menuitem" (icona in un pulsante quadrato, nome accanto, triangolino con EX_SUBMENU; voce 122); 0.028: ex_window_frame, schermo intero e senza telaio (voce 121); 0.027: il foglio accanto al puntatore quando si trascinano righe di una lista, tre fogli per piu' righe (voce 114); 0.026: i temi (extema.c, debug/implementazione_TEMA001), il classico rifinito, ex_tema_colore e ex_tema_nome; 0.025: ex_update_rect (debug/bug_EXIDE001), gli appunti di misura sbagliata rifiutati (debug/bug_SHM001); 0.024: ex_open_file apre le cartelle col programma del tipo "/" (il file manager); 0.023: i programmi per tipo scelti in Impostazioni (ex_types, ex_type_set, ex_type_program, /boot/tipi.cfg); 0.022: tabulazioni nelle aree (ex_textarea_set_tab, ex_textarea_get_column), voci di menu spente (ex_menu_enable) */
 
 const char *ex_version(void) { return EXWIN_VERSIONE; }
 
@@ -11256,3 +11590,8 @@ int ex_draw_image(ExWindow f, const char *percorso, int x, int y)
     free(d);
     return 0;
 }
+
+/* The grid (0.034, voce 141): on the statics above. */
+#include "griglia.c"
+#include "albero.c"
+#include "appmenu.c"

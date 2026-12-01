@@ -4,7 +4,7 @@
 
 **Download the ISOs:** <http://exagonx.altervista.org/exos>
 
-**Version:** 0.374
+**Version:** 0.375
 **Author:** Graziano Falcone <exagonx@hotmail.com>
 **License:** GNU General Public License v2 (GPL-2.0)
 **Architecture:** x86 32-bit (Pentium MMX and up) and x86-64, from the same sources
@@ -120,14 +120,14 @@ Inside EX-OS the same manuals are in `/doc/manuali` (from the CD:
 
 ## Latest changes
 
+- [The Start menu as a tree](manuali/novita.md#the-start-menu-as-a-tree-pm-0034-netupdate-0056) — *groups in groups, autostart, hidden programs*
+- [Resizing from every side](manuali/novita.md#windows-resizable-from-every-side-wserver-0023-exwinso-0036) — *sides and corners with the crystal arrows*
+- [The tree: branching items with folders and drag and drop (exwin.so 0.035)](manuali/novita.md#the-tree-branching-items-like-the-start-menu-with-folders-icons-and-drag-and-drop-exwinso-0035-voce-140--tested-in-qemu) — *tested in QEMU*
+- [Grids connect to MariaDB and CSV files (exdb.so)](manuali/novita.md#grids-connect-to-mariadb-and-to-csv-files-the-password-outside-the-program-exdbso-voce-141--tested-in-qemu) — *tested in QEMU*
+- [The grid: rows and columns like a spreadsheet, also in exide (exwin.so 0.034)](manuali/novita.md#the-grid-rows-and-columns-like-a-spreadsheet-in-desktop-programs-and-in-exide-exwinso-0034-exide-0031-voce-141--tested-in-qemu) — *tested in QEMU*
+- [A driver that execs gives the hardware back; port windows with no fixed number (kernel 0.375)](manuali/novita.md#a-driver-that-execs-gives-the-hardware-back-port-windows-have-no-fixed-number-any-more-kernel-0375--tested-in-qemu) — *tested in QEMU*
 - [Gmail login in Exbird opens in the browser; Exilla opens web addresses (netupdate 0.055)](manuali/novita.md#gmail-login-in-exbird-opens-in-the-browser-web-addresses-go-to-the-chosen-program-exilla-when-installed-netupdate-0055--to-be-tested) — *to be tested*
 - [res_query and libresolv: MX, SRV, TXT records; Exbird's account wizard works](manuali/novita.md#res_query-and-liblibresolvso2-dns-records-beyond-addresses-mx-srv-txt-exbirds-account-wizard-no-longer-spins-forever--tested-in-qemu) — *tested in QEMU*
-- [Exbird, the mail program (Thunderbird under its own name), installed apart](manuali/novita.md#exbird-the-mail-program-thunderbird-for-ex-os-under-its-own-name-installed-apart-voce-137--tested-in-qemu-and-on-the-pc) — *tested in QEMU and on the PC*
-- [Crystal mouse pointers: text beam over text, hourglass while loading (wserver 0.022)](manuali/novita.md#crystal-mouse-pointers-a-text-beam-over-text-an-hourglass-while-a-program-loads-wserver-0022-exwinso-0032-attesa-0007-voce-139--tested-in-qemu) — *tested in QEMU*
-- [VLC from the menu opens its own window with its menus (vlcapri 0.002)](manuali/novita.md#vlc-from-the-menu-opens-its-own-window-with-its-menus-desktop-programs-know-the-text-is-utf-8-vlcapri-0002-exwin-0003-voce-138--tested-on-the-test-pc) — *tested on the test PC*
-- [One card, one driver: a second program no longer resets a card in use (kernel 0.374)](manuali/novita.md#one-card-one-driver-a-second-program-no-longer-resets-a-card-already-in-use-kernel-0374-e1000-0007-ne2k-0006-pcnet-0006-nforce-0018-rtl8169-0007-sis900-0022--tested-in-qemu) — *tested in QEMU*
-- [A new kernel is written in one piece: a free run in any group before the holes (ext4.mod 0.011)](manuali/novita.md#a-new-kernel-is-written-in-one-piece-a-write-takes-a-free-run-in-any-group-before-the-holes-ext4mod-0011-voce-134--tested-in-qemu) — *tested in QEMU*
-- [Copy and paste between all programs, Exilla and Thunderbird included; one click in the open/save dialog (wserver 0.021)](manuali/novita.md#copy-and-paste-between-all-programs-exilla-and-thunderbird-included-the-opensave-dialog-takes-a-name-with-one-click-and-starts-in-your-folder-wserver-0021-exwinso-0030-exide-0030-voce-135--tested-in-qemu) — *tested in QEMU*
 
 All the others, newest first: [What's new](manuali/novita.md).
 

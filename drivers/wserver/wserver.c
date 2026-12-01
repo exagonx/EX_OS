@@ -76,7 +76,7 @@
 
 /* +0.001 a ogni modifica: `wserver -version` la stampa. Vedi
  * EX_VERSIONE in libc.h. */
-EX_VERSIONE("wserver", "0.022");   /* 0.022: crystal pointers, the shape chosen by the window (WIN_MSG_PUNTATORE, voce 139) */
+EX_VERSIONE("wserver", "0.023");   /* 0.023: resize from the four sides and corners, a 4 px band outside the frame, the crystal arrow of that side (voce 142); */ /* 0.022: crystal pointers, the shape chosen by the window (WIN_MSG_PUNTATORE, voce 139) */
 
 /* ! NO FIXED NUMBER OF WINDOWS (wserver 0.013, the user's rule: only the
  * configuration and the hardware set limits). Up to 0.012 there were 16
@@ -128,6 +128,12 @@ EX_VERSIONE("wserver", "0.022");   /* 0.022: crystal pointers, the shape chosen 
 #define PRESA           14      /* il lato del quadrato che si acchiappa */
 #define MIN_W           80      /* sotto questa non e' piu' una finestra */
 #define MIN_H           48
+/* 0.023 (voce 142, the user's choice): an invisible band outside the frame
+ * takes a resizable window by a side, as Windows 10 does - the client loses
+ * nothing and no program changes. ANGOLO: how far from a corner along the
+ * edge the grab is still diagonal. */
+#define FASCIA          4
+#define ANGOLO          14
 #define MISURA_TENTATIVI 10     /* quante volte si ripete WIN_MSG_MISURATA */
 
 /* I colori, in ARGB. Sono pochi e stanno qui: una scrivania che cambia
@@ -292,6 +298,15 @@ static int g_fuoco = -1;        /* indice della finestra che riceve i tasti */
  * misura vera si da' al rilascio. Il perche' sta accanto a #define PRESA. */
 static int g_ridim = -1;                /* indice, -1 = nessuno */
 static unsigned int g_rw = 0, g_rh = 0; /* la misura che si sta scegliendo */
+/* 0.023: the sides that move, the outline's client origin, the press point
+ * (the edge follows the pointer's motion, it does not jump to it). */
+#define LATO_S          1       /* left */
+#define LATO_D          2       /* right */
+#define LATO_A          4       /* top */
+#define LATO_B          8       /* bottom */
+static unsigned int g_rlati = 0;
+static int g_rx = 0, g_ry = 0;
+static int g_r_px = 0, g_r_py = 0;
 
 /* =============================================================================
  * ! IL MOVIMENTO SI MANDA SOLO CON UN BOTTONE PREMUTO, E SOLO A CHI HA PRESO
@@ -1316,11 +1331,10 @@ static void componi_rett(const Rett *r)
     /* Il contorno di un ridimensionamento in corso, sopra tutte le finestre. */
     if (g_ridim >= 0 && g_fin[g_ridim].usata) {
         const Finestra *f = &g_fin[g_ridim];
-        unsigned int by = f->y - BORDO -
-                          ((f->stile & WIN_ST_TITOLO) ? BARRA_H : 0);
+        int alta = (f->stile & WIN_ST_TITOLO) ? BARRA_H : 0;
 
-        contorno(f->x - BORDO, by, g_rw + BORDO * 2,
-                 g_rh + BORDO * 2 + ((f->stile & WIN_ST_TITOLO) ? BARRA_H : 0));
+        contorno((unsigned int)(g_rx - BORDO), (unsigned int)(g_ry - BORDO - alta),
+                 g_rw + BORDO * 2, g_rh + BORDO * 2 + (unsigned int)alta);
     }
 
     /* The outline of a drag with `-contorno`, over everything too. */
@@ -1870,7 +1884,10 @@ static void in_cima(int idx)
 
 /* Chi c'e' sotto il puntatore, dalla cima al fondo. -1 = nessuno.
  * `dove`: 0 = area del client, 1 = barra del titolo, 2 = pulsante chiudi,
- * 3 = presa, 4 = pulsante riduci, 5 = pulsante «a tutto schermo». */
+ * 3 = presa, 4 = pulsante riduci, 5 = pulsante «a tutto schermo»,
+ * 10 + LATO_* = the band of a side or a corner (0.023). */
+static unsigned int fascia_lati(const Finestra *f, int x, int y);
+
 static int sotto(int x, int y, unsigned int *dove)
 {
     int k;
@@ -1896,7 +1913,7 @@ static int sotto(int x, int y, unsigned int *dove)
             return (int)g_ordine[k];
         }
 
-        if (!(f->stile & WIN_ST_TITOLO)) continue;
+        if (!(f->stile & WIN_ST_TITOLO)) goto fascia;
 
         by = (int)f->y - BARRA_H;
         bh = BARRA_H;
@@ -1910,8 +1927,53 @@ static int sotto(int x, int y, unsigned int *dove)
                      x >= (int)(f->x + f->w - (puo_ingrandirsi(f) ? 3 : 2) * BARRA_H)) *dove = 4;
             return (int)g_ordine[k];
         }
+fascia:
+        /* ! THE BAND IS CHECKED WINDOW BY WINDOW, from the top: a window
+         * above keeps its own client even where the band of one below
+         * reaches, and the band of a window above wins over what is below. */
+        {
+            unsigned int l = fascia_lati(f, x, y);
+
+            if (l) { *dove = 10 + l; return (int)g_ordine[k]; }
+        }
     }
     return -1;
+}
+
+/* Which sides the point takes: the border pixels and FASCIA beyond them, for
+ * a resizable window that is not full screen. 0 = none. Client and title bar
+ * are taken before this, so inside the frame only the border is left. */
+static unsigned int fascia_lati(const Finestra *f, int x, int y)
+{
+    Rett r;
+    unsigned int l = 0;
+
+    if (!(f->stile & WIN_ST_RIDIM) || f->massima || !finestra_rett(f, &r)) return 0;
+    if (x < r.x0 - FASCIA || x >= r.x1 + FASCIA ||
+        y < r.y0 - FASCIA || y >= r.y1 + FASCIA) return 0;
+    if (x < r.x0 + ANGOLO) l |= LATO_S;
+    else if (x >= r.x1 - ANGOLO) l |= LATO_D;
+    if (y < r.y0 + ANGOLO) l |= LATO_A;
+    else if (y >= r.y1 - ANGOLO) l |= LATO_B;
+    return l;
+}
+
+/* The sides a hit moves: the grip is the bottom-right corner. */
+static unsigned int lati_di(unsigned int dove)
+{
+    if (dove == 3) return LATO_D | LATO_B;
+    return dove >= 10 ? dove - 10 : 0;
+}
+
+/* The crystal arrow of those sides. */
+static unsigned int forma_lati(unsigned int l)
+{
+    int o = (l & (LATO_S | LATO_D)) != 0, v = (l & (LATO_A | LATO_B)) != 0;
+
+    if (o && v)
+        return (((l & LATO_S) && (l & LATO_A)) || ((l & LATO_D) && (l & LATO_B)))
+               ? EX_CUR_SIZE_NWSE : EX_CUR_SIZE_NESW;
+    return o ? EX_CUR_SIZE_WE : EX_CUR_SIZE_NS;
 }
 
 /* =============================================================================
@@ -1928,7 +1990,7 @@ static void punt_aggiorna(unsigned int ora)
     unsigned int forma = EX_CUR_ARROW, dove = 0;
     const ex_cursor_def_t *d;
 
-    if (g_ridim >= 0) forma = EX_CUR_SIZE_NWSE;
+    if (g_ridim >= 0) forma = forma_lati(g_rlati);
     else if (g_trascino < 0) {
         int idx = sotto(g_px, g_py, &dove);
 
@@ -1945,7 +2007,7 @@ static void punt_aggiorna(unsigned int ora)
                     cx < q->x + (int)q->w && cy < q->y + (int)q->h) forma = q->forma;
             }
         }
-        else if (idx >= 0 && dove == 3) forma = EX_CUR_SIZE_NWSE;
+        else if (idx >= 0 && lati_di(dove)) forma = forma_lati(lati_di(dove));
     }
     if (forma >= EX_CUR_COUNT) forma = EX_CUR_ARROW;
     /* "busy" is the screen's arrow: a window's own shape (the hourglass over
@@ -2680,37 +2742,67 @@ static void mouse_agisci(void)
      * #define PRESA. */
     if (g_ridim >= 0) {
         int idx2 = g_ridim;
-        int nw = g_px - (int)g_fin[idx2].x + 1;
-        int nh = g_py - (int)g_fin[idx2].y + 1;
+        Finestra *f = &g_fin[idx2];
+        int alta = (f->stile & WIN_ST_TITOLO) ? BARRA_H : 0;
+        int dx = g_px - g_r_px, dy = g_py - g_r_py;
+        int x0 = (int)f->x, y0 = (int)f->y, w0 = (int)f->w, h0 = (int)f->h;
+        int nx = x0, ny = y0, nw = w0, nh = h0;
+        int minx = x0 < BORDO ? x0 : BORDO;
+        int miny = y0 < BORDO + alta ? y0 : BORDO + alta;
 
+        /* 0.023: any side. The edge moves as much as the pointer moved since
+         * the press, so taking it 3 px outside does not make it jump. Left
+         * and top move the origin and keep the opposite edge still. */
+        if (g_rlati & LATO_D) nw = w0 + dx;
+        if (g_rlati & LATO_B) nh = h0 + dy;
+        if (g_rlati & LATO_S) nw = w0 - dx;
+        if (g_rlati & LATO_A) nh = h0 - dy;
         if (nw < MIN_W) nw = MIN_W;
         if (nh < MIN_H) nh = MIN_H;
-        if (g_fin[idx2].x + (unsigned int)nw > g_fb_w)
-            nw = (int)(g_fb_w - g_fin[idx2].x);
-        if (g_fin[idx2].y + (unsigned int)nh > g_fb_h)
-            nh = (int)(g_fb_h - g_fin[idx2].y);
-
-        /* ! COME PER IL TRASCINAMENTO: quel che cambia e' il CONTORNO, e il
-         * contorno sta dentro il riquadro che va dall'angolo della finestra
-         * alla piu' grande fra la misura vecchia e quella nuova. Lo schermo
-         * fuori di li' e' identico, e ridipingerlo era la meta' del costo di
-         * un ridimensionamento. */
-        if ((unsigned int)nw != g_rw || (unsigned int)nh != g_rh) {
-            /* The old outline and the new one, one pixel wide: the window
-             * under them has not changed (the size is given on release). */
-            int alta = (g_fin[idx2].stile & WIN_ST_TITOLO) ? BARRA_H : 0;
-            int ox = (int)g_fin[idx2].x - BORDO;
-            int oy = (int)g_fin[idx2].y - BORDO - alta;
-
-            sporca_contorno(ox, oy, (int)g_rw + BORDO * 2, (int)g_rh + BORDO * 2 + alta);
-            sporca_contorno(ox, oy, nw + BORDO * 2, nh + BORDO * 2 + alta);
+        if (nw > (int)g_fb_w) nw = (int)g_fb_w;
+        if (nh > (int)g_fb_h) nh = (int)g_fb_h;
+        if (g_rlati & LATO_S) {
+            nx = x0 + w0 - nw;
+            if (nx < minx) { nx = minx; nw = x0 + w0 - nx; }
         }
+        if (g_rlati & LATO_A) {
+            ny = y0 + h0 - nh;
+            if (ny < miny) { ny = miny; nh = y0 + h0 - ny; }
+        }
+        if ((g_rlati & LATO_D) && nx + nw > (int)g_fb_w) nw = (int)g_fb_w - nx;
+        if ((g_rlati & LATO_B) && ny + nh > (int)g_fb_h) nh = (int)g_fb_h - ny;
+        if (nw < MIN_W) nw = MIN_W;
+        if (nh < MIN_H) nh = MIN_H;
+
+        /* ! COME PER IL TRASCINAMENTO: quel che cambia e' il CONTORNO, una
+         * riga di un pixel per lato; la finestra sotto non e' cambiata (la
+         * misura si da' al rilascio). Al rilascio il contorno va via anche se
+         * la misura nuova non si puo' avere. */
+        if (nx != g_rx || ny != g_ry || (unsigned int)nw != g_rw || (unsigned int)nh != g_rh || su) {
+            sporca_contorno(g_rx - BORDO, g_ry - BORDO - alta,
+                            (int)g_rw + BORDO * 2, (int)g_rh + BORDO * 2 + alta);
+            sporca_contorno(nx - BORDO, ny - BORDO - alta, nw + BORDO * 2, nh + BORDO * 2 + alta);
+        }
+        g_rx = nx;
+        g_ry = ny;
         g_rw = (unsigned int)nw;
         g_rh = (unsigned int)nh;
 
         if (su) {
             g_ridim = -1;
-            ridimensiona(idx2, g_rw, g_rh);
+            if (nx != x0 || ny != y0) {
+                sporca_finestra(f, f->x, f->y);
+                f->x = (unsigned int)nx;
+                f->y = (unsigned int)ny;
+                ridimensiona(idx2, g_rw, g_rh);
+                /* no zone for the new size: the window stays where it was */
+                if ((int)f->w != nw || (int)f->h != nh) {
+                    f->x = (unsigned int)x0;
+                    f->y = (unsigned int)y0;
+                }
+                sporca_finestra(f, f->x, f->y);
+                dire_posta(f);
+            } else ridimensiona(idx2, g_rw, g_rh);
         }
         g_bottoni_prec = g_bottoni;
         return;
@@ -2778,11 +2870,16 @@ static void mouse_agisci(void)
             riduci(idx);
         } else if (dove == 5) {
             massimizza(idx);
-        } else if (dove == 3) {
+        } else if (lati_di(dove)) {
             g_fin[idx].massima = 0;     /* ridimensionata a mano: non e' piu' «a tutto schermo» */
             g_ridim = idx;
+            g_rlati = lati_di(dove);
+            g_rx = (int)g_fin[idx].x;
+            g_ry = (int)g_fin[idx].y;
             g_rw = g_fin[idx].w;
             g_rh = g_fin[idx].h;
+            g_r_px = g_px;
+            g_r_py = g_py;
         } else if (dove == 1) {
             /* ! SOLO LA BARRA TRASCINA, e non tutta la finestra: trascinare
              * dall'area del client vorrebbe dire che un'applicazione non puo'

@@ -6,6 +6,12 @@
 
 **Contents**
 
+- [The Start menu as a tree (pm 0.034, netupdate 0.056)](#the-start-menu-as-a-tree-pm-0034-netupdate-0056)
+- [Windows resizable from every side (wserver 0.023, exwin.so 0.036)](#windows-resizable-from-every-side-wserver-0023-exwinso-0036)
+- [The tree: branching items like the Start menu, with folders, icons and drag and drop (exwin.so 0.035, voce 140) — tested in QEMU](#the-tree-branching-items-like-the-start-menu-with-folders-icons-and-drag-and-drop-exwinso-0035-voce-140--tested-in-qemu)
+- [Grids connect to MariaDB and to CSV files, the password outside the program (exdb.so, voce 141) — tested in QEMU](#grids-connect-to-mariadb-and-to-csv-files-the-password-outside-the-program-exdbso-voce-141--tested-in-qemu)
+- [The grid: rows and columns like a spreadsheet in desktop programs and in exide (exwin.so 0.034, exide 0.031, voce 141) — tested in QEMU](#the-grid-rows-and-columns-like-a-spreadsheet-in-desktop-programs-and-in-exide-exwinso-0034-exide-0031-voce-141--tested-in-qemu)
+- [A driver that execs gives the hardware back; port windows have no fixed number any more (kernel 0.375) — tested in QEMU](#a-driver-that-execs-gives-the-hardware-back-port-windows-have-no-fixed-number-any-more-kernel-0375--tested-in-qemu)
 - [Gmail login in Exbird opens in the browser: web addresses go to the chosen program, Exilla when installed (netupdate 0.055) — to be tested](#gmail-login-in-exbird-opens-in-the-browser-web-addresses-go-to-the-chosen-program-exilla-when-installed-netupdate-0055--to-be-tested)
 - [res_query and /lib/libresolv.so.2: DNS records beyond addresses (MX, SRV, TXT), Exbird's account wizard no longer spins forever — tested in QEMU](#res_query-and-liblibresolvso2-dns-records-beyond-addresses-mx-srv-txt-exbirds-account-wizard-no-longer-spins-forever--tested-in-qemu)
 - [Exbird, the mail program: Thunderbird for EX-OS under its own name, installed apart (voce 137) — tested in QEMU and on the PC](#exbird-the-mail-program-thunderbird-for-ex-os-under-its-own-name-installed-apart-voce-137--tested-in-qemu-and-on-the-pc)
@@ -282,6 +288,106 @@ Entries are marked **tested** when the work has been verified running inside
 EX-OS, **to be tested** when the code is there but the proof that counts —
 the one on real hardware or on the real case — has not been done yet.
 
+### The Start menu as a tree (pm 0.034, netupdate 0.056)
+
+- **Before**: the Start menu was /exwin/lib/applicazioni.txt, one line per program with a single
+  level of groups ("Internet/Exilla | path | icon"), at most 48 entries in 8 KB, one program that
+  started by itself (`@avvio`), and the "Applicazioni del menu..." window was a flat list.
+- **Now**: the menu is a tree in /exwin/lib/applicazioni.cfg, with the tags the user chose:
+  `<submenu=Name>` (also inside another, at any depth), `<program>` with `<programname=>`,
+  `<programpath=>`, `<programicon=>`, `<programram=MB>`, `<autostart>` or `<autostart=seconds>`
+  (as many programs as wanted, each with its delay) and `<hiddenprogram>` for programs that start
+  by themselves or by file type without being in the menu. No caps: entries, groups and levels as
+  many as needed. A group inside a group opens a list beside its own, from the keyboard too
+  (arrows, Enter, Esc). Impostazioni > Sistema > "Applicazioni del menu..." is a tree (drag to
+  move) with the card of the chosen entry: name, program and icon with Browse, the preview of the
+  menu row, memory, "starts by itself after N seconds", "hidden"; written with Save or Apply. The
+  old applicazioni.txt becomes the .cfg the first time (pm when exwin starts, netupdate on
+  -check), with the user's entries and their `@avvio`; the old one stays in
+  applicazioni.txt.old. netupdate puts and takes the packages' entries in the tree and, when the
+  system publishes a new menu, brings back the user's programs and choices (hidden, autostart).
+  The reader and writer are the same in exwin.so (`ex_appmenu_*`) and in netupdate.
+
+### Windows resizable from every side (wserver 0.023, exwin.so 0.036)
+
+- **Before**: a window could be resized only from the grip in the bottom-right corner; the border
+  is one pixel wide and could not be taken with the mouse. The crystal arrows for the sides were
+  already there (voce 139) but never showed, except the diagonal on the grip.
+- **Now**: every resizable window is taken by its four sides and four corners, in an invisible band
+  4 pixels outside the frame, as in Windows 10 (the user's choice: the program loses no room and
+  needs no change). The pointer becomes the crystal arrow of that side: left-right, up-down,
+  diagonal \ or /. Pulling the left or top side moves the window and keeps the opposite side
+  still; the edge follows the mouse from where it was taken, without jumps. In desktop programs:
+  MDI child windows with EX_RESIZABLE are taken the same way (the program gets EXM_SIZE on
+  release) and the edge between two grid columns shows the left-right arrow. The tree tells which
+  branch was opened or closed (`ex_tree_event_item`).
+
+### The tree: branching items like the Start menu, with folders, icons and drag and drop (exwin.so 0.035, voce 140) — tested in QEMU
+
+- **Before**: a desktop program had no branching list: to show groups inside groups (the Start
+  menu, folders) it had to draw them on its own.
+- **Now**: the "tree" control (also "albero"): items with children and no maximum number, folders
+  that open and close with the small triangle or a double click, icons, the wheel and the scroll
+  bar. From the keyboard: arrows, Right opens, Left closes or goes up to the parent, Enter
+  activates, a letter jumps to the item starting with it. If the program allows it
+  (`ex_tree_allow_drag`) an item is moved by dragging it into a folder or after another item. The
+  functions are `ex_tree_*` (add, insert, remove, text, the program's data, icon, expand, select,
+  parent, first child, next, move), also in exwin.hpp and exwin.bi. It is the first piece of voce
+  140: the Settings window for the Start menu will use it.
+- **Tested** in QEMU at 32 and 64 bit: tools/prova_albero.sh (finestreprova -a, a tree like the
+  Start menu driven with keys and mouse: open, go down, activate, double click, letter, drag an
+  item into an empty folder, close with the triangle) 9 out of 9.
+
+### Grids connect to MariaDB and to CSV files, the password outside the program (exdb.so, voce 141) — tested in QEMU
+
+- **Before**: the grid kept its data in memory; to read it from a database or a file a program had
+  to write all of it on its own.
+- **Now**: the new library /exwin/lib/exdb.so. An address picks the provider:
+  `mariadb://server/database` (MariaDB or MySQL, with libmariadb.so.3 from
+  `netupdate -install:mariadb-connector`, opened only by who uses it) or `csv:/path/file.csv`; a new
+  provider is a library of its own, exdb_<name>.so. The password is not in the program:
+  `ex_db_open_profile("shop")` reads address, user and password from $HOME/.config/exdb/shop.cfg,
+  and refuses the file if other users can read it. `ex_grid_bind(grid, db, "articles")` (a table or
+  a SELECT) takes columns, types and rows; `ex_grid_save` writes changes, new rows and deleted rows
+  in one transaction. If someone else changed one of those rows meanwhile it writes nothing and
+  says so; a SELECT without the primary key is read only. A CSV file is written again whole, but
+  not if it changed meanwhile.
+- **Tested** in QEMU at 32 and 64 bit: tools/prova_exdb.sh (MariaDB 11.8 in the virtual machine,
+  profile, table, save, someone else's change refused with nothing written, read only, CSV with
+  quotes, unknown provider) 23 of 23.
+
+### The grid: rows and columns like a spreadsheet in desktop programs and in exide (exwin.so 0.034, exide 0.031, voce 141) — tested in QEMU
+
+- **Before**: to show data in rows and columns a program had only the list, one line of text per
+  item, no columns, nothing to type into.
+- **Now**: the "grid" control (also "griglia"): column headers and row numbers as in LibreOffice or
+  Excel, the grid's name above if wanted, each column with its type (text, integer, decimal, date,
+  yes/no) and width, which can also be changed by dragging the header's edge. You type in the cell
+  (Enter, F2 or double click; Esc cancels), a value of the wrong type does not go in, 2,75 becomes
+  2.75 and 3/12/2026 becomes 2026-12-03; Space flips the yes/no boxes; Ctrl+C and Ctrl+V with tabs
+  like spreadsheets, adding the rows needed. Rows and columns have no fixed number. The program
+  hears about the chosen or changed cell and the clicked header, and can refuse a value before it
+  goes in (ex_grid_on_change: 0 accepts). In exide the Grid tool: the columns are written in the
+  colonne property (Nome:testo:120, Pezzi:intero, ...), and the Changed event generates the
+  function already with return 0.
+- **Tested** in QEMU: tools/prova_griglia.sh (a user's keys and mouse: typing, wrong values,
+  the program's refusal, dates, decimals, check boxes, double click, header, dragged edge, Ctrl+V)
+  13 of 13 at 32 and 64 bit; tools/prova_exide_griglia.sh (exide draws the grids, the generated code
+  compiles without warnings, the saved project keeps rows and columns) 24 of 24 at 32 bit.
+
+### A driver that execs gives the hardware back; port windows have no fixed number any more (kernel 0.375) — tested in QEMU
+
+- **Before**: the check the user asked for on kernel 0.374 (one card, one driver) found three faults
+  with a new test. A driver that exec'd a plain program left it its ports (the program, no driver,
+  read them) and the card stayed held: a new driver got EBUSY. A port window refused because there
+  was no room stayed held anyway. And there were at most 8 windows per program.
+- **Now**: after exec the new program starts with nothing, as at birth: no ports, no cards held, no
+  IRQ, direct port access closed at once. ioport_bind finds room first and claims after, and the
+  windows are a list that grows.
+- **Tested** in QEMU at 32 and 64 bit with 4 processors: tools/prova_hw_proprieta.sh (exec from a
+  driver, 64 windows, a driver dead of a fault and the new one restarting, 15 rounds of 4 drivers on
+  the same ports in the same microsecond: always exactly one wins) 5 out of 5.
+
 ### Gmail login in Exbird opens in the browser: web addresses go to the chosen program, Exilla when installed (netupdate 0.055) — to be tested
 
 - **Before**: with Gmail the account wizard stayed on "Waiting for authorization in login popup"
@@ -294,7 +400,8 @@ the one on real hardware or on the real case — has not been done yet.
   types it opens (`tipi = http: https:` for Exilla); `-install:exilla` writes them in /boot/tipi.cfg
   only if the user had not chosen one, `-remove` takes them away. The logs say a key came, not which.
 - **Tested** in QEMU at 64 bit: Exbird opens Google's login page in the system browser (EXBrowser).
-  With Exilla and a real account: to be tested on the PC.
+  On the test PC with Exilla and a real Gmail account: the login works (not with the profile of the
+  first attempts: help problemi says how to redo it).
 
 ### res_query and /lib/libresolv.so.2: DNS records beyond addresses (MX, SRV, TXT), Exbird's account wizard no longer spins forever — tested in QEMU
 

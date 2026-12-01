@@ -108,7 +108,7 @@ gira a "${CNF[@]}" "netupdate -version@3" \
     "netupdate -list@~120" "netupdate -list:nan@~120" \
     "netupdate -install:nano -yes@~400" \
     "netupdate -check -yes@~400" "echo SECONDO GIRO@1" "netupdate -check -yes@~400" \
-    "cat /boot/netupdate.reg@6" "grep Nano /exwin/lib/applicazioni.txt@3" "sync@5"
+    "cat /boot/netupdate.reg@6" "grep Nano /exwin/lib/applicazioni.cfg@3" "sync@5"
 A="$D/a.txt"
 grep -aqE "netupdate 0\.0(5[0-9]|[6-9][0-9])" "$A" && si "A: netupdate 0.050 o dopo" || no "A: netupdate prima della 0.050 ($A)"
 pezzo "$A" "netupdate -list$" "netupdate -list:nan" > "$D/a1.txt"

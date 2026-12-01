@@ -1282,6 +1282,166 @@ void         ex_list_select(ExWindow lista, unsigned int i);
 const char  *ex_list_text(ExWindow lista, unsigned int i);
 
 /* -----------------------------------------------------------------------------
+ * THE GRID, class "grid" (exwin.so 0.034, voce 141)
+ *
+ * Rows and columns like a spreadsheet: column headers (A, B, C... or a
+ * title), row numbers, a cell cursor, editing inside the cell (Enter, F2, a
+ * double click, or just typing). No fixed number of rows or columns.
+ *
+ *     g = ex_create("grid", "Frutta", EX_CHILD, 10, 10, 400, 200, win, ID, 0);
+ *     ex_grid_set_col(g, 0, "Nome",  EX_GRID_TEXT, 120);
+ *     ex_grid_set_col(g, 1, "Pezzi", EX_GRID_INT,  0);     (0 = 80 pixels)
+ *     ex_grid_set_rows(g, 3);
+ *     ex_grid_set_text(g, 0, 0, "Mele");
+ *     ex_grid_set_int(g, 0, 1, 3);
+ *
+ * ! EVERY COLUMN HAS A TYPE, and a cell takes only what its column takes: a
+ * set or a typed value that does not fit gives -1 and leaves the cell as it
+ * was. Cells are kept as text: INT as digits, DOUBLE with a point (3,5 typed
+ * becomes 3.5), DATE as YYYY-MM-DD (D/M/YYYY typed becomes it), BOOL as "1" or
+ * "0" (shown as a check box: Space or a click flips it). Empty is allowed in
+ * every type (a NULL in a database).
+ *
+ * Rows and columns count from 0. The title is the grid's name: shown above it
+ * after ex_grid_show_name(g, 1).
+ *
+ * EVENTS: EXM_COMMAND with wp = the grid's id and EX_GRID_EVENT(lp):
+ *   EX_GRID_SELECT   the cursor moved (ex_grid_get_cursor says where)
+ *   EX_GRID_CHANGED  the user changed a cell (after the check below)
+ *   EX_GRID_HEADER   a column header was clicked (the cursor's column)
+ * ! THE CHECK COMES BEFORE THE CHANGE: the function given to
+ * ex_grid_on_change gets the cell and the new text (already normalised) and
+ * returns 0 to accept, anything else to refuse - the cell stays as it was.
+ * It is called for the user's changes only, not for the program's own
+ * ex_grid_set_* calls.
+ *
+ * Keys: arrows, Home/End (row), Ctrl+Home/End (grid), PgUp/PgDn, Tab and
+ * Shift+Tab (next cell), Enter/F2 (edit), Del (empty the cell), Ctrl+C/X/V
+ * (Ctrl+V pastes rows by line and cells by tab, as a spreadsheet copies them,
+ * adding rows when needed). While editing: Enter, Tab, Up, Down confirm and
+ * move, Esc throws the edit away. A column header's right edge is dragged to
+ * change its width.
+ * --------------------------------------------------------------------------- */
+#define EX_GRID_TEXT      0
+#define EX_GRID_INT       1
+#define EX_GRID_DOUBLE    2
+#define EX_GRID_DATE      3
+#define EX_GRID_BOOL      4
+
+#define EX_GRID_SELECT    1
+#define EX_GRID_CHANGED   2
+#define EX_GRID_HEADER    3
+#define EX_GRID_EVENT(lp) ((int)((lp) & 0xFF))
+
+typedef int (*ExGridCheck)(ExWindow grid, unsigned int row, unsigned int col,
+                           const char *text);
+
+/* Columns. ex_grid_set_col adds columns up to `col` if needed; title 0 = the
+ * letters, width 0 = 80 pixels. A column's type changed later leaves the cells
+ * it holds as they are. All return 0, or -1 (no grid, no memory, bad type). */
+int          ex_grid_set_cols(ExWindow grid, unsigned int n);
+unsigned int ex_grid_cols(ExWindow grid);
+int          ex_grid_set_col(ExWindow grid, unsigned int col, const char *title,
+                             int type, int width);
+int          ex_grid_get_col_width(ExWindow grid, unsigned int col);   /* -1: no column */
+int          ex_grid_set_col_readonly(ExWindow grid, unsigned int col, int on);
+
+/* Rows. ex_grid_add_row gives the new row's number, or -1. */
+int          ex_grid_set_rows(ExWindow grid, unsigned int n);
+unsigned int ex_grid_rows(ExWindow grid);
+int          ex_grid_add_row(ExWindow grid);
+int          ex_grid_insert_row(ExWindow grid, unsigned int row);
+int          ex_grid_delete_row(ExWindow grid, unsigned int row);
+void         ex_grid_clear(ExWindow grid);                /* rows away, columns stay */
+
+/* Cells. ex_grid_get_text copies at most size-1 bytes (always terminated)
+ * and returns the whole length, like snprintf: a bigger buffer can be asked
+ * for. The typed getters give -1 for an empty cell. */
+int          ex_grid_set_text(ExWindow grid, unsigned int row, unsigned int col, const char *text);
+int          ex_grid_get_text(ExWindow grid, unsigned int row, unsigned int col,
+                              char *buf, unsigned int size);
+int          ex_grid_set_int(ExWindow grid, unsigned int row, unsigned int col, long v);
+int          ex_grid_get_int(ExWindow grid, unsigned int row, unsigned int col, long *v);
+int          ex_grid_set_double(ExWindow grid, unsigned int row, unsigned int col, double v);
+int          ex_grid_get_double(ExWindow grid, unsigned int row, unsigned int col, double *v);
+
+/* The cursor, the look, the check. */
+int          ex_grid_get_cursor(ExWindow grid, unsigned int *row, unsigned int *col);
+int          ex_grid_set_cursor(ExWindow grid, unsigned int row, unsigned int col);
+void         ex_grid_show_name(ExWindow grid, int on);
+void         ex_grid_show_headers(ExWindow grid, int col_headers, int row_numbers);
+void         ex_grid_on_change(ExWindow grid, ExGridCheck fn);
+int          ex_grid_is_editing(ExWindow grid);
+
+/* A number of the program's own for each row (0 for a new row); it moves
+ * with its row when rows above are inserted or deleted. exdb.so uses it to
+ * know which record a row is. */
+int           ex_grid_set_row_tag(ExWindow grid, unsigned int row, unsigned long tag);
+unsigned long ex_grid_get_row_tag(ExWindow grid, unsigned int row);
+
+/* -----------------------------------------------------------------------------
+ * The tree, class "tree" (or "albero"), exwin.so 0.035
+ *
+ * Items with children, as many and as deep as wanted. An item is an
+ * ExTreeItem (0 = none, and as a parent the top level); the number of a
+ * removed item may be given again to a new one. A folder with no children
+ * shows its triangle if ex_tree_set_folder says it is one (an empty group).
+ *
+ *     ExTreeItem g = ex_tree_add(Albero1, 0, "Internet");
+ *     ex_tree_add(Albero1, g, "Exilla");
+ *
+ * KEYS: arrows, Home/End, PgUp/PgDn, Right opens, Left closes or goes to the
+ * parent, Enter activates, a letter goes to the next item starting with it.
+ * MOUSE: a click chooses, on the triangle opens/closes; a double click opens/
+ * closes and activates; the wheel scrolls. With ex_tree_allow_drag an item
+ * dragged onto a folder goes inside it, onto another item after it.
+ *
+ * EVENTS: EXM_COMMAND with wp = the tree's id and EX_TREE_EVENT(lp):
+ *   EX_TREE_SELECT    the chosen item changed (ex_tree_get_selected)
+ *   EX_TREE_ACTIVATE  Enter or a double click on the chosen item
+ *   EX_TREE_EXPAND    an item opened or closed by the user: which one is
+ *                     ex_tree_event_item (exwin.so 0.036), open or closed
+ *                     ex_tree_is_expanded
+ *   EX_TREE_MOVED     the chosen item was moved by dragging
+ * --------------------------------------------------------------------------- */
+typedef unsigned long ExTreeItem;
+
+#define EX_TREE_LAST      ((ExTreeItem)~0ul)   /* "after" for the end */
+#define EX_TREE_SELECT    1
+#define EX_TREE_ACTIVATE  2
+#define EX_TREE_EXPAND    3
+#define EX_TREE_MOVED     4
+#define EX_TREE_EVENT(lp) ((int)((lp) & 0xFF))
+
+ExTreeItem    ex_tree_add(ExWindow tree, ExTreeItem parent, const char *text);
+ExTreeItem    ex_tree_insert(ExWindow tree, ExTreeItem parent, ExTreeItem after, const char *text);
+int           ex_tree_remove(ExWindow tree, ExTreeItem item);      /* with its children */
+void          ex_tree_clear(ExWindow tree);
+unsigned int  ex_tree_count(ExWindow tree);
+int           ex_tree_set_text(ExWindow tree, ExTreeItem item, const char *text);
+int           ex_tree_get_text(ExWindow tree, ExTreeItem item, char *buf, unsigned int size); /* full length */
+int           ex_tree_set_data(ExWindow tree, ExTreeItem item, unsigned long data);
+unsigned long ex_tree_get_data(ExWindow tree, ExTreeItem item);
+int           ex_tree_set_icon(ExWindow tree, ExTreeItem item, ExIcon icon);   /* 0 = none */
+int           ex_tree_set_folder(ExWindow tree, ExTreeItem item, int on);
+int           ex_tree_is_folder(ExWindow tree, ExTreeItem item);  /* a folder or has children */
+int           ex_tree_expand(ExWindow tree, ExTreeItem item, int open);
+int           ex_tree_is_expanded(ExWindow tree, ExTreeItem item);
+ExTreeItem    ex_tree_get_selected(ExWindow tree);
+ExTreeItem    ex_tree_event_item(ExWindow tree);    /* 0.036 */
+
+/* The Start menu file, /exwin/lib/applicazioni.cfg (exwin.so 0.036, voce
+ * 140): ex_appmenu_*, see appmenu.h. The same source is in netupdate. */
+#include "appmenu.h"
+int           ex_tree_select(ExWindow tree, ExTreeItem item);     /* opens the branches above */
+ExTreeItem    ex_tree_parent(ExWindow tree, ExTreeItem item);
+ExTreeItem    ex_tree_first_child(ExWindow tree, ExTreeItem item); /* 0 = the top level's first */
+ExTreeItem    ex_tree_next(ExWindow tree, ExTreeItem item);
+ExTreeItem    ex_tree_prev(ExWindow tree, ExTreeItem item);
+int           ex_tree_move(ExWindow tree, ExTreeItem item, ExTreeItem parent, ExTreeItem after);
+void          ex_tree_allow_drag(ExWindow tree, int on);
+
+/* -----------------------------------------------------------------------------
  * L'area di testo multiriga
  *
  * Un'area non e' una lista con dentro delle righe: ha un cursore che si muove

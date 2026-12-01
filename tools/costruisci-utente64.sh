@@ -124,6 +124,14 @@ if [ $# -eq 0 ]; then
     so_fai exdom   lib/exdom/exdom.ver     "lib/exdom/exdom.c lib/exjs/exjs_stub.c" "exhtml.so"
     so_fai exzip   lib/exzip/exzip.ver     "lib/exzip/exzip.c lib/eximg/inflate.c lib/exzip/deflate.c" ""
     so_fai exsuono lib/exsuono/exsuono.ver "lib/exsuono/exsuono.c" ""
+    # exdb (voce 141): the grid's sources; libmariadb.so.3 by dlopen, its header here
+    MYH=${EXOS_FUORI}/cross_build/mariadb-connector-c-exos64/exos/include/mysql
+    if [ -f "$MYH/mysql.h" ]; then
+        INC="$INC -I$MYH -Ilib/exwin -Idrivers/wserver -Idrivers/kbd" so_fai exdb lib/exdb/exdb.ver "lib/exdb/exdb.c" "exwin.so"
+    else
+        so_male="$so_male exdb"
+        echo "  exdb.so: manca $MYH/mysql.h - bash tools/mariadb-connector-c-exos/costruisci.sh 64"
+    fi
     # QuickJS carries openlibm, shared (libm.so.4) as at 32 bit, and libgcc
     LIBM64=${EXOS_FUORI}/cross_build/exos-cross64/x86_64-exos/lib/libm.so
     LIBGCC64=$(ls ${EXOS_FUORI}/cross_build/exos-cross64/lib/gcc/x86_64-exos/*/libgcc.a 2>/dev/null | head -1)
@@ -174,6 +182,10 @@ for s in lib/rete.c lib/dns.c lib/audio.c lib/wifi.c kernel/arch/x86/font8x16.c 
     # their library with dlopen. ExJs and QuickJS export the same names: they
     # are only .so (step 2).
     case "$s" in lib/exjs/exjs_stub.c) ;; lib/exjs/*|lib/exqjs/*) continue ;; esac
+    # griglia.c is a piece of exwin.c (#include at its end), not a unit
+    case "$s" in lib/exwin/griglia.c|lib/exwin/albero.c|lib/exwin/appmenu.c) continue ;; esac
+    # exdb.c is only exdb.so (it needs Connector/C's header)
+    case "$s" in lib/exdb/*) continue ;; esac
     o="$OGG/$(echo "$s" | tr '/' '_' | sed 's/\.c$/.o/')"
     piu=""; case "$s" in kernel/*) piu="-Ikernel/include -fno-stack-protector" ;; esac
     if gcc $CF $INC $piu -I"$(dirname "$s")" -c "$s" -o "$o" > "$REG/$(basename "$o").log" 2>&1; then

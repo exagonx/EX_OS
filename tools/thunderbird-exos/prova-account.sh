@@ -10,6 +10,8 @@
 #     INDIRIZZO=nome@dominio tools/thunderbird-exos/prova-account.sh
 #     TB_AMBIENTE="MOZ_LOG=nsHttp:3" ...   more variables (MOZ_LOG_FILE is set:
 #                                          moz.log next to tb.log)
+#     PAROLA=xyz INDIRIZZO=a@libero.it ... a made-up password: the IMAP check
+#                                          by password (verifyLogon)
 #     CON_EXILLA=1 ...                     Exilla on the disk and https: given
 #                                          to it in /boot/tipi.cfg: the OAuth2
 #                                          login must open in Exilla
@@ -94,7 +96,10 @@ A=("netdetect -c@12" "dhcp@8" "mount hd0p1 /disk@5" "echo attendo la fine dei la
 for v in HOME=/disk/casa TMPDIR=/disk/tmp LANG=it_IT.UTF-8 EXILLA_FONTS=/disk/font MOZ_LOG_FILE=/disk/casa/moz.log $TB_AMBIENTE; do A+=("export $v@1"); done
 # the wizard has the focus on "Your full name": name, Tab, address, Enter
 A+=("exwin@14" "key:alt-f1@2" "sh /disk/avvia.sh@1" "key:alt-f5@${ATTESA:-180}" "foto:$F/procedura.ppm@1"
-    "key:shift-p,r,o,v,a,spc,shift-e,x,o,s@2" "key:tab@1" "$(tasti "$INDIRIZZO")@2" "foto:$F/scritto.ppm@1"
+    "key:shift-p,r,o,v,a,spc,shift-e,x,o,s@2" "key:tab@1" "$(tasti "$INDIRIZZO")@2")
+# PAROLA=... types a (made-up) password too: an account with IMAP by password
+[ -n "${PAROLA:-}" ] && A+=("key:tab@1" "$(tasti "$PAROLA")@2")
+A+=("foto:$F/scritto.ppm@1"
     "key:ret@30" "foto:$F/dopo30.ppm@90" "foto:$F/dopo120.ppm@1"
     # the settings page: Enter is Continue - then the OAuth2 login (a
     # browser window for Google, or the system browser)
@@ -106,6 +111,7 @@ for f in "$F"/*.ppm; do python3 tools/ppm2png.py "$f" "${f%.ppm}.png" > /dev/nul
 dd if="$IMG" of="$PART" bs=1M skip=1 status=none
 /sbin/debugfs -R "dump /casa/tb.log $D/tb.log" "$PART" > /dev/null 2>&1
 /sbin/debugfs -R "dump /p/prefs.js $D/prefs.js" "$PART" > /dev/null 2>&1
+/sbin/debugfs -R "ls -l /casa" "$PART" 2>/dev/null | grep -o "imap.log[^ ]*" | while read f; do /sbin/debugfs -R "dump /casa/$f $D/$f" "$PART" > /dev/null 2>&1; done
 /sbin/debugfs -R "ls -l /casa" "$PART" 2>/dev/null | grep -o "moz.log[^ ]*" | while read f; do /sbin/debugfs -R "dump /casa/$f $D/$f" "$PART" > /dev/null 2>&1; done
 rm -f "$PART"
 echo "registro della procedura: $D/tb.log; foto: $F"

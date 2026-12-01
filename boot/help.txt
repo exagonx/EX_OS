@@ -1055,6 +1055,22 @@ sistema: `system -unload`, `chkdsk -r`, `system -load` - oppure
 l'avvio, prima di montarla.
 
 [problemi guasti]
+IL MENU AVVIO E' VUOTO O MANCANO VOCI DOPO UNA MODIFICA A MANO DI
+  /exwin/lib/applicazioni.cfg (dal 01/12/2026 il menu e' un albero di
+  etichette): se il file non si legge pm lo dice sulla seriale ("pm: il
+  menu non si legge:" con la riga e il motivo) e in Impostazioni >
+  Sistema > Applicazioni del menu..., e se c'e' ancora usa il vecchio
+  applicazioni.txt. Correggi la riga detta (ogni <program> chiuso da
+  </program>, ogni <submenu=..> da </submenu>, < > & nei nomi come &lt;
+  &gt; &amp;), oppure rimetti il menu di prima: cp /exwin/lib/
+  applicazioni.cfg.old /exwin/lib/applicazioni.cfg (lo lascia netupdate)
+  o mv /exwin/lib/applicazioni.txt.old /exwin/lib/applicazioni.txt e
+  togli il .cfg: alla prossima apertura di exwin torna un .cfg.
+LE VOCI AGGIUNTE AL MENU NON CI SONO PIU' DOPO netupdate, O I PACCHETTI
+  INSTALLATI NON COMPAIONO NEL MENU: un netupdate di prima della 0.056
+  scrive ancora applicazioni.txt mentre pm 0.034 legge applicazioni.cfg.
+  netupdate -check -yes porta il netupdate nuovo, che unisce il .txt al
+  .cfg (lo fa anche pm all'avvio di exwin); netupdate -verifica lo dice.
 EXBIRD RESTA SU "Waiting for authorization in login popup" con Gmail (o un
   altro account OAuth2): Thunderbird apre l'accesso a Google nel browser
   del sistema, e prima del 30/11/2026 Gecko su EX-OS non trovava nessun
@@ -1064,6 +1080,16 @@ EXBIRD RESTA SU "Waiting for authorization in login popup" con Gmail (o un
   installa Exilla (se non avevi gia' scelto). Rimedio: netupdate -check
   -yes, netupdate -install:exilla, poi riapri Exbird. Oppure Impostazioni
   > Applicazioni, https: con /exwin/app/exilla/exilla.
+  SE RESTA LI' ANCHE DOPO: il profilo ricorda la scelta dei tentativi di
+  prima ("https":{"action":2} in ~/.exbird/profilo/handlers.json, nel
+  registro NS_ERROR_FILE_NOT_FOUND da launchWithURI). Chiudi Exbird ed
+  Exilla, rm ~/.exbird/profilo/handlers.json, riapri solo Exbird.
+  SE DOPO L'ACCESSO A GOOGLE (Exilla dice che e' andato bene) EXBIRD DICE
+  "Authentication error" / "Unable to log in at server", E A OGNI NUOVO
+  TENTATIVO NON RIAPRE PIU' EXILLA: il profilo ha tenuto i dati del primo
+  tentativo andato storto (visto sul PC il 01/12/2026). Chiudi Exbird,
+  mv ~/.exbird/profilo ~/.exbird/profilo.vecchio, riapri Exbird (il
+  profilo si rifa' vuoto) e rifai l'aggiunta dell'account.
 I REGISTRI DI EXILLA E DI EXBIRD SCRIVEVANO I TASTI PREMUTI (prima del
   30/11/2026: ~/.exilla/firefox.log, ~/.exbird/thunderbird.log, righe
   "evento 4 ... tasto 0x.."): ci possono essere indirizzi o password

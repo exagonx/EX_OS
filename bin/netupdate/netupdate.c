@@ -65,11 +65,13 @@
 #include "inflate.h"
 #include "excrypt.h"
 #include "chiave_netupdate.h"
+/* (0.056) the Start menu as a tree, the same reader and writer as exwin.so */
+#include "../../lib/exwin/appmenu.c"
 #include <sys/statvfs.h>
 int fsync(int fd);   /* lib/libc.c; its prototype is in unistd.h, not libc.h */
 
 /* +0.001 a ogni modifica: `netupdate -version` la stampa. Vedi EX_VERSIONE. */
-EX_VERSIONE("netupdate", "0.055");
+EX_VERSIONE("netupdate", "0.056");
 
 /* =============================================================================
  * DUE ARCHITETTURE, DUE REPOSITORY (10 ottobre 2026)
@@ -1977,8 +1979,12 @@ static int verdetto(const char *percorso, const char *impronta_server)
      * -check troverebbe applicazioni.txt diverso da quello del server, lo
      * riscaricherebbe e ci rimetterebbe le voci: per sempre, a ogni giro. Si
      * confronta il file SENZA quelle voci. */
-    if (strcmp(percorso, "exwin/lib/applicazioni.txt") == 0 &&
+    if (strcmp(percorso, "exwin/lib/applicazioni.cfg") == 0 &&
         menu_e_quello(impronta_server)) return UGUALE;
+    /* (0.056) a server that still has the old list: not brought back where
+     * the tree already is (it would only be merged and renamed again) */
+    if (strcmp(percorso, "exwin/lib/applicazioni.txt") == 0 && esiste(EX_APPMENU_CFG, NULL))
+        return UGUALE;
 
     if (mia == NULL) {
         unisci(assoluto, sizeof(assoluto), "/", percorso);
@@ -2159,7 +2165,7 @@ static int sostituisci(const char *dest, const char *temp)
         if (c_era) rename(vecchio, dest);  /* rimettiamo com'era */
         return -1;
     }
-    if (c_era && strcmp(dest, "/exwin/lib/applicazioni.txt") == 0) g_menu_sostituito = 1;
+    if (c_era && strcmp(dest, EX_APPMENU_CFG) == 0) g_menu_sostituito = 1;
 
     /* ! IL BIT DI ESECUZIONE SI METTE QUI, ED E' L'UNICO POSTO GIUSTO. Tutti i
      * file che arrivano dalla rete passano da questa riga — quelli presi uno
@@ -3451,8 +3457,8 @@ static void errori_dici(void)
  * - con le voci del sistema e senza quelle dei pacchetti. menu_allinea ripassa
  * il catalogo e rimette quelle di chi e' installato.
  * =========================================================================== */
-#define MENU_FILE  "/exwin/lib/applicazioni.txt"
-static char g_menu[16384];
+#define MENU_CFG  EX_APPMENU_CFG
+#define MENU_TXT  EX_APPMENU_TXT
 
 /* Il secondo campo di una riga «nome | percorso | icona», ripulito. */
 static int menu_percorso(const char *riga, char *out, int max)
@@ -3473,73 +3479,83 @@ static int menu_percorso(const char *riga, char *out, int max)
     return 1;
 }
 
-static int menu_leggi(void)
+static int menu_su_disco(const char *percorso)
 {
-    int fd = open(MENU_FILE, O_RDONLY), n = 0, r;
-
-    if (fd < 0) return -1;
-    while (n < (int)sizeof(g_menu) - 1 &&
-           (r = (int)read(fd, g_menu + n, sizeof(g_menu) - 1 - (unsigned int)n)) > 0) n += r;
-    close(fd);
-    g_menu[n] = '\0';
-    return n;
+    return esiste(percorso, NULL);
 }
 
-/* Riscrive il file senza le voci con quel percorso (togli = 1), o dice solo
- * se una c'e' (togli = 0). Rende quante ne ha trovate. */
-static int menu_voci(const char *percorso, int togli)
+static int menu_salva(const ExAppMenu *m)
 {
-    char *r = g_menu, *w = g_menu;
-    int   trovate = 0;
+    char e[300];
 
-    if (menu_leggi() < 0) return -1;
-    while (*r) {
-        char *fine = strchr(r, '\n');
-        char  suo[PERC_MAX];
-        int   lunga = fine ? (int)(fine - r) + 1 : (int)strlen(r);
-        int   e_lei;
-
-        e_lei = (r[0] != '#' && r[0] != '@' &&
-                 menu_percorso(r, suo, sizeof(suo)) && strcmp(suo, percorso) == 0);
-        if (e_lei) trovate++;
-        if (!(e_lei && togli)) { if (w != r) memmove(w, r, (size_t)lunga); w += lunga; }
-        r += lunga;
-    }
-    if (togli && trovate > 0) {
-        int fd = open(MENU_FILE, O_WRONLY | O_CREAT | O_TRUNC);
-
-        if (fd < 0) return -1;
-        write(fd, g_menu, (unsigned int)(w - g_menu));
-        close(fd);
-    }
-    return trovate;
+    if (ex_appmenu_save(m, MENU_CFG, e, sizeof(e)) == 0) return 0;
+    printf("  ! il menu di avvio non si scrive: %s\n", e);
+    return -1;
 }
 
-/* the menu as it is in g_menu (menu_leggi), with `riga` at the end */
-static int menu_accoda(const char *riga)
+/* =============================================================================
+ * menu_carica - THE MENU OF THIS MACHINE, AS A TREE (0.056, voce 140)
+ *
+ * /exwin/lib/applicazioni.cfg (lib/exwin/appmenu.h). ! THE OLD .txt BECOMES
+ * THE .cfg here too, the first time netupdate touches the menu: the user's
+ * lines kept, the .txt renamed .old. When both are there - a netupdate older
+ * than 0.056 brought the new .cfg from the server and kept writing the .txt -
+ * the programs of the .txt missing from the .cfg go into it, then the same.
+ * 0 when there is no menu at all, or the .cfg does not read: then nothing is
+ * written over it, the reason is said.
+ * =========================================================================== */
+static ExAppMenu *menu_carica(void)
 {
-    int n = (int)strlen(g_menu), fd;
+    char       e[300];
+    ExAppMenu *m = NULL, *v;
+    int        c_txt = esiste(MENU_TXT, NULL), salva = 0;
 
-    fd = open(MENU_FILE, O_WRONLY | O_CREAT | O_TRUNC);
-    if (fd < 0) {
-        printf("  ! non riesco a scrivere %s: la voce nel menu manca\n", MENU_FILE);
-        return -1;
+    if (esiste(MENU_CFG, NULL)) {
+        m = ex_appmenu_load(MENU_CFG, e, sizeof(e));
+        if (m == NULL) {
+            printf("  ! %s non si legge (%s): il menu non si tocca\n", MENU_CFG, e);
+            return NULL;
+        }
+        if (c_txt && (v = ex_appmenu_load_txt(MENU_TXT, NULL, 0)) != NULL) {
+            int n = ex_appmenu_merge(m, v, menu_su_disco, EX_MERGE_AUTOSTART);
+
+            if (n > 0) printf("  nel menu di avvio, da applicazioni.txt: %d voci\n", n);
+            ex_appmenu_free(v);
+            salva = 1;
+        }
+    } else if (c_txt) {
+        m = ex_appmenu_load_txt(MENU_TXT, e, sizeof(e));
+        if (m == NULL) return NULL;
+        printf("  il menu di avvio diventa %s (voce 140; il vecchio in applicazioni.txt.old)\n", MENU_CFG);
+        salva = 1;
     }
-    write(fd, g_menu, (unsigned int)n);
-    if (n > 0 && g_menu[n - 1] != '\n') write(fd, "\n", 1);
-    write(fd, riga, (unsigned int)strlen(riga));
-    write(fd, "\n", 1);
-    close(fd);
-    return 0;
+    if (m != NULL && salva) {
+        if (menu_salva(m) != 0) { ex_appmenu_free(m); return NULL; }
+        remove(MENU_TXT ".old");
+        rename(MENU_TXT, MENU_TXT ".old");
+    }
+    return m;
+}
+
+/* After every -check: the old .txt becomes the .cfg even on a machine with
+ * no package in the menu (nothing else would touch it). */
+static void menu_converti(void)
+{
+    if (esiste(MENU_TXT, NULL)) ex_appmenu_free(menu_carica());
 }
 
 static void menu_metti(const char *riga)
 {
-    char percorso[PERC_MAX];
+    char       percorso[PERC_MAX];
+    ExAppMenu *m;
 
     if (!menu_percorso(riga, percorso, sizeof(percorso))) return;
-    if (menu_voci(percorso, 0) != 0) return;        /* c'e' gia', o non c'e' il file */
-    if (menu_accoda(riga) == 0) printf("  nel menu di avvio: %s\n", riga);
+    if ((m = menu_carica()) == NULL) return;          /* non c'e' il menu */
+    if (ex_appmenu_find(m, percorso) == NULL) {       /* c'e' gia': il suo posto vince */
+        if (ex_appmenu_add_line(m, riga) != NULL && menu_salva(m) == 0)
+            printf("  nel menu di avvio: %s\n", riga);
+    }
+    ex_appmenu_free(m);
 }
 
 /* =============================================================================
@@ -3563,48 +3579,24 @@ static void menu_metti(const char *riga)
  * ========================================================================== */
 static void menu_ricupera(void)
 {
-    static char vecchio[sizeof(g_menu)];
-    char        riga[PERC_MAX * 3], percorso[PERC_MAX];
-    const char *r;
-    int         fd, n = 0, k, avvio_nuovo = 0;
+    char       e[300];
+    ExAppMenu *m, *v;
+    int        n;
 
     if (!g_menu_sostituito) return;
     g_menu_sostituito = 0;
-    fd = open(MENU_FILE ".old", O_RDONLY);
-    if (fd < 0) return;
-    while (n < (int)sizeof(vecchio) - 1 &&
-           (k = (int)read(fd, vecchio + n, sizeof(vecchio) - 1 - (unsigned int)n)) > 0) n += k;
-    close(fd);
-    vecchio[n] = '\0';
-
-    if (menu_leggi() < 0) return;
-    for (r = g_menu; *r; r = strchr(r, '\n') ? strchr(r, '\n') + 1 : r + strlen(r))
-        if (strncmp(r, "@avvio", 6) == 0) avvio_nuovo = 1;
-
-    for (r = vecchio; *r; ) {
-        const char *fine = strchr(r, '\n');
-        int         lunga = fine ? (int)(fine - r) : (int)strlen(r);
-
-        if (lunga >= (int)sizeof(riga)) lunga = (int)sizeof(riga) - 1;
-        memcpy(riga, r, (size_t)lunga);
-        riga[lunga] = '\0';
-        while (lunga > 0 && (riga[lunga - 1] == '\r' || riga[lunga - 1] == ' ')) riga[--lunga] = '\0';
-        r = fine ? fine + 1 : r + strlen(r);
-
-        if (riga[0] == '\0' || riga[0] == '#') continue;
-        if (riga[0] == '@') {
-            if (strncmp(riga, "@avvio", 6) == 0 && !avvio_nuovo && menu_leggi() >= 0 &&
-                menu_accoda(riga) == 0) {
-                avvio_nuovo = 1;
-                printf("  nel menu di avvio, come prima: %s\n", riga);
-            }
-            continue;
-        }
-        if (!menu_percorso(riga, percorso, sizeof(percorso))) continue;
-        if (!esiste(percorso, NULL)) continue;
-        if (menu_voci(percorso, 0) != 0) continue;  /* in the new menu: its place wins */
-        if (menu_accoda(riga) == 0) printf("  nel menu di avvio, come prima: %s\n", riga);
+    v = ex_appmenu_load(MENU_CFG ".old", e, sizeof(e));
+    if (v == NULL) {
+        printf("  ! il menu di prima (%s.old) non si legge: %s\n", MENU_CFG, e);
+        return;
     }
+    if ((m = menu_carica()) == NULL) { ex_appmenu_free(v); return; }
+    /* (0.056) also what the user chose for the programs that are in both:
+     * hidden or not, and what starts by itself */
+    n = ex_appmenu_merge(m, v, menu_su_disco, EX_MERGE_AUTOSTART | EX_MERGE_HIDDEN);
+    if (menu_salva(m) == 0 && n > 0) printf("  nel menu di avvio, come prima: %d voci\n", n);
+    ex_appmenu_free(m);
+    ex_appmenu_free(v);
 }
 
 /* =============================================================================
@@ -3737,43 +3729,76 @@ static void tipi_togli(const char *menu)
 
 static void menu_togli(const char *riga)
 {
-    char percorso[PERC_MAX];
+    char       percorso[PERC_MAX];
+    ExAppMenu *m;
+    ExAppNode *x;
+    int        n = 0;
 
     if (!menu_percorso(riga, percorso, sizeof(percorso))) return;
-    if (menu_voci(percorso, 1) > 0) printf("  tolta dal menu di avvio: %s\n", riga);
+    if ((m = menu_carica()) == NULL) return;
+    while ((x = ex_appmenu_find(m, percorso)) != NULL) { ex_appmenu_remove(x); n++; }
+    if (n > 0 && menu_salva(m) == 0) printf("  tolta dal menu di avvio: %s\n", riga);
+    ex_appmenu_free(m);
+}
+
+/* Is a program one of the catalog's packages' menu entries? */
+static int menu_di_pacchetto(const char *path, Pacchetto *v, int n)
+{
+    char voce[PERC_MAX];
+    int  i;
+
+    for (i = 0; i < n; i++)
+        if (v[i].menu[0] && menu_percorso(v[i].menu, voce, sizeof(voce)) && strcmp(voce, path) == 0)
+            return 1;
+    return 0;
+}
+
+/* Takes away the packages' programs, and the groups left empty by that
+ * (netupdate made them for those programs). 1 if g had something and has
+ * nothing now. */
+static int menu_spoglia(ExAppNode *g, Pacchetto *v, int n)
+{
+    ExAppNode *c, *dopo;
+    int        aveva = g->first != NULL;
+
+    for (c = g->first; c; c = dopo) {
+        dopo = c->next;
+        if (c->group) { if (menu_spoglia(c, v, n)) ex_appmenu_remove(c); }
+        else if (c->path && menu_di_pacchetto(c->path, v, n)) ex_appmenu_remove(c);
+    }
+    return aveva && g->first == NULL;
 }
 
 /* Il menu di questa macchina, tolte le voci dei pacchetti del catalogo, e'
- * quello che il server pubblica? Non scrive niente: lavora sulla copia. */
+ * quello che il server pubblica? Non scrive niente: lavora sulla copia.
+ * ! The copy is written back as ex_appmenu_save writes it: the system's
+ * exwin/lib/applicazioni.cfg is made by that writer too, so the same tree is
+ * the same bytes. One written by hand in another form only means the file is
+ * brought again. */
 static int menu_e_quello(const char *impronta_server)
 {
     static Pacchetto *v = NULL;
-    static int       n = -1;
-    char  cat[PERC_MAX], suo[PERC_MAX], voce[PERC_MAX];
-    char *r, *w;
-    int   i;
+    static int        n = -1;
+    char              cat[PERC_MAX];
+    ExAppMenu        *m;
+    char             *testo;
+    unsigned int      l = 0;
+    int               ok;
 
     if (n < 0) {
         snprintf(cat, sizeof(cat), "%s/catalogo.txt", TMPDIR);
         n = blocchi_leggi(cat, &v);
         if (n < 0) n = 0;
     }
-    if (menu_leggi() < 0) return 0;
-
-    r = w = g_menu;
-    while (*r) {
-        char *fine = strchr(r, '\n');
-        int   lunga = fine ? (int)(fine - r) + 1 : (int)strlen(r);
-        int   via = 0;
-
-        if (r[0] != '#' && r[0] != '@' && menu_percorso(r, suo, sizeof(suo)))
-            for (i = 0; i < n && !via; i++)
-                if (v[i].menu[0] && menu_percorso(v[i].menu, voce, sizeof(voce)) &&
-                    strcmp(voce, suo) == 0) via = 1;
-        if (!via) { if (w != r) memmove(w, r, (size_t)lunga); w += lunga; }
-        r += lunga;
-    }
-    return impronta_e((const unsigned char *)g_menu, (long)(w - g_menu), impronta_server);
+    if ((m = ex_appmenu_load(MENU_CFG, NULL, 0)) == NULL) return 0;
+    menu_spoglia(&m->menu, v, n);
+    menu_spoglia(&m->hidden, v, n);
+    testo = ex_appmenu_text(m, &l);
+    ex_appmenu_free(m);
+    if (testo == NULL) return 0;
+    ok = impronta_e((const unsigned char *)testo, (long)l, impronta_server);
+    free(testo);
+    return ok;
 }
 
 /* Le voci di tutti i pacchetti del catalogo che su questa macchina ci sono. */
@@ -4824,6 +4849,7 @@ static int comando_check(int senza_chiedere)
         printf("\nRiscrivo il registro, che adesso deve dire un'altra cosa.\n\n");
         comando_registro_crea(TMPDIR);
     }
+    menu_converti();
     menu_ricupera();
     menu_allinea(cat);
 
@@ -5841,6 +5867,7 @@ static int comando_install(const char *id)
         printf("\nRiscrivo il registro.\n\n");
         comando_registro_crea(TMPDIR);
     }
+    menu_converti();
     menu_ricupera();
     menu_allinea(cat);
     if (!falliti) {                     /* (0.055) addresses to the new program */

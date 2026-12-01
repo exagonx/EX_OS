@@ -492,8 +492,10 @@ typedef struct {
  * guidare l'hardware restando vivo, e quel driver non esiste. Quando il
  * processo muore muore anche il PCB, e con lui la whitelist.
  * ============================================================================= */
-#define IO_FINESTRE_MAX 8
-
+/* ! NO FIXED NUMBER OF WINDOWS (30 November 2026): there were 8, the 9th
+ * was ENOSPC - and, worse, it stayed claimed by nobody's use (hw_rivendica
+ * ran first; tools/prova_hw_proprieta.sh). Now the list grows (doubling) in
+ * sys_ioport_bind and is freed at reap. */
 typedef struct {
     uint32_t base;      /* prima porta della finestra */
     uint32_t count;     /* quante porte, a partire da base */
@@ -921,8 +923,9 @@ typedef struct Process {
      * io_finestre_n == 0 significa nessun accesso I/O consentito.
      * ioport_bind AGGIUNGE una finestra: un driver che la chiama una
      * volta sola si comporta esattamente come prima. */
-    IoFinestra      io_finestre[IO_FINESTRE_MAX];
+    IoFinestra     *io_finestre;        /* io_finestre_posti of them, kmalloc */
     uint32_t        io_finestre_n;
+    uint32_t        io_finestre_posti;
     /* 1 = its windows are open in the TSS's I/O bitmap while it runs: `in`
      * and `out` in ring 3, no system call (SYS_IOPORT_DIRETTO, 0.324; see
      * gdt.h). Off again at every exec (elf_load). */

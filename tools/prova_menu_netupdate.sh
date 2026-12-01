@@ -1,7 +1,8 @@
 #!/bin/bash
 # =============================================================================
 # tools/prova_menu_netupdate.sh - a new published menu keeps the user's entries
-# (voce 80, netupdate 0.046, menu_ricupera), in QEMU
+# (voce 80, netupdate 0.046, menu_ricupera; voce 140, netupdate 0.056: the
+# menu is the tree /exwin/lib/applicazioni.cfg), in QEMU
 #
 # Copyright (C) 2026 Graziano Falcone <exagonx@hotmail.com>
 # SPDX-License-Identifier: GPL-2.0-or-later
@@ -9,22 +10,23 @@
 #     tools/prova_menu_netupdate.sh                  64 bit
 #     EXOS_ARCH=i386 tools/prova_menu_netupdate.sh   32 bit
 #
-# What happens on a machine installed before the menu in groups:
 #   A  a disk installed from the CD; netupdate -check -yes from the
 #      repository as it is (dist/netinst<_64>): the register is written;
-#   -  on the disk, the menu of before (the everyday programs at the top,
-#      outside the groups) with what a user adds: "Mio orologio" (a program
-#      that is on the disk), "Sparito" (one that is not), "@avvio";
+#   -  on the disk, the published .cfg with what the user added in the
+#      manager: "Prova finestre" hidden with <autostart=5> (a program that is
+#      on the disk), "Sparito2" (one that is not); and NEXT TO IT the old
+#      applicazioni.txt an older netupdate kept writing: "Mio orologio",
+#      "Sparito", "@avvio /exwin/bin/orologio";
 #   B  netupdate -check -yes from a copy of the repository whose published
 #      menu is newer (one line more, so another hash: what the server
 #      publishes the day the menu changes).
 # Then the menu on the disk must have:
-#   1. the groups ("Applicazioni/File manager"), and no "File manager |"
-#      outside them;
-#   2. "Mio orologio" again, and "nel menu di avvio, come prima" said;
-#   3. no "Sparito" (its program is not on the disk);
-#   4. "@avvio /exwin/bin/orologio" again;
-#   5. the check of the system (verifiche/sistema.sh): "sistema  a posto".
+#   1. the published groups (Applicazioni with File manager);
+#   2. "Mio orologio" with <autostart> (from the .txt), said by netupdate;
+#   3. "Prova finestre" hidden with <autostart=5> (from the .cfg replaced);
+#   4. neither "Sparito" nor "Sparito2" (their programs are not on the disk);
+#   5. applicazioni.txt gone, applicazioni.txt.old there;
+#   6. the check of the system (verifiche/sistema.sh): "sistema  a posto".
 # Served at 10.0.2.100 by tools/prova_netupdate_http.py, as in
 # tools/prova_verifiche.sh: A at /netinst, B at /nuovo/netinst.
 # =============================================================================
@@ -39,7 +41,7 @@ else
     ISO=dist/exos.iso;   Q=qemu-system-i386;   EXTRA="";            REPO=dist/netinst
 fi
 [ -f "$ISO" ] || { echo "manca $ISO" >&2; exit 1; }
-cmp -s "$REPO/file/exwin/lib/applicazioni.txt" exwin/lib/applicazioni.txt ||
+cmp -s "$REPO/file/exwin/lib/applicazioni.cfg" exwin/lib/applicazioni.cfg ||
     { echo "$REPO non ha il menu nuovo: make netinst / make ARCH=x86_64 netinst64" >&2; exit 1; }
 [ -w /dev/kvm ] && EXTRA="$EXTRA -enable-kvm"
 
@@ -71,14 +73,14 @@ import hashlib, os, sys
 r = sys.argv[1]
 def nuovo(p, dati):
     os.remove(p); open(p, "wb").write(dati)
-m = os.path.join(r, "file/exwin/lib/applicazioni.txt")
+m = os.path.join(r, "file/exwin/lib/applicazioni.cfg")
 dati = open(m, "rb").read() + b"# (giro B della prova: il menu pubblicato e' cambiato)\n"
 nuovo(m, dati)
 sha = hashlib.sha256(dati).hexdigest()
 e = os.path.join(r, "elenco.txt"); righe = []
 for l in open(e, "rb").read().split(b"\n"):
     c = l.split(b"\t")
-    if c[0] == b"exwin/lib/applicazioni.txt":
+    if c[0] == b"exwin/lib/applicazioni.cfg":
         c[1] = str(len(dati)).encode(); c[2] = sha.encode(); l = b"\t".join(c)
     righe.append(l)
 el = b"\n".join(righe); nuovo(e, el)
@@ -87,7 +89,7 @@ el = b"\n".join(righe); nuovo(e, el)
 a = os.path.join(r, "app/sistema.txt"); righe = []
 for l in open(a, "rb").read().split(b"\n"):
     c = l.split(b"\t")
-    if c[0] == b"exwin/lib/applicazioni.txt":
+    if c[0] == b"exwin/lib/applicazioni.cfg":
         c[1] = str(len(dati)).encode(); c[2] = sha.encode(); l = b"\t".join(c)
     righe.append(l)
 al = b"\n".join(righe); nuovo(a, al)
@@ -107,14 +109,18 @@ for l in open(v, "rb").read().split(b"\n"):
     out.append(l)
 nuovo(v, b"\n".join(out))
 PY
-# the menu of before, with a user's entries (what the disk had on 6/11/2026)
+# the user's .cfg (the published one and two entries made in the manager),
+# and the old .txt next to it
+python3 -I - "$RADICE/exwin/lib/applicazioni.cfg" "$D/srv/utente.cfg" <<'PY' || exit 1
+import sys
+t = open(sys.argv[1]).read()
+assert t.count("<hiddenprogram>\n</hiddenprogram>\n") == 1
+t = t.replace("<hiddenprogram>\n</hiddenprogram>\n", "<hiddenprogram>\n"
+    "  <program><programname=Prova finestre><programpath=/exwin/bin/finestreprova><autostart=5></program>\n"
+    "  <program><programname=Sparito2><programpath=/exwin/bin/nonesiste2></program>\n</hiddenprogram>\n")
+open(sys.argv[2], "w").write(t)
+PY
 {
-    grep -v "^#" "$RADICE/exwin/lib/applicazioni.txt" | grep -v "^$" | grep -v "^Applicazioni/\|^Multimedia/"
-    echo "File manager           | /exwin/bin/filemgr   | /exwin/icon/baseapp/filemgr_64.ico"
-    echo "Archivi                | /exwin/bin/archivi   | /exwin/icon/baseapp/archivi_64.ico"
-    echo "Calctor                | /exwin/bin/calctor   | /exwin/icon/baseapp/calctor_64.ico"
-    echo "Lettore audio          | /exwin/bin/explayer  | /exwin/icon/baseapp/explayer_64.ico"
-    echo "Volume                 | /exwin/bin/exvolume  | /exwin/icon/baseapp/explayer_64.ico"
     echo "Mio orologio | /exwin/bin/orologio"
     echo "Sparito | /exwin/bin/nonesiste"
     echo "@avvio /exwin/bin/orologio"
@@ -127,28 +133,41 @@ EXOS_QEMU_EXTRA="$EXTRA -drive file=$IMG,format=raw,if=ide -nic user,model=e1000
     timeout 3600 python3 tools/qemu_drive.py "root@2" "root@6" "keymap us@3" \
     "echo tipo = HTTP > /boot/netupdate.cnf@2" "echo url = 10.0.2.100/netinst >> /boot/netupdate.cnf@2" \
     "netupdate -check -yes -noverifica@~1500" \
+    "scarica http://10.0.2.100/utente.cfg /exwin/lib/applicazioni.cfg@~30" \
     "scarica http://10.0.2.100/vecchio.txt /exwin/lib/applicazioni.txt@~30" \
     "echo tipo = HTTP > /boot/netupdate.cnf@2" "echo url = 10.0.2.100/nuovo/netinst >> /boot/netupdate.cnf@2" \
     "netupdate -check -yes@~600" \
-    "cat /exwin/lib/applicazioni.txt@5" \
+    "cat /exwin/lib/applicazioni.cfg@5" "ls /exwin/lib@3" \
     "echo FINE-MENU@2" "sync@5" > "$D/giro.log" 2>&1
 tr -d '\r' < "$D/giro.log" | sed 's/\x1b\[[0-9;]*m//g' | sed -n '/^=== seriale dal prompt/,$p' > "$D/giro.txt"
 T="$D/giro.txt"
 
 sed -n '/url = 10.0.2.100\/nuovo/,/> cat \/exwin/p' "$T" > "$D/b.txt"
-sed -n '/> cat \/exwin\/lib\/applicazioni.txt/,/> echo FINE-MENU/p' "$T" > "$D/menu.txt"
-grep -a "applicazioni.txt\|come prima" "$D/b.txt" | sed 's/^/      /' | head -8
-if grep -aq "^Applicazioni/File manager" "$D/menu.txt" && ! grep -aq "^File manager  *|" "$D/menu.txt"; then
-    si "1. il menu ha i gruppi, e File manager non e' piu' fuori"
-else no "1. il menu nuovo non c'e' ($D/menu.txt)"; fi
-grep -aq "^Mio orologio | /exwin/bin/orologio" "$D/menu.txt" && grep -aq "come prima: Mio orologio" "$D/b.txt" \
-    && si "2. la voce dell'utente e' tornata, e netupdate lo dice" || no "2. la voce dell'utente manca ($D/menu.txt, $D/b.txt)"
-grep -aq "^Sparito" "$D/menu.txt" && no "3. e' tornata la voce di un programma che non c'e'" \
-    || si "3. la voce di un programma che non c'e' non torna"
-grep -aq "^@avvio /exwin/bin/orologio" "$D/menu.txt" \
-    && si "4. @avvio e' rimasto" || no "4. @avvio perso ($D/menu.txt)"
+sed -n '/> cat \/exwin\/lib\/applicazioni.cfg/,/> echo FINE-MENU/p' "$T" > "$D/menu.txt"
+grep -a "applicazioni\|come prima" "$D/b.txt" | sed 's/^/      /' | head -8
+python3 -I - "$D/menu.txt" <<'PY' > "$D/giudizi.txt"
+import re, sys
+t = open(sys.argv[1], errors="replace").read().replace("\r", "")
+menu, _, nasc = t.partition("<hiddenprogram>")
+def prog(testo, nome):
+    m = re.search(r"<program>(?:(?!</program>).)*<programname=" + re.escape(nome) + r">(?:(?!</program>).)*</program>", testo, re.S)
+    return m.group(0) if m else ""
+a = menu.find("<submenu=Applicazioni>")
+print("1", int(a >= 0 and menu.find("<programpath=/exwin/bin/filemgr>", a) > a))
+print("2", int("<autostart>" in prog(t, "Mio orologio")))
+print("3", int("<autostart=5>" in prog(nasc, "Prova finestre")))
+print("4", int("Sparito" not in t))
+print("5", int(re.search(r"applicazioni\.txt\.old", t) is not None and not re.search(r"applicazioni\.txt(?!\.old)", t)))
+PY
+v() { grep -q "^$1 1" "$D/giudizi.txt"; }
+v 1 && si "1. i gruppi del menu pubblicato (Applicazioni con File manager)" || no "1. il menu nuovo non c'e' ($D/menu.txt)"
+v 2 && grep -aq "da applicazioni.txt" "$D/b.txt" && si "2. Mio orologio dal vecchio .txt, con <autostart>, e netupdate lo dice" \
+    || no "2. Mio orologio manca o senza <autostart> ($D/menu.txt, $D/b.txt)"
+v 3 && si "3. Prova finestre nascosto con <autostart=5>, dal .cfg sostituito" || no "3. la scelta dell'utente nel .cfg e' persa ($D/menu.txt)"
+v 4 && si "4. le voci di programmi che non ci sono non tornano" || no "4. e' tornata una voce morta ($D/menu.txt)"
+v 5 && si "5. applicazioni.txt diventato applicazioni.txt.old" || no "5. applicazioni.txt ancora li' ($D/menu.txt)"
 grep -aq "^  sistema *a posto" "$D/b.txt" \
-    && si "5. la verifica del sistema: a posto" || no "5. la verifica del sistema non dice a posto ($D/b.txt)"
+    && si "6. la verifica del sistema: a posto" || no "6. la verifica del sistema non dice a posto ($D/b.txt)"
 grep -a "\[FAULT\]\|KERNEL PANIC" /tmp/exos/serialmn$ARCH.txt > /dev/null 2>&1 && no "un [FAULT] sulla seriale"
 echo "=== $ok riusciti, $no no ==="
 [ $no = 0 ]

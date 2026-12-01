@@ -6,6 +6,12 @@
 
 **Indice**
 
+- [Il menu Avvio ad albero (pm 0.034, netupdate 0.056)](#il-menu-avvio-ad-albero-pm-0034-netupdate-0056)
+- [Finestre ridimensionabili da tutti i lati (wserver 0.023, exwin.so 0.036)](#finestre-ridimensionabili-da-tutti-i-lati-wserver-0023-exwinso-0036)
+- [L'albero: voci a rami come il menu Avvio, con cartelle, icone e trascinamento (exwin.so 0.035, voce 140) — testato in QEMU](#lalbero-voci-a-rami-come-il-menu-avvio-con-cartelle-icone-e-trascinamento-exwinso-0035-voce-140--testato-in-qemu)
+- [Le griglie si collegano a MariaDB e ai file CSV, la password fuori dal programma (exdb.so, voce 141) — testato in QEMU](#le-griglie-si-collegano-a-mariadb-e-ai-file-csv-la-password-fuori-dal-programma-exdbso-voce-141--testato-in-qemu)
+- [La griglia: righe e colonne come un foglio di calcolo nei programmi della scrivania e in exide (exwin.so 0.034, exide 0.031, voce 141) — testato in QEMU](#la-griglia-righe-e-colonne-come-un-foglio-di-calcolo-nei-programmi-della-scrivania-e-in-exide-exwinso-0034-exide-0031-voce-141--testato-in-qemu)
+- [Un driver che fa exec restituisce l'hardware; le finestre di porte non hanno piu' un tetto (kernel 0.375) — testato in QEMU](#un-driver-che-fa-exec-restituisce-lhardware-le-finestre-di-porte-non-hanno-piu-un-tetto-kernel-0375--testato-in-qemu)
 - [L'accesso a Gmail in Exbird si apre nel browser: gli indirizzi web vanno al programma scelto, Exilla quando c'e' (netupdate 0.055) — da testare](#laccesso-a-gmail-in-exbird-si-apre-nel-browser-gli-indirizzi-web-vanno-al-programma-scelto-exilla-quando-ce-netupdate-0055--da-testare)
 - [res_query e /lib/libresolv.so.2: i record DNS oltre agli indirizzi (MX, SRV, TXT), la creazione dell'account di Exbird non gira piu' a vuoto — testato in QEMU](#res_query-e-liblibresolvso2-i-record-dns-oltre-agli-indirizzi-mx-srv-txt-la-creazione-dellaccount-di-exbird-non-gira-piu-a-vuoto--testato-in-qemu)
 - [Exbird, la posta: Thunderbird per EX-OS col suo nome, da installare a parte (voce 137) — testato in QEMU e sul PC](#exbird-la-posta-thunderbird-per-ex-os-col-suo-nome-da-installare-a-parte-voce-137--testato-in-qemu-e-sul-pc)
@@ -282,6 +288,110 @@ Le voci sono marcate **testato** quando il lavoro è stato verificato girando
 dentro EX-OS, **da testare** quando il codice c'è ma la prova che conta —
 quella sull'hardware o sul caso reale — non è ancora stata fatta.
 
+### Il menu Avvio ad albero (pm 0.034, netupdate 0.056)
+
+- **Prima**: il menu Avvio era /exwin/lib/applicazioni.txt, una riga per programma con un solo
+  livello di gruppi («Internet/Exilla | percorso | icona»), al piu' 48 voci in 8 KB, un solo
+  programma che partiva da solo (`@avvio`) e la finestra «Applicazioni del menu...» era un elenco
+  piatto.
+- **Ora**: il menu e' un albero in /exwin/lib/applicazioni.cfg, con le etichette scelte
+  dall'utente: `<submenu=Nome>` (anche dentro un altro, a ogni profondita'), `<program>` con
+  `<programname=>`, `<programpath=>`, `<programicon=>`, `<programram=MB>`, `<autostart>` o
+  `<autostart=secondi>` (quanti programmi si vuole, ognuno col suo ritardo) e `<hiddenprogram>`
+  per i programmi che partono da soli o per tipo di file senza stare nel menu. Niente tetti: voci,
+  gruppi e livelli quanti ne servono. Un gruppo dentro un gruppo apre un elenco di lato al suo,
+  anche dalla tastiera (frecce, Invio, Esc). Impostazioni > Sistema > «Applicazioni del menu...»
+  e' un albero (trascinare per spostare) con la scheda della voce scelta: nome, programma e icona
+  con Sfoglia, l'anteprima della riga del menu, memoria, «parte da solo dopo N secondi»,
+  «nascosto»; si scrive con Salva o Applica. Il vecchio applicazioni.txt diventa il .cfg la prima
+  volta (pm all'avvio di exwin, netupdate al -check), con le voci dell'utente e il suo `@avvio`;
+  il vecchio resta in applicazioni.txt.old. netupdate mette e toglie le voci dei pacchetti
+  nell'albero e, quando il sistema pubblica un menu nuovo, rimette i programmi dell'utente e le
+  sue scelte (nascosti, avvio automatico). Lettore e scrittore sono gli stessi in exwin.so
+  (`ex_appmenu_*`) e in netupdate.
+
+### Finestre ridimensionabili da tutti i lati (wserver 0.023, exwin.so 0.036)
+
+- **Prima**: una finestra si ridimensionava solo dalla presa nell'angolo in basso a destra; il bordo
+  e' largo un pixel e non si prendeva col mouse. Le frecce di cristallo per i lati c'erano gia'
+  (voce 139) ma non comparivano mai, tranne la diagonale sulla presa.
+- **Ora**: ogni finestra che si puo' ridimensionare si prende da tutti e quattro i lati e i quattro
+  angoli, in una fascia invisibile di 4 pixel fuori dalla cornice, come in Windows 10 (scelta
+  dell'utente: il programma non perde spazio e non va cambiato). Il puntatore diventa la freccia
+  di cristallo del lato: sinistra-destra, su-giu', diagonale \ o /. Tirando sinistra o sopra la
+  finestra si sposta e il lato opposto resta fermo; il bordo segue il mouse da dove lo si e' preso,
+  senza scatti. Nei programmi della scrivania: le finestre MDI figlie con EX_RESIZABLE si prendono
+  allo stesso modo (il programma riceve EXM_SIZE al rilascio) e il bordo fra due colonne della
+  griglia mostra la freccia sinistra-destra. L'albero dice quale ramo si e' aperto o chiuso
+  (`ex_tree_event_item`).
+
+### L'albero: voci a rami come il menu Avvio, con cartelle, icone e trascinamento (exwin.so 0.035, voce 140) — testato in QEMU
+
+- **Prima**: un programma della scrivania non aveva un elenco a rami: per mostrare gruppi dentro
+  gruppi (il menu Avvio, le cartelle) doveva disegnarseli da solo.
+- **Ora**: il controllo "tree" (anche "albero"): voci con figli senza un numero massimo, cartelle
+  che si aprono e si chiudono col triangolino o col doppio clic, icone, la rotella e la barra di
+  scorrimento. Dalla tastiera: frecce, Destra apre, Sinistra chiude o sale al padre, Invio attiva,
+  una lettera salta alla voce che comincia cosi'. Se il programma lo permette
+  (`ex_tree_allow_drag`) una voce si sposta trascinandola dentro una cartella o dopo un'altra voce.
+  Le funzioni sono `ex_tree_*` (aggiungere, inserire, togliere, testo, dato del programma, icona,
+  aprire, scegliere, padre, primo figlio, seguente, spostare), anche in exwin.hpp ed exwin.bi.
+  E' il primo pezzo della voce 140: la finestra di Impostazioni per il menu Avvio lo usera'.
+- **Provato** in QEMU a 32 e 64 bit: tools/prova_albero.sh (finestreprova -a, un albero come il menu
+  Avvio guidato con tasti e mouse: aprire, scendere, attivare, doppio clic, lettera, trascinare una
+  voce in una cartella vuota, chiudere col triangolino) 9 su 9.
+
+### Le griglie si collegano a MariaDB e ai file CSV, la password fuori dal programma (exdb.so, voce 141) — testato in QEMU
+
+- **Prima**: la griglia teneva i dati in memoria; per leggerli da un database o da un file il
+  programma doveva scriversi tutto da solo.
+- **Ora**: la nuova libreria /exwin/lib/exdb.so. Un indirizzo sceglie il fornitore:
+  `mariadb://server/database` (MariaDB o MySQL, con libmariadb.so.3 di
+  `netupdate -install:mariadb-connector`, aperta solo da chi la usa) oppure `csv:/percorso/file.csv`;
+  un fornitore nuovo e' una libreria a parte, exdb_<nome>.so. La password non sta nel programma:
+  `ex_db_open_profile("negozio")` legge indirizzo, utente e password da
+  $HOME/.config/exdb/negozio.cfg, e rifiuta il file se altri utenti possono leggerlo.
+  `ex_grid_bind(griglia, db, "articoli")` (una tabella o una SELECT) prende colonne, tipi e righe;
+  `ex_grid_save` scrive modifiche, righe nuove e righe tolte in una transazione. Se intanto un
+  altro ha cambiato una di quelle righe non scrive niente e lo dice; una SELECT senza la chiave
+  primaria si legge soltanto. Un file CSV si riscrive intero, ma non se nel frattempo e' cambiato.
+- **Provato** in QEMU a 32 e 64 bit: tools/prova_exdb.sh (MariaDB 11.8 nella macchina virtuale,
+  profilo, tabella, salvataggio, modifica di un altro rifiutata senza scrivere niente, sola lettura,
+  CSV con le virgolette, fornitore sconosciuto) 23 su 23.
+
+### La griglia: righe e colonne come un foglio di calcolo nei programmi della scrivania e in exide (exwin.so 0.034, exide 0.031, voce 141) — testato in QEMU
+
+- **Prima**: per mostrare dati a righe e colonne un programma aveva solo la lista, una riga di testo
+  per voce, niente colonne, niente da scrivere dentro.
+- **Ora**: il controllo "grid" (anche "griglia"): intestazioni delle colonne e numeri delle righe come
+  in LibreOffice o Excel, il nome della griglia sopra a scelta, ogni colonna col suo tipo (testo,
+  intero, decimale, data, si/no) e la sua larghezza, che si cambia anche trascinando il bordo
+  dell'intestazione. Si scrive nella cella (Invio, F2 o doppio clic; Esc annulla), un valore che non
+  e' del tipo non entra, 2,75 diventa 2.75 e 3/12/2026 diventa 2026-12-03; Spazio gira le caselle
+  si/no; Ctrl+C e Ctrl+V a tabulazioni come i fogli di calcolo, con le righe che servono aggiunte.
+  Righe e colonne senza un numero fisso. Il programma riceve la cella scelta, cambiata o
+  l'intestazione cliccata, e puo' rifiutare un valore prima che entri (ex_grid_on_change: 0 accetta).
+  In exide lo strumento Griglia: le colonne si scrivono nella proprieta' colonne
+  (Nome:testo:120, Pezzi:intero, ...), e l'evento Changed genera la funzione gia' con return 0.
+- **Provato** in QEMU: tools/prova_griglia.sh (tasti e mouse di un utente: scrivere, valori
+  sbagliati, il rifiuto del programma, date, decimali, caselle, doppio clic, intestazione, bordo
+  trascinato, Ctrl+V) 13 su 13 a 32 e 64 bit; tools/prova_exide_griglia.sh (exide disegna le griglie,
+  il codice generato compila senza avvisi, il progetto salvato tiene righe e colonne) 24 su 24 a 32 bit.
+
+### Un driver che fa exec restituisce l'hardware; le finestre di porte non hanno piu' un tetto (kernel 0.375) — testato in QEMU
+
+- **Prima**: il controllo chiesto dall'utente sul kernel 0.374 (una scheda, un driver) ha trovato tre
+  guasti con una prova nuova. Un driver che faceva exec di un programma qualunque gli lasciava le
+  porte (il programma, che driver non e', le leggeva) e la scheda restava tenuta: un nuovo driver
+  riceveva EBUSY. Una finestra di porte rifiutata perche' il posto era finito restava comunque
+  tenuta. E le finestre erano al massimo 8 per programma.
+- **Ora**: dopo l'exec il programma nuovo parte senza niente, come alla nascita: niente porte, niente
+  schede tenute, niente IRQ, il permesso diretto alle porte chiuso subito. ioport_bind trova prima il
+  posto e poi rivendica, e le finestre sono una lista che cresce.
+- **Provato** in QEMU a 32 e 64 bit con 4 processori: tools/prova_hw_proprieta.sh (exec da un driver,
+  64 finestre, un driver morto di un fault e quello nuovo che riparte, 15 giri di 4 driver sulle
+  stesse porte nello stesso microsecondo: vince sempre uno solo) 5 su 5.
+
 ### L'accesso a Gmail in Exbird si apre nel browser: gli indirizzi web vanno al programma scelto, Exilla quando c'e' (netupdate 0.055) — da testare
 
 - **Prima**: con Gmail la creazione dell'account restava su "Waiting for authorization in login popup"
@@ -295,7 +405,8 @@ quella sull'hardware o sul caso reale — non è ancora stata fatta.
   li scrive in /boot/tipi.cfg solo se l'utente non ne aveva gia' scelto uno, `-remove` li toglie.
   I registri dicono che e' arrivato un tasto, non quale.
 - **Provato** in QEMU a 64 bit: Exbird apre la pagina di accesso di Google nel browser di sistema
-  (EXBrowser). Con Exilla e un account vero: da provare sul PC.
+  (EXBrowser). Sul PC di prova con Exilla e un account Gmail vero: l'accesso funziona (col profilo
+  dei primi tentativi no: help problemi dice come rifarlo).
 
 ### res_query e /lib/libresolv.so.2: i record DNS oltre agli indirizzi (MX, SRV, TXT), la creazione dell'account di Exbird non gira piu' a vuoto — testato in QEMU
 

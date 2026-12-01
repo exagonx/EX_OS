@@ -4,7 +4,7 @@
 
 **Scarica le ISO:** <http://exagonx.altervista.org/exos>
 
-**Versione:** 0.374
+**Versione:** 0.375
 **Autore:** Graziano Falcone <exagonx@hotmail.com>
 **Licenza:** GNU General Public License v2 (GPL-2.0)
 **Architettura:** x86 a 32 bit (dal Pentium MMX in su) e x86-64, dagli stessi sorgenti
@@ -120,14 +120,14 @@ Dentro EX-OS gli stessi manuali sono in `/doc/manuali` (dal CD:
 
 ## Ultime novità
 
+- [Il menu Avvio ad albero](manuali/novita.it.md#il-menu-avvio-ad-albero-pm-0034-netupdate-0056) — *gruppi nei gruppi, avvio automatico, programmi nascosti*
+- [Ridimensionare da tutti i lati](manuali/novita.it.md#finestre-ridimensionabili-da-tutti-i-lati-wserver-0023-exwinso-0036) — *lati e angoli con le frecce di cristallo*
+- [L'albero: voci a rami con cartelle e trascinamento (exwin.so 0.035)](manuali/novita.it.md#lalbero-voci-a-rami-come-il-menu-avvio-con-cartelle-icone-e-trascinamento-exwinso-0035-voce-140--testato-in-qemu) — *testato in QEMU*
+- [Le griglie si collegano a MariaDB e ai file CSV (exdb.so)](manuali/novita.it.md#le-griglie-si-collegano-a-mariadb-e-ai-file-csv-la-password-fuori-dal-programma-exdbso-voce-141--testato-in-qemu) — *testato in QEMU*
+- [La griglia: righe e colonne come un foglio di calcolo, anche in exide (exwin.so 0.034)](manuali/novita.it.md#la-griglia-righe-e-colonne-come-un-foglio-di-calcolo-nei-programmi-della-scrivania-e-in-exide-exwinso-0034-exide-0031-voce-141--testato-in-qemu) — *testato in QEMU*
+- [Un driver che fa exec restituisce l'hardware; finestre di porte senza tetto (kernel 0.375)](manuali/novita.it.md#un-driver-che-fa-exec-restituisce-lhardware-le-finestre-di-porte-non-hanno-piu-un-tetto-kernel-0375--testato-in-qemu) — *testato in QEMU*
 - [L'accesso a Gmail in Exbird si apre nel browser; Exilla apre gli indirizzi web (netupdate 0.055)](manuali/novita.it.md#laccesso-a-gmail-in-exbird-si-apre-nel-browser-gli-indirizzi-web-vanno-al-programma-scelto-exilla-quando-ce-netupdate-0055--da-testare) — *da testare*
 - [res_query e libresolv: record MX, SRV, TXT; la creazione dell'account di Exbird funziona](manuali/novita.it.md#res_query-e-liblibresolvso2-i-record-dns-oltre-agli-indirizzi-mx-srv-txt-la-creazione-dellaccount-di-exbird-non-gira-piu-a-vuoto--testato-in-qemu) — *testato in QEMU*
-- [Exbird, la posta (Thunderbird col suo nome), da installare a parte](manuali/novita.it.md#exbird-la-posta-thunderbird-per-ex-os-col-suo-nome-da-installare-a-parte-voce-137--testato-in-qemu-e-sul-pc) — *testato in QEMU e sul PC*
-- [Puntatori del mouse di cristallo: la I sul testo, la clessidra mentre carica (wserver 0.022)](manuali/novita.it.md#puntatori-del-mouse-di-cristallo-la-i-sopra-il-testo-la-clessidra-mentre-un-programma-si-carica-wserver-0022-exwinso-0032-attesa-0007-voce-139--testato-in-qemu) — *testato in QEMU*
-- [VLC dal menu apre la sua finestra con i suoi menu (vlcapri 0.002)](manuali/novita.it.md#vlc-dal-menu-apre-la-sua-finestra-con-i-suoi-menu-i-programmi-della-scrivania-sanno-che-il-testo-e-utf-8-vlcapri-0002-exwin-0003-voce-138--testato-sul-pc-di-prova) — *testato sul PC di prova*
-- [Una scheda, un driver: un secondo programma non azzera piu' una scheda in uso (kernel 0.374)](manuali/novita.it.md#una-scheda-un-driver-un-secondo-programma-non-azzera-piu-una-scheda-gia-in-uso-kernel-0374-e1000-0007-ne2k-0006-pcnet-0006-nforce-0018-rtl8169-0007-sis900-0022--testato-in-qemu) — *testato in QEMU*
-- [Un kernel nuovo si scrive in un pezzo solo: una corsa libera in qualunque gruppo prima dei buchi (ext4.mod 0.011)](manuali/novita.it.md#un-kernel-nuovo-si-scrive-in-un-pezzo-solo-una-scrittura-prende-una-corsa-libera-in-qualunque-gruppo-prima-dei-buchi-ext4mod-0011-voce-134--testato-in-qemu) — *testato in QEMU*
-- [Copia e incolla fra tutti i programmi, Exilla e Thunderbird compresi; un clic nel dialogo apri/salva (wserver 0.021)](manuali/novita.it.md#copia-e-incolla-fra-tutti-i-programmi-exilla-e-thunderbird-compresi-il-dialogo-aprisalva-prende-il-nome-con-un-clic-e-parte-dalla-tua-cartella-wserver-0021-exwinso-0030-exide-0030-voce-135--testato-in-qemu) — *testato in QEMU*
 
 Tutte le altre, dalla più recente: [Novità](manuali/novita.it.md).
 

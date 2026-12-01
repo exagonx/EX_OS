@@ -10641,6 +10641,40 @@ tools/netinst/velocita tolto da netinst.
       17/11, DOPO IL RIAVVIO NELLA 0.343: il telnetd 0.015 dell'avvio, porta
       23, telnet_piu_prova.py 6 su 6.
 
+  142. RIDIMENSIONARE DA TUTTI I BORDI, COL PUNTATORE GIUSTO (l'utente,
+      1/12/2026: "manca la forma del mouse in frecce su e giu', destra e
+      sinistra, alto sinistra-basso destra, alto destra-basso sinistra per
+      quando si trova sul bordo di una finestra o frame per il
+      ridimensionamento; creale basandoti sull'attuale design cristallo").
+      COSA C'E' GIA' (guardato il 1/12): i quattro disegni ci sono, fatti nella
+      voce 139 da tools/cursori/cursori-cristallo.py (doppia()): EX_CUR_SIZE_WE,
+      SIZE_NS, SIZE_NWSE, SIZE_NESW in drivers/wserver/cursori, ed
+      EX_POINTER_SIZE_* in exwin.h. Anteprima rifatta: stile uguale alla
+      freccia e alla mano.
+      COSA MANCA: nessuno li usa tranne la diagonale \. wserver.c punt_aggiorna
+      mostra SIZE_NWSE solo sulla presa in basso a destra (dove == 3) e
+      durante g_ridim; la finestra si ridimensiona SOLO da quell'angolo, il
+      bordo e' di 1 pixel e non si acchiappa. Nel toolkit: il bordo delle
+      colonne della griglia (larghezza trascinando) e le finestre MDI figlie
+      non mandano zone col puntatore.
+      DA FARE: (1) wserver: fascia di presa sui quattro lati e quattro angoli
+      delle finestre WIN_ST_RIDIM (sinistra e sopra spostano anche l'origine),
+      forma secondo il punto, contorno e consegna al rilascio come oggi;
+      (2) exwin.so: zone SIZE_WE sul bordo delle colonne della griglia, i bordi
+      delle MDI figlie; (3) prova in QEMU con le foto delle quattro forme.
+      DECISO DALL'UTENTE (1/12): fascia FUORI dalla cornice, invisibile, 4
+      pixel come Windows 10 (il client non perde niente, i programmi non si
+      toccano); SUBITO, la voce 140 riprende dopo.
+      FATTO 1/12: wserver 0.023 (fascia di 4 pixel fuori dalla cornice, angoli
+      di 14, la forma del lato, sinistra e sopra spostano l'origine, il bordo
+      segue il mouse dal punto preso, contorno e consegna al rilascio come la
+      presa); exwin.so 0.036 (MDI figlie con EX_RESIZABLE dai lati, EXM_SIZE
+      al rilascio; zona SIZE_WE sul bordo delle colonne della griglia;
+      ex_tree_event_item); finestreprova 0.007 -b; tools/prova_lati.sh 13 su
+      13 a 32 e 64 bit (le sette forme riconosciute nelle foto, le misure
+      ricevute, dove stanno le finestre alla fine); prova_ridimensiona.sh
+      (presa e tasti) come prima.
+
   141. GRIGLIA (GRID/GRIDBOX) NEL TOOLKIT, PER EXIDE, COLLEGABILE A MARIADB
       (l'utente, 30/11/2026: "in futuro serviranno tabelle stile grid e
       gridbox, dati a righe e colonne accessibili per riferimento come le
@@ -10691,8 +10725,9 @@ tools/netinst/velocita tolto da netinst.
          virtuali di Windows).
       DECISO DALL'UTENTE (30/11/2026): a) la variabile, non la stringa - SI';
       b) ogni colonna ha un tipo - SI'; c) l'evento: l'utente non sa se
-      void o int -> proposta int (0 accetta, altro rifiuta), exide genera
-      la funzione gia' con "return 0;", da confermare; d) database separato
+      void o int -> int, CONFERMATO dall'utente (0 accetta, altro rifiuta),
+      exide genera la funzione gia' con "return 0;". L'utente: "procedi
+      quando e appena puoi"; d) database separato
       dalla griglia, con PROVIDER per tipo di sorgente scelto quando si
       collega: file, CSV, rete, archivio, database di rete, SQL (MariaDB)
       o altro - un'interfaccia sola (apri, leggi righe, scrivi riga,
@@ -10706,6 +10741,45 @@ tools/netinst/velocita tolto da netinst.
       ORDINE: prima la griglia nel toolkit (dati in memoria, tipi,
       eventi), poi exide (strumento Griglia, proprieta' colonne, evento),
       poi exdb.so con MariaDB; prova in QEMU a 32 e 64 bit.
+      PASSO 1 FATTO (1/12/2026): exwin.so 0.034, lib/exwin/griglia.c -
+      classe "grid"/"griglia", colonne tipizzate (EX_GRID_TEXT, INT,
+      DOUBLE, DATE, BOOL) normalizzate (2,75 -> 2.75, 3/12/2026 ->
+      2026-12-03, si/no), editor nella cella (Invio, F2, doppio clic,
+      Esc), Spazio sulle caselle, intestazioni e numeri come un foglio,
+      bordo delle colonne trascinabile, Ctrl+C/Ctrl+V a tabulazioni (righe
+      aggiunte), ex_grid_on_change (int, 0 accetta), EX_GRID_SELECT/
+      CHANGED/HEADER in lp, righe e colonne senza tetto; exwin.hpp
+      (Grid), exwin.bi; finestreprova -g e tools/prova_griglia.sh.
+      PASSO 2 FATTO (1/12/2026): exide 0.031 strumento Griglia, proprieta'
+      colonne ("Nome:testo:120, Pezzi:intero, ...") e righe, righe r/k in
+      finestra.dis, codice ex_grid_set_col/set_rows/show_name/on_change,
+      handler int con return 0; tools/prova_exide_griglia.sh.
+      PASSO 3 FATTO (1/12/2026): /exwin/lib/exdb.so (lib/exdb) - un
+      indirizzo sceglie il fornitore: mariadb://server[:porta]/database
+      (libmariadb.so.3 aperta con dlopen solo da chi la usa) e csv:/file;
+      ogni altro nome e' /exwin/lib/exdb_<nome>.so che esporta
+      exdb_provider (una sorgente nuova = una libreria, niente da cambiare
+      in exdb). ex_db_open_profile(nome): url, user, password in
+      $HOME/.config/exdb/<nome>.cfg, rifiutato se altri lo leggono (la
+      password fuori dal programma). ex_grid_bind(griglia, db, tabella o
+      SELECT): colonne, tipi, larghezze dalla sorgente; ex_grid_save:
+      UPDATE/INSERT/DELETE in una transazione, la riga si riconosce dal
+      numero di riga (ex_grid_set_row_tag, nuovo in exwin.so 0.034),
+      WHERE con la chiave e i valori letti: se un altro ha cambiato la
+      riga niente si scrive e rende quante; senza chiave primaria intera
+      sola lettura; CSV riscritto intero (.tmp e rename), rifiutato se il
+      file e' cambiato. tools/prova_exdb.sh, finestreprova -d.
+      DA CHIARIRE CON L'UTENTE: "prefix" della sua proposta (prefisso dei
+      nomi delle tabelle?) non c'e'; exide non ha ancora la proprieta'
+      "sorgente" della griglia (profilo + tabella, il codice
+      ex_grid_bind generato) - da proporre.
+      RESTA: modo virtuale per tabelle da milioni di righe (oggi si
+      caricano tutte le righe), altri fornitori (SQLite, rete).
+      DA SEGNALARE (trovato facendo exwin.bi): FreeBASIC non distingue
+      maiuscole, gli alias italiani EX_TITOLO/ex_titolo ed
+      EX_VISIBILE/ex_visibile in exwin.bi si scontrano ("Duplicated
+      definition") se non si definisce EXWIN_SENZA_NOMI_ITALIANI; c'era
+      gia' prima della griglia.
 
   140. IL MENU AVVIO CON GRUPPI E SOTTOGRUPPI, GESTITO DA IMPOSTAZIONI
       (l'utente, 30/11/2026: "in Program Manager di exwin, su Impostazioni
@@ -10776,6 +10850,13 @@ tools/netinst/velocita tolto da netinst.
         la finestra;
       - netupdate -verifica avvisa se c'e' ancora solo applicazioni.txt;
       - prova in QEMU a 32 e 64 bit, help, novita, README.
+      FATTO 1/12: L'ALBERO NEL TOOLKIT, exwin.so 0.035 (lib/exwin/albero.c,
+      classe "tree"/"albero", ex_tree_* anche in exwin.hpp ed exwin.bi);
+      tools/prova_albero.sh 9 su 9 a 32 e 64 bit; novita, README, verifica
+      di netupdate. Visto nel registro: dopo lo spostamento di Prova arriva
+      anche "aperta Prova" (Prova non e' una cartella) - da guardare.
+      Fermata qui per la voce 142 (scelta dell'utente); poi il lettore di
+      applicazioni.cfg.
 
   139. PUNTATORI DEL MOUSE NUOVI, DI CRISTALLO (l'utente, 30/11/2026:
       "mettere in coda un nuovo design del puntatore del mouse, c'e' un file
