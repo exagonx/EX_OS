@@ -10641,6 +10641,146 @@ tools/netinst/velocita tolto da netinst.
       17/11, DOPO IL RIAVVIO NELLA 0.343: il telnetd 0.015 dell'avvio, porta
       23, telnet_piu_prova.py 6 su 6.
 
+  146. FILE MANAGER: ESEGUI ED ESEGUI NELLA SHELL (l'utente, 1/12/2026,
+      messa in coda, non ancora cominciata): sui file senza estensione
+      riconosciuti col permesso di esecuzione, il menu del tasto destro deve
+      avere le voci "Esegui" ed "Esegui nella shell" (in un Terminale che
+      resta aperto per leggere l'uscita).
+      DA GUARDARE PRIMA: come filemgr legge i permessi (stat st_mode & 0111),
+      il menu contestuale attuale, ex_spawn/Terminale di exwin.so.
+
+  145. FILE MANAGER: VISTA A ICONE COME ESPLORA RISORSE (l'utente, 1/12/2026,
+      messa in coda, non ancora cominciata): nel menu Opzioni >
+      Visualizzazione, nella finestra che appare, una casella per la vista a
+      icone di cartelle e file come in Esplora risorse. Serve aggiungere alla
+      libreria delle icone i tipi di file conosciuti: video, audio, testo,
+      sorgenti di programmazione, documenti office, ecc. (stile di cristallo
+      come le altre icone).
+      DA GUARDARE PRIMA: filemgr (0.017) e la sua finestra Visualizzazione,
+      dove stanno le icone (exwin/icon, tipi.txt, /boot/tipi.cfg), se il
+      controllo elenco di exwin.so sa gia' disporre a griglia di icone o va
+      aggiunto (con la selezione col rettangolo, il trascinamento e i tasti).
+
+  144. IL PORTING DI LIBREOFFICE (l'utente, 1/12/2026: "prossimo step della
+      coda il porting di libreoffice: clona i sorgenti e procedi con il
+      porting implementando tutte le parti necessarie al suo funzionamento;
+      le implementazioni devono essere vere anche se necessita tempo, non
+      placeholder che restituiscono valori finti per testare").
+      SORGENTI: libreoffice/ alla radice, git clone di git.libreoffice.org/core
+      al tag libreoffice-26.8.3.1 (l'ultima pubblicata in
+      download.documentfoundation.org/libreoffice/src il 1/12), ramo
+      exos-26.8.3.1; in .gitignore, sorgenti-terzi.txt, cloni.txt. Il nostro
+      lavoro in tools/libreoffice-exos/ (costruisci.sh, patch, prove).
+      STRADA (da confermare guardando i sorgenti):
+      (1) configure.ac e solenv/gbuild: il sistema EXOS come host (come per
+      Gecko: OS_ARCH EXOS, sui rami Unix/ELF), compilazione incrociata col
+      x86_64-exos-g++ (gcc 17) e i686, la parte "build" sull'host Linux;
+      (2) sal/osl (processi, pipe, thread, moduli, sicurezza, profili, file)
+      sulle chiamate di EX-OS, implementando nel kernel o nella libc cio' che
+      manca (regola: niente ripieghi);
+      (3) bridges cpp_uno: l'ABI di EX-OS e' System V come Linux (x86-64 e
+      i386), quindi gcc3_linux_* sul ramo EXOS, controllato;
+      (4) VCL: il plugin Qt 5 (Qt 5.15 c'e' gia', voce 85, qpa-exwin) per le
+      finestre di ExWin; cairo e fontconfig da portare (condivise);
+      (5) le librerie che mancano, condivise, ultima versione, 32 e 64 bit:
+      cairo, pixman, fontconfig, libxml2, libxslt, boost (intestazioni e
+      poche librerie), libjpeg-turbo, lcms2, curl, nss o openssl per la
+      firma, hunspell/hyphen/mythes, e quelle che LibreOffice porta con se'
+      (external/: mdds, orcus, libnumbertext, box2d, zxing...);
+      (6) Java spento (--without-java), la guida in linea fuori; Python da
+      decidere (pyuno serve alle macro in Python e a qualche procedura
+      guidata);
+      (7) prove: soffice --headless --convert-to (odt->pdf, xlsx->ods) prima,
+      poi Writer e Calc nella scrivania in QEMU, poi il .253; nel netinst
+      come pacchetto a parte (come Exilla), icona di cristallo, voce nel
+      menu sotto Applicazioni.
+      FATTO (1/12):
+      - passo 1: config.sub conosce exos; configure.ac col caso exos* (OS=EXOS,
+        RTL_OS=EXOS, PLATFORMID exos_x86_64/exos_x86, niente X11, Qt 5 si'),
+        solenv/gbuild/platform/EXOS_X86_64_GCC.mk, EXOS_INTEL_GCC.mk ed
+        exos.mk (-Wl,-z,defs come Linux); tools/libreoffice-exos/configura.sh
+        (il clone, fuori albero in cross_build/libreoffice-obj<bit>, Qt 5.15.19
+        della voce 85 col qmake e il moc dell'host): configure a 64 bit a posto;
+      - passo 2 (sal): EXOS accanto a LINUX dove la libc di EX-OS fa come
+        Linux (statfs con f_type, /proc/<pid>/stat e status, SYS_gettid, nomi
+        dei fili di 15 caratteri, tm_gmtoff, endian.h, alloca.h); nella libc
+        nuove nl_langinfo/nl_langinfo_l (langinfo.h, nl_types.h; locale C,
+        CODESET ISO-8859-1 perche' qui un byte e' il carattere dello stesso
+        numero), backtrace/backtrace_symbols/backtrace_symbols_fd (execinfo.h:
+        a 64 bit l'unwinder di libgcc con un backtrace in assembly che ha il
+        suo CFI, perche' la libc e' senza tabelle; a 32 bit libgcc e' SJLJ e
+        il suo _Unwind_Backtrace va su un NULL, quindi la catena dei frame
+        pointer dentro la pila del filo - SYS_THREAD_PILA - o di sigaltstack:
+        LibreOffice a 32 bit va compilato con -fno-omit-frame-pointer),
+        finite/finitef/finitel; libc_esportati.h e i sysroot rifatti;
+        tools/prova_langinfo.sh (tools/prove/langbtprova.c) 6 su 6 a 32 e 64;
+      - passo 3: bridges gcc3_linux_x86-64 e gcc3_linux_intel anche per EXOS
+        (USE_DOUBLE_MMAP no: due mmap MAP_SHARED dello stesso file non sono la
+        stessa memoria su EX-OS, vedi voce 103; resta la mmap anonima RWX).
+      SCELTE DELL'UTENTE (1/12): UTF-8 vero nella libc; Python portato adesso
+      (e ogni patch, modifica e commento del porting di Python cita "Odioso
+      Python di merda"); chiave TDF C2839ECAD9408FBE9531C3E9F434A1EFAFEEAEA3
+      accettata (terze-parti/libreoffice/KEYS); fontconfig col solo sha256
+      come Qt; CPython con Sigstore (strumenti/sigstore, identita' in
+      terze-parti/python/SIGSTORE).
+      LA LISTA (l'utente: "guarda cosa necessita libreoffice, fai una lista e
+      implementa le parti mancanti"), misurata dal configure del 1/12:
+      A. DAL SISTEMA (LibreOffice su Unix non li porta con se'):
+         fontconfig - MANCA: clone fontconfig/ (2.18.4, ramo exos-2.18.4),
+           da portare come .so 32/64 (tools/fontconfig-exos);
+         freetype, zlib - ci sono (.so nel sysroot): servono i .pc e il
+           pkg-config chiuso sul sysroot (il configure ha preso quelli
+           dell'host, /usr/include/freetype2: SBAGLIATO);
+         Qt 5.15.19 - c'e' (voce 85);
+         Python - MANCA: clone cpython/ (3.15.2, ramo exos-3.15.2), da portare
+           (libpython .so 32/64, i moduli, poi pyuno).
+      B. GIA' PORTATE IN EX-OS, che LibreOffice farebbe da se': expat,
+         harfbuzz, icu, libpng, zstd, openssl, curl? (no), da usare col
+         --with-system-* (regola: librerie condivise, una sola copia).
+      C. PORTATE DA LIBRERIA (external/, ~70, specifiche di LibreOffice):
+         boost, mdds, orcus, libwpd/wpg/wps, librevenge, libvisio, cdr, mwaw,
+         etonyek, epubgen, odfgen, staroffice, zxing, box2d, nss, xmlsec,
+         libxml2/xslt, cairo/pixman, lcms2, libjpeg-turbo, libtiff, webp,
+         openjpeg, poppler, hunspell/hyphen/mythes, clucene, lpsolve, coinmp,
+         argon2, graphite, mariadb/postgresql... : le costruisce LibreOffice
+         col compilatore di EX-OS; si guasta quel che non conosce EX-OS
+         (config.sub, libtool: rimedi come lib_config_sub).
+      D. IL SISTEMA: configure/gbuild (fatto), sal (fatto, il resto alla
+         costruzione), bridges (fatto), VCL Qt 5 (da provare), libc
+         (nl_langinfo, backtrace, finite, UTF-8: fatti; il resto quando la
+         costruzione lo chiede), presentazione che ferma il salvaschermo di
+         ExWin (voce 116) invece dell'inibitore di dbus/X11.
+      E. IL PACCHETTO: netinst [libreoffice], icona di cristallo, voce nel
+         menu, verifica di netupdate, help problemi.
+      IN CORSO: fontconfig per EX-OS; poi CPython; poi il configure col
+      pkg-config chiuso e le librerie di sistema; make a 64 e a 32.
+
+  143. GESTIONE RISORSE COME IL TASK MANAGER DI WINDOWS 10, E IL TASTO DESTRO
+      SULL'OROLOGIO DELLA BARRA (l'utente, 1/12/2026, messa in coda, non
+      ancora cominciata):
+      (a) UN'APPLICAZIONE "Gestione risorse": utenti collegati, rete (invio e
+      ricezione), disco, GPU, CPU, RAM e memoria virtuale, con grafici in
+      tempo reale; aggiornamento scelto dall'utente, di serie ogni 1 secondo.
+      Nel menu Avvio sotto Strumenti, con un'icona che ricorda un chip
+      elettronico ma di cristallo (lo stile delle icone di cristallo).
+      Termina servizi, driver e applicazioni scelti dalla lista; col tasto
+      destro su una riga le opzioni: priorita', termina, chiudi.
+      (b) TASTO DESTRO SULL'OROLOGIO della barra (systray): un menu a tendina,
+      oggi con due voci: 1) la personalizzazione dell'orologio - regione
+      (fuso), ora regolabile a mano o presa da un server dell'ora; 2) apre
+      Gestione risorse.
+      COSA C'E' GIA' (guardato il 1/12): i comandi ps, kill, mem, cpu, date,
+      uptime del kernel; /exwin/bin/orologio; pm disegna l'orologio della
+      barra; nessun client dell'ora di rete (NTP/SNTP) tra i comandi.
+      DA CHIARIRE PRIMA DI COMINCIARE (domande con pro e contro): da dove
+      viene l'uso della GPU (sis, nv40, nv50 non lo contano: tempo del motore
+      2D misurato dai driver, o solo memoria video?); chi puo' terminare
+      driver e servizi (solo root, come kill?); "chiudi" = chiedere al
+      programma di chiudersi (EXM_CLOSE) e "termina" = kill, come Windows;
+      le priorita' (il kernel ha nice/priorita' per processo o va aggiunta
+      la syscall?); il server dell'ora (pool.ntp.org di serie, scelto
+      nella finestra).
+
   142. RIDIMENSIONARE DA TUTTI I BORDI, COL PUNTATORE GIUSTO (l'utente,
       1/12/2026: "manca la forma del mouse in frecce su e giu', destra e
       sinistra, alto sinistra-basso destra, alto destra-basso sinistra per
@@ -10857,6 +10997,25 @@ tools/netinst/velocita tolto da netinst.
       anche "aperta Prova" (Prova non e' una cartella) - da guardare.
       Fermata qui per la voce 142 (scelta dell'utente); poi il lettore di
       applicazioni.cfg.
+      Lo "aperta Prova": era la chiusura di Accessori col nome della voce
+      scelta; ex_tree_event_item dice il ramo giusto (exwin.so 0.036),
+      prova_albero 10 su 10.
+      FATTO 1/12, IL RESTO: lib/exwin/appmenu.c (ex_appmenu_*, anche in
+      netupdate); pm 0.034 (menu a livelli, avvii automatici col ritardo,
+      la finestra ad albero con la scheda, conversione del .txt e unione se
+      ci sono tutti e due); netupdate 0.056 (menu_metti/togli/ricupera
+      sull'albero, menu_converti a ogni -check, menu_e_quello);
+      exwin/lib/applicazioni.cfg al posto del .txt; verifiche sistema.sh ed
+      exbird.sh; exwin.hpp AppMenu, exwin.bi. tools/prova_menu_albero.sh 4
+      su 4 a 32 e 64 bit. Sul .253 (netupdate 0.055 e solo il .txt, il caso
+      vero del passaggio): il primo -check porta kernel 0.375, pm 0.034,
+      netupdate 0.056 e il .cfg; riavviato; il secondo -check non aveva
+      niente da scaricare e quindi non sistemava il menu (Exbird mancante per
+      la verifica): netupdate 0.057 chiama menu_converti e menu_allinea anche
+      li'. Col netinst_64 nuovo: "nel menu di avvio, da applicazioni.txt: 3
+      voci" (VLC, Exilla, Exbird), applicazioni.txt.old, verifiche a posto.
+      DA FARE: tools/prova_menu_netupdate.sh (rifatto per il .cfg) da far
+      girare col netinst nuovo.
 
   139. PUNTATORI DEL MOUSE NUOVI, DI CRISTALLO (l'utente, 30/11/2026:
       "mettere in coda un nuovo design del puntatore del mouse, c'e' un file

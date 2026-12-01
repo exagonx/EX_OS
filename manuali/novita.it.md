@@ -6,8 +6,8 @@
 
 **Indice**
 
-- [Il menu Avvio ad albero (pm 0.034, netupdate 0.056)](#il-menu-avvio-ad-albero-pm-0034-netupdate-0056)
-- [Finestre ridimensionabili da tutti i lati (wserver 0.023, exwin.so 0.036)](#finestre-ridimensionabili-da-tutti-i-lati-wserver-0023-exwinso-0036)
+- [Il menu Avvio ad albero (pm 0.034, netupdate 0.057, voce 140) — testato in QEMU e sul PC di prova](#il-menu-avvio-ad-albero-pm-0034-netupdate-0057-voce-140--testato-in-qemu-e-sul-pc-di-prova)
+- [Finestre ridimensionabili da tutti i lati (wserver 0.023, exwin.so 0.036, voce 142) — testato in QEMU](#finestre-ridimensionabili-da-tutti-i-lati-wserver-0023-exwinso-0036-voce-142--testato-in-qemu)
 - [L'albero: voci a rami come il menu Avvio, con cartelle, icone e trascinamento (exwin.so 0.035, voce 140) — testato in QEMU](#lalbero-voci-a-rami-come-il-menu-avvio-con-cartelle-icone-e-trascinamento-exwinso-0035-voce-140--testato-in-qemu)
 - [Le griglie si collegano a MariaDB e ai file CSV, la password fuori dal programma (exdb.so, voce 141) — testato in QEMU](#le-griglie-si-collegano-a-mariadb-e-ai-file-csv-la-password-fuori-dal-programma-exdbso-voce-141--testato-in-qemu)
 - [La griglia: righe e colonne come un foglio di calcolo nei programmi della scrivania e in exide (exwin.so 0.034, exide 0.031, voce 141) — testato in QEMU](#la-griglia-righe-e-colonne-come-un-foglio-di-calcolo-nei-programmi-della-scrivania-e-in-exide-exwinso-0034-exide-0031-voce-141--testato-in-qemu)
@@ -288,7 +288,7 @@ Le voci sono marcate **testato** quando il lavoro è stato verificato girando
 dentro EX-OS, **da testare** quando il codice c'è ma la prova che conta —
 quella sull'hardware o sul caso reale — non è ancora stata fatta.
 
-### Il menu Avvio ad albero (pm 0.034, netupdate 0.056)
+### Il menu Avvio ad albero (pm 0.034, netupdate 0.057, voce 140) — testato in QEMU e sul PC di prova
 
 - **Prima**: il menu Avvio era /exwin/lib/applicazioni.txt, una riga per programma con un solo
   livello di gruppi («Internet/Exilla | percorso | icona»), al piu' 48 voci in 8 KB, un solo
@@ -308,9 +308,11 @@ quella sull'hardware o sul caso reale — non è ancora stata fatta.
   il vecchio resta in applicazioni.txt.old. netupdate mette e toglie le voci dei pacchetti
   nell'albero e, quando il sistema pubblica un menu nuovo, rimette i programmi dell'utente e le
   sue scelte (nascosti, avvio automatico). Lettore e scrittore sono gli stessi in exwin.so
-  (`ex_appmenu_*`) e in netupdate.
+  (`ex_appmenu_*`) e in netupdate. netupdate 0.057 sistema il menu anche quando non c'e' niente
+  da scaricare (con la 0.056 una macchina gia' aggiornata restava senza le voci dei pacchetti).
+- **Provato**: tools/prova_menu_albero.sh 4 su 4 a 32 e 64 bit (avvii automatici nell'ordine, menu a tre livelli dai tasti, rinomina e nascosto nella finestra, file salvato); il lettore e lo scrittore con 30 prove sull'host sotto AddressSanitizer. Sul PC di prova (.253, 64 bit): kernel 0.375, pm 0.034, il vecchio applicazioni.txt diventato applicazioni.txt.old e le 3 voci dei pacchetti (VLC, Exilla, Exbird) nel .cfg, netupdate -verifica tutto a posto.
 
-### Finestre ridimensionabili da tutti i lati (wserver 0.023, exwin.so 0.036)
+### Finestre ridimensionabili da tutti i lati (wserver 0.023, exwin.so 0.036, voce 142) — testato in QEMU
 
 - **Prima**: una finestra si ridimensionava solo dalla presa nell'angolo in basso a destra; il bordo
   e' largo un pixel e non si prendeva col mouse. Le frecce di cristallo per i lati c'erano gia'
@@ -324,6 +326,7 @@ quella sull'hardware o sul caso reale — non è ancora stata fatta.
   allo stesso modo (il programma riceve EXM_SIZE al rilascio) e il bordo fra due colonne della
   griglia mostra la freccia sinistra-destra. L'albero dice quale ramo si e' aperto o chiuso
   (`ex_tree_event_item`).
+- **Provato**: tools/prova_lati.sh 13 su 13 a 32 e 64 bit (le sette forme del puntatore riconosciute nelle foto, le misure ricevute dai programmi, dove stanno le finestre alla fine); tools/prova_ridimensiona.sh (presa e tasti) come prima; tools/prova_albero.sh 10 su 10.
 
 ### L'albero: voci a rami come il menu Avvio, con cartelle, icone e trascinamento (exwin.so 0.035, voce 140) — testato in QEMU
 

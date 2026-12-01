@@ -92,6 +92,18 @@ extern "C" {
 #define isnormal(x)     __builtin_isnormal(x)
 #define signbit(x)      __builtin_signbit(x)
 
+/* finite(): BSD's and glibc's name of isfinite as a function (1/12/2026,
+ * LibreOffice's SAL_MATH_FINITE). In the libc, not in openlibm. */
+#ifdef __cplusplus
+extern "C" {
+#endif
+int finite(double x);
+int finitef(float x);
+int finitel(long double x);
+#ifdef __cplusplus
+}
+#endif
+
 /* =============================================================================
  * I CONFRONTI CHE NON SOLLEVANO ECCEZIONI
  *

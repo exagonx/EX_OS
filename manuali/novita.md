@@ -6,8 +6,8 @@
 
 **Contents**
 
-- [The Start menu as a tree (pm 0.034, netupdate 0.056)](#the-start-menu-as-a-tree-pm-0034-netupdate-0056)
-- [Windows resizable from every side (wserver 0.023, exwin.so 0.036)](#windows-resizable-from-every-side-wserver-0023-exwinso-0036)
+- [The Start menu as a tree (pm 0.034, netupdate 0.057, voce 140) — tested in QEMU and on the test PC](#the-start-menu-as-a-tree-pm-0034-netupdate-0057-voce-140--tested-in-qemu-and-on-the-test-pc)
+- [Windows resizable from every side (wserver 0.023, exwin.so 0.036, voce 142) — tested in QEMU](#windows-resizable-from-every-side-wserver-0023-exwinso-0036-voce-142--tested-in-qemu)
 - [The tree: branching items like the Start menu, with folders, icons and drag and drop (exwin.so 0.035, voce 140) — tested in QEMU](#the-tree-branching-items-like-the-start-menu-with-folders-icons-and-drag-and-drop-exwinso-0035-voce-140--tested-in-qemu)
 - [Grids connect to MariaDB and to CSV files, the password outside the program (exdb.so, voce 141) — tested in QEMU](#grids-connect-to-mariadb-and-to-csv-files-the-password-outside-the-program-exdbso-voce-141--tested-in-qemu)
 - [The grid: rows and columns like a spreadsheet in desktop programs and in exide (exwin.so 0.034, exide 0.031, voce 141) — tested in QEMU](#the-grid-rows-and-columns-like-a-spreadsheet-in-desktop-programs-and-in-exide-exwinso-0034-exide-0031-voce-141--tested-in-qemu)
@@ -288,7 +288,7 @@ Entries are marked **tested** when the work has been verified running inside
 EX-OS, **to be tested** when the code is there but the proof that counts —
 the one on real hardware or on the real case — has not been done yet.
 
-### The Start menu as a tree (pm 0.034, netupdate 0.056)
+### The Start menu as a tree (pm 0.034, netupdate 0.057, voce 140) — tested in QEMU and on the test PC
 
 - **Before**: the Start menu was /exwin/lib/applicazioni.txt, one line per program with a single
   level of groups ("Internet/Exilla | path | icon"), at most 48 entries in 8 KB, one program that
@@ -306,9 +306,12 @@ the one on real hardware or on the real case — has not been done yet.
   -check), with the user's entries and their `@avvio`; the old one stays in
   applicazioni.txt.old. netupdate puts and takes the packages' entries in the tree and, when the
   system publishes a new menu, brings back the user's programs and choices (hidden, autostart).
-  The reader and writer are the same in exwin.so (`ex_appmenu_*`) and in netupdate.
+  The reader and writer are the same in exwin.so (`ex_appmenu_*`) and in netupdate. netupdate
+  0.057 fixes the menu even when there is nothing to download (with 0.056 a machine already up
+  to date was left without the packages' entries).
+- **Tested**: tools/prova_menu_albero.sh 4 of 4 at 32 and 64 bit (autostarts in order, a three-level menu from the keys, rename and hidden in the window, the file saved); the reader and writer with 30 host tests under AddressSanitizer. On the test PC (.253, 64 bit): kernel 0.375, pm 0.034, the old applicazioni.txt turned into applicazioni.txt.old and the 3 package entries (VLC, Exilla, Exbird) in the .cfg, netupdate -verifica all fine.
 
-### Windows resizable from every side (wserver 0.023, exwin.so 0.036)
+### Windows resizable from every side (wserver 0.023, exwin.so 0.036, voce 142) — tested in QEMU
 
 - **Before**: a window could be resized only from the grip in the bottom-right corner; the border
   is one pixel wide and could not be taken with the mouse. The crystal arrows for the sides were
@@ -321,6 +324,7 @@ the one on real hardware or on the real case — has not been done yet.
   MDI child windows with EX_RESIZABLE are taken the same way (the program gets EXM_SIZE on
   release) and the edge between two grid columns shows the left-right arrow. The tree tells which
   branch was opened or closed (`ex_tree_event_item`).
+- **Tested**: tools/prova_lati.sh 13 of 13 at 32 and 64 bit (the seven pointer shapes recognised in the photos, the sizes the programs got, where the windows end up); tools/prova_ridimensiona.sh (grip and keys) as before; tools/prova_albero.sh 10 of 10.
 
 ### The tree: branching items like the Start menu, with folders, icons and drag and drop (exwin.so 0.035, voce 140) — tested in QEMU
 

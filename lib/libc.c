@@ -85,9 +85,11 @@ typedef int                 wint_t;
 #define WEOF                ((wint_t)-1)
 
 /* Lo stato di una conversione multibyte. Duplicato da lib/include/libc.h,
- * come gli altri tipi: questo file non include il proprio header. */
+ * come gli altri tipi: questo file non include il proprio header.
+ * (1/12/2026) In UTF-8 it holds a character cut between two calls: the
+ * bits so far, how long it is, how many bytes are still missing. */
 typedef struct {
-    int __nulla;
+    int __st;
 } mbstate_t;
 
 /* Quoziente e resto. Anche questi duplicati da lib/include/libc.h: i
@@ -1443,31 +1445,103 @@ char *strcat(char *dst, const char *src)
 }
 
 /* =============================================================================
- * Multibyte → caratteri larghi, nella sola locale che esiste
+ * Multibyte and wide characters: two codesets (1 December 2026, voce 144)
  *
- * Nella locale "C" — l'unica di EX-OS, vedi setlocale piu' avanti — ogni
- * byte E' un carattere. La conversione e' quindi una promozione da
- * `unsigned char` a `wchar_t`, e non c'e' nessuna sequenza da riconoscere
- * ne' nessuna che possa essere invalida.
- *
- * ! QUESTO VUOL DIRE CHE NON FALLISCE MAI, e chi la chiama per VERIFICARE
- * ottiene sempre un si'. gas la usa cosi': `mbstowcs(NULL, nome, 0)` per
- * capire se un nome di simbolo fra virgolette e' scrivibile nella locale
- * corrente, e su EX-OS la risposta e' sempre che lo e'. E' vero — un
- * byte qualunque e' un carattere valido qui — ma un file UTF-8 passato a
- * un sistema che ragiona a byte resta una sequenza di byte, non diventa
- * testo. Vedi <wchar.h> per il resto del ragionamento.
- *
- * Con `dst` NULL conta e basta, come vuole lo standard.
+ * LC_CTYPE "C": a byte IS the character of the same number (ISO-8859-1),
+ * nothing can be invalid. LC_CTYPE "C.UTF-8" (setlocale, newlocale): real
+ * UTF-8 - overlong forms, surrogates and anything above U+10FFFF are EILSEQ,
+ * a character cut between two calls waits in the mbstate_t.
+ * ! WHY TWO: ExWin starts the desktop with LANG=C.UTF-8 and Qt reads names as
+ * UTF-8; LibreOffice asks the libc (nl_langinfo CODESET). Until 1/12/2026
+ * there was only the byte, and the same file had two names (the user chose
+ * real UTF-8 in the libc). A program that never calls setlocale stays in
+ * "C", as POSIX says: gas, the shell, the old ports see no change.
+ * g_mb_globale is setlocale's choice, g_mb_uso uselocale's (-1: follow
+ * setlocale; process-wide, see uselocale in libc_gnu.c).
  * ============================================================================= */
+static int g_mb_globale = 0;
+static int g_mb_uso = -1;
+static int mb_utf8(void) { return g_mb_uso >= 0 ? g_mb_uso : g_mb_globale; }
+
+/* MB_CUR_MAX of the headers: glibc's name, so code built for Linux links */
+size_t __ctype_get_mb_cur_max(void) { return mb_utf8() ? 4 : 1; }
+
+/* One character from s (n bytes), going on from *st; the result as
+ * mbrtowc's. The state: bits << 4 | (length - 1) << 2 | bytes missing. */
+static size_t utf8_dec(wchar_t *dst, const unsigned char *s, size_t n, int *st)
+{
+    unsigned int v = (unsigned int)*st, cp = v >> 4, lun = (v >> 2) & 3, manca = v & 3;
+    size_t i = 0;
+
+    if (n == 0) return (size_t)-2;
+    if (manca == 0) {
+        unsigned int c = s[0];
+        if (c < 0x80) { if (dst) *dst = (wchar_t)c; return c ? 1 : 0; }
+        if (c < 0xC2) goto male;                 /* continuation, or C0/C1: overlong */
+        else if (c < 0xE0) { cp = c & 0x1F; manca = 1; }
+        else if (c < 0xF0) { cp = c & 0x0F; manca = 2; }
+        else if (c < 0xF5) { cp = c & 0x07; manca = 3; }
+        else goto male;
+        lun = manca;
+        i = 1;
+    }
+    for (; i < n && manca; i++) {
+        if ((s[i] & 0xC0) != 0x80) goto male;
+        cp = (cp << 6) | (s[i] & 0x3F);
+        manca--;
+    }
+    if (manca) { *st = (int)((cp << 4) | (lun << 2) | manca); return (size_t)-2; }
+    *st = 0;
+    if ((lun == 2 && cp < 0x800) || (lun == 3 && cp < 0x10000) ||
+        cp > 0x10FFFF || (cp >= 0xD800 && cp <= 0xDFFF)) { errno = EILSEQ; return (size_t)-1; }
+    if (dst) *dst = (wchar_t)cp;
+    return i;                                    /* cp is never 0 here */
+male:
+    *st = 0;
+    errno = EILSEQ;
+    return (size_t)-1;
+}
+
+/* the bytes of one character into d (room for 4); -1 = no such character */
+static int utf8_enc(char *d, unsigned long c)
+{
+    if (c < 0x80) { d[0] = (char)c; return 1; }
+    if (c < 0x800) { d[0] = (char)(0xC0 | (c >> 6)); d[1] = (char)(0x80 | (c & 0x3F)); return 2; }
+    if (c >= 0xD800 && c <= 0xDFFF) return -1;
+    if (c < 0x10000) {
+        d[0] = (char)(0xE0 | (c >> 12)); d[1] = (char)(0x80 | ((c >> 6) & 0x3F));
+        d[2] = (char)(0x80 | (c & 0x3F)); return 3;
+    }
+    if (c <= 0x10FFFF) {
+        d[0] = (char)(0xF0 | (c >> 18)); d[1] = (char)(0x80 | ((c >> 12) & 0x3F));
+        d[2] = (char)(0x80 | ((c >> 6) & 0x3F)); d[3] = (char)(0x80 | (c & 0x3F)); return 4;
+    }
+    return -1;
+}
+
+/* With dst NULL it only counts, as the standard says. In "C" it never
+ * fails (gas asks mbstowcs(NULL, name, 0) whether a name is writable). */
 size_t mbstowcs(wchar_t *dst, const char *src, size_t n)
 {
     size_t i = 0;
 
     if (src == NULL) return (size_t)-1;
-
+    if (mb_utf8()) {
+        const unsigned char *s = (const unsigned char *)src;
+        int st = 0;
+        for (;;) {
+            wchar_t w;
+            size_t r;
+            if (dst && i >= n) return i;
+            r = utf8_dec(&w, s, 4, &st);
+            if (r == (size_t)-1 || r == (size_t)-2) { errno = EILSEQ; return (size_t)-1; }
+            if (r == 0) { if (dst) dst[i] = 0; return i; }
+            if (dst) dst[i] = w;
+            i++;
+            s += r;
+        }
+    }
     if (dst == NULL) return strlen(src);
-
     while (i < n && src[i] != '\0') {
         dst[i] = (wchar_t)(unsigned char)src[i];
         i++;
@@ -1476,17 +1550,15 @@ size_t mbstowcs(wchar_t *dst, const char *src, size_t n)
     return i;
 }
 
-/* Un solo carattere per volta, con lo stato che non serve. Ritorna 1 (un
- * byte consumato), 0 sul NUL, e (size_t)-2 se `n` e' zero — cioe' «non ho
- * abbastanza byte per decidere», che qui non puo' succedere per altre
- * ragioni. Non ritorna mai (size_t)-1: vedi mbstowcs qui sopra. */
+/* the state of the callers that pass none, as the standard wants */
+static mbstate_t g_mbrtowc_st;
+
 size_t mbrtowc(wchar_t *dst, const char *src, size_t n, mbstate_t *stato)
 {
-    (void)stato;
-
-    if (src == NULL) return 0;
-    if (n == 0)      return (size_t)-2;
-
+    if (stato == NULL) stato = &g_mbrtowc_st;
+    if (src == NULL) { dst = NULL; src = ""; n = 1; }
+    if (mb_utf8()) return utf8_dec(dst, (const unsigned char *)src, n, &stato->__st);
+    if (n == 0) return (size_t)-2;
     if (dst != NULL) *dst = (wchar_t)(unsigned char)*src;
     return (*src == '\0') ? 0 : 1;
 }
@@ -1496,17 +1568,30 @@ size_t wcstombs(char *dst, const wchar_t *src, size_t n)
     size_t i = 0;
 
     if (src == NULL) return (size_t)-1;
-
-    if (dst == NULL) {
-        while (src[i] != 0) i++;
+    if (mb_utf8()) {
+        char b[4];
+        for (; *src; src++) {
+            int l = utf8_enc(b, (unsigned long)*src);
+            if (l < 0) { errno = EILSEQ; return (size_t)-1; }
+            if (dst) {
+                if (i + (size_t)l > n) return i;     /* no half characters */
+                memcpy(dst + i, b, (size_t)l);
+            }
+            i += (size_t)l;
+        }
+        if (dst && i < n) dst[i] = '\0';
         return i;
     }
-
+    if (dst == NULL) {
+        while (src[i] != 0) {
+            if ((unsigned long)src[i] > 0xFF) { errno = EILSEQ; return (size_t)-1; }
+            i++;
+        }
+        return i;
+    }
     while (i < n && src[i] != 0) {
-        /* ! Un carattere sopra 255 non ci sta in un byte: qui la
-         * conversione FALLISCE invece di troncare in silenzio, perche' un
-         * troncamento silenzioso e' un nome di file sbagliato che sembra
-         * giusto. */
+        /* ! above 255 it FAILS instead of truncating: a silent truncation is
+         * a wrong file name that looks right */
         if ((unsigned long)src[i] > 0xFF) { errno = EILSEQ; return (size_t)-1; }
         dst[i] = (char)(unsigned char)src[i];
         i++;
@@ -1516,31 +1601,27 @@ size_t wcstombs(char *dst, const wchar_t *src, size_t n)
 }
 
 /* =============================================================================
- * mblen, mbtowc, wctomb — le tre a carattere singolo
- *
- * Nella locale "C" un byte E' un carattere, quindi non c'e' niente da
- * convertire: contano fino a uno e promuovono. Esistono perche' <cstdlib>
- * della libstdc++ fa `using ::mblen;` e `using ::mbtowc;` senza chiedersi
- * se qualcuno le chiamera' — se il nome non c'e', l'header non compila.
- *
- * ! IL VALORE DI RITORNO E' int E NON size_t, al contrario delle `mbr*`
- * di sopra: le due famiglie hanno convenzioni diverse e mescolarle e' il
- * modo classico di sbagliare. Qui -1 e' errore, 0 e' il NUL, 1 e' un
- * carattere. La chiamata con `s == NULL` chiede «questa codifica ha uno
- * stato?» e la risposta e' 0, cioe' no.
+ * mblen, mbtowc, wctomb - one character. <cstdlib> of libstdc++ does
+ * `using ::mblen;`. They return int, not size_t: -1 error, 0 the NUL. Called
+ * with s NULL they ask "has the encoding a shift state?": no, in both.
  * ============================================================================= */
+static mbstate_t g_mbtowc_st;
+int mbtowc(wchar_t *dst, const char *src, size_t n);
+
 int mblen(const char *s, size_t n)
 {
-    if (s == NULL) return 0;            /* la codifica non ha stato */
-    if (n == 0)    return -1;
-    return (*s == '\0') ? 0 : 1;
+    return mbtowc(NULL, s, n);
 }
 
 int mbtowc(wchar_t *dst, const char *src, size_t n)
 {
-    if (src == NULL) return 0;
-    if (n == 0)      return -1;
-
+    if (src == NULL) { g_mbtowc_st.__st = 0; return 0; }
+    if (n == 0) return -1;
+    if (mb_utf8()) {
+        size_t r = utf8_dec(dst, (const unsigned char *)src, n, &g_mbtowc_st.__st);
+        if (r == (size_t)-2) { g_mbtowc_st.__st = 0; errno = EILSEQ; return -1; }
+        return r == (size_t)-1 ? -1 : (int)r;
+    }
     if (dst != NULL) *dst = (wchar_t)(unsigned char)*src;
     return (*src == '\0') ? 0 : 1;
 }
@@ -1548,12 +1629,13 @@ int mbtowc(wchar_t *dst, const char *src, size_t n)
 int wctomb(char *dst, wchar_t c)
 {
     if (dst == NULL) return 0;
-
-    /* Stessa regola di wcstombs: sopra 255 si FALLISCE invece di
-     * troncare, perche' un troncamento silenzioso e' un carattere
-     * sbagliato che sembra giusto. */
+    if (mb_utf8()) {
+        int l = utf8_enc(dst, (unsigned long)c);
+        if (l < 0) errno = EILSEQ;
+        return l;
+    }
+    /* same rule as wcstombs: above 255 it fails, never truncates */
     if ((unsigned long)c > 0xFF) { errno = EILSEQ; return -1; }
-
     *dst = (char)(unsigned char)c;
     return 1;
 }
@@ -8490,23 +8572,91 @@ char *strsignal(int sig)
 }
 
 /* =============================================================================
- * Localizzazione: esiste solo la locale "C"
+ * setlocale: the locales "C" (also "POSIX") and "C.UTF-8" (1 December 2026)
  *
- * Un compilatore chiama setlocale(LC_ALL, "") all'avvio. Rispondere NULL
- * lo farebbe abortire su alcune versioni; rispondere "C" e' vero — e' la
- * sola locale che questo sistema ha, e le sue regole sono quelle che
- * ctype.c implementa gia'.
+ * They differ only in LC_CTYPE (see mbstowcs): dates, numbers, money and
+ * messages are POSIX's in both, as in glibc's C.UTF-8. Any other name
+ * (it_IT.UTF-8...) is refused with NULL, as glibc does for a locale that is
+ * not installed: saying yes would promise Italian dates nobody wrote.
+ * "" reads LC_ALL, then LC_<category>, then LANG, as POSIX says.
+ * LC_ALL with mixed categories answers glibc's composite form, and takes it
+ * back (a program saves setlocale(LC_ALL, NULL) and restores it).
  * ============================================================================= */
+/* the numbers of libc.h's LC_*, which this file does not include */
+enum { LOC_ALL = 0, LOC_COLLATE, LOC_CTYPE, LOC_MONETARY, LOC_NUMERIC, LOC_TIME, LOC_MESSAGES };
+static unsigned char g_loc[7];           /* per category (1..6): 1 = C.UTF-8 */
+static const char *const g_loc_cat[7] = { "LC_ALL", "LC_COLLATE", "LC_CTYPE",
+    "LC_MONETARY", "LC_NUMERIC", "LC_TIME", "LC_MESSAGES" };
+
+/* 0 "C", 1 "C.UTF-8", -1 none of ours */
+static int loc_nome(const char *n, size_t l)
+{
+    if ((l == 1 && n[0] == 'C') || (l == 5 && !strncmp(n, "POSIX", 5))) return 0;
+    if (l == 7 && (!strncmp(n, "C.UTF-8", 7) || !strncmp(n, "C.utf-8", 7))) return 1;
+    if (l == 6 && (!strncmp(n, "C.utf8", 6) || !strncmp(n, "C.UTF8", 6))) return 1;
+    return -1;
+}
+
+static const char *loc_ambiente(int cat)
+{
+    const char *v = getenv("LC_ALL");
+    if (v && *v) return v;
+    v = getenv(g_loc_cat[cat]);
+    if (v && *v) return v;
+    v = getenv("LANG");
+    return (v && *v) ? v : "C";
+}
+
 char *setlocale(int categoria, const char *nome)
 {
-    static char c[] = "C";
+    static char risposta[160];
+    unsigned char nuovo[7];
+    int c;
 
-    (void)categoria;
-    if (nome == NULL || nome[0] == '\0' ||
-        (nome[0] == 'C' && nome[1] == '\0')) return c;
-
-    /* Qualunque altra locale non c'e': si dice, invece di far finta. */
-    return NULL;
+    if (categoria < 0 || categoria > 6) { errno = EINVAL; return NULL; }
+    if (nome) {
+        memcpy(nuovo, g_loc, sizeof nuovo);
+        if (categoria == LOC_ALL && strchr(nome, '=')) {
+            /* composite: "LOC_CTYPE=C.UTF-8;LOC_NUMERIC=C;..." */
+            const char *p = nome;
+            while (*p) {
+                const char *uguale = strchr(p, '='), *fine;
+                int v = -1;
+                if (!uguale) return NULL;
+                fine = strchr(uguale, ';');
+                if (!fine) fine = uguale + strlen(uguale);
+                for (c = 1; c <= 6; c++)
+                    if ((size_t)(uguale - p) == strlen(g_loc_cat[c]) && !strncmp(p, g_loc_cat[c], (size_t)(uguale - p))) break;
+                if (c <= 6) v = loc_nome(uguale + 1, (size_t)(fine - uguale - 1));
+                if (c > 6 || v < 0) return NULL;
+                nuovo[c] = (unsigned char)v;
+                p = *fine ? fine + 1 : fine;
+            }
+        } else {
+            for (c = 1; c <= 6; c++) {
+                const char *n;
+                int v;
+                if (categoria != LOC_ALL && c != categoria) continue;
+                n = nome[0] ? nome : loc_ambiente(c);
+                v = loc_nome(n, strlen(n));
+                if (v < 0) return NULL;          /* nothing changed */
+                nuovo[c] = (unsigned char)v;
+            }
+        }
+        memcpy(g_loc, nuovo, sizeof g_loc);
+        g_mb_globale = g_loc[LOC_CTYPE];
+    }
+    if (categoria != LOC_ALL) return (char *)(g_loc[categoria] ? "C.UTF-8" : "C");
+    for (c = 2; c <= 6 && g_loc[c] == g_loc[1]; c++) ;
+    if (c > 6) return (char *)(g_loc[1] ? "C.UTF-8" : "C");
+    {
+        static const int ordine[6] = { LOC_CTYPE, LOC_NUMERIC, LOC_TIME, LOC_COLLATE, LOC_MONETARY, LOC_MESSAGES };
+        size_t l = 0;
+        for (c = 0; c < 6; c++)
+            l += (size_t)snprintf(risposta + l, sizeof risposta - l, "%s%s=%s", c ? ";" : "",
+                                  g_loc_cat[ordine[c]], g_loc[ordine[c]] ? "C.UTF-8" : "C");
+    }
+    return risposta;
 }
 
 /* =============================================================================
@@ -15594,10 +15744,24 @@ int fputws(const wchar_t *s, FILE *f)
  * %ls e %lc scriverebbero byte dove il chiamante aspetta wchar_t, quindi non
  * si usano (non li usa nessuno di cio' che gira qui).
  * ============================================================================= */
-wint_t btowc(int c) { return c == EOF ? WEOF : (wint_t)(unsigned char)c; }
-int    wctob(wint_t c) { return (c == WEOF || (unsigned int)c > 0xFFu) ? EOF : (int)c; }
-int    mbsinit(const mbstate_t *stato) { (void)stato; return 1; }   /* senza stato */
-size_t mbrlen(const char *s, size_t n, mbstate_t *stato) { return mbrtowc(0, s, n, stato); }
+/* in UTF-8 a byte is a character only below 0x80 */
+wint_t btowc(int c)
+{
+    if (c == EOF) return WEOF;
+    if (mb_utf8() && (unsigned char)c >= 0x80) return WEOF;
+    return (wint_t)(unsigned char)c;
+}
+int wctob(wint_t c)
+{
+    if (c == WEOF || (unsigned int)c > (mb_utf8() ? 0x7Fu : 0xFFu)) return EOF;
+    return (int)c;
+}
+int    mbsinit(const mbstate_t *stato) { return stato == NULL || stato->__st == 0; }
+static mbstate_t g_mbrlen_st;
+size_t mbrlen(const char *s, size_t n, mbstate_t *stato)
+{
+    return mbrtowc(0, s, n, stato ? stato : &g_mbrlen_st);
+}
 
 wint_t fgetwc(FILE *f) { int c = fgetc(f); return c == EOF ? WEOF : (wint_t)(unsigned char)c; }
 wint_t getwc(FILE *f) { return fgetwc(f); }
@@ -16221,22 +16385,47 @@ off_t ftello(FILE *f) { return (off_t)ftell(f); }
 
 int fseeko(FILE *f, off_t off, int da) { return fseek(f, (long)off, da); }
 
-/* Latin-1, come tutta la parte larga di questa libc: un byte, un carattere. */
+/* "C": a byte, a character (Latin-1). "C.UTF-8": UTF-8 (see mbstowcs). */
 size_t wcrtomb(char *dst, wchar_t c, mbstate_t *stato)
 {
-    (void)stato;
-    if (!dst) return 1;
+    char b[4];
+    if (stato) stato->__st = 0;
+    if (!dst) { dst = b; c = 0; }               /* the initial state: one NUL */
+    if (mb_utf8()) {
+        int l = utf8_enc(dst, (unsigned long)c);
+        if (l < 0) { errno = EILSEQ; return (size_t)-1; }
+        return (size_t)l;
+    }
     if ((unsigned int)c > 0xFFu) { errno = EILSEQ; return (size_t)-1; }
     *dst = (char)c;
     return 1;
 }
+
+static mbstate_t g_mbsrtowcs_st;
 
 size_t mbsrtowcs(wchar_t *dst, const char **src, size_t n, mbstate_t *stato)
 {
     const unsigned char *s = (const unsigned char *)*src;
     size_t               i = 0;
 
-    (void)stato;
+    if (stato == NULL) stato = &g_mbsrtowcs_st;
+    if (mb_utf8()) {
+        for (;;) {
+            wchar_t w;
+            size_t r;
+            if (dst && i >= n) { *src = (const char *)s; return i; }
+            r = utf8_dec(&w, s, 4, &stato->__st);
+            if (r == (size_t)-1 || r == (size_t)-2) {
+                stato->__st = 0; errno = EILSEQ;
+                if (dst) *src = (const char *)s;
+                return (size_t)-1;
+            }
+            if (r == 0) { if (dst) { dst[i] = 0; *src = NULL; } return i; }
+            if (dst) dst[i] = w;
+            i++;
+            s += r;
+        }
+    }
     if (!dst) return strlen(*src);
     while (i < n) {
         dst[i] = (wchar_t)s[i];
@@ -16252,17 +16441,22 @@ size_t wcsrtombs(char *dst, const wchar_t **src, size_t n, mbstate_t *stato)
     const wchar_t *s = *src;
     size_t         i = 0;
 
-    (void)stato;
-    for (;;) {
-        wchar_t c = s[i];
+    if (stato) stato->__st = 0;
+    for (;; s++) {
+        char b[4];
+        int  l;
+        wchar_t c = *s;
 
-        if ((unsigned int)c > 0xFFu) { errno = EILSEQ; return (size_t)-1; }
+        if (mb_utf8()) l = utf8_enc(b, (unsigned long)c);
+        else if ((unsigned int)c > 0xFFu) l = -1;
+        else { b[0] = (char)c; l = 1; }
+        if (l < 0) { errno = EILSEQ; if (dst) *src = s; return (size_t)-1; }
+        if (c == 0) { if (dst) { if (i < n) dst[i] = 0; *src = NULL; } return i; }
         if (dst) {
-            if (i >= n) { *src = s + i; return i; }
-            dst[i] = (char)c;
+            if (i + (size_t)l > n) { *src = s; return i; }
+            memcpy(dst + i, b, (size_t)l);
         }
-        if (c == 0) { if (dst) *src = NULL; return i; }
-        i++;
+        i += (size_t)l;
     }
 }
 #endif /* !EXOS_LIBC_SO */

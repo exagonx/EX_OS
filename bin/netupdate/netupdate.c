@@ -71,7 +71,7 @@
 int fsync(int fd);   /* lib/libc.c; its prototype is in unistd.h, not libc.h */
 
 /* +0.001 a ogni modifica: `netupdate -version` la stampa. Vedi EX_VERSIONE. */
-EX_VERSIONE("netupdate", "0.056");
+EX_VERSIONE("netupdate", "0.057");
 
 /* =============================================================================
  * DUE ARCHITETTURE, DUE REPOSITORY (10 ottobre 2026)
@@ -4658,6 +4658,11 @@ static int comando_check(int senza_chiedere)
                    g_daregistrare, g_daregistrare == 1 ? "e" : "i");
             comando_registro_crea(TMPDIR);
         }
+        /* (0.057) the menu even with nothing to download: the old .txt
+         * becomes the .cfg, the packages' entries are put back (the .253 on
+         * 1/12/2026: Exbird missing from a .cfg brought by 0.055) */
+        menu_converti();
+        menu_allinea(cat);
         serie_segna();
         verifiche_esegui(&c, ver, NULL, 0, 0);
         return 0;

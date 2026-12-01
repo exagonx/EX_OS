@@ -120,8 +120,8 @@ Dentro EX-OS gli stessi manuali sono in `/doc/manuali` (dal CD:
 
 ## Ultime novità
 
-- [Il menu Avvio ad albero](manuali/novita.it.md#il-menu-avvio-ad-albero-pm-0034-netupdate-0056) — *gruppi nei gruppi, avvio automatico, programmi nascosti*
-- [Ridimensionare da tutti i lati](manuali/novita.it.md#finestre-ridimensionabili-da-tutti-i-lati-wserver-0023-exwinso-0036) — *lati e angoli con le frecce di cristallo*
+- [Il menu Avvio ad albero](manuali/novita.it.md#il-menu-avvio-ad-albero-pm-0034-netupdate-0057-voce-140--testato-in-qemu-e-sul-pc-di-prova) — *testato in QEMU e sul PC di prova*
+- [Ridimensionare da tutti i lati](manuali/novita.it.md#finestre-ridimensionabili-da-tutti-i-lati-wserver-0023-exwinso-0036-voce-142--testato-in-qemu) — *testato in QEMU*
 - [L'albero: voci a rami con cartelle e trascinamento (exwin.so 0.035)](manuali/novita.it.md#lalbero-voci-a-rami-come-il-menu-avvio-con-cartelle-icone-e-trascinamento-exwinso-0035-voce-140--testato-in-qemu) — *testato in QEMU*
 - [Le griglie si collegano a MariaDB e ai file CSV (exdb.so)](manuali/novita.it.md#le-griglie-si-collegano-a-mariadb-e-ai-file-csv-la-password-fuori-dal-programma-exdbso-voce-141--testato-in-qemu) — *testato in QEMU*
 - [La griglia: righe e colonne come un foglio di calcolo, anche in exide (exwin.so 0.034)](manuali/novita.it.md#la-griglia-righe-e-colonne-come-un-foglio-di-calcolo-nei-programmi-della-scrivania-e-in-exide-exwinso-0034-exide-0031-voce-141--testato-in-qemu) — *testato in QEMU*

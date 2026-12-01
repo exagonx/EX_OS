@@ -493,6 +493,13 @@ __pycache__/
 # tools/exilla/sorgenti.sh. Mozilla's tree, out of our history like
 # firefox-main; ours is in tools/thunderbird-exos/.
 /thunderbird-main/
+# LIBREOFFICE (voce 144, 1/12/2026): libreoffice, a git clone of
+# git.libreoffice.org/core at the libreoffice-26.8.3.1 release on the branch
+# exos-26.8.3.1 (tools/sorgenti-terzi.txt, tools/cloni.txt). Its tree, out of
+# our history; ours is in tools/libreoffice-exos/.
+/libreoffice/
+/fontconfig/
+/cpython/
 
 # =============================================================================
 # MARIADB — the sources of the MariaDB server (mariadb-server, 25 October 2026)

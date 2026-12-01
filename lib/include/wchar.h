@@ -20,15 +20,16 @@
  * tipo di dato del linguaggio, non un vezzo, e senza queste meta' di
  * src/rtlib non compila.
  *
- * ! LA CODIFICA E' LATIN-1: un wchar_t E' un byte esteso a 32 bit. Non e'
+ * ! NELLA LOCALE "C" LA CODIFICA E' LATIN-1: un wchar_t E' un byte esteso a 32 bit. Non e'
  * UTF-32 e non fa finta di esserlo — sopra 255 la conversione verso i byte
  * FALLISCE invece di troncare, perche' un troncamento silenzioso e' un
  * carattere sbagliato che sembra giusto. Il ragionamento per esteso sta in
  * lib/libc.c, sopra wcslen.
  *
- * Il giorno che servisse Unicode vero, la parte difficile non sono queste
- * funzioni: e' decidere in che codifica stanno i nomi di file gia' scritti
- * sui volumi.
+ * (1 December 2026) THAT DAY CAME: the desktop runs with LANG=C.UTF-8 and
+ * Qt reads names as UTF-8, LibreOffice asks the libc. The user chose real
+ * UTF-8: after setlocale(LC_ALL, "") with a UTF-8 locale ("C.UTF-8") the
+ * conversions are UTF-8 and wchar_t is UTF-32; without it, Latin-1 as above.
  * ============================================================================= */
 
 #ifndef EXOS_WCHAR_H

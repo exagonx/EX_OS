@@ -120,8 +120,8 @@ Inside EX-OS the same manuals are in `/doc/manuali` (from the CD:
 
 ## Latest changes
 
-- [The Start menu as a tree](manuali/novita.md#the-start-menu-as-a-tree-pm-0034-netupdate-0056) — *groups in groups, autostart, hidden programs*
-- [Resizing from every side](manuali/novita.md#windows-resizable-from-every-side-wserver-0023-exwinso-0036) — *sides and corners with the crystal arrows*
+- [The Start menu as a tree](manuali/novita.md#the-start-menu-as-a-tree-pm-0034-netupdate-0057-voce-140--tested-in-qemu-and-on-the-test-pc) — *tested in QEMU and on the test PC*
+- [Resizing from every side](manuali/novita.md#windows-resizable-from-every-side-wserver-0023-exwinso-0036-voce-142--tested-in-qemu) — *tested in QEMU*
 - [The tree: branching items with folders and drag and drop (exwin.so 0.035)](manuali/novita.md#the-tree-branching-items-like-the-start-menu-with-folders-icons-and-drag-and-drop-exwinso-0035-voce-140--tested-in-qemu) — *tested in QEMU*
 - [Grids connect to MariaDB and CSV files (exdb.so)](manuali/novita.md#grids-connect-to-mariadb-and-to-csv-files-the-password-outside-the-program-exdbso-voce-141--tested-in-qemu) — *tested in QEMU*
 - [The grid: rows and columns like a spreadsheet, also in exide (exwin.so 0.034)](manuali/novita.md#the-grid-rows-and-columns-like-a-spreadsheet-in-desktop-programs-and-in-exide-exwinso-0034-exide-0031-voce-141--tested-in-qemu) — *tested in QEMU*

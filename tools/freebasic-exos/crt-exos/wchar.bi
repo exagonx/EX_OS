@@ -18,14 +18,16 @@
 type wint_t as long
 
 #define WEOF (-1)
-#define MB_CUR_MAX 1
+'' (1/12/2026) MB_CUR_MAX is a call, as in lib/include/libc.h: 1 in the
+'' locale "C", 4 after setlocale with "C.UTF-8".
+extern "C"
+declare function __ctype_get_mb_cur_max() as uinteger
+end extern
+#define MB_CUR_MAX __ctype_get_mb_cur_max()
 
-'' Lo stato di una conversione multibyte. E' una struttura perche' lo
-'' standard vuole un tipo completo da dichiarare e azzerare, ma non c'e'
-'' niente da ricordare: la codifica di EX-OS e' Latin-1, un byte per
-'' carattere, e non c'e' nessuna conversione a stati.
+'' The state of a conversion: in UTF-8, a character cut between two calls.
 type mbstate_t
-	__nulla as long
+	__st as long
 end type
 
 #endif '' __crt_exos_wchar_bi__

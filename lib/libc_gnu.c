@@ -243,52 +243,290 @@ int pthread_barrier_wait(pthread_barrier_t *b)
 }
 
 /* ---------------------------------------------------------------------------
- * Locale objects. There is one locale, "C" (see setlocale), so there is one
- * object; "POSIX" and "" are its names too. The _l functions behave as
- * their plain versions because the plain versions ARE the "C" locale: the
- * decimal point of strtod is always '.', which is what Mesa wants it for
- * (a shader's 1.5 is 1.5 whatever language the user speaks).
+ * Locale objects (1 December 2026: two of them). "C" and "C.UTF-8" differ in
+ * LC_CTYPE only (see setlocale in libc.c), so there is one static object for
+ * each; the _l functions of numbers behave as their plain versions because
+ * both locales write numbers the C way: the decimal point of strtod is '.',
+ * which is what Mesa wants it for.
  * --------------------------------------------------------------------------- */
-struct __exos_locale { int nulla; };
+struct __exos_locale { int utf8; };
 typedef struct __exos_locale *locale_t;
-static struct __exos_locale g_locale_c;
+static struct __exos_locale g_locale_c = { 0 }, g_locale_cu = { 1 };
 #define LC_GLOBAL_LOCALE_V ((locale_t)-1L)
 static locale_t g_locale_in_uso = LC_GLOBAL_LOCALE_V;
 
-static int nome_locale_c(const char *n)
-{
-    return n == NULL || n[0] == '\0' || strcmp(n, "C") == 0 || strcmp(n, "POSIX") == 0 ||
-           strcmp(n, "C.UTF-8") == 0 || strcmp(n, "C.utf8") == 0;
-}
-
 locale_t newlocale(int maschera, const char *nome, locale_t base)
 {
-    (void)base;
-    if (maschera & ~0x7F) { errno = EINVAL; return (locale_t)0; }
-    if (!nome_locale_c(nome)) { errno = ENOENT; return (locale_t)0; }
-    return &g_locale_c;
+    int utf8 = (base && base != LC_GLOBAL_LOCALE_V) ? base->utf8 : 0;
+    int c;
+    if ((maschera & ~0x7F) || !nome) { errno = EINVAL; return (locale_t)0; }
+    for (c = 1; c <= 6; c++) {
+        const char *n;
+        int v;
+        if (!(maschera & (1 << c))) continue;
+        n = nome[0] ? nome : loc_ambiente(c);
+        v = loc_nome(n, strlen(n));
+        if (v < 0) { errno = ENOENT; return (locale_t)0; }
+        if (c == 2) utf8 = v;                   /* LC_CTYPE */
+    }
+    return utf8 ? &g_locale_cu : &g_locale_c;
 }
 
 locale_t duplocale(locale_t l)
 {
     if (l == (locale_t)0) { errno = EINVAL; return (locale_t)0; }
-    return &g_locale_c;
+    if (l == LC_GLOBAL_LOCALE_V) return g_mb_globale ? &g_locale_cu : &g_locale_c;
+    return l;
 }
 
-void freelocale(locale_t l) { (void)l; }   /* the one object is static */
+void freelocale(locale_t l) { (void)l; }   /* the two objects are static */
 
-/* ! ONE SETTING FOR THE WHOLE PROCESS, not one per thread: with one locale
- * the answer a thread gets cannot differ, only which name it is told. */
+/* ! ONE SETTING FOR THE WHOLE PROCESS, not one per thread (the libc has no
+ * thread-local data of its own): a program that switches a thread to
+ * "C.UTF-8" switches them all. Mesa and Qt only ever ask for "C". */
 locale_t uselocale(locale_t l)
 {
     locale_t prima = g_locale_in_uso;
-    if (l != (locale_t)0) g_locale_in_uso = l;
+    if (l != (locale_t)0) {
+        g_locale_in_uso = l;
+        g_mb_uso = (l == LC_GLOBAL_LOCALE_V) ? -1 : l->utf8;
+    }
     return prima;
 }
 
 double      strtod_l(const char *s, char **fine, locale_t l)  { (void)l; return strtod(s, fine); }
 float       strtof_l(const char *s, char **fine, locale_t l)  { (void)l; return strtof(s, fine); }
 long double strtold_l(const char *s, char **fine, locale_t l) { (void)l; return strtold(s, fine); }
+
+/* ---------------------------------------------------------------------------
+ * nl_langinfo (1 December 2026, voce 144: LibreOffice's sal reads CODESET
+ * to turn the system's bytes into Unicode). POSIX's answers, the same in
+ * "C" and "C.UTF-8" but CODESET: UTF-8, or ISO-8859-1 in "C" (not glibc's
+ * ANSI_X3.4-1968: here mbrtowc makes byte 0xE8 the character U+00E8, and a
+ * program converting with the name it reads must get the same characters).
+ * An unknown item gives "", as POSIX says.
+ * --------------------------------------------------------------------------- */
+#include <langinfo.h>
+static const char *const nl_giorni[14] = {
+    "Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat",
+    "Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday" };
+static const char *const nl_mesi[24] = {
+    "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+    "January", "February", "March", "April", "May", "June", "July", "August",
+    "September", "October", "November", "December" };
+
+char *nl_langinfo(nl_item it)
+{
+    const char *r = "";
+    if (it >= ABDAY_1 && it <= DAY_7) r = nl_giorni[it - ABDAY_1];
+    else if (it >= ABMON_1 && it <= MON_12) r = nl_mesi[it - ABMON_1];
+    else switch (it) {
+    case AM_STR:      r = "AM"; break;
+    case PM_STR:      r = "PM"; break;
+    case D_T_FMT:     r = "%a %b %e %H:%M:%S %Y"; break;
+    case D_FMT:       r = "%m/%d/%y"; break;
+    case T_FMT:       r = "%H:%M:%S"; break;
+    case T_FMT_AMPM:  r = "%I:%M:%S %p"; break;
+    case CODESET:     r = mb_utf8() ? "UTF-8" : "ISO-8859-1"; break;
+    case RADIXCHAR:   r = "."; break;
+    case CRNCYSTR:    r = "-"; break;
+    case YESEXPR:     r = "^[yY]"; break;
+    case NOEXPR:      r = "^[nN]"; break;
+    default:          break;      /* THOUSEP, ERA..., YESSTR, NOSTR: empty */
+    }
+    return (char *)r;
+}
+
+char *nl_langinfo_l(nl_item it, locale_t l)
+{
+    if (it == CODESET && l && l != LC_GLOBAL_LOCALE_V)
+        return (char *)(l->utf8 ? "UTF-8" : "ISO-8859-1");
+    return nl_langinfo(it);
+}
+
+/* ---------------------------------------------------------------------------
+ * backtrace (1 December 2026, voce 144: LibreOffice's sal). The unwinder of
+ * libgcc walks the .eh_frame tables, so frame pointers are not needed.
+ * ! STRONG ONLY IN THE SYSROOT'S LIBC (EXOS_LIBC_PORTATI): there gcc always
+ * links libgcc.a after -lc and the reference finds it; the system's own
+ * programs link no libgcc, so for them it is weak and a missing unwinder
+ * means 0 frames, never a link error.
+ * --------------------------------------------------------------------------- */
+#include <execinfo.h>
+
+/* The walk along the frame pointers: frame -> [saved frame pointer, return
+ * address]. Every frame must lie inside the thread's stack (the kernel says
+ * where: SYS_THREAD_PILA, no malloc, fine in a signal handler) or the
+ * signal stack, and the chain must go upwards: a function built without
+ * frame pointer ends the walk, never a fault. Complete for code built with
+ * -fno-omit-frame-pointer. salta = return addresses not reported. */
+#ifndef SS_ONSTACK
+#define SS_ONSTACK 1            /* as libc.h, which libc.c does not include */
+#endif
+static int bt_in(uintptr_t p, uintptr_t lo, uintptr_t hi)
+{
+    return lo < hi && p >= lo && p <= hi - 2 * sizeof(uintptr_t) && !(p & (sizeof(uintptr_t) - 1));
+}
+
+static inline __attribute__((always_inline)) int bt_cornici(void **buffer, int size, uintptr_t fp, int salta)
+{
+    uint32_t pila[2] = { 0, 0 };
+    uintptr_t lo = 0, hi = 0, alo = 0, ahi = 0, prossimo;
+    stack_t ss;
+    int n = 0;
+    if (size <= 0) return 0;
+    if ((int32_t)_syscall2(SYS_THREAD_PILA, 0, (uintptr_t)pila) == 0) { lo = pila[0]; hi = pila[1]; }
+    if (sigaltstack(NULL, &ss) == 0 && (ss.ss_flags & SS_ONSTACK)) {
+        alo = (uintptr_t)ss.ss_sp; ahi = alo + ss.ss_size;
+    }
+    while (n < size && (bt_in(fp, lo, hi) || bt_in(fp, alo, ahi))) {
+        uintptr_t ip = ((uintptr_t *)fp)[1];
+        if (ip == 0) break;
+        if (salta > 0) salta--;
+        else buffer[n++] = (void *)ip;
+        prossimo = ((uintptr_t *)fp)[0];
+        /* upwards; or off the signal stack into the interrupted one */
+        if (prossimo <= fp && !(bt_in(fp, alo, ahi) && bt_in(prossimo, lo, hi))) break;
+        fp = prossimo;
+    }
+    return n;
+}
+
+#if defined(__x86_64__) && defined(EXOS_LIBC_PORTATI)
+/* ! A 64-BIT PORT: THE UNWINDER OF libgcc (.eh_frame), right with
+ * -fomit-frame-pointer too. In the static libc.a a direct reference (gcc
+ * links libgcc.a after -lc). In the shared one, /lib/ld-exos.so, no name may
+ * stay undefined (tools/costruisci-ld.sh): it is looked up when first needed
+ * (libgcc_s.so of a C++ program); none -> the frame pointers.
+ * backtrace is in assembly with its own CFI: the libc may be compiled
+ * without unwind tables, and the unwinder stops at the first frame it has no
+ * FDE for - backtrace itself, zero frames. */
+struct _Unwind_Context;
+typedef int (*bt_passo_fn)(struct _Unwind_Context *, void *);
+typedef int (*bt_unwind_fn)(bt_passo_fn, void *);
+typedef unsigned long (*bt_getip_fn)(struct _Unwind_Context *);
+static bt_getip_fn g_bt_getip;
+typedef struct { void **buf; int max, n, salta; } BtRaccolta;
+
+static int __attribute__((used)) bt_passo(struct _Unwind_Context *ctx, void *arg)
+{
+    BtRaccolta *r = arg;
+    unsigned long ip = g_bt_getip(ctx);
+    if (r->salta > 0) { r->salta--; return 0; }      /* backtrace itself */
+    if (r->n >= r->max || ip == 0) return 5;          /* _URC_END_OF_STACK */
+    r->buf[r->n++] = (void *)ip;
+    return 0;                                         /* _URC_NO_REASON */
+}
+
+#ifdef EXOS_LIBC_ELF
+#define RTLD_DEFAULT_V ((void *)0)    /* RTLD_DEFAULT of libc.h */
+static bt_unwind_fn g_bt_unwind;
+static int g_bt_cercato;
+static bt_unwind_fn __attribute__((used)) bt_trova(void)
+{
+    if (!g_bt_cercato) {
+        void *u = dlsym(RTLD_DEFAULT_V, "_Unwind_Backtrace");
+        void *g = dlsym(RTLD_DEFAULT_V, "_Unwind_GetIP");
+        if (u && g) { g_bt_getip = (bt_getip_fn)g; g_bt_unwind = (bt_unwind_fn)u; }
+        g_bt_cercato = 1;
+    }
+    return g_bt_unwind;
+}
+#else
+extern int _Unwind_Backtrace(bt_passo_fn, void *);
+extern unsigned long _Unwind_GetIP(struct _Unwind_Context *);
+static bt_unwind_fn __attribute__((used)) bt_trova(void)
+{
+    g_bt_getip = _Unwind_GetIP;
+    return _Unwind_Backtrace;
+}
+#endif
+
+/* called from the assembly when there is no unwinder: its own return
+ * address (into backtrace) is skipped, then backtrace's frame (rbp-chained,
+ * the assembly pushes it) leads to the caller */
+static int __attribute__((used, noinline)) bt_senza(void **buffer, int size)
+{
+    return bt_cornici(buffer, size, (uintptr_t)__builtin_frame_address(0), 1);
+}
+
+/* int backtrace(void **buffer, int size): record at -32(%rbp) */
+__asm__(".text\n.globl backtrace\n.type backtrace, @function\nbacktrace:\n"
+        " .cfi_startproc\n pushq %rbp\n .cfi_def_cfa_offset 16\n .cfi_offset %rbp, -16\n"
+        " movq %rsp, %rbp\n .cfi_def_cfa_register %rbp\n subq $32, %rsp\n"
+        " movq %rdi, -32(%rbp)\n movl %esi, -24(%rbp)\n movl $0, -20(%rbp)\n movl $1, -16(%rbp)\n"
+        " xorl %eax, %eax\n testl %esi, %esi\n jle 1f\n"
+        " call bt_trova\n testq %rax, %rax\n jz 2f\n"
+        " leaq -32(%rbp), %rsi\n leaq bt_passo(%rip), %rdi\n call *%rax\n"
+        " movl -20(%rbp), %eax\n jmp 1f\n"
+        "2: movq -32(%rbp), %rdi\n movl -24(%rbp), %esi\n call bt_senza\n"
+        "1: leave\n .cfi_def_cfa %rsp, 8\n ret\n .cfi_endproc\n.size backtrace, .-backtrace\n");
+#else
+/* ! i386 AND THE SYSTEM'S OWN LIBC: THE FRAME POINTERS. The 32-bit libgcc
+ * is SJLJ (unwind-sjlj.c): its _Unwind_Backtrace only knows the frames that
+ * registered a setjmp context, and with none it reads through a NULL (page
+ * fault at 0x4, langbtprova on 1/12/2026). The system's programs link no
+ * libgcc at all. Inline here, so backtrace's own frame (it has one: it asks
+ * for its frame address) is the first, and its return address the caller. */
+int __attribute__((noinline)) backtrace(void **buffer, int size)
+{
+    return bt_cornici(buffer, size, (uintptr_t)__builtin_frame_address(0), 0);
+}
+#endif
+
+/* finite (1 December 2026, LibreOffice): the old BSD/glibc function */
+int finite(double x)       { return __builtin_isfinite(x); }
+int finitef(float x)       { return __builtin_isfinite(x); }
+int finitel(long double x) { return __builtin_isfinite(x); }
+
+/* one line, glibc's form; returns its length (without the '\0') */
+static int bt_riga(void *ip, char *out, size_t cap)
+{
+    DlInfo d;                      /* Dl_info of libc.h */
+    if (!dladdr(ip, &d) || !d.dli_fname)
+        return snprintf(out, cap, "[%p]", ip);
+    if (d.dli_sname && d.dli_saddr)
+        return snprintf(out, cap, "%s(%s+0x%lx) [%p]", d.dli_fname, d.dli_sname,
+                        (unsigned long)((char *)ip - (char *)d.dli_saddr), ip);
+    return snprintf(out, cap, "%s(+0x%lx) [%p]", d.dli_fname,
+                    (unsigned long)((char *)ip - (char *)d.dli_fbase), ip);
+}
+
+/* ! ONE malloc, as glibc: the caller frees the array only */
+char **backtrace_symbols(void *const *buffer, int size)
+{
+    size_t tot = 0, i;
+    char riga[1024], **v, *p;
+    if (size <= 0) return NULL;
+    for (i = 0; i < (size_t)size; i++) {
+        int l = bt_riga(buffer[i], riga, sizeof riga);
+        tot += (size_t)(l < (int)sizeof riga ? l : (int)sizeof riga - 1) + 1;
+    }
+    v = malloc((size_t)size * sizeof(char *) + tot);
+    if (!v) return NULL;
+    p = (char *)(v + size);
+    for (i = 0; i < (size_t)size; i++) {
+        int l = bt_riga(buffer[i], riga, sizeof riga);
+        if (l >= (int)sizeof riga) l = (int)sizeof riga - 1;
+        memcpy(p, riga, (size_t)l + 1);
+        v[i] = p;
+        p += l + 1;
+    }
+    return v;
+}
+
+/* no malloc: usable from a signal handler after a crash */
+void backtrace_symbols_fd(void *const *buffer, int size, int fd)
+{
+    char riga[1024];
+    int i;
+    for (i = 0; i < size; i++) {
+        int l = bt_riga(buffer[i], riga, sizeof riga - 1);
+        if (l > (int)sizeof riga - 2) l = (int)sizeof riga - 2;
+        riga[l++] = '\n';
+        write(fd, riga, (size_t)l);
+    }
+}
 
 /* ---------------------------------------------------------------------------
  * Strings, memory, environment

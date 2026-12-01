@@ -77,7 +77,28 @@ elenco() {
 
 # The keys already in the library's folder, in a keyring used only here
 verifica_firma() {
-    local dir=$1 file=$2 g f firma= sha
+    local dir=$1 file=$2 g f firma= sha re id iss
+    # ! SIGSTORE (1 December 2026, CPython: from 3.14 python.org signs only
+    # so). The identities are in SIGSTORE next to the archives, as KEYS for
+    # gpg: lines "<regex on the file name> <identity> <OIDC issuer>", copied
+    # from python.org/downloads/metadata/sigstore. The client is the official
+    # one in its own environment: ${EXOS_FUORI}/strumenti/sigstore (a venv
+    # with pip from get-pip.py and sigstore-python's pinned requirements).
+    if [ -s "$dir/$file.sigstore" ] && [ -s "$dir/SIGSTORE" ]; then
+        while read -r re id iss; do
+            case "$re" in ''|'#'*) continue ;; esac
+            echo "$file" | grep -Eq "$re" || continue
+            if "${EXOS_FUORI}/strumenti/sigstore/bin/sigstore" verify identity --bundle "$dir/$file.sigstore" \
+                   --cert-identity "$id" --cert-oidc-issuer "$iss" "$dir/$file" > "$dir/.sigstore.log" 2>&1; then
+                echo "firma sigstore buona: $id ($iss)"
+                return 0
+            fi
+            echo "! firma sigstore NON verificata per $id: $(tail -1 "$dir/.sigstore.log")"
+            return 1
+        done < "$dir/SIGSTORE"
+        echo "! $file.sigstore: nessuna identita' in SIGSTORE per questo file"
+        return 1
+    fi
     for f in "$file.asc" "$file.sig"; do [ -s "$dir/$f" ] && firma=$dir/$f; done
     # ! A PROJECT THAT DOES NOT SIGN (18 November 2026, Qt): download.qt.io
     # publishes only <archive>.sha256. Weaker than a signature (it comes from
@@ -110,7 +131,7 @@ verifica_firma() {
 # ! INTO A FOLDER OF ITS OWN, moved next to the others only when the signature
 # is good: a failed download must not touch the archive already there.
 # the projects that publish a sha256 and no signature (see verifica_firma)
-SOLO_SHA256="qt5 qtsvg dejavu"  # dejavu: the fonts of tools/qt5-exos
+SOLO_SHA256="qt5 qtsvg dejavu fontconfig"  # dejavu: the fonts of tools/qt5-exos; fontconfig from 2.17 (the user, 1/12/2026)
 scarica() {
     local v url file dir t e f
     NOME_CORRENTE=$1
@@ -125,10 +146,12 @@ scarica() {
     file=$(basename "$url")
     echo "$1 $v: $url"
     curl -fsSL -o "$t/$file" "$url" || { rm -rf "$t"; echo "! scaricamento fallito"; exit 1; }
-    for e in asc sig sha256 sha512; do
+    for e in asc sig sha256 sha256sum sha512 sigstore; do
         curl -fsSL -o "$t/$file.$e" "$url.$e" 2>/dev/null || rm -f "$t/$file.$e"
     done
-    for f in "$dir"/KEYS "$dir"/*.gpg "$dir"/*.asc; do
+    # fontconfig (gitlab packages) calls it .sha256sum: the same content
+    [ ! -s "$t/$file.sha256" ] && [ -s "$t/$file.sha256sum" ] && cp "$t/$file.sha256sum" "$t/$file.sha256"
+    for f in "$dir"/KEYS "$dir"/SIGSTORE "$dir"/*.gpg "$dir"/*.asc; do
         case "$f" in *"$file".asc) ;; *) [ -f "$f" ] && cp "$f" "$t/" ;; esac
     done
     if ! verifica_firma "$t" "$file"; then

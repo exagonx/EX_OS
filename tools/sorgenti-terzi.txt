@@ -34,3 +34,6 @@ xz|https://github.com/tukaani-project/xz.git|^v[0-9.]+$|s/^v//|https://github.co
 zlib|https://github.com/madler/zlib.git|^v[0-9]+\.[0-9]+(\.[0-9]+)?$|s/^v//|https://github.com/madler/zlib/releases/download/v@V@/zlib-@V@.tar.xz
 zstd|https://github.com/facebook/zstd.git|^v[0-9.]+$|s/^v//|https://github.com/facebook/zstd/releases/download/v@V@/zstd-@V@.tar.gz
 mesa|https://gitlab.freedesktop.org/mesa/mesa.git|^mesa-[0-9]+\.[0-9]+\.[0-9]+$|s/^mesa-//|https://archive.mesa3d.org/mesa-@V@.tar.xz|mesa
+libreoffice|https://git.libreoffice.org/core|^libreoffice-[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$|s/^libreoffice-//|-|libreoffice
+fontconfig|https://gitlab.freedesktop.org/fontconfig/fontconfig.git|^[0-9]+\.[0-9]+\.[0-9]+$|s/^//|https://gitlab.freedesktop.org/api/v4/projects/890/packages/generic/fontconfig/@V@/fontconfig-@V@.tar.xz|fontconfig
+python|https://github.com/python/cpython.git|^v3\.[0-9]+\.[0-9]+$|s/^v//|https://www.python.org/ftp/python/@V@/Python-@V@.tar.xz|cpython

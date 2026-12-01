@@ -16,6 +16,11 @@
 # compiler's own headers (libstdc++'s include_next), so what a port needs
 # from the libc must be in the sysroot: after a change to the libc, this,
 # then tools/librerie-exos/ricostruisci-tutto.sh for what depends on it.
+# ! AND THE SHARED LIBC (1 December 2026): since voce 105 a port links to
+# /lib/ld-exos.so (the sysroot's libc.so script), so a function new in the
+# libc was "undefined" for every port until ld-exos.so of the sysroot was
+# rebuilt: tools/costruisci-ld.sh writes it there with libc.so,
+# libexos_avvio.a and libresolv.so.2.
 # The first libc.a replaced is kept once as libc.a.prima-<day>-<month>.
 # =============================================================================
 cd "$(dirname "$0")/../.." || exit 1
@@ -41,5 +46,6 @@ for coppia in ${EXOS_FUORI}/cross_build/exos-cross/i386-exos:32 ${EXOS_FUORI}/cr
     cp -rp lib/include/. "$S/include/"
     mkdir -p "$S/include/exos"
     cp -p drivers/wserver/win_proto.h drivers/wserver/egl_exwin.h drivers/kbd/kbd_proto.h "$S/include/exos/"
+    bash tools/costruisci-ld.sh "$b" "$S/lib" > "$W/ld-$b.log" 2>&1 || { cat "$W/ld-$b.log"; exit 1; }
     echo "[OK] $S ($b bit)"
 done

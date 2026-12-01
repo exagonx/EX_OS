@@ -174,24 +174,27 @@ char   *strstr(const char *fieno, const char *ago);
 char   *strpbrk(const char *s, const char *accetta);
 
 /* =============================================================================
- * Multibyte e caratteri larghi — <wchar.h>
+ * Multibyte and wide characters - <wchar.h> (1 December 2026: two codesets)
  *
- * Nella locale "C", l'unica che EX-OS ha, un byte E' un carattere: queste
- * sono promozioni, non conversioni, e MB_CUR_MAX vale 1 per costruzione.
- * ! mbstowcs e mbrtowc non falliscono MAI — vedi lib/libc.c e <wchar.h>,
- * dove sta anche il perche' non c'e' nessuna wcslen.
+ * LC_CTYPE "C" (a program that never calls setlocale): a byte IS the
+ * character of the same number, MB_CUR_MAX 1, nothing fails. "C.UTF-8"
+ * (setlocale(LC_ALL, "") with LANG=C.UTF-8, as the desktop sets it): real
+ * UTF-8, MB_CUR_MAX 4, invalid sequences are EILSEQ. See lib/libc.c.
+ * ! MB_CUR_MAX IS A CALL, glibc's: a buffer sized with it is sized at run
+ * time. A library built with these headers needs a program whose libc has
+ * __ctype_get_mb_cur_max (from 1/12/2026).
  *
- * wchar_t lo dichiara il compilatore in <stddef.h>, incluso qui sopra.
+ * wchar_t comes from the compiler's <stddef.h>, included above.
  * ============================================================================= */
 typedef int wint_t;
 #define WEOF        ((wint_t)-1)
-#define MB_CUR_MAX  1
+size_t __ctype_get_mb_cur_max(void);
+#define MB_CUR_MAX  (__ctype_get_mb_cur_max())
 
-/* Lo stato di una conversione multibyte: e' una struttura perche' lo
- * standard vuole un tipo completo da dichiarare e azzerare, ma non c'e'
- * niente da ricordare — non c'e' nessuna conversione da fare. */
+/* The state of a conversion: in UTF-8, a character cut between two calls.
+ * Zero is the initial state. */
 typedef struct {
-    int __nulla;
+    int __st;
 } mbstate_t;
 
 size_t  mbstowcs(wchar_t *dst, const char *src, size_t n);

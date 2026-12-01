@@ -10,3 +10,6 @@ mariadb-server/libmariadb/docs|https://github.com/mariadb-corporation/mariadb-co
 mariadb-server/storage/duckdb/third_parties/duckdb|https://github.com/duckdb/duckdb.git||d8cdaa33fda8df955cc76ef58a280f68f4cd43fa
 php-src|https://github.com/php/php-src.git|exos-8.5.12|136e049ac10b032c83018e65b63b6df858943750
 mesa|https://gitlab.freedesktop.org/mesa/mesa.git|exos-26.2.6|8e87a503ebd91408c88596d1b9eeb5f4c0b2088d
+libreoffice|https://git.libreoffice.org/core|exos-26.8.3.1|861effc5289d539f15c4c18d1ba8579ffd78728b
+fontconfig|https://gitlab.freedesktop.org/fontconfig/fontconfig.git|exos-2.18.4|fbe1d59967aabb7b05e785c7a86704a1ece8fa6f
+cpython|https://github.com/python/cpython.git|exos-3.15.2|5e58eaad7c58df58dfa8ea549c87996e01dd1077
