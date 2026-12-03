@@ -47,7 +47,7 @@ ARCH="${EXOS_ARCH:-x86_64}"
 IMG=dist/exos64-usb.img
 [ "$ARCH" = i386 ] && IMG=dist/exos-usb.img
 STAGE1=${EXOS_FUORI}/build-64/avvio/stage1-288.bin
-STAGE2="${EXOS_STAGE2_CHIAVE:-build-64/avvio/stage2-rd1-288.bin}"
+STAGE2="${EXOS_STAGE2_CHIAVE:-${EXOS_FUORI}/build-64/avvio/stage2-rd1-288.bin}"
 KERNEL=${EXOS_FUORI}/build-64/kernel-intero.bin
 ALBERO=${EXOS_FUORI}/build-64/iso-exos
 B=${EXOS_FUORI}/build-64/bin
@@ -61,8 +61,8 @@ D=${EXOS_FUORI}/build-64/drivers
 # conosciuti»), con dentro: l'installazione minimale, gli strumenti di rete, e
 # i driver e il supporto USB - il driver di rete che manca si prendera' da una
 # chiavetta DOPO l'installazione.
-# ! DEI 2,88 SE NE USANO 2 MB: i caricatori leggono cluster di un settore, e
-# una FAT12 non passa i 4084 cluster. Vedi bootloader/stage1/boot.asm.
+# ! DAL 3 DICEMBRE 2026 SI USANO TUTTI I 2,88 MB (cluster di due settori: prima
+# erano di uno e la FAT12 si fermava a 2 MB). Vedi bootloader/stage1/boot.asm.
 # ahci (14 October 2026): `ahci -d` reads the disk controller's registers
 # WITHOUT touching anything - the first look at a machine whose controller
 # offers AHCI (the user's MCP77 laptop froze when install switched it).
@@ -86,11 +86,13 @@ trap 'rm -rf "$T"' EXIT
 
 # --- 1. il dischetto ------------------------------------------------------------
 F="$T/floppy.img"
-# 80 cilindri, 2 testine, 36 settori: 5760 settori. Il FAT12 dentro ne dichiara
-# 4123 - una FAT di 12 settori, cluster di un settore, 14 settori di radice:
-# gli stessi numeri scritti nel settore di avvio (boot.asm, DISCHETTO=288).
+# 80 cilindri, 2 testine, 36 settori: 5760 settori, il 2,88 standard - FAT di
+# 9 settori, cluster di DUE settori, 15 settori di radice (240 voci): gli
+# stessi numeri scritti nel settore di avvio (boot.asm, DISCHETTO=288).
+# ! FINO AL 3 DICEMBRE 2026 i cluster erano di un settore e se ne usavano 2 MB:
+# col kernel a 520 KB "Disk full" (la chiavetta per la .253 non si faceva).
 dd if=/dev/zero of="$F" bs=512 count=5760 status=none
-mformat -i "$F" -v "EXOS64  " -T 4123 -h 2 -s 36 -c 1 -r 14 -L 12 -m 0xf0 ::
+mformat -i "$F" -v "EXOS64  " -T 5760 -h 2 -s 36 -c 2 -r 15 -L 9 -m 0xf0 ::
 dd if="$STAGE1" of="$F" bs=512 count=1 conv=notrunc status=none
 if [ "$ARCH" = i386 ]; then
     # ! A 32 BIT IL CONTENUTO E' QUELLO DI dist/installa.img, preso tale e quale
@@ -128,6 +130,23 @@ mcopy -i "$F" "$KERNEL" ::/KERNEL.BIN
 mmd -i "$F" ::/boot ::/bin ::/dev ::/USB
 for c in $COMANDI; do mcopy -i "$F" "$B/$c" "::/bin/$c"; done
 for d in $DRIVER;  do mcopy -i "$F" "$D/$d.drv" "::/dev/$d.drv"; done
+# ! THE MODULE THAT WRITES EXT2 (3 December 2026): without /dev/ext4.mod the
+# kernel mounts an ext2 disk read-only - from the key `install -t /disk` and
+# `netupdate -kernel-precedente /disk` could not write. The kernel loads it
+# from the root by itself (modulo_avvio).
+mcopy -i "$F" "$ALBERO/dev/ext4.mod" ::/dev/ext4.mod
+# ! THE SHARED LIBC (3 December 2026): since voce 105 most 64-bit commands
+# ask for /lib/ld-exos.so, and the key had none - ls, mount, keymap said
+# "interprete '/lib/ld-exos.so' non trovato" and the key could repair nothing.
+# Every library a command or driver names (DT_NEEDED) goes in /lib, from the
+# CD's tree; one that is not there stops the build here, not on the PC.
+mmd -i "$F" ::/lib
+LIBS=$(for x in $COMANDI; do echo "$B/$x"; done; for x in $DRIVER; do echo "$D/$x.drv"; done)
+LIBS=$(for x in $LIBS; do readelf -d "$x" 2>/dev/null | sed -n 's/.*(NEEDED).*\[\(.*\)\]/\1/p'; done | sort -u)
+for l in $LIBS; do
+    [ -f "$ALBERO/lib/$l" ] || { echo "mkchiave: $l serve ai comandi ma non c'e' in $ALBERO/lib" >&2; exit 1; }
+    mcopy -i "$F" "$ALBERO/lib/$l" "::/lib/$l"
+done
 
 cat > "$T/kernel.cfg" <<'CFG'
 # kernel.cfg della chiavetta a 64 bit (tools/mkchiave.sh)

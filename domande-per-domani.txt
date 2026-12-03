@@ -263,6 +263,48 @@ D25. VOCE 151, L'INSTALLATORE GRAFICO: quattro scelte prima di cominciare.
        parte: tocca il caricatore, non l'installatore.
     Risposta:
 
+D26 (voce 155) IL VIDEO DELLA MACCHINA VIRTUALBOX .102
+    Oggi: la scheda "VirtualBox VGA" (80ee:beef) va con la VESA generica,
+    svga.drv a 1024x768. Funziona, ma la risoluzione si cambia solo
+    riavviando, si sceglie fra i modi del BIOS video, e niente
+    accelerazione. Esempio: per 1920x1080 serve che il BIOS di VirtualBox
+    lo offra, e ogni prova e' un riavvio.
+       1. Un driver per l'interfaccia Bochs/BGA (porte 0x1CE/0x1CF), che e'
+          quella di "VirtualBox VGA" e anche della scheda standard di QEMU.
+          Pro: qualunque risoluzione, cambiata senza riavviare; lavoro
+          piccolo; si prova in QEMU con le stesse prove di sempre. Contro:
+          niente accelerazione 2D (la scheda non ce l'ha), wserver riempie
+          con MMX come oggi.
+       2. Un driver per VMSVGA (SVGA II, da scegliere nelle impostazioni
+          della macchina virtuale). Pro: accelerazione 2D (riempimenti,
+          copie), come chiede la regola "driver dedicato = tutta la scheda".
+          Contro: lavoro molto piu' grande (FIFO di comandi), e si prova
+          solo in VirtualBox/VMware (QEMU ha vmware-svga, piu' vecchio).
+       3. Tutti e due: prima 1, poi 2.
+       Consiglio: 3 - il primo subito utile anche in QEMU, il secondo per
+       sfruttare la scheda intera.
+    Risposta:
+
+D27 (voce 157) I DRIVER CON GLI AGGIORNAMENTI
+    Oggi netupdate -check aggiorna i file ma non guarda l'hardware. Esempio:
+    sulla .102 ac97.drv conosceva la scheda audio, ma senza `audio -i` a
+    mano la macchina restava muta; quando arrivera' il driver video di
+    VirtualBox succedera' lo stesso.
+       1. Installare da soli: a ogni netupdate -check si sondano i driver
+          (come hwconfig -d -n) e chi trova la sua scheda e non e' in
+          kernel.cfg si installa col suo -install. Pro: l'utente non fa
+          niente. Contro: un driver nuovo che si rivela difettoso entra in
+          macchina senza che nessuno l'abbia chiesto (il video al riavvio).
+       2. Solo istruzioni: netupdate scrive "c'e' ac97.drv per la tua
+          scheda audio: audio -i" e, per una scheda che nessuno conosce,
+          cosa manca. Pro: niente sorprese. Contro: chi non legge resta
+          senza audio.
+       3. Tutti e due: da soli l'audio e la rete (si provano subito, e
+          -remove torna indietro), istruzioni per il video (serve un
+          riavvio, e una scheda nera e' peggio di una VESA).
+       Consiglio: 3.
+    Risposta:
+
 ---------------------------------------------------------------------------
 QUELLO CHE FACCIO DA SOLO (niente domande)
 ---------------------------------------------------------------------------

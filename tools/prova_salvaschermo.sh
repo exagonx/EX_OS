@@ -6,6 +6,9 @@
 #      is the saver's (the taskbar is covered, coloured pixels where the
 #      circle went); one mouse move and the desktop is back;
 #   2. salvaschermo scritta: the same, with the text;
+#      (wserver 0.026, salvaschermo 0.002) and no pointer over it: the
+#      pointer is parked in the top left corner first, that corner must be
+#      black while the saver runs;
 #   3. pm starts it by itself: pm.cfg says Cerchio after 1 minute, nobody
 #      touches anything for 75 s, the photo must be the saver's.
 #
@@ -69,6 +72,7 @@ for tipo in cerchio scritta; do
         echo "key:alt-f1@2"
         echo "/exwin/bin/term &@6"
         echo "key:alt-f5@4"
+        echo "mon:mouse_move -600 -600; mouse_move -600 -600; mouse_move -600 -600@1"
         echo "/exwin/bin/salvaschermo $tipo Prova@8"
         echo "foto:$D/$tipo-durante.ppm@1"
         echo "mon:mouse_move 30 20@3"
@@ -78,6 +82,20 @@ for tipo in cerchio scritta; do
     timeout 300 python3 tools/qemu_drive.py "${A[@]}" > "$D/$tipo.log" 2>&1
     echo "=== $tipo, lanciato a mano ==="
     giudica "$tipo" "$D/$tipo-durante.ppm" "$D/$tipo-dopo.ppm"
+    # the pointer in the corner: not a pixel of it while the saver runs
+    n=$(python3 - "$D/$tipo-durante.ppm" <<'PY'
+import sys
+d = open(sys.argv[1], "rb").read().split(b"\n", 3)
+w, h = map(int, d[1].split()); px = d[3]
+print(sum(1 for y in range(0, 34) for x in range(0, 26)
+          if px[(y * w + x) * 3:(y * w + x) * 3 + 3] != b"\0\0\0"))
+PY
+)
+    if [ "${n:-999}" = 0 ]; then
+        echo "  [OK]  $tipo: niente puntatore sopra il salvaschermo"
+    else
+        echo "  [NO]  $tipo: il puntatore si vede ($n pixel nell'angolo)"; esito=1
+    fi
 done
 
 # ! THE CD IS READ ONLY, /root and /tmp included: the profile comes on a

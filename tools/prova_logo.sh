@@ -77,16 +77,24 @@ for foto in sys.argv[1:]:
     if chiari < 20:
         continue
     n += 1
-    # the bar: the widest bright run in the lower part
-    larga = 0
-    for y in range(h // 2, h - 10, 2):
+    # the bar: its frame is a long bright run in the lower part; the filled
+    # part is counted on the row in the middle of the frame
+    righe = []
+    for y in range(h // 2, h - 4):
         run = best = 0
         for x in range(w):
-            if sum(px(x, y)) > 250 and px(x, y) != fondo:
+            if sum(px(x, y)) > 250:
                 run += 1; best = max(best, run)
             else:
                 run = 0
-        larga = max(larga, best)
+        if best >= 150:
+            righe.append(y)
+    larga = 0
+    # only the lowest frame (the logo has long bright lines too)
+    righe = [y for y in righe if y >= (righe[-1] - 30 if righe else 0)]
+    if len(righe) >= 2:
+        y = (righe[0] + righe[-1]) // 2
+        larga = max(0, sum(1 for x in range(w) if sum(px(x, y)) > 250) - 2)
     barre.append(larga)
 print(n, " ".join(str(v) for v in barre))
 PY
@@ -121,7 +129,7 @@ cp "$IMG" "$D/hd-pulito.img"
 B=("raffica:$T/b|16|0.5"
    "aspetta:la finestra dell'accesso@120" "foto:$T/b1-accesso.ppm@3"
    "mario@n1" "key:tab@1" "mario@15" "foto:$T/b2-scrivania.ppm@1"
-   "key:alt-f2@3" "root@2" "root@5" "echo PS; ps; echo FINE-PS@4" "key:alt-f5@3"
+   "key:alt-f2@3" "root@2" "root@5" "keymap us@3" "cls@1" "ps | grep -a exwin@4" "foto:$T/b2b-ps.ppm@1" "key:alt-f5@3"
    "punta:Avvio@1" "$(clic 3)" "punta:Esci@1" "$(clic 3)" "foto:$T/b3-esci.ppm@1"
    "punta:Esci@1" "$(clic 8)"
    "aspetta:la finestra dell'accesso@60" "foto:$T/b4-di-nuovo.ppm@3"
@@ -136,13 +144,28 @@ echo "  logo in $(echo $R | cut -d' ' -f1) foto, barra: $(echo $R | cut -d' ' -f
 [ "$(echo $R | cut -d' ' -f1)" -gt 0 ] 2>/dev/null && si "il disco: il logo si vede" || no "il disco: il logo non si vede"
 c_e "$T/b1-accesso.ppm" "Accedi" && si "la finestra dell'accesso" || no "niente finestra dell'accesso"
 c_e "$T/b2-scrivania.ppm" "Avvio" && si "mario entra nella scrivania" || no "mario non arriva alla scrivania"
-P=$(echo "$L" | sed -n '/^PS$/,/^FINE-PS$/p')
-echo "$P" | grep -a "/exwin/bin/wserver" | awk '{print $3}' | grep -qx mario && si "wserver della sessione e' di mario" \
-    || no "wserver: $(echo "$P" | grep -a wserver | tr -s ' ' | tr '\n' '|')"
-echo "$P" | grep -a "/exwin/bin/pm" | awk '{print $3}' | grep -qx mario && si "pm e' di mario" \
-    || no "pm: $(echo "$P" | grep -a '/pm' | tr -s ' ' | tr '\n' '|')"
-echo "$P" | grep -a "accesso" | awk '{print $3}' | grep -qx root && si "accesso e' di root" \
-    || no "accesso: $(echo "$P" | grep -a accesso | tr -s ' ' | tr '\n' '|')"
+# ! ps FROM THE PHOTO: console 1 does not go to the serial. The owner is the
+# word on the same row as the program.
+python3 -I - "$T/b2b-ps.ppm" "$RADICE/tools" <<'PY'
+import re, sys
+foto, attrezzi = sys.argv[1:3]
+sys.path.insert(0, attrezzi)
+import trova_testo
+b = open(foto, "rb").read()
+m = re.match(rb"P6\s+(\d+)\s+(\d+)\s+\d+\s", b)
+w, h, p = int(m.group(1)), int(m.group(2)), b[m.end():]
+def righe(t):
+    return [y for x, y in trova_testo.trova(w, h, p, t, tutti=True)]
+esito = 0
+for prog, chi, cosa in (("/exwin/bin/wserver", "mario", "wserver della sessione e' di mario"),
+                        ("/exwin/bin/pm", "mario", "pm e' di mario"),
+                        ("/exwin/bin/accesso", "root", "accesso e' di root")):
+    ok = bool(set(righe(prog)) & set(righe(chi)))
+    print("  [%s] %s" % ("OK" if ok else "NO", cosa))
+    esito |= 0 if ok else 1
+sys.exit(esito)
+PY
+[ $? = 0 ] && ok=$((ok+3)) || no=$((no+1))
 grep -aq "accesso: mario e' uscito" "$D/b-seriale.txt" && si "Esci chiude la sessione" || no "la sessione non si chiude con Esci"
 c_e "$T/b4-di-nuovo.ppm" "Accedi" && si "dopo Esci di nuovo l'accesso" || no "dopo Esci niente accesso"
 grep -aq "accesso: riga di comando" "$D/b-seriale.txt" && si "Riga di comando lascia l'accesso grafico" \

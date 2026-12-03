@@ -3546,9 +3546,13 @@ exbrowser browser: dirs $(BROWSER_BIN)
 # ! LA LIBRERIA CONDIVISA FA PARTE DI CIO' CHE SI INSTALLA, e va messa qui
 # dentro: senza, le applicazioni finirebbero sull'immagine e la libreria no —
 # tre programmi che partono e si fermano subito dicendo che non la trovano.
+# ! scegli E salvaschermo MANCAVANO (3/12/2026): il CD a 32 bit copiava il
+# salvaschermo 0.001 del 25/11 - mai ricostruito, prova_salvaschermo diceva
+# che il puntatore restava sopra (a 64 bit li fa costruisci-utente64.sh).
 EXWIN_OUT := $(PM_BIN) $(FILEMGR_BIN) $(EDIT_BIN) $(TERM_BIN) $(FONTPROVA_BIN) $(FINPROVA_BIN) \
              $(OROLOGIO_BIN) $(ACCESSO_BIN) $(ATTESA_BIN) $(BROWSER_BIN) $(EXIDE_BIN) $(ARCHIVI_BIN) $(CALCTOR_BIN) \
              $(PENNELLO_BIN) $(IMMAGINI_BIN) $(EXPLAYER_BIN) $(EXVOLUME_BIN) $(EXWIFI_BIN) $(EXPACKAGE_BIN) $(GIOCHI_BIN) \
+             $(SCEGLI_BIN) $(SALVASCH_BIN) \
              $(EXHTTP_SO) \
              $(EXWIN_SO) $(EXDLG_SO) $(EXZIP_SO) $(EXSUONO_SO) $(EXDB_SO) \
              $(EXTTF_SO) \
@@ -6455,8 +6459,14 @@ rdboot: $(RDBOOT_LZ4)
 LOGO_EXL := $(BUILD_DIR)/logo.exl
 $(LOGO_EXL): ex_os_logo/exos_logo_trasparente.png tools/logo-exl.py tools/lz4exos.py | dirs
 	@python3 tools/logo-exl.py ex_os_logo/exos_logo_trasparente.png $@
+# ! THE FLOPPY'S IS LIGHTER (the user: "il logo sul floppy non e'
+# indispensabile, puoi scendere la qualita'"): 312 rows, as the kernel draws
+# it at 800x600, and 32 colours - 31 KB instead of 71 KB.
+LOGO_FLOPPY := $(BUILD_DIR)/logo-floppy.exl
+$(LOGO_FLOPPY): ex_os_logo/exos_logo_trasparente.png tools/logo-exl.py tools/lz4exos.py | dirs
+	@LOGO_ALTEZZA=312 LOGO_COLORI=32 python3 tools/logo-exl.py ex_os_logo/exos_logo_trasparente.png $@
 
-$(FLOPPY_IMG): Makefile $(STAGE1_BIN) $(STAGE2_BIN) $(KERNEL_BIN) $(RDBOOT_LZ4) $(LOGO_EXL) \
+$(FLOPPY_IMG): Makefile $(STAGE1_BIN) $(STAGE2_BIN) $(KERNEL_BIN) $(RDBOOT_LZ4) $(LOGO_FLOPPY) \
                boot/kernel.cfg boot/kernel.txt \
                $(TOOLS_DIR)/mkfloppy.sh \
                | dirs

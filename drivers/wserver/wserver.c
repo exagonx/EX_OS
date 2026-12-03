@@ -76,7 +76,7 @@
 
 /* +0.001 a ogni modifica: `wserver -version` la stampa. Vedi
  * EX_VERSIONE in libc.h. */
-EX_VERSIONE("wserver", "0.025");   /* 0.025: -resta, the screen stays in graphics when the server ends: the graphical login starts the next one (voce 150); 0.024: the pointer at 48 px on large screens or by choice (WIN_MSG_PUNTATORE_MISURA, voce 139 D14); 0.023: resize from the four sides and corners, a 4 px band outside the frame, the crystal arrow of that side (voce 142); */ /* 0.022: crystal pointers, the shape chosen by the window (WIN_MSG_PUNTATORE, voce 139) */
+EX_VERSIONE("wserver", "0.026");   /* 0.026: WIN_PUNT_NESSUNO, no pointer over a window that asks (the screensaver); 0.025: -resta, the screen stays in graphics when the server ends: the graphical login starts the next one (voce 150); 0.024: the pointer at 48 px on large screens or by choice (WIN_MSG_PUNTATORE_MISURA, voce 139 D14); 0.023: resize from the four sides and corners, a 4 px band outside the frame, the crystal arrow of that side (voce 142); */ /* 0.022: crystal pointers, the shape chosen by the window (WIN_MSG_PUNTATORE, voce 139) */
 
 /* ! NO FIXED NUMBER OF WINDOWS (wserver 0.013, the user's rule: only the
  * configuration and the hardware set limits). Up to 0.012 there were 16
@@ -270,6 +270,7 @@ static int g_px = 0, g_py = 0;
  * when (the hourglass turns by the clock) and the frame drawn. The whole
  * screen "busy" belongs to one pid (WIN_MSG_PUNTATORE with id 0). */
 static unsigned int g_punt_forma = EX_CUR_ARROW, g_punt_dal = 0, g_punt_fot = 0;
+static int          g_punt_nascosto = 0;     /* WIN_PUNT_NESSUNO under it (0.026) */
 static unsigned int g_occupato_pid = 0, g_occupato_forma = EX_CUR_ARROW;
 static unsigned int g_bottoni = 0, g_bottoni_prec = 0;
 /* I modificatori della tastiera all'ultimo stato del mouse (KBD_MOD_*): vanno
@@ -1384,7 +1385,7 @@ static void componi_rett(const Rett *r)
                 if (cy + ch > g_fb_h) ch = g_fb_h - cy;
             }
         }
-        if (cw && ch) {
+        if (cw && ch && !g_punt_nascosto) {
             fb.base   = g_fb + cy * g_fb_passo + cx * bpp;
             fb.pitch  = g_fb_passo;
             fb.width  = cw;
@@ -2027,6 +2028,13 @@ static void punt_aggiorna(unsigned int ora)
             }
         }
         else if (idx >= 0 && lati_di(dove)) forma = forma_lati(lati_di(dove));
+    }
+    /* (0.026) the screensaver: no pointer over it. The box stays the
+     * arrow's, so the dirty rectangles cover what was there. */
+    {
+        int via = forma == WIN_PUNT_NESSUNO && g_ridim < 0 && g_trascino < 0;
+
+        if (via != g_punt_nascosto) { g_punt_nascosto = via; sporca_puntatore(g_px, g_py); }
     }
     if (forma >= EX_CUR_COUNT) forma = EX_CUR_ARROW;
     /* "busy" is the screen's arrow: a window's own shape (the hourglass over
@@ -4057,8 +4065,9 @@ static int servi_messaggio(unsigned int ms)
         unsigned int forma;
         int idx;
         if (meta.len < sizeof(WinRegione)) break;
-        forma = w->x < EX_CUR_COUNT ? w->x : EX_CUR_ARROW;
+        forma = w->x < EX_CUR_COUNT || w->x == WIN_PUNT_NESSUNO ? w->x : EX_CUR_ARROW;
         if (w->id == 0) {
+            if (forma == WIN_PUNT_NESSUNO) break;   /* never the whole screen */
             /* the whole screen: taken by one pid, given back only by it */
             if (forma != EX_CUR_ARROW) { g_occupato_pid = meta.sender_pid; g_occupato_forma = forma; }
             else if (g_occupato_pid == meta.sender_pid) g_occupato_pid = 0;

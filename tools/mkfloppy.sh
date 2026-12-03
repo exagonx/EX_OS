@@ -22,7 +22,7 @@ KERNEL="${EXOS_FUORI}/build/kernel.bin"       # Kernel binario
 KERNEL_CFG="boot/kernel.cfg"    # File di configurazione kernel
 KERNEL_TXT="boot/kernel.txt"    # Spiegazione delle voci del .cfg (non letto dal kernel)
 RDBOOT="${EXOS_FUORI}/build/rdboot.lz4"       # Il sistema di base (tools/mkrdboot.sh), @RDBOOT
-LOGO="${EXOS_FUORI}/build/logo.exl"           # The boot logo (tools/logo-exl.py, voce 150)
+LOGO="${EXOS_FUORI}/build/logo-floppy.exl"    # The boot logo, the light copy (tools/logo-exl.py, voce 150)
 
 # Dimensione floppy 1.44MB in byte (512 * 2880 settori)
 FLOPPY_SIZE=1474560

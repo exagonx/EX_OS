@@ -312,6 +312,31 @@ resta in grafica a 100x37 caratteri; per il testo vero: svga.drv testo).
 Se lo schermo resta in testo con logo = 1, /boot/stage2.bin e' di prima
 del logo: netupdate -check -yes e riavvio.
 
+[nv50 nv40 bloccato video_cambia risoluzione persa stage2 testo]
+Dopo un aggiornamento parte in testo, e con nv50.drv in avvio.sh si blocca
+
+Due guasti insieme, visti il 3/12/2026 sul PC di prova (GT218, kernel 0.379):
+netupdate fino alla 0.058 portava allo Stage 2 nuovo il modo scelto ma non
+la misura di un modo preso dalla lista della scheda (1280x1024): `svga.drv`
+dice "bootloader 0x0" e la macchina parte in testo. Da testo, a 64 bit, il
+cambio di modo di nv50.drv bloccava tutto (kernel fino alla 0.379).
+Rimedio: /dev/svga.drv 1280x1024 (la risoluzione di prima) e riavvio; con
+il kernel 0.380 e netupdate 0.059 non succede piu'.
+
+[kernel precedente avvio bloccato aggiornamento kernel.bin.old]
+Dopo un aggiornamento la macchina non parte piu': tornare al kernel di prima
+
+netupdate tiene il kernel di prima in /boot/kernel.bin.old, ma rinominarlo
+non basta: il settore di avvio punta ai settori di kernel.bin. Dal sistema
+che va:  netupdate -kernel-precedente  (scambia i due e riscrive l'avvio).
+Se il sistema non parte, dalla chiavetta (sudo make usb64 DISPOSITIVO=...)
+o dal CD, col disco attaccato:
+    mount hd0p1 /disk
+    netupdate -kernel-precedente /disk
+e si riavvia dal disco. Lo stesso comando, ridato, rimette il kernel nuovo.
+Serve netupdate 0.059 sul supporto. Visto il 3/12/2026 sul PC di prova con
+nForce MCP73: col kernel 0.379 si fermava dopo i messaggi di ohci.
+
 [shutdown poweroff non si spegne acpi bios]
 shutdown: lo schermo si ferma ma la macchina resta accesa
 

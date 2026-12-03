@@ -84,7 +84,7 @@
 #include "kbd_proto.h"
 
 /* +0.001 a ogni modifica: `install -version` la stampa. Vedi EX_VERSIONE in libc.h. */
-EX_VERSIONE("install", "0.013");
+EX_VERSIONE("install", "0.014");   /* 0.014: /boot/logo.exl too (voce 150) */
 
 #define BLOCCO      4096
 #define PERC_MAX    128
@@ -2247,6 +2247,16 @@ int main(int argc, char **argv)
             copia("/boot/kernel.cfg", q);
             aggiorna_kernel_cfg(q);
         }
+    }
+
+    /* (voce 150) the boot logo: without it the bar alone. The CD's is the
+     * full one; the boot floppy's a lighter copy (LOGO.EXL). */
+    {
+        int f = open("/boot/logo.exl", O_RDONLY);
+
+        unisci(q, p, "logo.exl");
+        if (f >= 0) { close(f); copia("/boot/logo.exl", q); }
+        else if ((f = open("/boot/LOGO.EXL", O_RDONLY)) >= 0) { close(f); copia("/boot/LOGO.EXL", q); }
     }
 
     /* --- 2. il sistema: prima il minimale, poi il resto se lo si e' chiesto -- */

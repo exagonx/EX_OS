@@ -41,7 +41,7 @@
 #include "wifid_proto.h"      /* the WiFi icon (@WIFI) */
 
 /* +0.001 a ogni modifica: `pm -version` la stampa. Vedi EX_VERSIONE in libc.h. */
-#define VERSIONE_APP "0.036"   /* 0.036: <root=1> in the menu, the password asked before starting (voce 152); 0.035: la misura del puntatore in Impostazioni > Scrivania (voce 139 D14) */
+#define VERSIONE_APP "0.037"   /* 0.037: the row of the Start menu under the pointer lights up as with the arrows; 0.036: <root=1> in the menu, the password asked before starting (voce 152); 0.035: la misura del puntatore in Impostazioni > Scrivania (voce 139 D14) */
 EX_VERSIONE("pm", VERSIONE_APP);
 
 #define BARRA_H     28
@@ -1232,6 +1232,7 @@ static void gruppo_apri(ExAppNode *g, int l, int y_voce)
 
     fin = ex_create("window", "", EX_BORDER | EX_TOPMOST, x, y, MENU_W, h, 0, 0, menu_proc);
     if (!fin) return;
+    ex_track_mouse_hover(fin, 1);       /* the row under the pointer lights up */
     if (!liv_nuovo(fin, g, y)) { ex_destroy(fin); return; }
     if (!g->first)
         ex_create("label", "(vuoto)", EX_CHILD, 12, 8, MENU_W - 24, VOCE_H - 8, fin, 0, 0);
@@ -1263,6 +1264,7 @@ static void menu_apri(void)
         g_menu = ex_create("window", "", EX_BORDER | EX_TOPMOST,
                            4, y, MENU_W, h, 0, 0, menu_proc);
         if (!g_menu) return;
+        ex_track_mouse_hover(g_menu, 1);    /* the row under the pointer lights up */
         if (!liv_nuovo(g_menu, g_am ? &g_am->menu : 0, y)) { ex_destroy(g_menu); g_menu = 0; return; }
     }
     for (c = g_am ? g_am->menu.first : 0; c; c = c->next) voce_nodo(c, g_menu, riga++);
@@ -2395,6 +2397,25 @@ static int menu_tasto(unsigned int tasto)
 static long menu_proc(ExWindow f, unsigned int msg, unsigned int wp, long lp)
 {
     if (msg == EXM_KEY && menu_tasto(wp)) return 0;
+
+    /* ! THE POINTER CHOOSES AS THE ARROWS DO (0.037, the user, 3 December
+     * 2026: "il mouse dovrebbe mostrare la voce selezionata quando si sposta
+     * su ogni riga della tendina aperta, come avviene usando i tasti
+     * freccia"). EXM_MOUSE_OVER comes once per row reached; the row becomes
+     * the level's choice, so the arrows go on from where the pointer is. */
+    if (msg == EXM_MOUSE_OVER) {
+        int l = liv_di(f), r;
+
+        if (l < 0) return EX_NO_REDRAW;
+        for (r = 0; r < g_liv[l].n; r++)
+            if (g_liv[l].id[r] == wp) break;
+        if (r >= g_liv[l].n || (r == g_liv[l].sel && ex_get_focus(f) == g_liv[l].voce[r]))
+            return EX_NO_REDRAW;
+        g_liv[l].sel = r;
+        voce_scegli(l);
+        return EX_NO_REDRAW;
+    }
+    if (msg == EXM_MOUSE_ENTER || msg == EXM_MOUSE_LEAVE) return EX_NO_REDRAW;
 
     if (msg == EXM_COMMAND) {
         /* ! UNA CATEGORIA NON CHIUDE IL MENU, LO ALLARGA, ed e' l'unica voce

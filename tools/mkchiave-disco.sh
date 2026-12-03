@@ -49,7 +49,7 @@ cd "$(dirname "$0")/.."
 
 MB="${1:-64}"
 IMG=dist/exos64-chiave.img
-STAGE2="${EXOS_STAGE2_CHIAVE:-build-64/avvio/stage2-chiave.bin}"
+STAGE2="${EXOS_STAGE2_CHIAVE:-${EXOS_FUORI}/build-64/avvio/stage2-chiave.bin}"
 KERNEL=${EXOS_FUORI}/build-64/kernel-intero.bin
 ALBERO=${EXOS_FUORI}/build-64/iso-exos
 SIS_MB=16                           # la partizione del sistema

@@ -71,7 +71,7 @@
 int fsync(int fd);   /* lib/libc.c; its prototype is in unistd.h, not libc.h */
 
 /* +0.001 a ogni modifica: `netupdate -version` la stampa. Vedi EX_VERSIONE. */
-EX_VERSIONE("netupdate", "0.058");   /* 0.058: <root=1> of the system menu into the user's (ExPackage, voce 152) */
+EX_VERSIONE("netupdate", "0.059");   /* 0.059: the width and height of a resolution from the card's list go to the new Stage 2 too; -kernel-precedente [PUNTO] swaps kernel.bin and kernel.bin.old and rewrites the boot map (the .253 frozen with 0.379); 0.058: <root=1> of the system menu into the user's (ExPackage, voce 152) */
 
 /* =============================================================================
  * DUE ARCHITETTURE, DUE REPOSITORY (10 ottobre 2026)
@@ -2399,6 +2399,19 @@ static int firma_video(const unsigned char *b, int n)
     return -1;
 }
 
+/* ! THE RESOLUTION FROM THE CARD'S LIST IS TWO WORDS MORE (3 December 2026):
+ * mode 4 means "the width and height in svgacust", 13 bytes after the mode
+ * byte (svga.drv OFF_CUST 21 - OFF_MODO 8), followed by 'RAMDISCO' after
+ * nmodi. Only the mode byte went over: the .253, set to 1280x1024, got
+ * "mode 4, 0x0" from the update, booted in text, and nv50.drv's
+ * video_cambia from text mode froze it. 1 = the place is there. */
+#define CUST_DOPO_MODO 13
+static int ha_cust(const unsigned char *b, int n, int pm)
+{
+    return pm + CUST_DOPO_MODO + 4 + 2 + 8 <= n &&
+           memcmp(b + pm + CUST_DOPO_MODO + 6, "RAMDISCO", 8) == 0;
+}
+
 /* The boot logo's byte (Stage 2 of kernel 0.378, voce 150) */
 static int firma_logo(const unsigned char *b, int n)
 {
@@ -2420,12 +2433,17 @@ static void porta_modo_video(void)
     static unsigned char vecchio[16384], nuovo[16384];
     int nv = leggi_tutto("/boot/stage2.bin", vecchio, sizeof(vecchio));
     int nn = leggi_tutto("/boot/stage2.new", nuovo, sizeof(nuovo));
-    int pv, pn, fd, fatti = 0;
+    int pv, pn, fd, fatti = 0, cust = 0;
 
     if (nv <= 0 || nn <= 0) return;
     pv = firma_video(vecchio, nv);
     pn = firma_video(nuovo, nn);
     if (pv < 0 || pn < 0) return;
+    if (ha_cust(vecchio, nv, pv) && ha_cust(nuovo, nn, pn) &&
+        memcmp(vecchio + pv + CUST_DOPO_MODO, nuovo + pn + CUST_DOPO_MODO, 4) != 0) {
+        memcpy(nuovo + pn + CUST_DOPO_MODO, vecchio + pv + CUST_DOPO_MODO, 4);
+        cust = 1;
+    }
     {
         /* ! (0.058) "svga.drv testo" also turned the logo off: it stays off.
          * An older Stage 2 has no such byte, and the new one keeps its 1:
@@ -2434,7 +2452,7 @@ static void porta_modo_video(void)
         int lv = firma_logo(vecchio, nv), ln = firma_logo(nuovo, nn);
 
         if (lv >= 0 && ln >= 0 && vecchio[lv] != nuovo[ln]) nuovo[ln] = vecchio[lv];
-        else if (vecchio[pv] == nuovo[pn]) return;
+        else if (vecchio[pv] == nuovo[pn] && !cust) return;
     }
 
     nuovo[pn] = vecchio[pv];
@@ -6162,6 +6180,58 @@ static int comando_remove(const char *id)
 /* =============================================================================
  * L'uso
  * ============================================================================= */
+/* =============================================================================
+ * -kernel-precedente [PUNTO] (0.059, 3 December 2026: the .253 froze at boot
+ * with kernel 0.379 and nothing could put the 0.376 of kernel.bin.old back -
+ * the boot sector maps the sectors of kernel.bin, a rename alone changes
+ * nothing). kernel.bin and kernel.bin.old swap places and the map is
+ * written again: from a USB stick or a CD, with the frozen disk mounted on
+ * PUNTO (/disk), or on a running system with no argument. Run again, it
+ * puts the newer kernel back.
+ * ============================================================================= */
+static int comando_kernel_precedente(const char *punto)
+{
+    char            k[PERC_MAX], o[PERC_MAX], t[PERC_MAX];
+    const char     *base = (punto && strcmp(punto, "/") != 0) ? punto : "";
+    BootInstallInfo info;
+    int             r;
+
+    if (!punto) punto = "/";
+    snprintf(k, sizeof(k), "%s/boot/kernel.bin", base);
+    snprintf(o, sizeof(o), "%s/boot/kernel.bin.old", base);
+    snprintf(t, sizeof(t), "%s/boot/kernel.bin.scambio", base);
+    if (access(k, F_OK) != 0 || access(o, F_OK) != 0) {
+        printf("netupdate: servono %s e %s.\n", k, o);
+        printf("  Il disco e' montato? Per esempio:  mount hd0p1 /disk\n"
+               "  e poi:  netupdate -kernel-precedente /disk\n");
+        return 1;
+    }
+    unlink(t);
+    if (rename(k, t) != 0) { printf("  ! non riesco a rinominare %s\n", k); return 1; }
+    if (rename(o, k) != 0) {
+        printf("  ! non riesco a rinominare %s: rimetto tutto com'era\n", o);
+        rename(t, k);
+        return 1;
+    }
+    if (rename(t, o) != 0) printf("  ! %s resta col nome %s\n", o, t);
+    /* the renames committed before the map is read (see fase_avvio) */
+    sync();
+    r = bootinstall(punto, &info);
+    if (r != 0) {
+        printf("  ! il settore di avvio NON e' stato riscritto (errore %d): rimetto\n"
+               "    i nomi com'erano, la macchina parte come prima.\n", r);
+        rename(k, t); rename(o, k); rename(t, o);
+        sync();
+        return 1;
+    }
+    sync();
+    printf("Fatto: %s e' il kernel di prima, quello tolto e' in %s.\n", k, o);
+    printf("  settore di avvio riscritto: kernel a LBA %u, %u settori.\n", info.k_lba, info.k_cnt);
+    printf("  Riavvia. Per rimettere l'altro: di nuovo netupdate -kernel-precedente%s%s\n",
+           base[0] ? " " : "", base);
+    return 0;
+}
+
 static void uso(void)
 {
     printf("uso: netupdate -set                     da dove ci si aggiorna\n");
@@ -6179,6 +6249,9 @@ static void uso(void)
     printf("                                        kernel, sistema di base), senza\n");
     printf("                                        rete: dopo un aggiornamento dal\n");
     printf("                                        kernel 0.268 o prima, al riavvio\n");
+    printf("     netupdate -kernel-precedente [PUNTO]  scambia kernel.bin e\n");
+    printf("                                        kernel.bin.old e riscrive l'avvio\n");
+    printf("                                        (PUNTO: un disco montato, /disk)\n");
     printf("     netupdate -permessi                rimette il bit di esecuzione\n");
     printf("                                        a quel che e' gia' installato\n");
     printf("     netupdate -registro                cosa c'e' installato qui\n");
@@ -6398,6 +6471,8 @@ int main(int argc, char **argv)
     }
 
     if (strcmp(argv[1], "-registro") == 0) return comando_registro();
+    if (strcmp(argv[1], "-kernel-precedente") == 0)
+        return comando_kernel_precedente(argc >= 3 ? argv[2] : "/");
 
     if (strncmp(argv[1], "-registro:", 10) == 0) {
         const char *coda = argv[1] + 10;

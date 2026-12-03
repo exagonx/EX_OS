@@ -6,6 +6,10 @@
 
 **Contents**
 
+- [The file manager shows the free and total space of the disks you choose (filemgr 0.020, kernel 0.379, voce 156) — tested in QEMU](#the-file-manager-shows-the-free-and-total-space-of-the-disks-you-choose-filemgr-0020-kernel-0379-voce-156--tested-in-qemu)
+- [The boot shows the EX-OS logo with a progress bar, then a graphical login (kernel 0.378, login 0.009, accesso 0.001, wserver 0.025, netupdate 0.058, voce 150) — tested in QEMU](#the-boot-shows-the-ex-os-logo-with-a-progress-bar-then-a-graphical-login-kernel-0378-login-0009-accesso-0001-wserver-0025-netupdate-0058-voce-150--tested-in-qemu)
+- [Start menu programs that run as root: ExPackage asks for the password and can save (pm 0.036, exwin.so 0.040, kernel 0.378, voce 152) — tested in QEMU](#start-menu-programs-that-run-as-root-expackage-asks-for-the-password-and-can-save-pm-0036-exwinso-0040-kernel-0378-voce-152--tested-in-qemu)
+- [Smaller things: the Start menu row under the pointer lights up, no pointer over the screen saver (pm 0.037, exwin.so 0.041, wserver 0.026, salvaschermo 0.002, voci 153 and 154) — tested in QEMU](#smaller-things-the-start-menu-row-under-the-pointer-lights-up-no-pointer-over-the-screen-saver-pm-0037-exwinso-0041-wserver-0026-salvaschermo-0002-voci-153-and-154--tested-in-qemu)
 - [Process priority: nice and renice, and every exec after the first one of a boot works again at 64 bit; where a thread stands in /proc (kernel 0.377, voci 143 and 144) — tested in QEMU](#process-priority-nice-and-renice-and-every-exec-after-the-first-one-of-a-boot-works-again-at-64-bit-where-a-thread-stands-in-proc-kernel-0377-voci-143-and-144--tested-in-qemu)
 - [Icons in the file manager: big and small icon views, a crystal icon for every type of file, new types from Impostazioni (filemgr 0.019, exwin.so 0.039, pm 0.035, voce 145) — tested in QEMU](#icons-in-the-file-manager-big-and-small-icon-views-a-crystal-icon-for-every-type-of-file-new-types-from-impostazioni-filemgr-0019-exwinso-0039-pm-0035-voce-145--tested-in-qemu)
 - [The mouse pointer at 48 pixels on large screens or by choice (wserver 0.024, exwin.so 0.039, pm 0.035, voce 139) — tested in QEMU](#the-mouse-pointer-at-48-pixels-on-large-screens-or-by-choice-wserver-0024-exwinso-0039-pm-0035-voce-139--tested-in-qemu)
@@ -297,6 +301,71 @@
 Entries are marked **tested** when the work has been verified running inside
 EX-OS, **to be tested** when the code is there but the proof that counts —
 the one on real hardware or on the real case — has not been done yet.
+
+### The file manager shows the free and total space of the disks you choose (filemgr 0.020, kernel 0.379, voce 156) — tested in QEMU
+
+- **Before**: the file manager did not say how much room was left on a disk; one had to open a
+  shell and ask.
+- **Now**: a second line at the bottom of the file manager, under the folder, says "/: 12,3 GB
+  liberi di 40 GB" for every folder chosen in **Opzioni > Spazio dei dischi...** (/ by default; for
+  example / and /cdrom). A read-only volume such as a CD says its size and "sola lettura" (kernel 0.379: until
+  now a CD's statfs said 0 blocks); a
+  folder that is not a mount point says which disk it is on - "/disk/casa (su /disk)"; a
+  missing folder says "assente", and so does /cdrom without a CD (on EX-OS a mount point exists
+  only while something is mounted there). It is updated at every change of folder, after copies and deletions, and every
+  5 seconds (a CD put in or taken out). The list is kept in filemgr.cfg (`disco = PATH` lines).
+- **Tested in QEMU**: tools/prova_spazio_dischi.sh at 32 and 64 bit (the root by default with the
+  CD's size, / taken away and /disk/casa and /cdrom added from the window, /disk unmounted under
+  the open file manager).
+
+### The boot shows the EX-OS logo with a progress bar, then a graphical login (kernel 0.378, login 0.009, accesso 0.001, wserver 0.025, netupdate 0.058, voce 150) — tested in QEMU
+
+- **Before**: the boot printed its messages, and the login was a text prompt on the first
+  console; the desktop started only after typing `exwin`.
+- **Now**: with `logo = 1` in [kernel] of /boot/kernel.cfg (the default, also when the line is
+  missing) the crystal EX-OS logo appears on a night-blue screen with a bar under it that grows
+  with the boot: the kernel's steps, then every program started. Then a window asks for user
+  and password; the desktop that starts is the user's own (its window server and pm run as that
+  user), and Esci brings the login window back. "Riga di comando" goes back to the text login,
+  Riavvia and Spegni do what they say. From the live CD the desktop starts directly, as root.
+  The messages are not lost: the consoles keep writing them behind the logo and the serial port
+  gets them all; Alt+F1..F4 show the text consoles, Esc during the logo means "this time in
+  text", a panic always shows the text, and `logo = 0` (or verboseboot = 1) gives back the old
+  boot. The kernel does not read PNG: tools/logo-exl.py turns ex_os_logo/exos_logo_trasparente.png
+  into /boot/logo.exl, a palette and an LZ4 block like rdboot.lz4 (71 KB; a lighter 31 KB copy
+  on the boot floppy). The loader (Stage 2) sets 800x600 for the logo when no resolution was
+  chosen; `svga.drv testo` turns that off too. Updated systems get it all from netupdate:
+  kernel, loader, logo, the login program, and the `logo = 1` line added to kernel.cfg when it
+  is missing - netupdate never touches the keys already there.
+- **Tested in QEMU**: tools/prova_logo.sh at 32 and 64 bit - the logo and the growing bar from the
+  CD and from a disk installed from the CD, the CD's desktop as root, the login window, mario's
+  desktop with mario's server and pm, Esci back to the login, Riga di comando to the text login,
+  Esc during the logo to the text login.
+- netupdate -verifica says what is missing: kernel older than 0.378, /boot/logo.exl, login,
+  accesso, wserver 0.025, the loader without the logo, the `logo` key, kbd.drv 0.013.
+
+### Start menu programs that run as root: ExPackage asks for the password and can save (pm 0.036, exwin.so 0.040, kernel 0.378, voce 152) — tested in QEMU
+
+- **Before**: ExPackage started by a user ran with that user's rights, and its configuration
+  could not be saved.
+- **Now**: an entry of /exwin/lib/applicazioni.cfg with `<root=1>` asks for the password before
+  starting: an administrator (/boot/amministratori) gives his own, and the program runs as root;
+  anyone else is told he has no root privileges. The box "Parte da root (chiede la password)" in
+  the Applicazioni window sets it; netupdate puts it on ExPackage. The program draws on the
+  user's desktop: the kernel lets root write to a user's window server, as its rule always said,
+  and the toolkit passes the desktop's server to the programs it starts.
+- **Tested in QEMU**: tools/prova_menu_root.sh at 32 and 64 bit - wrong password, right password
+  (ps says root), pm stays the user's, the message for a user who is not an administrator.
+
+### Smaller things: the Start menu row under the pointer lights up, no pointer over the screen saver (pm 0.037, exwin.so 0.041, wserver 0.026, salvaschermo 0.002, voci 153 and 154) — tested in QEMU
+
+- **Before**: in the Start menu only the arrow keys showed which row was chosen; the mouse
+  pointer stayed over the screen saver.
+- **Now**: the row under the pointer lights up as with the arrows, and the arrows go on from
+  there; one row is lit at a time. The screen saver hides the pointer (a new "no pointer" shape
+  that any window can ask for, EX_POINTER_NONE).
+- **Tested in QEMU**: tools/prova_menu_passaggio.sh and tools/prova_salvaschermo.sh at 32 and
+  64 bit.
 
 ### Process priority: nice and renice, and every exec after the first one of a boot works again at 64 bit; where a thread stands in /proc (kernel 0.377, voci 143 and 144) — tested in QEMU
 

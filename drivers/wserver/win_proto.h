@@ -381,6 +381,9 @@ static inline void win_nome_foto(char *out, unsigned int max, unsigned int pid)
 #define WIN_PUNT_NS         6   /* resize up-down */
 #define WIN_PUNT_NOSE       7   /* resize along \ */
 #define WIN_PUNT_NESO       8   /* resize along / */
+/* (wserver 0.026) no pointer at all over this window: the screensaver. Not
+ * a shape of ex_cursor.h: the number stays out of their way. */
+#define WIN_PUNT_NESSUNO    255
 
 /* THE ZONES OF A WINDOW (the user's README: "every window registers
  * rectangles with their shape at the WM, so the hit test is done in the WM

@@ -4,7 +4,7 @@
 
 **Scarica le ISO:** <http://exagonx.altervista.org/exos>
 
-**Versione:** 0.378
+**Versione:** 0.380
 **Autore:** Graziano Falcone <exagonx@hotmail.com>
 **Licenza:** GNU General Public License v2 (GPL-2.0)
 **Architettura:** x86 a 32 bit (dal Pentium MMX in su) e x86-64, dagli stessi sorgenti
@@ -120,14 +120,14 @@ Dentro EX-OS gli stessi manuali sono in `/doc/manuali` (dal CD:
 
 ## Ultime novità
 
+- [Lo spazio libero e totale dei dischi scelti nel file manager](manuali/novita.it.md#il-file-manager-mostra-lo-spazio-libero-e-totale-dei-dischi-scelti-filemgr-0020-kernel-0379-voce-156--testato-in-qemu) — *testato in QEMU*
+- [Il logo all'avvio con la barra, e l'accesso grafico (kernel 0.378)](manuali/novita.it.md#lavvio-mostra-il-logo-di-ex-os-con-una-barra-che-cresce-poi-laccesso-grafico-kernel-0378-login-0009-accesso-0001-wserver-0025-netupdate-0058-voce-150--testato-in-qemu) — *testato in QEMU*
+- [Programmi del menu Avvio che girano da root (ExPackage)](manuali/novita.it.md#programmi-del-menu-avvio-che-girano-da-root-expackage-chiede-la-password-e-puo-salvare-pm-0036-exwinso-0040-kernel-0378-voce-152--testato-in-qemu) — *testato in QEMU*
+- [Nel menu si accende la riga sotto il puntatore; niente puntatore sul salvaschermo](manuali/novita.it.md#cose-piu-piccole-nel-menu-avvio-si-accende-la-riga-sotto-il-puntatore-niente-puntatore-sopra-il-salvaschermo-pm-0037-exwinso-0041-wserver-0026-salvaschermo-0002-voci-153-e-154--testato-in-qemu) — *testato in QEMU*
 - [La priorita' dei processi (nice, renice) e l'exec riparato a 64 bit (kernel 0.377)](manuali/novita.it.md#la-priorita-dei-processi-nice-e-renice-e-a-64-bit-ogni-exec-dopo-il-primo-dellavvio-funziona-di-nuovo-dove-sta-fermo-un-filo-in-proc-kernel-0377-voci-143-e-144--testato-in-qemu) — *testato in QEMU*
 - [Vista a icone e icone dei tipi nel file manager](manuali/novita.it.md#icone-nel-file-manager-vista-a-icone-grandi-e-piccole-unicona-di-cristallo-per-ogni-tipo-di-file-tipi-nuovi-da-impostazioni-filemgr-0019-exwinso-0039-pm-0035-voce-145--testato-in-qemu) — *testato in QEMU*
 - [Il puntatore del mouse a 48 pixel](manuali/novita.it.md#il-puntatore-del-mouse-a-48-pixel-sugli-schermi-grandi-o-per-scelta-wserver-0024-exwinso-0039-pm-0035-voce-139--testato-in-qemu) — *testato in QEMU*
 - [Il registro dell'avvio su disco, /tmp in RAM sul CD live](manuali/novita.it.md#il-registro-dellavvio-su-disco-e-tmp-in-ram-sul-cd-live-dmesg-0004-hwconfig-0010-ramdiskdrv-0003--testato-in-qemu) — *testato in QEMU*
-- [Etichette nel riquadro, cartelle che si aprono sotto i file trascinati, Indietro e Avanti](manuali/novita.it.md#cose-piu-piccole-etichette-che-restano-nel-loro-riquadro-una-cartella-dellalbero-che-si-apre-sotto-i-file-trascinati-indietro-e-avanti-nel-file-manager-exwinso-0039-filemgr-0019-voci-119-127-128--testato-in-qemu) — *testato in QEMU*
-- [Selezione col rettangolo, la cartella che si accende e una barra di strumenti nel file manager](manuali/novita.it.md#selezione-col-rettangolo-la-cartella-che-si-accende-sotto-i-file-trascinati-e-una-barra-di-strumenti-nel-file-manager-filemgr-0019-exwinso-0038-voci-127-128-129--testato-in-qemu) — *testato in QEMU*
-- [Esegui ed Esegui nella shell nel tasto destro del file manager](manuali/novita.it.md#esegui-ed-esegui-nella-shell-nel-file-manager-un-programma-o-uno-script-parte-dal-tasto-destro-da-solo-o-in-un-terminale-che-resta-aperto-filemgr-0018-term-0003-exwinso-0037-voce-146--testato-in-qemu) — *testato in QEMU*
-- [EXCell (FreeCell) e le feste della partita vinta](manuali/novita.it.md#excell-il-freecell-di-ex-os-e-una-festa-alla-fine-di-ogni-partita-vinta-exklondike-0002-exspider-0002-voce-147--testato-in-qemu) — *testato in QEMU*
 
 Tutte le altre, dalla più recente: [Novità](manuali/novita.it.md).
 

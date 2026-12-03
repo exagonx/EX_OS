@@ -6,6 +6,10 @@
 
 **Indice**
 
+- [Il file manager mostra lo spazio libero e totale dei dischi scelti (filemgr 0.020, kernel 0.379, voce 156) — testato in QEMU](#il-file-manager-mostra-lo-spazio-libero-e-totale-dei-dischi-scelti-filemgr-0020-kernel-0379-voce-156--testato-in-qemu)
+- [L'avvio mostra il logo di EX-OS con una barra che cresce, poi l'accesso grafico (kernel 0.378, login 0.009, accesso 0.001, wserver 0.025, netupdate 0.058, voce 150) — testato in QEMU](#lavvio-mostra-il-logo-di-ex-os-con-una-barra-che-cresce-poi-laccesso-grafico-kernel-0378-login-0009-accesso-0001-wserver-0025-netupdate-0058-voce-150--testato-in-qemu)
+- [Programmi del menu Avvio che girano da root: ExPackage chiede la password e puo' salvare (pm 0.036, exwin.so 0.040, kernel 0.378, voce 152) — testato in QEMU](#programmi-del-menu-avvio-che-girano-da-root-expackage-chiede-la-password-e-puo-salvare-pm-0036-exwinso-0040-kernel-0378-voce-152--testato-in-qemu)
+- [Cose piu' piccole: nel menu Avvio si accende la riga sotto il puntatore, niente puntatore sopra il salvaschermo (pm 0.037, exwin.so 0.041, wserver 0.026, salvaschermo 0.002, voci 153 e 154) — testato in QEMU](#cose-piu-piccole-nel-menu-avvio-si-accende-la-riga-sotto-il-puntatore-niente-puntatore-sopra-il-salvaschermo-pm-0037-exwinso-0041-wserver-0026-salvaschermo-0002-voci-153-e-154--testato-in-qemu)
 - [La priorita' dei processi: nice e renice, e a 64 bit ogni exec dopo il primo dell'avvio funziona di nuovo; dove sta fermo un filo in /proc (kernel 0.377, voci 143 e 144) — testato in QEMU](#la-priorita-dei-processi-nice-e-renice-e-a-64-bit-ogni-exec-dopo-il-primo-dellavvio-funziona-di-nuovo-dove-sta-fermo-un-filo-in-proc-kernel-0377-voci-143-e-144--testato-in-qemu)
 - [Icone nel file manager: vista a icone grandi e piccole, un'icona di cristallo per ogni tipo di file, tipi nuovi da Impostazioni (filemgr 0.019, exwin.so 0.039, pm 0.035, voce 145) — testato in QEMU](#icone-nel-file-manager-vista-a-icone-grandi-e-piccole-unicona-di-cristallo-per-ogni-tipo-di-file-tipi-nuovi-da-impostazioni-filemgr-0019-exwinso-0039-pm-0035-voce-145--testato-in-qemu)
 - [Il puntatore del mouse a 48 pixel sugli schermi grandi o per scelta (wserver 0.024, exwin.so 0.039, pm 0.035, voce 139) — testato in QEMU](#il-puntatore-del-mouse-a-48-pixel-sugli-schermi-grandi-o-per-scelta-wserver-0024-exwinso-0039-pm-0035-voce-139--testato-in-qemu)
@@ -297,6 +301,73 @@
 Le voci sono marcate **testato** quando il lavoro è stato verificato girando
 dentro EX-OS, **da testare** quando il codice c'è ma la prova che conta —
 quella sull'hardware o sul caso reale — non è ancora stata fatta.
+
+### Il file manager mostra lo spazio libero e totale dei dischi scelti (filemgr 0.020, kernel 0.379, voce 156) — testato in QEMU
+
+- **Prima**: il file manager non diceva quanto spazio restava su un disco; bisognava aprire una
+  shell e chiederlo.
+- **Adesso**: una seconda riga in basso nel file manager, sotto la cartella, scrive "/: 12,3 GB
+  liberi di 40 GB" per ogni cartella scelta in **Opzioni > Spazio dei dischi...** (di serie /; per
+  esempio / e /cdrom). Un volume in sola lettura come un CD dice la sua misura e "sola lettura" (kernel
+  0.379: finora lo statfs di un CD diceva 0 blocchi);
+  una cartella che non e' un punto di montaggio dice su quale disco sta - "/disk/casa (su
+  /disk)"; una cartella che non c'e' dice "assente", e cosi' /cdrom senza CD (su EX-OS un punto
+  di montaggio esiste solo mentre c'e' qualcosa montato). Si aggiorna a ogni cambio di cartella, dopo copie e cancellazioni
+  e ogni 5 secondi (un CD inserito o tolto). L'elenco sta in filemgr.cfg (righe `disco = PERCORSO`).
+- **Testato in QEMU**: tools/prova_spazio_dischi.sh a 32 e 64 bit (la radice di serie con la
+  misura del CD, / tolto e /disk/casa e /cdrom aggiunti dalla finestra, /disk smontato sotto il
+  file manager aperto).
+
+### L'avvio mostra il logo di EX-OS con una barra che cresce, poi l'accesso grafico (kernel 0.378, login 0.009, accesso 0.001, wserver 0.025, netupdate 0.058, voce 150) — testato in QEMU
+
+- **Prima**: l'avvio stampava i suoi messaggi, e l'accesso era una riga di testo sulla prima
+  console; la scrivania partiva solo scrivendo `exwin`.
+- **Adesso**: con `logo = 1` in [kernel] di /boot/kernel.cfg (il predefinito, anche se la riga
+  manca) compare il cristallo di EX-OS su uno schermo blu notte, con sotto una barra che cresce
+  con l'avvio: i passi del kernel, poi ogni programma che parte. Poi una finestra chiede utente e
+  password; la scrivania che parte e' di chi entra (il suo server a finestre e pm girano come
+  quell'utente), ed Esci riporta alla finestra dell'accesso. "Riga di comando" torna all'accesso
+  in testo, Riavvia e Spegni fanno cio' che dicono. Dal CD live la scrivania parte da sola, da
+  root. I messaggi non si perdono: le console continuano a scriverli dietro il logo e la porta
+  seriale li riceve tutti; Alt+F1..F4 mostrano le console di testo, Esc durante il logo vuol dire
+  "questa volta in testo", un errore grave mostra sempre il testo, e `logo = 0` (o verboseboot =
+  1) rida' l'avvio di prima. Il kernel non legge i PNG: tools/logo-exl.py trasforma
+  ex_os_logo/exos_logo_trasparente.png in /boot/logo.exl, una tavolozza e un blocco LZ4 come
+  rdboot.lz4 (71 KB; sul dischetto d'avvio una copia piu' leggera da 31 KB). Il caricatore
+  (Stage 2) mette 800x600 per il logo se non e' stata scelta una risoluzione; `svga.drv testo`
+  spegne anche questo. I sistemi aggiornati ricevono tutto da netupdate: kernel, caricatore,
+  logo, il programma d'accesso, e la riga `logo = 1` aggiunta a kernel.cfg se manca - le chiavi
+  gia' presenti netupdate non le tocca mai.
+- **Testato in QEMU**: tools/prova_logo.sh a 32 e 64 bit - il logo e la barra che cresce dal CD
+  e da un disco installato dal CD, la scrivania di root dal CD, la finestra dell'accesso, la
+  scrivania di mario col server e pm di mario, Esci di nuovo all'accesso, Riga di comando
+  all'accesso in testo, Esc durante il logo all'accesso in testo.
+- netupdate -verifica dice cosa manca: kernel di prima della 0.378, /boot/logo.exl, login,
+  accesso, wserver 0.025, il caricatore senza il logo, la chiave `logo`, kbd.drv 0.013.
+
+### Programmi del menu Avvio che girano da root: ExPackage chiede la password e puo' salvare (pm 0.036, exwin.so 0.040, kernel 0.378, voce 152) — testato in QEMU
+
+- **Prima**: ExPackage avviato da un utente girava coi diritti di quell'utente, e la sua
+  configurazione non si poteva salvare.
+- **Adesso**: una voce di /exwin/lib/applicazioni.cfg con `<root=1>` chiede la password prima di
+  partire: un amministratore (/boot/amministratori) da' la propria, e il programma gira da root;
+  agli altri si dice che non hanno i privilegi di root. La casella "Parte da root (chiede la
+  password)" della finestra Applicazioni la mette; netupdate la mette su ExPackage. Il programma
+  disegna sulla scrivania dell'utente: il kernel lascia scrivere root al server a finestre di un
+  utente, come la sua regola diceva da sempre, e il toolkit passa ai programmi che avvia il
+  server della scrivania.
+- **Testato in QEMU**: tools/prova_menu_root.sh a 32 e 64 bit - password sbagliata, password
+  giusta (ps dice root), pm resta dell'utente, il messaggio per chi non e' amministratore.
+
+### Cose piu' piccole: nel menu Avvio si accende la riga sotto il puntatore, niente puntatore sopra il salvaschermo (pm 0.037, exwin.so 0.041, wserver 0.026, salvaschermo 0.002, voci 153 e 154) — testato in QEMU
+
+- **Prima**: nel menu Avvio solo le frecce mostravano quale riga era scelta; il puntatore del
+  mouse restava sopra il salvaschermo.
+- **Adesso**: la riga sotto il puntatore si accende come con le frecce, e le frecce ripartono da
+  li'; e' accesa una riga sola alla volta. Il salvaschermo nasconde il puntatore (una forma nuova
+  "nessun puntatore" che ogni finestra puo' chiedere, EX_POINTER_NONE).
+- **Testato in QEMU**: tools/prova_menu_passaggio.sh e tools/prova_salvaschermo.sh a 32 e 64
+  bit.
 
 ### La priorita' dei processi: nice e renice, e a 64 bit ogni exec dopo il primo dell'avvio funziona di nuovo; dove sta fermo un filo in /proc (kernel 0.377, voci 143 e 144) — testato in QEMU
 

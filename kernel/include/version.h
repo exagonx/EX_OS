@@ -1225,7 +1225,15 @@
  * SYS_LOGO LOGO_FINE (login, kbd.drv at Esc), or under the desktop.
  * Also (voce 152): IPC_FILTRO_MIO admits root as syscall.h says - a program
  * started as root from a user's Start menu never reached that user's wserver. */
-#define EXOS_VERSION    "0.378"
+/* 0.378 -> 0.379 (voce 156): statfs of an ISO volume says its size (the
+ * PVD's block count, 2048-byte blocks) - it said 0 blocks, and the file
+ * manager could only write "spazio sconosciuto" for the CD. */
+/* 0.379 -> 0.380: at 64 bit a framebuffer that comes after the boot (a
+ * machine booted in text, then nv50.drv's video_cambia) gives the alias's
+ * PML4 entry to every process space, as 32 bit does since 0.272: the kernel
+ * drew the console on an alias the driver's space did not have, fault on
+ * fault, triple fault - the .253 froze at nv50.drv -avvio (paging64.c). */
+#define EXOS_VERSION    "0.380"
 
 /* Autore e contatto */
 #define EXOS_AUTHOR     "Graziano Falcone"

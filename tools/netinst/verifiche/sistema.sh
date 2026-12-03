@@ -268,6 +268,64 @@ if [ -f /exwin/lib/exwin.so ]; then
         echo "    mostra lettere invece delle icone. netupdate -check -yes"
     fi
 fi
+# ! THE ROOM ON THE DISKS (voce 156, filemgr 0.020, 3 December 2026): the
+# status line says free and total space of the folders chosen in Opzioni >
+# Spazio dei dischi (/ by default); it needs SYS_STATFS (kernel 0.372), the
+# size of a CD kernel 0.379.
+if [ -f /bin/grep ]; then
+    if [ -f /exwin/bin/filemgr ]; then
+        /exwin/bin/filemgr -version | grep "0\.01[0-9]" > /dev/null
+        if [ $? = 0 ]; then
+            echo "  - Il file manager e' di prima della 0.020: la barra in basso non dice lo"
+            echo "    spazio dei dischi. netupdate -check -yes"
+        fi
+    fi
+    if [ -f /bin/uname ]; then
+        uname -a | grep "exos 0\.3[0-6][0-9] " > /dev/null
+        if [ $? = 0 ]; then
+            VECCHIO=1
+        else
+            VECCHIO=0
+        fi
+        uname -a | grep "exos 0\.37[0-8] " > /dev/null
+        if [ $? = 0 ]; then
+            VECCHIO=1
+        fi
+        if [ $VECCHIO = 1 ]; then
+            echo "  - Gira un kernel di prima della 0.379: il file manager non sa la misura"
+            echo "    di un CD (spazio sconosciuto). Riavvia per il kernel nuovo."
+        fi
+    fi
+fi
+# ! A CARD DRIVER'S MODE FROM TEXT (kernel 0.380, netupdate 0.059, 3 December
+# 2026): at 64 bit nv50.drv/nv40.drv switching the mode on a machine booted
+# in text froze it (the .253), and netupdate up to 0.058 lost a resolution
+# from the card's list when it brought a new Stage 2 ("bootloader 0x0").
+if [ -f /bin/grep ]; then
+    if [ -f /bin/uname ]; then
+        uname -a | grep "x86_64" > /dev/null
+        if [ $? = 0 ]; then
+            uname -a | grep "exos 0\.3[0-7][0-9] " > /dev/null
+            if [ $? = 0 ]; then
+                if [ -f /dev/nv50.drv ]; then
+                    echo "  - Kernel di prima della 0.380 con nv50.drv: se la macchina parte in"
+                    echo "    testo, il cambio di modo la blocca. Riavvia per il kernel nuovo."
+                fi
+                if [ -f /dev/nv40.drv ]; then
+                    echo "  - Kernel di prima della 0.380 con nv40.drv: se la macchina parte in"
+                    echo "    testo, il cambio di modo la blocca. Riavvia per il kernel nuovo."
+                fi
+            fi
+        fi
+    fi
+    if [ -f /dev/svga.drv ]; then
+        /dev/svga.drv | grep "bootloader   0x0" > /dev/null
+        if [ $? = 0 ]; then
+            echo "  - Lo Stage 2 ha perso la risoluzione (bootloader 0x0, netupdate fino"
+            echo "    alla 0.058): /dev/svga.drv LARGHEZZAxALTEZZA come in kernel.cfg, e riavvia."
+        fi
+    fi
+fi
 # ! PROGRAMS OF THE MENU THAT RUN AS ROOT (voce 152, 3 December 2026): pm
 # 0.036 reads <root=1> (ExAppNode.root of exwin.so 0.040, at the end of the
 # structure: a pm 0.036 on an older exwin.so reads past it) and asks the
@@ -284,6 +342,34 @@ if [ -f /exwin/lib/exwin.so ]; then
             if [ $? = 0 ]; then
                 echo "  - La scrivania (pm) e' di prima della 0.036: ExPackage parte senza root e"
                 echo "    non salva la sua configurazione. netupdate -check -yes"
+            fi
+        fi
+        # exwin.so 0.041: one lit row in a menu; EX_POINTER_NONE
+        grep "0\.04[1-9]" /exwin/lib/exwin.so > /dev/null    # ex_version()
+        if [ $? != 0 ]; then
+            echo "  - /exwin/lib/exwin.so e' di prima della 0.041: nel menu Avvio possono"
+            echo "    restare accese due righe. netupdate -check -yes"
+        fi
+        # wserver 0.026 and salvaschermo 0.002: no pointer over the screensaver
+        if [ -f /exwin/bin/wserver ]; then
+            /exwin/bin/wserver -version | grep "0\.02[0-5]" > /dev/null
+            if [ $? = 0 ]; then
+                echo "  - wserver e' di prima della 0.026: il puntatore resta sopra lo"
+                echo "    screensaver. netupdate -check -yes"
+            fi
+        fi
+        if [ -f /exwin/bin/salvaschermo ]; then
+            /exwin/bin/salvaschermo -version | grep "0\.001" > /dev/null
+            if [ $? = 0 ]; then
+                echo "  - salvaschermo e' la 0.001: non nasconde il puntatore. netupdate -check -yes"
+            fi
+        fi
+        # pm 0.037: the row of the Start menu under the pointer lights up
+        if [ -f /exwin/bin/pm ]; then
+            /exwin/bin/pm -version | grep "0\.036" > /dev/null
+            if [ $? = 0 ]; then
+                echo "  - La scrivania (pm) e' la 0.036: nel menu Avvio la riga sotto il"
+                echo "    puntatore non si accende. netupdate -check -yes"
             fi
         fi
         if [ -f /exwin/lib/applicazioni.cfg ]; then

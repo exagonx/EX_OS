@@ -636,6 +636,29 @@ int paging_mappa_framebuffer(paddr_t phys, uint32_t byte)
                             PG_PRESENT | PG_WRITABLE | pat_flag_wc()) != 0) return -1;
     }
     g_fb_alias = 1;
+    /* ! AND THE PROCESSES THAT ARE ALREADY THERE (0.380, 3 December 2026).
+     * A space copies FB_SLOT when it is born (paging_create_directory); a
+     * machine booted in TEXT has none, and the first framebuffer comes later,
+     * from a driver's video_cambia (nv50.drv). The kernel then drew the
+     * console from that driver's syscall on an alias its space did not have:
+     * page fault in disegna_cella, the fault handler writing to the same
+     * screen, fault on fault, triple fault - the .253 (GT218) dead after
+     * nv50.drv -avvio, reproduced in QEMU with tools/prove/fbprova.c. As at
+     * 32 bit since 0.272: every space gets the entry. Its tables are shared by
+     * pointer, so later framebuffers need nothing more. */
+    if (g_proc_blocchi) {
+        uint32_t p;
+
+        for (p = 0; p < g_proc_posti; p++) {
+            Process  *pr = PROC_POSTO(p);
+            uint64_t *q;
+
+            if (pr->state == PROC_UNUSED || pr->page_directory == NULL ||
+                (uint64_t *)pr->page_directory == k_pml4) continue;
+            q = (uint64_t *)pr->page_directory;
+            if (!(q[FB_SLOT] & PG_PRESENT)) q[FB_SLOT] = k_pml4[FB_SLOT];
+        }
+    }
     return 0;
 }
 

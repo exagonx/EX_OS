@@ -8,6 +8,11 @@
 #         PNG  default ex_os_logo/exos_logo_trasparente.png (the one WITH the
 #              writing EX-OS, the user's choice)
 #         OUT  default $EXOS_FUORI/build/logo.exl
+#     LOGO_ALTEZZA=N  reduce the picture to N rows first (the kernel never
+#                     enlarges: at 800x600 it wants 312)
+#     LOGO_COLORI=N   N colours instead of 256
+#     The boot floppy has a lighter copy (the user: "il logo sul floppy non e'
+#     indispensabile, puoi scendere la qualita'"): Makefile, logo-floppy.exl.
 #
 # Copyright (C) 2026 Graziano Falcone <exagonx@hotmail.com>
 # SPDX-License-Identifier: GPL-2.0-or-later
@@ -54,7 +59,12 @@ if box is None:
 im = im.crop(box)
 fondo = Image.new("RGBA", im.size, SCHERMO + (255,))
 fondo.alpha_composite(im)
-q = fondo.convert("RGB").quantize(colors=256, method=Image.MEDIANCUT, dither=Image.NONE)
+fondo = fondo.convert("RGB")
+alt = int(os.environ.get("LOGO_ALTEZZA", "0") or 0)
+if 0 < alt < fondo.size[1]:
+    fondo = fondo.resize((max(1, fondo.size[0] * alt // fondo.size[1]), alt), Image.LANCZOS)
+colori = max(2, min(256, int(os.environ.get("LOGO_COLORI", "256") or 256)))
+q = fondo.quantize(colors=colori, method=Image.MEDIANCUT, dither=Image.NONE)
 w, h = q.size
 tav = q.getpalette()[:768]
 ncol = max(q.getdata()) + 1

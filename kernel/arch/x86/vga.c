@@ -689,6 +689,13 @@ static void logo_tutto(void)
 }
 
 /* PASSO 9a: Stage 2 says the logo is on (BootInfo lg_stato bit 0). */
+/* ! STRAIGHT TO THE SERIAL, NOT klog: after PASSO 13b, with verboseboot =
+ * 0, an INFO line is only kept in the ring, and the tests wait for these */
+static void logo_seriale(const char *s)
+{
+    while (*s) serial_putchar(*s++);
+}
+
 void vga_logo_inizia(const BootInfo *info)
 {
     if (!g_fb || info == NULL || info->lg_firma != LG_FIRMA || !(info->lg_stato & 1)) return;
@@ -696,7 +703,7 @@ void vga_logo_inizia(const BootInfo *info)
     g_logo_on = 1;
     g_logo_perm = 20;
     logo_tutto();
-    klog(LOG_INFO, "LOGO: acceso");
+    logo_seriale("LOGO: acceso\n");
 }
 
 /* PASSO 13b: what kernel.cfg says. logo = 0, or verboseboot = 1 (the
@@ -711,7 +718,7 @@ void vga_logo_configura(int logo, int verboso)
         g_logo_on = 1;
         if (g_logo_perm < 300) g_logo_perm = 300;
         logo_tutto();
-        klog(LOG_INFO, "LOGO: acceso");
+        logo_seriale("LOGO: acceso\n");
     }
 }
 
@@ -783,7 +790,7 @@ void vga_logo_fine(int testo)
     g_logo_on = 0;
     if (g_logo_ix) { kfree(g_logo_ix); g_logo_ix = 0; }
     /* on the serial: the tests wait for it (tools/qemu_drive.py, Esc) */
-    klog(LOG_INFO, "LOGO: tolto (%s)", testo ? "testo" : "grafica");
+    logo_seriale(testo ? "LOGO: tolto (testo)\n" : "LOGO: tolto (grafica)\n");
     if (testo && g_fb && e_visibile(&g_console[g_visibile])) {
         logo_rett(0, 0, g_fb_w, g_fb_h, 0);
         riversa_tutto(&g_console[g_visibile]);

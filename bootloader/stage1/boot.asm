@@ -15,25 +15,34 @@
 ; =============================================================================
 ; ! LA MISURA DEL DISCHETTO SI SCEGLIE A COSTRUZIONE (10 ottobre 2026). Di serie
 ; e' 1,44 MB e questo file si assembla identico a prima. Con -DDISCHETTO=288
-; e' un 2,88 MB: 36 settori per traccia, e una FAT piu' lunga (12 settori), il
-; che sposta la directory radice e l'area dei dati. I cluster restano di UN
-; settore - ne' qui ne' in Stage 2 c'e' il codice per cluster piu' grandi - e
-; la FAT12 non passa i 4084 cluster: del 2,88 se ne usano 2 MB (F_TOT), il
-; resto del supporto resta vuoto. Stage 2 (loader.asm) ha le stesse costanti.
+; e' un 2,88 MB: 36 settori per traccia.
+; ! DAL 3 DICEMBRE 2026 IL 2,88 E' QUELLO STANDARD, TUTTO: cluster di DUE
+; settori, FAT di 9, radice di 240 voci (15 settori), dati dal settore 34.
+; Prima i cluster erano di uno e la FAT12 (al piu' 4084 cluster) ne lasciava
+; usare 2 MB: col kernel a 520 KB la chiavetta a 64 bit non ci stava piu'
+; ("Disk full"), e l'utente ha scelto il 2,88 intero. Stage 2 (loader.asm) ha
+; le stesse costanti, e tools/mkchiave.sh formatta con gli stessi numeri.
 %ifndef DISCHETTO
 %define DISCHETTO 144
 %endif
 %if DISCHETTO = 288
 %define F_SPT   36
-%define F_SPF   12
-%define F_TOT   4123            ; 1 + 2*12 + 14 + 4084 cluster
+%define F_SPF   9
+%define F_TOT   5760            ; 1 + 2*9 + 15 + 2863 cluster da 2 settori
+%define F_SPC   2               ; settori per cluster
+%define F_SHC   1               ; log2(F_SPC)
+%define F_RENT  240             ; voci della radice
 %else
 %define F_SPT   18
 %define F_SPF   9
 %define F_TOT   2880
+%define F_SPC   1
+%define F_SHC   0
+%define F_RENT  224
 %endif
-%define F_ROOT  (1 + 2 * F_SPF)             ; 19 sul dischetto da 1,44
-%define F_DATA  (F_ROOT + 14)               ; 33
+%define F_RSEC  (F_RENT * 32 / 512)         ; 14 (1,44) o 15 (2,88)
+%define F_ROOT  (1 + 2 * F_SPF)             ; 19
+%define F_DATA  (F_ROOT + F_RSEC)           ; 33 (1,44) o 34 (2,88)
 
 [BITS 16]
 [ORG 0x7C00]
@@ -44,10 +53,10 @@
 ; ---- BPB FAT12 1.44MB --------------------------------------------------
         db 'EXOS    '   ; OEM name (8 byte)
         dw 512          ; BytesPerSector
-        db 1            ; SectorsPerCluster
+        db F_SPC        ; SectorsPerCluster
         dw 1            ; ReservedSectors
         db 2            ; NumberOfFATs
-        dw 224          ; RootEntryCount
+        dw F_RENT       ; RootEntryCount
         dw F_TOT        ; TotalSectors16
         db 0xF0         ; MediaType
         dw F_SPF        ; SectorsPerFAT
@@ -121,7 +130,7 @@ _start:
     ; 1) Root dir a 0x7E00 (14 settori, LBA 19) — PRIMA
     mov  ax, F_ROOT
     mov  bx, 0x7E00
-    mov  cx, 14
+    mov  cx, F_RSEC
     call rsect
 
     ; 2) FAT1 a 0xA000 (9 settori, LBA 1) — DOPO, nessun overlap
@@ -133,7 +142,7 @@ _start:
     ; Cerca 'LOADER  BIN' nella root directory (224 entry da 32 byte)
     cld                  ; repe cmpsb richiede DF=0; int 13h non garantisce DF
     mov  di, 0x7E00
-    mov  cx, 224
+    mov  cx, F_RENT
 .s:
     cmp  byte [di], 0
     je   halt
@@ -164,10 +173,13 @@ _start:
     jb   .done
     push ax
     sub  ax, 2
-    add  ax, F_DATA      ; LBA = (cluster-2) + 33  (data area FAT12 1.44MB)
-    mov  cx, 1
+%if F_SHC
+    shl  ax, F_SHC       ; un cluster = F_SPC settori
+%endif
+    add  ax, F_DATA      ; LBA = (cluster-2)*F_SPC + F_DATA
+    mov  cx, F_SPC
     call rsect           ; rsect (pusha/popa) ripristina BX al ritorno
-    add  bx, 512         ; quindi il main loop avanza BX di 512 ogni cluster
+    add  bx, 512 * F_SPC ; quindi il main loop avanza BX di un cluster
     pop  ax
     ; Prossimo cluster dalla FAT a 0xA000 (formula FAT12: offset = c + c/2)
     mov  si, ax

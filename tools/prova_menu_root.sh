@@ -48,8 +48,12 @@ echo "=== 2-5. mario avvia ExPackage dal menu ==="
 T=/tmp/exos/menuroot-$ARCH
 rm -rf "$T"; mkdir -p "$T"
 clic() { echo "mon:mouse_button 1; mouse_button 0@${1:-3}"; }
-# Avvio > Strumenti > ExPackage
-MENU=("punta:Avvio@1" "$(clic 3)" "punta:Strumenti@1" "$(clic 3)" "punta:ExPackage@1" "$(clic 4)")
+# Avvio > Strumenti > ExPackage, FROM THE KEYBOARD: Ctrl+Esc opens the menu on
+# Applicazioni, down twice is Strumenti, right enters it on its first item and
+# up wraps to the last, ExPackage. ! Not with the pointer: over a lit menu row
+# qemu_drive.py's correction misread it and the click opened "Prova font"
+# (step 4, 32 and 64 bit, 3 December 2026)
+MENU=("key:ctrl-esc@2" "key:down@1" "key:down@1" "key:right@2" "key:up@1" "key:ret@4")
 A=("mario@2" "mario@6" "keymap us@3"
    "echo PRIMA; cat /boot/amministratori; grep -a root /exwin/lib/applicazioni.cfg; echo FINE-PRIMA@3"
    "exwin@25" "key:alt-f5@3"

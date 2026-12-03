@@ -78,9 +78,10 @@
 #include "exdlg.h"
 #include "exinfo.h"
 #include "kbd_proto.h"
+#include "sys/statvfs.h"
 
 /* +0.001 a ogni modifica: `filemgr -version` la stampa. Vedi EX_VERSIONE in libc.h. */
-#define VERSIONE_APP "0.019"   /* 0.019: la cartella dell'albero sotto le righe trascinate si accende (voce 127); selezione col rettangolo dal vuoto e dalle colonne Tipo, Dimensione, Data (voce 129); 0.018: Esegui ed Esegui nella shell nel tasto destro (voce 146) */
+#define VERSIONE_APP "0.020"   /* 0.020: lo spazio dei dischi scelti nella barra in basso (voce 156); 0.019: la cartella dell'albero sotto le righe trascinate si accende (voce 127); selezione col rettangolo dal vuoto e dalle colonne Tipo, Dimensione, Data (voce 129); 0.018: Esegui ed Esegui nella shell nel tasto destro (voce 146) */
 EX_VERSIONE("filemgr", VERSIONE_APP);
 
 #define VOCI_INIZIO 512     /* rows of a folder: the first, then doubling (0.014) */
@@ -94,7 +95,9 @@ EX_VERSIONE("filemgr", VERSIONE_APP);
 /* (0.019, voce 128) the tool bar under the menu: the areas start under both */
 #define BARRA_H     26
 #define CIMA        (MENU_H + BARRA_H)
-#define BASSO       24
+/* (0.020, voce 156) a second line under the status for the disks, only
+ * when some are chosen: one line held the folder and one disk at 740 px */
+#define BASSO       (g_dischi_n ? 42 : 24)
 /* ! LA LARGHEZZA DELL'ALBERO E' UNA VARIABILE (9 ottobre 2026): il separatore
  * fra le due aree si trascina. ALBERO_W resta il nome che tutto il file usa -
  * intestazione compresa - cosi' chi sposta il separatore sposta anche quella.
@@ -223,6 +226,15 @@ static int g_albero_w = ALBERO_W0;
 #define ID_VISTA_RIGHE   55   /* (0.019, voce 145) the view: details */
 #define ID_VISTA_GRANDI  56   /* big icons, 48 px */
 #define ID_VISTA_PICCOLE 57   /* small icons, 16 px */
+#define ID_DISCHI     70      /* (0.020, voce 156) Opzioni > Spazio dei dischi... */
+#define ID_DSC_LISTA  71
+#define ID_DSC_TESTO  72
+#define ID_DSC_AGG    73
+#define ID_DSC_TOGLI  74
+#define ID_DSC_QUI    75
+#define ID_DSC_OK     76
+#define ID_DSC_NO     77
+#define DISCHI_MS     5000    /* a CD put in or taken out shows within 5 s */
 
 /* ! WHAT THE USER SEES, NOT WHAT IS THERE: the two choices change only the
  * rows shown. Copy, move and delete of a folder still take its hidden files,
@@ -351,6 +363,8 @@ static int voci_posto(unsigned int n)
 
 static char       g_dir[PERC_MAX] = "/";
 static ExWindow g_f, g_stato, g_albero, g_elenco, g_menu;
+static ExWindow g_dischi_et;     /* (0.020) the disks' line */
+static unsigned int g_dischi_n;  /* how many disks are chosen (voce 156) */
 static char       g_avviso[120] = "";
 
 /* =============================================================================
@@ -918,9 +932,186 @@ static void ordina_per(int colonna)
 static unsigned int quanti_segnati(void);
 static void barra_aggiorna(void);
 
+/* =============================================================================
+ * THE ROOM ON THE DISKS (0.020, voce 156; the user: "inserendo / e /cdrom mi
+ * dara' lo spazio del disco che tiene la root con spazio libero e nel
+ * secondo path la dimensione del cdrom"): the folders chosen in Opzioni >
+ * Spazio dei dischi, kept as "disco = PATH" lines in filemgr.cfg, / by
+ * default. Each one says its volume's free and total space (statvfs).
+ * ! A FOLDER THAT IS NOT A MOUNT POINT SAYS WHOSE VOLUME IT IS: "/disk/casa:
+ * 30 GB" would read as a disk of its own. So "/disk/casa (su /disk): ..." -
+ * the mount points are read from /proc/mounts. A missing folder: "assente",
+ * and so /cdrom without a CD (EX-OS mount points exist only while mounted;
+ * a /cdrom made by hand would say "(su /)", never the root's space as the
+ * CD's).
+ * ============================================================================= */
+static char       **g_dischi;       /* no fixed cap: doubles */
+static unsigned int g_dischi_posti;
+static int          g_dischi_letti; /* 1 = filemgr.cfg had disco lines (or none wanted) */
+static char        *g_dischi_testo; /* the last text shown, to redraw only on a change */
+
+static void dischi_svuota(void)
+{
+    unsigned int i;
+
+    for (i = 0; i < g_dischi_n; i++) free(g_dischi[i]);
+    g_dischi_n = 0;
+}
+
+static int dischi_aggiungi(const char *p)
+{
+    unsigned int i;
+    size_t       l;
+    char        *c;
+
+    while (*p == ' ' || *p == '\t') p++;
+    l = strlen(p);
+    while (l > 1 && (p[l - 1] == ' ' || p[l - 1] == '\t' || p[l - 1] == '\r' || p[l - 1] == '/')) l--;
+    if (l == 0 || p[0] != '/') return 0;
+    for (i = 0; i < g_dischi_n; i++)
+        if (strlen(g_dischi[i]) == l && strncmp(g_dischi[i], p, l) == 0) return 0;
+    if (g_dischi_n == g_dischi_posti) {
+        unsigned int posti = g_dischi_posti ? g_dischi_posti * 2 : 8;
+        char **n = (char **)realloc(g_dischi, posti * sizeof(char *));
+
+        if (!n) return 0;
+        g_dischi = n;
+        g_dischi_posti = posti;
+    }
+    c = (char *)malloc(l + 1);
+    if (!c) return 0;
+    memcpy(c, p, l);
+    c[l] = '\0';
+    g_dischi[g_dischi_n++] = c;
+    return 1;
+}
+
+/* "12,3 GB" from a count of KB: one decimal, the comma as Italian writes it.
+ * ! SHIFTS, NOT DIVISIONS: at 32 bit a 64-bit division wants __udivdi3 from
+ * libgcc, and the programs link without it. The units are powers of 1024. */
+static void dischi_misura(char *o, size_t max, unsigned long long kb)
+{
+    static const char *const u[] = { "KB", "MB", "GB", "TB", "PB" };
+    unsigned int k = 0, dec;
+
+    while (k < 4 && (kb >> (10 * (k + 1))) != 0) k++;
+    if (k == 0) { snprintf(o, max, "%u KB", (unsigned int)kb); return; }
+    dec = (unsigned int)((kb * 10ull + (1ull << (10 * k - 1))) >> (10 * k));
+    snprintf(o, max, "%u,%u %s", dec / 10u, dec % 10u, u[k]);
+}
+
+/* blocks of b bytes in KB, by shifts (b is a power of two on every volume) */
+static unsigned long long dischi_kb(unsigned long blocchi, unsigned long b)
+{
+    unsigned int l = 0;
+
+    while ((1ul << (l + 1)) <= b && l < 30) l++;
+    return l >= 10 ? (unsigned long long)blocchi << (l - 10)
+                   : (unsigned long long)blocchi >> (10 - l);
+}
+
+/* the mount point holding `p`: the longest one of /proc/mounts that is a
+ * prefix of it; "/" when /proc says nothing */
+static void dischi_montaggio(const char *p, char *o, size_t max)
+{
+    char  *t = 0, *r;
+    size_t lung = 0, posti = 0, migliore = 0;
+    int    fd = open("/proc/mounts", O_RDONLY);
+
+    snprintf(o, max, "/");
+    if (fd < 0) return;
+    for (;;) {
+        int n;
+
+        if (posti - lung < 512) {
+            char *nt = (char *)realloc(t, posti + 4096);
+            if (!nt) break;
+            t = nt;
+            posti += 4096;
+        }
+        n = (int)read(fd, t + lung, (unsigned int)(posti - lung - 1));
+        if (n <= 0) break;
+        lung += (size_t)n;
+    }
+    close(fd);
+    if (!t) return;
+    t[lung] = '\0';
+    for (r = t; r && *r; r = strchr(r, '\n'), r = r ? r + 1 : 0) {
+        const char *m = strchr(r, ' ');
+        size_t      l = 0;
+
+        if (!m) break;
+        m++;
+        while (m[l] && m[l] != ' ' && m[l] != '\n') l++;
+        if (l == 0 || l < migliore) continue;
+        if (strncmp(p, m, l) != 0) continue;
+        if (!(l == 1 || p[l] == '\0' || p[l] == '/')) continue;
+        migliore = l;
+        snprintf(o, max, "%.*s", (int)l, m);
+    }
+    free(t);
+}
+
+/* the whole text of the disks, in a malloc'd string (0 = none chosen) */
+static char *dischi_testo(void)
+{
+    char        *o = 0;
+    size_t       lung = 0;
+    unsigned int i;
+
+    for (i = 0; i < g_dischi_n; i++) {
+        char           pezzo[PERC_MAX * 2 + 96], lib[32], tot[32], mnt[PERC_MAX], su[PERC_MAX + 8];
+        struct statvfs v;
+        unsigned long  b;
+        size_t         l;
+        char          *n;
+
+        su[0] = '\0';
+        if (statvfs(g_dischi[i], &v) != 0) {
+            snprintf(pezzo, sizeof(pezzo), "%s: assente", g_dischi[i]);
+        } else {
+            dischi_montaggio(g_dischi[i], mnt, sizeof(mnt));
+            if (strcmp(mnt, g_dischi[i]) != 0) snprintf(su, sizeof(su), " (su %s)", mnt);
+            b = v.f_frsize ? v.f_frsize : v.f_bsize;
+            dischi_misura(lib, sizeof(lib), dischi_kb(v.f_bavail, b));
+            dischi_misura(tot, sizeof(tot), dischi_kb(v.f_blocks, b));
+            if (v.f_blocks == 0)
+                snprintf(pezzo, sizeof(pezzo), "%s%s: spazio sconosciuto", g_dischi[i], su);
+            else if (v.f_flag & ST_RDONLY)
+                snprintf(pezzo, sizeof(pezzo), "%s%s: %s, sola lettura", g_dischi[i], su, tot);
+            else
+                snprintf(pezzo, sizeof(pezzo), "%s%s: %s liberi di %s", g_dischi[i], su, lib, tot);
+        }
+        l = strlen(pezzo);
+        n = (char *)realloc(o, lung + l + 4);
+        if (!n) break;
+        o = n;
+        if (lung) { memcpy(o + lung, "   ", 3); lung += 3; }
+        memcpy(o + lung, pezzo, l + 1);
+        lung += l;
+    }
+    return o;
+}
+
+/* the timer: only when the text changed, and only the status line */
+static void stato_aggiorna(void);
+static void ridisegna(void);
+static void dischi_guarda(void)
+{
+    char *t = dischi_testo();
+    int   uguale = (!t && !g_dischi_testo) ||
+                   (t && g_dischi_testo && strcmp(t, g_dischi_testo) == 0);
+
+    free(t);
+    if (uguale) return;
+    stato_aggiorna();
+    if (!g_dischi_et || !ex_redraw(g_dischi_et)) ridisegna();
+}
+
 static void stato_aggiorna(void)
 {
     char s[220];
+    char *dt;
     unsigned int segnati = quanti_segnati();
 
     /* the space-bar marks are ours: the list must know them for the sheet
@@ -936,7 +1127,13 @@ static void stato_aggiorna(void)
                                g_dir, g_voci, segnati);
     else               sprintf(s, "%s  -  %u voci", g_dir, g_voci);
 
+    /* (0.020, voce 156) the disks on the line under it, recomputed at
+     * every update: after a copy or a delete the room is the new one */
+    dt = dischi_testo();
+    free(g_dischi_testo);
+    g_dischi_testo = dt;
     ex_set_text(g_stato, s);
+    if (g_dischi_et) ex_set_text(g_dischi_et, dt ? dt : "");
     barra_aggiorna();
 }
 
@@ -1994,16 +2191,46 @@ static int cfg_numero(const char *t, const char *chiave)
 
 static void separatore_leggi(void)
 {
-    char p[PERC_MAX], t[512];
-    int  fd, n;
+    char   p[PERC_MAX], *t = 0, *r;
+    size_t lung = 0, posti = 0;
+    int    fd, n;
 
     if (!separatore_cfg(p, sizeof(p), 0)) return;
     fd = open(p, O_RDONLY);
     if (fd < 0) return;
-    n = (int)read(fd, t, sizeof(t) - 1);
+    /* (0.020) the whole file: the disco lines have no cap */
+    for (;;) {
+        if (posti - lung < 512) {
+            char *nt = (char *)realloc(t, posti + 2048);
+            if (!nt) break;
+            t = nt;
+            posti += 2048;
+        }
+        n = (int)read(fd, t + lung, (unsigned int)(posti - lung - 1));
+        if (n <= 0) break;
+        lung += (size_t)n;
+    }
     close(fd);
-    if (n <= 0) return;
-    t[n] = '\0';
+    if (!t) return;
+    t[lung] = '\0';
+    /* (0.020, voce 156) "disco = PATH" lines; "dischi = 0" = none wanted */
+    for (r = t; r && *r; r = strchr(r, '\n'), r = r ? r + 1 : 0) {
+        char riga[PERC_MAX];
+        const char *q;
+        size_t l = 0;
+
+        if (strncmp(r, "disco", 5) != 0 || r[5] == 'i') continue;
+        q = r + 5;
+        while (*q == ' ') q++;
+        if (*q != '=') continue;
+        q++;
+        while (q[l] && q[l] != '\n' && l < sizeof(riga) - 1) l++;
+        memcpy(riga, q, l);
+        riga[l] = '\0';
+        if (!g_dischi_letti) { dischi_svuota(); g_dischi_letti = 1; }
+        dischi_aggiungi(riga);
+    }
+    if (cfg_numero(t, "dischi") == 0) { dischi_svuota(); g_dischi_letti = 1; }
     n = cfg_numero(t, "albero");
     if (n >= ALBERO_W_MIN && n <= 1600) g_albero_w = n;
     n = cfg_numero(t, "nascosti");
@@ -2012,6 +2239,7 @@ static void separatore_leggi(void)
     if (n == 0 || n == 1) g_vedi_estensione = n;
     n = cfg_numero(t, "vista");
     if (n == 0 || n == 16 || n == 48) g_vista = n;
+    free(t);
 }
 
 static void separatore_salva(void)
@@ -2026,6 +2254,18 @@ static void separatore_salva(void)
                  "nascosti = %d\nestensione = %d\nvista = %d\n", g_albero_w, g_vedi_nascosti,
                  g_vedi_estensione, g_vista);
     write(fd, t, (unsigned int)n);
+    /* (0.020) the disks; with none chosen a line says so, or / would come
+     * back by default at the next start */
+    {
+        unsigned int i;
+
+        if (g_dischi_n == 0) write(fd, "dischi = 0\n", 11);
+        for (i = 0; i < g_dischi_n; i++) {
+            write(fd, "disco = ", 8);
+            write(fd, g_dischi[i], (unsigned int)strlen(g_dischi[i]));
+            write(fd, "\n", 1);
+        }
+    }
     close(fd);
 }
 
@@ -2065,8 +2305,12 @@ static void disponi(int w, int h)
     ex_move(g_elenco, ALBERO_W + 10, CIMA + 4 + INTEST_H);
     ex_resize(g_elenco, w - ALBERO_W - 14, alt);
 
-    ex_move(g_stato, 6, h - 22);
+    ex_move(g_stato, 6, h - BASSO + 2);
     ex_resize(g_stato, w - 12, 16);
+    if (g_dischi_et) {
+        ex_move(g_dischi_et, 6, g_dischi_n ? h - 22 : h + 10);   /* none: out of sight */
+        ex_resize(g_dischi_et, w - 12, 16);
+    }
 
     /* L'intestazione sta sopra le colonne dell'elenco, e l'elenco si e'
      * mosso: il margine «ricordato» si dimentica, cosi' si rimette. */
@@ -2149,6 +2393,122 @@ static void visualizzazione(void)
     ex_destroy(f);
 }
 
+/* =============================================================================
+ * Opzioni > Spazio dei dischi... (0.020, voce 156): the folders whose volume
+ * the status line shows. A path typed in the box, or Questa cartella.
+ * ============================================================================= */
+static int      g_dsc_fatto;                /* 0 open, 1 saved, -1 cancelled */
+static ExWindow g_dsc_lista, g_dsc_testo;
+static char   **g_dsc;                      /* the copy being edited */
+static unsigned int g_dsc_n;
+
+static void dsc_mostra(void)
+{
+    unsigned int i;
+
+    ex_list_clear(g_dsc_lista);
+    for (i = 0; i < g_dsc_n; i++) ex_list_add(g_dsc_lista, g_dsc[i]);
+}
+
+static long dsc_proc(ExWindow f, unsigned int msg, unsigned int wp, long lp)
+{
+    if (msg == EXM_COMMAND) {
+        if (wp == ID_DSC_OK) { g_dsc_fatto = 1;  return 0; }
+        if (wp == ID_DSC_NO) { g_dsc_fatto = -1; return 0; }
+        if (wp == ID_DSC_AGG || wp == ID_DSC_QUI ||
+            (wp == ID_DSC_TESTO && EX_IS_OPEN(lp))) {
+            const char *t = wp == ID_DSC_QUI ? g_dir : ex_get_text(g_dsc_testo);
+
+            if (!t || !t[0]) return 0;      /* nothing typed: nothing to add */
+            if (t[0] != '/') {
+                ex_dlg_avviso("Spazio dei dischi",
+                              "Scrivi un percorso che comincia con /, per esempio /cdrom.");
+                return 0;
+            }
+            if (dischi_aggiungi(t)) {
+                g_dsc = g_dischi;
+                g_dsc_n = g_dischi_n;
+                dsc_mostra();
+            }
+            ex_set_text(g_dsc_testo, "");
+            ex_default_proc(f, EXM_PAINT, 0, 0);
+            ex_update(f);
+            return 0;
+        }
+        if (wp == ID_DSC_TOGLI && g_dischi_n) {
+            unsigned int k = ex_list_get_selected(g_dsc_lista);
+
+            if (k < g_dischi_n) {
+                free(g_dischi[k]);
+                memmove(&g_dischi[k], &g_dischi[k + 1], (g_dischi_n - k - 1) * sizeof(char *));
+                g_dischi_n--;
+                g_dsc_n = g_dischi_n;
+                dsc_mostra();
+                if (g_dischi_n) ex_list_select(g_dsc_lista, k < g_dischi_n ? k : g_dischi_n - 1);
+            }
+            return 0;
+        }
+    }
+    if (msg == EXM_CLOSE)                      { g_dsc_fatto = -1; return 0; }
+    if (msg == EXM_KEY && (wp & KBD_KEY_MASK) == 27) { g_dsc_fatto = -1; return 0; }
+    return ex_default_proc(f, msg, wp, lp);
+}
+
+static void spazio_dischi(void)
+{
+    ExWindow     f;
+    ExMsg        m;
+    unsigned int sw = 0, sh = 0, i, prima_n = g_dischi_n;
+    char       **prima = 0;
+    int          w = 460, h = 300;
+
+    /* the list is edited in place, a copy kept for Annulla */
+    if (prima_n) {
+        prima = (char **)malloc(prima_n * sizeof(char *));
+        if (!prima) return;
+        for (i = 0; i < prima_n; i++) prima[i] = strdup(g_dischi[i]);
+    }
+    ex_screen_size(&sw, &sh);
+    g_dsc_fatto = 0;
+    f = ex_create("window", "Spazio dei dischi",
+                  EX_CAPTION | EX_BORDER | EX_CLOSEBOX | EX_TOPMOST | EX_MODAL,
+                  ((int)sw - w) / 2, ((int)sh - h) / 2, w, h, 0, 0, dsc_proc);
+    if (!f) goto fine;
+    ex_create("label", "Cartelle di cui la barra in basso mostra lo spazio del disco:",
+              EX_CHILD, 16, 10, w - 32, 16, f, 0, 0);
+    /* the buttons as wide as "Questa cartella" (15 characters of 8 px) */
+    g_dsc_lista = ex_create("list", "", EX_CHILD, 16, 30, w - 172, 150, f, ID_DSC_LISTA, 0);
+    ex_create("button", "Togli",           EX_CHILD, w - 148, 30, 132, 26, f, ID_DSC_TOGLI, 0);
+    ex_create("button", "Questa cartella", EX_CHILD, w - 148, 62, 132, 26, f, ID_DSC_QUI, 0);
+    g_dsc_testo = ex_create("textbox", "", EX_CHILD, 16, 190, w - 172, 24, f, ID_DSC_TESTO, 0);
+    ex_create("button", "Aggiungi", EX_CHILD, w - 148, 190, 132, 26, f, ID_DSC_AGG, 0);
+    ex_create("label", "Esempio: / e /cdrom. Si aggiorna ogni 5 secondi.",
+              EX_CHILD, 16, 222, w - 32, 16, f, 0, 0);
+    ex_create("button", "Salva",   EX_CHILD, w - 196, h - 40, 84, 26, f, ID_DSC_OK, 0);
+    ex_create("button", "Annulla", EX_CHILD, w - 104, h - 40, 84, 26, f, ID_DSC_NO, 0);
+    g_dsc = g_dischi;
+    g_dsc_n = g_dischi_n;
+    dsc_mostra();
+    ex_set_focus(g_dsc_testo);
+    ex_default_proc(f, EXM_PAINT, 0, 0);
+    ex_update(f);
+    while (g_dsc_fatto == 0 && ex_get_message(&m)) ex_dispatch(&m);
+    ex_destroy(f);
+
+    if (g_dsc_fatto == 1) {
+        g_dischi_letti = 1;
+        separatore_salva();
+    } else {
+        dischi_svuota();
+        for (i = 0; i < prima_n; i++) if (prima[i]) dischi_aggiungi(prima[i]);
+    }
+    disponi(g_fin_w, g_fin_h);      /* the second line comes or goes */
+    ridisegna();
+fine:
+    for (i = 0; i < prima_n; i++) free(prima[i]);
+    free(prima);
+}
+
 static void istruzioni(void)
 {
     ex_dlg_avviso("Istruzioni",
@@ -2177,7 +2537,11 @@ static void istruzioni(void)
                   "Fra le icone le frecce si muovono nella griglia e il "
                   "rettangolo parte dallo spazio fra un'icona e l'altra.  Le "
                   "icone dei tipi si scelgono in Impostazioni > Applicazioni, "
-                  "Nuovo tipo.");
+                  "Nuovo tipo.  Opzioni > Spazio dei dischi sceglie le "
+                  "cartelle (per esempio / e /cdrom) di cui la barra in "
+                  "basso dice lo spazio libero e quello totale; una cartella "
+                  "che non e' un punto di montaggio dice anche su quale disco "
+                  "sta, cosi' /cdrom senza CD non passa per il CD.");
 }
 
 static void informazioni(void)
@@ -2691,6 +3055,7 @@ static long proc(ExWindow f, unsigned int msg, unsigned int wp, long lp)
         if (barra_comando(wp))   { stato_aggiorna(); break; }   /* 0.019 */
         if (wp == ID_ISTRUZIONI) { istruzioni();   break; }
         if (wp == ID_VISUALIZZA) { visualizzazione(); break; }
+        if (wp == ID_DISCHI)     { spazio_dischi();   break; }
         if (wp == ID_VISTA_RIGHE || wp == ID_VISTA_GRANDI || wp == ID_VISTA_PICCOLE) {
             vista_cambia(wp == ID_VISTA_GRANDI ? 48 : wp == ID_VISTA_PICCOLE ? 16 : 0);
             break;
@@ -2766,6 +3131,11 @@ static long proc(ExWindow f, unsigned int msg, unsigned int wp, long lp)
         disponi(EX_X(lp), EX_Y(lp));
         break;
 
+    /* (0.020, voce 156) a CD put in or taken out, another program writing */
+    case EXM_TIMER:
+        dischi_guarda();
+        return EX_NO_REDRAW;
+
     /* ! IL SEPARATORE: la fessura fra le due liste e' della finestra, non di
      * un controllo, quindi il bottone premuto li' arriva qui. Finche' resta
      * giu' i movimenti arrivano a chi l'ha ricevuto (vedi EXM_MOUSE_MOVE in
@@ -2820,6 +3190,7 @@ int main(int argc, char **argv)
     }
 
     separatore_leggi();
+    if (!g_dischi_letti) dischi_aggiungi("/");   /* (0.020) the root by default */
 
     g_f = ex_create("window", "File manager",
                   EX_CAPTION | EX_BORDER | EX_CLOSEBOX | EX_RESIZABLE,
@@ -2856,6 +3227,7 @@ int main(int argc, char **argv)
     ex_menu_add_item(g_menu, "Opzioni", "Icone piccole",  ID_VISTA_PICCOLE);
     ex_menu_add_item(g_menu, "Opzioni", "-",              0);
     ex_menu_add_item(g_menu, "Opzioni", "Visualizzazione...", ID_VISUALIZZA);
+    ex_menu_add_item(g_menu, "Opzioni", "Spazio dei dischi...", ID_DISCHI);
 
     ex_menu_add_item(g_menu, "Info", "Istruzioni",      ID_ISTRUZIONI);
     ex_menu_add_item(g_menu, "Info", "Informazioni su", ID_INFO);
@@ -2918,9 +3290,13 @@ int main(int argc, char **argv)
 
     g_stato = ex_create("label", "", EX_CHILD,
                       6, FIN_H - 22, FIN_W - 12, 16, g_f, 0, 0);
+    /* (0.020) the disks' line, created last: ex_redraw draws it alone */
+    g_dischi_et = ex_create("label", "", EX_CHILD | EX_NOWRAP,
+                            6, FIN_H - 22, FIN_W - 12, 16, g_f, 0, 0);
     /* Una larghezza salvata diversa da quella di nascita: si rimette tutto
-     * al suo posto prima che la finestra si veda. */
-    if (g_albero_w != ALBERO_W0 && g_albero && g_elenco) disponi(FIN_W, FIN_H);
+     * al suo posto prima che la finestra si veda. (0.020: and the second
+     * line of the disks, so always) */
+    if (g_albero && g_elenco) disponi(FIN_W, FIN_H);
 
     /* La radice: il nodo senza nome, da cui discende ogni percorso. */
     memset(&g_nodo[0], 0, sizeof(Nodo));
@@ -2943,6 +3319,7 @@ int main(int argc, char **argv)
     ex_set_focus(g_albero);
 
     ridisegna();
+    ex_set_timer(g_f, DISCHI_MS);   /* (0.020, voce 156) */
     printf("filemgr: %s, %u voci\n", g_dir, g_voci);
 
     while (ex_get_message(&m)) ex_dispatch(&m);

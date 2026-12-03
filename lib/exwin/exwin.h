@@ -519,6 +519,9 @@ void       ex_window_frame(ExWindow f, int modo);
 #define EX_POINTER_SIZE_NS  6
 #define EX_POINTER_SIZE_NWSE 7
 #define EX_POINTER_SIZE_NESW 8
+/* (exwin.so 0.041, wserver 0.026) no pointer over this window: a
+ * screensaver. An older server shows the arrow. */
+#define EX_POINTER_NONE     255
 void       ex_window_pointer(ExWindow f, int forma);
 void       ex_pointer_busy(int forma);
 /* (exwin.so 0.039) the pointer's size on the whole screen: 32 or 48 pixels,

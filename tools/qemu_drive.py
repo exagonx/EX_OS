@@ -219,17 +219,42 @@ def vai(mon, tx, ty, a=None, foglio=False):
     mon.rapidi(passi(tx, ty), passo=0.03)
     time.sleep(0.5)
     w, h, b = foto_attesa(mon, foto)
-    punta_x = punta_y = None
-    for yy in range(max(0, ty - 30), min(h, ty + 30)):
-        for xx in range(max(0, tx - 30), min(w, tx + 30)):
-            o = (yy * w + xx) * 3
-            if a[o:o + 3] != b[o:o + 3]:
-                punta_x, punta_y = xx, yy
-                break
-        if punta_x is not None:
-            break
+    # ! A ROW THAT LIGHTS UNDER THE POINTER (pm 0.037, voce 153: the Start
+    # menu's row follows the mouse; a hovered button too) changes a whole band
+    # around the tip: its top edge was taken for the tip and the "correction"
+    # moved the pointer a row away (prova_logo B, 3 December 2026: Esci
+    # clicked Registro di sistema at 32 bits, Avvio missed at 64). A first
+    # changed run wider than 20 pixels is such a band: then the pointer is
+    # moved 3 pixels and the two photos compared - the band stays lit, only
+    # the pointer moves. `spinto` remembers the 3 for the correction.
+    prima = a
+    spinto = 0
+    def primo():
+        for yy in range(max(0, ty - 30), min(h, ty + 30)):
+            for xx in range(max(0, tx - 30), min(w, tx + 30)):
+                o = (yy * w + xx) * 3
+                if prima[o:o + 3] != b[o:o + 3]:
+                    return xx, yy
+        return None, None
+    punta_x, punta_y = primo()
     if punta_x is None:
         return None
+    lungo = punta_x
+    o = (punta_y * w + lungo) * 3
+    while lungo + 1 < w and prima[o + 3:o + 6] != b[o + 3:o + 6]:
+        lungo += 1
+        o += 3
+    if lungo - punta_x + 1 > 20:
+        mon.rapidi(["mouse_move 3 3"], passo=0.05)
+        time.sleep(0.5)
+        w, h, prima = foto_attesa(mon, foto)
+        prima, b = b, prima         # the diff is the same either way round
+        spinto = 3
+        punta_x, punta_y = primo()
+        if punta_x is None:
+            mon.rapidi(["mouse_move -3 -3"], passo=0.05)
+            return None
+    a = prima
     # ! THE POINTER HAS SHAPES (wserver 0.022, voce 139): the first changed
     # pixel is the tip of the arrow and of the hand - the hot spot is one row
     # below, in the middle of that first run - but over a text control it is
@@ -263,8 +288,10 @@ def vai(mon, tx, ty, a=None, foglio=False):
     ddx, ddy = tx - punta_x, ty - punta_y
     if (ddx, ddy) != (0, 0) and ((abs(ddx) <= 15 and abs(ddy) <= 15) or
                                  (0 < ddx <= 40 and 0 < ddy <= 40 and abs(ddx - ddy) <= 2)):
-        mon.rapidi(["mouse_move %d %d" % (tx - punta_x, ty - punta_y)], passo=0.05)
+        mon.rapidi(["mouse_move %d %d" % (ddx - spinto, ddy - spinto)], passo=0.05)
         ULTIMA_CORREZIONE = (ddx, ddy)
+    elif spinto:
+        mon.rapidi(["mouse_move -3 -3"], passo=0.05)
     elif foglio and ULTIMA_CORREZIONE:
         # ! WHILE ROWS ARE DRAGGED the sheet beside the pointer changes too,
         # and its pixels come first: the shortfall of this run is used
@@ -384,10 +411,20 @@ def main():
                 with open(SER, "r", errors="replace") as fh:
                     txt = fh.read()
                 if esc and "LOGO: acceso" in txt and "LOGO: tolto" not in txt:
+                    # ! UNTIL IT GOES, marker or not: kbd.drv may not be
+                    # there yet when the first Esc arrives
+                    # ! EVERY 0.3 s, NOT THROUGH tasti(): its drain waits the
+                    # monitor's 2 s timeout, one Esc every 2.5 s, and on the
+                    # CD sh decides about 2 s after kbd.drv is up - the Esc
+                    # came late, the desktop started and the commands typed
+                    # by the test went nowhere (prova_spazio_dischi, 3
+                    # December 2026). The answers are drained after the loop.
                     try:
-                        mon.tasti(["esc"])
+                        mon.sock.sendall(b"sendkey esc\n")
                     except Exception:
                         pass
+                    time.sleep(0.3)
+                    continue
                 # ! IL MARCATORE SI PUO' SCEGLIERE, e serve davvero: un
                 # sistema INSTALLATO non arriva al prompt della shell, si
                 # ferma su «nome utente:» finche' non si e' creato il primo
@@ -406,6 +443,8 @@ def main():
         else:
             print("TIMEOUT: la shell non ha raggiunto il prompt")
             return 1
+        if esc:
+            mon.drain()
 
         time.sleep(1.0)
         mark = os.path.getsize(SER)
@@ -483,9 +522,10 @@ def main():
             # the screen for a moment - the white flashes of voce 95 - is
             # caught only by many pictures close together.
             elif cmd.startswith("raffica:"):
-                dove, n, passo = (cmd[8:].split("|") + ["100", "0.2"])[:3]
+                # ! NOT `dove`: that is where aspetta: has got to
+                radice, n, passo = (cmd[8:].split("|") + ["100", "0.2"])[:3]
                 for i in range(int(n)):
-                    mon.sock.sendall(("screendump %s%03d.ppm\n" % (dove, i)).encode())
+                    mon.sock.sendall(("screendump %s%03d.ppm\n" % (radice, i)).encode())
                     time.sleep(float(passo))
                 time.sleep(1.0)
                 mon.drain()

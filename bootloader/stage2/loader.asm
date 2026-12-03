@@ -76,15 +76,27 @@
 ; La misura del dischetto, come in bootloader/stage1/boot.asm (-DDISCHETTO=288
 ; per il 2,88 MB: 36 settori per traccia, l'area dei dati piu' avanti). Di
 ; serie e' 1,44 MB e niente cambia.
+; ! IL 2,88 E' QUELLO STANDARD DAL 3 DICEMBRE 2026: cluster di 2 settori,
+; radice di 240 voci, dati dal settore 34 (vedi boot.asm). Il kernel si legge
+; per settori a partire da un cluster e da un settore DENTRO il cluster
+; (kofc): una traccia o un segmento possono finire a meta' di un cluster.
+; Col dischetto da 1,44 (F_SHC = 0) quel codice non si assembla e il
+; caricatore esce identico a prima.
 %ifndef DISCHETTO
 %define DISCHETTO 144
 %endif
 %if DISCHETTO = 288
 %define F_SPT   36
-%define F_DATA  39
+%define F_DATA  34
+%define F_SPC   2
+%define F_SHC   1
+%define F_RENT  240
 %else
 %define F_SPT   18
 %define F_DATA  33
+%define F_SPC   1
+%define F_SHC   0
+%define F_RENT  224
 %endif
 ; ! G_SPT / G_TESTE: the geometry reads are done with. As a floppy they are the
 ; floppy's constants; with GEOMETRIA_BIOS (the USB key images) they are what
@@ -251,7 +263,7 @@ _start:
     ; ---- Cerca KERNEL.BIN nella root dir (0x7E00, 224 entry * 32) --------
     cld                  ; repe cmpsb richiede DF=0 (incremento SI/DI)
     mov  di, 0x7E00
-    mov  cx, 224
+    mov  cx, F_RENT
 .find:
     mov  al, [di]
     test al, al
@@ -291,6 +303,9 @@ _start:
     mov  ax, [di+26]       ; primo cluster
     mov  word [kseg], 0x1000
     mov  word [koff], 0
+%if F_SHC
+    mov  word [kofc], 0
+%endif
 
     ; ---- Carica catena cluster -> 0x10000 (segmento kseg:koff) --------
     ;
@@ -325,7 +340,7 @@ _start:
     mov  [kult], ax
     mov  word [kcnt], 1
 .krun:
-    cmp  word [kcnt], F_SPT
+    cmp  word [kcnt], (F_SPT >> F_SHC)      ; in cluster: una traccia
     jae  .krun_fine
     mov  ax, [kult]
     call fat_next               ; AX = il cluster dopo [kult]
@@ -337,10 +352,21 @@ _start:
     inc  word [kcnt]
     jmp  .krun
 .krun_fine:
+%if F_SHC
+    ; da qui kcnt conta SETTORI: quelli del tratto meno i gia' letti del primo
+    mov  ax, [kcnt]
+    shl  ax, F_SHC
+    sub  ax, [kofc]
+    mov  [kcnt], ax
+%endif
 
     ; ---- LBA del primo settore, e CHS ----------------------------------
     mov  ax, [kprimo]
     sub  ax, 2
+%if F_SHC
+    shl  ax, F_SHC
+    add  ax, [kofc]
+%endif
     add  ax, F_DATA               ; LBA = (cluster - 2) + 33
     xor  dx, dx
     mov  cx, G_SPT
@@ -381,6 +407,10 @@ _start:
     mov  bx, [koff]
     mov  ax, [kprimo]
     sub  ax, 2
+%if F_SHC
+    shl  ax, F_SHC
+    add  ax, [kofc]
+%endif
     add  ax, F_DATA
     mov  [l42_lba], ax
     mov  al, byte [kcnt]
@@ -428,8 +458,22 @@ _start:
     ; un tratto di 18 e un limite di traccia a 10, otto settori per giro non
     ; venivano mai letti. Il kernel si caricava «senza errori» e non partiva —
     ; Stage 2 arrivava a saltarci dentro e li' finiva tutto.
+%if F_SHC
+    ; settori letti piu' quelli gia' letti del primo cluster: i cluster
+    ; finiti si saltano, il resto e' il punto dentro il cluster dopo
+    mov  ax, [kofc]
+    add  ax, [kcnt]
+    mov  cx, ax
+    and  ax, F_SPC - 1
+    mov  [kofc], ax
+    shr  cx, F_SHC
+    mov  ax, [kprimo]
+    or   cx, cx
+    jz   .kload                 ; ancora dentro lo stesso cluster
+%else
     mov  cx, [kcnt]
     mov  ax, [kprimo]
+%endif
 .kavanza:
     call fat_next
     loop .kavanza
@@ -1951,7 +1995,7 @@ rdboot_dal_fat:
     pusha
     cld
     mov  di, 0x7E00
-    mov  cx, 224
+    mov  cx, F_RENT
 .cerca:
     mov  al, [di]
     test al, al
@@ -1995,14 +2039,21 @@ rdboot_dal_fat:
     jz   .non
     mov  dx, ax
     sub  dx, 2
-    add  dx, F_DATA               ; LBA del cluster (un settore)
+%if F_SHC
+    shl  dx, F_SHC
+%endif
+    add  dx, F_DATA               ; LBA del cluster (F_SPC settori)
     cmp  word [rdm_n], 0
     je   .nuova
     mov  cx, [bx]
     add  cx, [bx+4]
     cmp  cx, dx                   ; continua la voce precedente?
     jne  .nuova
+%if F_SHC
+    add  word [bx+4], F_SPC
+%else
     inc  word [bx+4]
+%endif
     jmp  .avanti
 .nuova:
     cmp  word [rdm_n], RDM_MAX
@@ -2010,7 +2061,7 @@ rdboot_dal_fat:
     add  bx, 6
     mov  [bx], dx
     mov  word [bx+2], 0
-    mov  word [bx+4], 1
+    mov  word [bx+4], F_SPC
     inc  word [rdm_n]
 .avanti:
     call fat_next
@@ -2288,6 +2339,9 @@ rdcnt_s   dw 0            ; i settori chiesti (il BIOS puo' riscrivere il conto)
 ; Il tratto di kernel che si sta leggendo: primo cluster, ultimo, quanti
 ; settori, e il suo CHS.
 kprimo    dw 0
+%if F_SHC
+kofc      dw 0          ; settori gia' letti del cluster kprimo
+%endif
 kult      dw 0
 kcnt      dw 0
 kcil      dw 0

@@ -10641,6 +10641,131 @@ tools/netinst/velocita tolto da netinst.
       17/11, DOPO IL RIAVVIO NELLA 0.343: il telnetd 0.015 dell'avvio, porta
       23, telnet_piu_prova.py 6 su 6.
 
+  157. I DRIVER CON GLI AGGIORNAMENTI, O LE ISTRUZIONI (l'utente, 3/12/2026:
+      "sui pc virtualbox dove sono stati sviluppati i driver audio e video
+      bisogna fare in modo che il driver venga installato con gli
+      aggiornamenti o dare le istruzioni quando viene rilevato che
+      l'hardware non e' tutto supportato").
+      Il caso: sulla .102 ac97.drv conosceva la scheda audio da mesi, ma
+      nessuno l'aveva installata (l'audio lo scrive solo `audio -i`); il
+      video va con la VESA generica. netupdate -check aggiorna i file ma non
+      guarda l'hardware: una macchina gia' installata non riceve mai un
+      driver nuovo per una sua scheda.
+      PROPOSTA (domande-per-domani D27): a ogni netupdate -check la sonda di
+      hwconfig -d -n (quali driver del sistema trovano il loro hardware) e
+      l'elenco PCI; un driver che trova la sua scheda e non e' in
+      kernel.cfg si installa col suo -install (audio -i per l'audio), una
+      scheda che nessun driver conosce si scrive con le istruzioni (help
+      problemi, quale voce la segue).
+      STATO: in coda, aspetta la risposta D27.
+
+  156. LO SPAZIO DEI DISCHI NELLA BARRA DEL FILE MANAGER (l'utente,
+      3/12/2026: "sulla barra in basso deve mostrare le directory scelte in
+      opzioni dove viene mostrato lo spazio disponibile e lo spazio totale,
+      inserendo / e /cdrom mi dara' lo spazio del disco che tiene la root
+      con spazio libero e nel secondo path la dimensione del cdrom").
+      Opzioni > Spazio dei dischi...: un elenco di cartelle (di serie /),
+      tenuto in filemgr.cfg; la barra in basso, accanto al testo di oggi,
+      scrive per ognuna "/: 12,3 GB liberi di 40 GB" con statvfs (SYS_STATFS
+      284 e sys/statvfs.h ci sono gia'), aggiornato a ogni cambio di
+      cartella, dopo copie e cancellazioni e ogni pochi secondi (un CD
+      inserito o tolto). Una cartella che non esiste: "/cdrom: assente".
+      FATTO IL 3/12 (filemgr 0.020): righe "disco = PERCORSO" in filemgr.cfg
+      senza tetto ("dischi = 0" se l'utente le toglie tutte, se no torna /);
+      Opzioni > Spazio dei dischi... (elenco, casella, Aggiungi, Togli,
+      Questa cartella, Salva/Annulla); i dischi su una seconda riga in basso
+      (c'e' solo se ce n'e' almeno uno: in 740 pixel una riga sola teneva
+      la cartella e un disco); una cartella che non e' un punto di montaggio
+      (/proc/mounts) dice "(su /disk)"; /cdrom senza CD dice "assente" (su
+      EX-OS il punto di montaggio esiste solo da montato); un volume in sola lettura dice la misura e "sola
+      lettura"; EXM_TIMER ogni 5 s ridisegna solo la riga e solo se il testo
+      cambia (ex_redraw). Conti in KB con scorrimenti: a 32 bit una
+      divisione a 64 bit vuole __udivdi3 e i programmi non hanno libgcc.
+      Verifica di netupdate (sistema.sh) per filemgr 0.020;
+      tools/prova_spazio_dischi.sh; novita, README.
+      ANCHE: tools/qemu_drive.py vai() - con la riga del menu che si accende
+      sotto il puntatore (voce 153) il bordo della riga accesa era preso per
+      la punta del puntatore e la "correzione" lo spostava di una riga
+      (prova_logo B: Esci cliccava Registro di sistema a 32 bit, Avvio
+      mancato a 64). Ora una prima differenza larga piu' di 20 pixel e' una
+      fascia accesa: si sposta il puntatore di 3 pixel e si confrontano le
+      due foto. Provato sul CD 32 e 64: correzione (10,10), Esci torna al
+      testo.
+      ANCHE: kernel 0.379 (statfs di un ISO da' la misura del PVD); Makefile:
+      scegli e salvaschermo fra le dipendenze del CD (a 32 bit c'era il
+      salvaschermo 0.001 del 25/11); qemu_drive manda l'Esc del logo ogni
+      0,3 s (sul CD arrivava tardi e partiva la scrivania).
+      PROVE: prova_spazio_dischi, prova_logo (17 su 17), prova_menu_passaggio,
+      prova_salvaschermo tutto a posto a 32 e 64 bit.
+      .253: netupdate -check alla 0.379 (82 file), dopo il riavvio l'utente
+      la vede ferma a "[11] 29 ohci", niente ping: DA INDAGARE. Alt+F2
+      non risponde, solo testo (niente logo), ultima riga di ohci.
+      RIPRISTINO (3/12 sera): netupdate 0.059 -kernel-precedente [PUNTO]
+      (scambia kernel.bin e kernel.bin.old e riscrive l'avvio); chiavetta a
+      64 bit sul 2,88 intero (cluster di 2 settori, scelta dell'utente),
+      con /lib/ld-exos.so ed ext4.mod che mancavano. Provato in QEMU.
+      Sulla .253: dalla chiavetta mount hd0p1 /disk, netupdate
+      -kernel-precedente /disk, riavvio dal disco; poi cercare perche'
+      la 0.379 si ferma (dalla 0.376: logo/vga, paging64, priorita').
+      3/12 notte: la chiavetta parte sulla .253 (kernel 0.379, nforce,
+      DHCP, telnet): il kernel 0.379 su quel ferro va. Disco = hd2p1. Nel
+      suo avvio.sh dopo ohci: automount, sis.drv, nv50.drv -avvio
+      1024x768 e -2dservizio (nv50.drv del 2/12, non cambiato). PROVA
+      (scelta dell'utente): righe nv50 tolte (copia in
+      /boot/avvio.sh.prima-prova), riavvio dal disco con la 0.379.
+      CAUSA TROVATA (misurata): senza nv50 parte (in VGA); nv50.drv -modo
+      a mano si pianta subito dopo "framebuffer a +0x800000"; -provamodo
+      (senza video_cambia) va. svga.drv: bootloader "0x0" - netupdate
+      portava allo Stage 2 nuovo solo il byte del modo, non svgacust
+      (1280x1024 dalla lista) -> avvio in testo. Da testo, a 64 bit,
+      video_cambia: FB_SLOT mai dato agli spazi gia' nati, page fault
+      su 0x80fd000000 in disegna_cella, triple fault (riprodotto in QEMU
+      con tools/prove/fbprova.c). Rimedi: netupdate 0.059 porta anche
+      svgacust; kernel 0.380 da' FB_SLOT a tutti i processi (come il 32
+      bit dalla 0.272); provato in QEMU: video_cambia = 0, vivo. Sulla
+      .253: svga.drv 1280x1024, avvio.sh rimesso (con nv50), kernel
+      0.379 ancora: da riavviare e guardare, poi netupdate a 0.380.
+      .253 riavviata: parte in grafica (1280x1024 da Stage 2, poi nv50
+      a 1024x768). L'utente: lampi bianchi sporadici su tutto lo schermo
+      nell'accesso grafico -> accesso 0.002 (ex_default_proc mandava il
+      fondo chiaro prima del blu); da portare con netupdate.
+      STATO: rimedi fatti in QEMU; .253 a posto col 0.379, da aggiornare.
+
+  155. IL VIDEO DI VIRTUALBOX: UN DRIVER DEDICATO (l'utente, 3/12/2026, sul
+      PC .102: "mancano i driver della scheda grafica e della scheda audio").
+      GUARDATO IL 3/12 via telnet: la .102 e' una macchina VirtualBox (Ryzen 5
+      5600X, kernel 0.376 a 64 bit); scheda video 80ee:beef "VirtualBox VGA",
+      oggi guidata dalla VESA generica (svga.drv, kernel.cfg svga = 1024x768);
+      audio 8086:2415 Intel 82801AA AC'97, che ac97.drv conosceva gia' ma
+      nessuno aveva installato (l'audio lo scrive solo `audio -i`).
+      FATTO SULLA .102: `audio -i -muto` - collaudo WAV, MIDI e flusso
+      riusciti, kernel.cfg audio = /dev/ac97.drv; /boot/telnetd.cfg con
+      avvio = root e da = 192.168.0.0/24 (telnetd parte da solo, come
+      chiesto dall'utente).
+      DA DECIDERE (domande-per-domani D26): un driver per l'interfaccia
+      Bochs/BGA di VirtualBox VGA (anche la scheda standard di QEMU: si
+      prova in QEMU), o per VMSVGA (SVGA II, con accelerazione 2D, da
+      scegliere nelle impostazioni della macchina virtuale).
+      STATO: audio e telnet fatti; il video aspetta la scelta.
+
+  154. IL PUNTATORE SPARISCE COL SALVASCHERMO (l'utente, 3/12/2026: "il
+      puntatore del mouse dovrebbe diventare invisibile quando parte lo
+      screensaver"). wserver 0.026: WIN_PUNT_NESSUNO (255, fuori dai numeri
+      delle forme di ex_cursor.h), niente puntatore sopra la finestra che lo
+      chiede; exwin.so 0.041 EX_POINTER_NONE; salvaschermo 0.002 lo chiede
+      per la sua finestra. tools/prova_salvaschermo.sh guarda l'angolo dove
+      il puntatore e' parcheggiato.
+      STATO: fatto (vedi messaggio-commit per le prove).
+
+  153. LA RIGA DEL MENU AVVIO SOTTO IL PUNTATORE SI ACCENDE (l'utente,
+      3/12/2026: "il mouse dovrebbe mostrare la voce selezionata quando si
+      sposta su ogni riga della tendina aperta, come avviene usando i tasti
+      freccia"). pm 0.037: ex_track_mouse_hover sui livelli del menu,
+      EXM_MOUSE_OVER sceglie la riga come le frecce (le frecce ripartono da
+      li'); exwin.so 0.041: una sola riga accesa in un menu - quella del
+      puntatore, o quella scelta coi tasti. tools/prova_menu_passaggio.sh.
+      STATO: fatto (vedi messaggio-commit per le prove).
+
   150. AVVIO COL LOGO E ACCESSO GRAFICO (l'utente, 3/12/2026: "agli utenti
       non servono i messaggi di diagnostica e caricamento"). Chiave logo in
       [kernel] di kernel.cfg, 1 di serie: al posto dei messaggi di
@@ -10698,7 +10823,22 @@ tools/netinst/velocita tolto da netinst.
       aggiornati con netupdate - netupdate aggiunge le chiavi nuove che
       mancano col valore di serie, quelle presenti non le tocca: col prossimo
       netupdate il .253 deve partire con l'interfaccia grafica.
-      STATO: in coda.
+      FATTO IL 3/12 (differenze dal piano qui sopra, scelte nel lavoro):
+      il logo NON e' in rdboot ma in /boot/logo.exl, letto dal kernel al
+      PASSO 13b (prima c'e' gia' la barra); il formato e' tavolozza (fino a
+      256 colori) piu' un blocco EXLZ come rdboot.lz4, la trasparenza
+      risolta da tools/logo-exl.py sul colore dello schermo; il floppy ha una
+      copia leggera (312 righe, 32 colori, 31 KB: "il logo sul floppy non e'
+      indispensabile"). La grafica la accende Stage 2 (byte LOGOMODE, 800x600
+      senza una risoluzione scelta); svga.drv 0.007 con `testo` spegne anche
+      quel byte, netupdate lo porta da uno Stage 2 all'altro. kernel 0.378
+      SYS_LOGO, login 0.009 avvia /exwin/bin/accesso (wserver di root solo
+      per la finestra, poi wserver e pm DELL'UTENTE, wserver 0.025 -resta),
+      sh 0.020 dal CD avvia exwin da root, kbd.drv 0.013 Esc durante il logo
+      = quella volta in testo, netupdate 0.058 aggiunge logo = 1 se manca,
+      install 0.014 copia logo.exl. Le prove premono Esc durante il logo
+      (tools/qemu_drive.py; EXOS_LOGO=1 per lasciarlo), tools/prova_logo.sh.
+      STATO: fatto (vedi messaggio-commit per le prove).
 
   152. PROGRAMMI DEL MENU CHE GIRANO DA ROOT: <root=1> NEL LANCIATORE
       (l'utente, 3/12/2026: "il package manager se eseguito per la prima
@@ -10716,10 +10856,13 @@ tools/netinst/velocita tolto da netinst.
       legge e scrive la chiave, la finestra Applicazioni di Impostazioni ha
       la casella "Parte da root (chiede la password)", netupdate la mette
       nella voce di ExPackage (menu_allinea).
-      DA DECIDERE scrivendolo: <root=1> come detto dall'utente oppure
-      <programroot=1> come le altre chiavi del programma (<programram=>): le
-      due si possono leggere entrambe.
-      STATO: in coda.
+      SCELTA DELL'UTENTE (3/12/2026): <root=1>.
+      FATTO IL 3/12: pm 0.036, exwin.so 0.040, netupdate 0.058; il kernel
+      0.378 ammette root nella cassetta di un wserver (IPC_FILTRO_MIO, come
+      diceva syscall.h) e exwin.so passa EXWIN_SERVER ai programmi avviati
+      da root: ExPackage disegna sulla scrivania dell'utente.
+      tools/prova_menu_root.sh tutto a posto a 32 e 64 bit.
+      STATO: fatto.
 
   151. L'INSTALLATORE GRAFICO (l'utente, 3/12/2026: "serve l'installatore da
       interfaccia grafica che crea tutto l'ambiente e che permette di

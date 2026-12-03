@@ -3427,7 +3427,10 @@ static int spazio_di(int im, VfsSpazio *s)
     switch (m->tipo) {
     case VFS_FS_EXT2: r = ext2_spazio(m->mnt, s); s->tipo = 0xEF53u; break;
     case VFS_FS_FAT:  r = fat_spazio(m->mnt, s);  s->tipo = 0x4d44u; break;
-    case VFS_FS_ISO:  s->sola_lettura = 1; s->tipo = 0x9660u; break;
+    /* (0.379, voce 156) the CD's size from its PVD, in 2048-byte blocks:
+     * the file manager's "/cdrom: 650 MB, sola lettura" */
+    case VFS_FS_ISO:  s->sola_lettura = 1; s->tipo = 0x9660u;
+                      s->dim_blocco = 2048; s->blocchi = iso_blocchi(m->mnt); break;
     case VFS_FS_PROC: s->sola_lettura = 1; s->tipo = 0x9fa0u; break;
     case VFS_FS_FAT12FD: s->tipo = 0x4d44u; break;    /* the boot floppy: no counts */
     default: break;

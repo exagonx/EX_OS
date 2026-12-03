@@ -38,7 +38,7 @@
 #include "libc.h"
 #include "exwin.h"
 
-EX_VERSIONE("salvaschermo", "0.001");
+EX_VERSIONE("salvaschermo", "0.002");   /* 0.002: no pointer while it runs (wserver 0.026) */
 
 #define FOTOGRAMMA_US  33000u       /* about 30 a second */
 #define CELLA          8            /* the circle's coverage grid, in px */
@@ -260,6 +260,8 @@ int main(int argc, char **argv)
 
     g_f = ex_create("window", "", EX_TOPMOST, 0, 0, g_w, g_h, 0, 0, proc);
     if (!g_f) { printf("salvaschermo: non riesco a creare la finestra\n"); return 1; }
+    /* the user, 3 December 2026: the pointer goes away with the screensaver */
+    ex_window_pointer(g_f, EX_POINTER_NONE);
     proc(g_f, EXM_PAINT, 0, 0);
     ex_update(g_f);
 

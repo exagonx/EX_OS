@@ -37,7 +37,7 @@
 #include "exuser.h"
 
 /* +0.001 a ogni modifica: `accesso -version` la stampa. */
-#define VERSIONE_APP "0.001"
+#define VERSIONE_APP "0.002"   /* 0.002: no white flash at a repaint (the .253) */
 EX_VERSIONE("accesso", VERSIONE_APP);
 
 #define FONDO        0x00060A18     /* the night blue of the logo */
@@ -57,6 +57,8 @@ EX_VERSIONE("accesso", VERSIONE_APP);
 #define FATTO_TESTO   4
 
 static ExWindow      g_f, g_nome, g_pass;
+static ExWindow      g_ctl[6];      /* the controls, redrawn by the paint */
+static int           g_n_ctl;
 static unsigned int  g_sw, g_sh;
 static unsigned int *g_logo = 0;        /* scaled, g_lw x g_lh */
 static int           g_lw, g_lh;
@@ -221,17 +223,22 @@ static long proc(ExWindow f, unsigned int msg, unsigned int wp, long lp)
     case EXM_PAINT: {
         int sw = (int)g_sw, sh = (int)g_sh;
 
-        ex_default_proc(f, msg, wp, lp);
-        ex_fill_rect(f, 0, 0, sw, g_cy, FONDO);
-        ex_fill_rect(f, 0, g_cy + CARTA_H, sw, sh - g_cy - CARTA_H, FONDO);
-        ex_fill_rect(f, 0, g_cy, g_cx, CARTA_H, FONDO);
-        ex_fill_rect(f, g_cx + CARTA_W, g_cy, sw - g_cx - CARTA_W, CARTA_H, FONDO);
+        int i;
+
+        /* ! NOT ex_default_proc (0.002, the user on the .253: "lampi bianchi
+         * che appaiono sporadicamente"): it paints the whole window in the
+         * theme's light background and SENDS it (ex_update) before the night
+         * blue goes on - this window is the whole screen, so every repaint
+         * the server asked for was a white flash. The night blue first, the
+         * controls into the same buffer, one ex_update at the end. */
+        ex_fill_rect(f, 0, 0, sw, sh, FONDO);
         if (g_logo) ex_pixmap(f, (sw - g_lw) / 2, g_cy - g_lh - 20, g_lw, g_lh, g_logo, (unsigned int)g_lw);
         ex_draw_raised(f, g_cx, g_cy, CARTA_W, CARTA_H);
         ex_draw_text(f, g_cx + 20, g_cy + 20, "Utente", ex_tema_colore(EX_TC_TESTO));
         ex_draw_text(f, g_cx + 20, g_cy + 56, "Password", ex_tema_colore(EX_TC_TESTO));
         if (g_stato[0]) ex_draw_text(f, g_cx + 20, g_cy + 96, g_stato, 0x00B02020);
         ex_draw_text(f, 16, sh - 24, "EX-OS - Extensible Operating System", TESTO_DEBOLE);
+        for (i = 0; i < g_n_ctl; i++) ex_redraw(g_ctl[i]);
         ex_update(f);
         return 0;
     }
@@ -251,15 +258,21 @@ static int schermata(void)
     g_cx = ((int)g_sw - CARTA_W) / 2;
     g_cy = ((int)g_sh - alto) / 2 + (g_logo ? g_lh + 20 : 0);
 
-    g_f = ex_create("window", "", EX_BACKGROUND, 0, 0, (int)g_sw, (int)g_sh, 0, 0, proc);
+    /* ! NOT EX_BACKGROUND: the server never gives the keys to the
+     * background (it is the desktop's), and here the name is typed. A plain
+     * window with no frame, as big as the screen, alone on it. */
+    g_f = ex_create("window", "", 0, 0, 0, (int)g_sw, (int)g_sh, 0, 0, proc);
     if (!g_f) return FATTO_NIENTE;
     g_nome = ex_create("textbox", "", EX_CHILD, g_cx + 110, g_cy + 16, 250, 24, g_f, ID_NOME, 0);
     g_pass = ex_create("textbox", "", EX_CHILD | EX_PASSWORD, g_cx + 110, g_cy + 52, 250, 24,
                        g_f, ID_PASS, 0);
-    ex_create("button", "Accedi", EX_CHILD, g_cx + CARTA_W - 120, g_cy + 90, 100, 26, g_f, ID_ACCEDI, 0);
-    ex_create("button", "Riga di comando", EX_CHILD, g_cx + 20, g_cy + 136, 136, 26, g_f, ID_TESTO, 0);
-    ex_create("button", "Riavvia", EX_CHILD, g_cx + 166, g_cy + 136, 92, 26, g_f, ID_RIAVVIA, 0);
-    ex_create("button", "Spegni", EX_CHILD, g_cx + 268, g_cy + 136, 92, 26, g_f, ID_SPEGNI, 0);
+    g_n_ctl = 0;
+    g_ctl[g_n_ctl++] = g_nome;
+    g_ctl[g_n_ctl++] = g_pass;
+    g_ctl[g_n_ctl++] = ex_create("button", "Accedi", EX_CHILD, g_cx + CARTA_W - 120, g_cy + 90, 100, 26, g_f, ID_ACCEDI, 0);
+    g_ctl[g_n_ctl++] = ex_create("button", "Riga di comando", EX_CHILD, g_cx + 20, g_cy + 136, 136, 26, g_f, ID_TESTO, 0);
+    g_ctl[g_n_ctl++] = ex_create("button", "Riavvia", EX_CHILD, g_cx + 166, g_cy + 136, 92, 26, g_f, ID_RIAVVIA, 0);
+    g_ctl[g_n_ctl++] = ex_create("button", "Spegni", EX_CHILD, g_cx + 268, g_cy + 136, 92, 26, g_f, ID_SPEGNI, 0);
     ex_set_focus(g_nome);
     proc(g_f, EXM_PAINT, 0, 0);
 
@@ -280,40 +293,55 @@ static int avvia_server(const char *server, const char *c_arg, unsigned int uid,
                     : spawn_utente(sv[0], sv, environ, uid, gid);
 }
 
-/* The server of uid, registered: up to ten seconds. */
+/* ! THE SERVER IS FOLLOWED BY ITS NAME, NOT BY THE PID spawn GAVE: with
+ * -c N wserver is born again on console N and the first process ends at
+ * once (wserver.c, "riparto sulla console"). Waiting for that pid, the
+ * session ended as it began and the login screen's server was still alive
+ * while the user's started. ipc_lookup gives the pid that holds the name. */
+static void nome_server(unsigned int uid, char *nome, size_t max)
+{
+    if (uid == 0) snprintf(nome, max, "wserver");
+    else          snprintf(nome, max, "%u:wserver", uid);
+}
+
+/* The server of uid, registered: up to ten seconds. Its real pid, or 0. */
 static int aspetta_server(unsigned int uid, int pid)
 {
     char nome[32];
-    int  giri, st;
+    int  giri, st, vero, morto = 0;
 
-    if (uid == 0) snprintf(nome, sizeof(nome), "wserver");
-    else          snprintf(nome, sizeof(nome), "%u:wserver", uid);
+    nome_server(uid, nome, sizeof(nome));
     for (giri = 0; giri < 100; giri++) {
-        if (ipc_lookup(nome) > 0) return 1;
-        if (waitpid(pid, &st, WNOHANG) == pid) return 0;     /* died */
+        if ((vero = ipc_lookup(nome)) > 0) {
+            if (!morto) waitpid(pid, &st, WNOHANG);     /* the one that moved */
+            return vero;
+        }
+        if (!morto && waitpid(pid, &st, WNOHANG) == pid) morto = 1;   /* moved, or died */
         usleep(100000);
     }
     return 0;
 }
 
-/* The server ends after a WIN_MSG_SPEGNI; what does not end in five
- * seconds is ended. */
-static void aspetta_fine(int pid)
+/* Until the name is gone (Esci, or WIN_MSG_SPEGNI). limite_ds > 0: that many
+ * tenths of a second, then it is ended. */
+static void aspetta_fine(unsigned int uid, int vero, int limite_ds)
 {
-    int giri, st;
+    char nome[32];
+    int  giri;
 
-    for (giri = 0; giri < 50; giri++) {
-        if (waitpid(pid, &st, WNOHANG) == pid) return;
-        usleep(100000);
+    nome_server(uid, nome, sizeof(nome));
+    for (giri = 0; limite_ds <= 0 || giri < limite_ds; giri++) {
+        if (ipc_lookup(nome) != vero) return;
+        usleep(limite_ds > 0 ? 100000 : 250000);
     }
-    kill(pid, 9);
-    waitpid(pid, &st, 0);
+    if (vero > 0) kill(vero, 9);
+    for (giri = 0; giri < 20 && ipc_lookup(nome) == vero; giri++) usleep(100000);
 }
 
 static void sessione(const char *server, const char *pm, const char *c_arg, unsigned int con)
 {
     char  casa[160], *pv[2];
-    int   srv, p, st;
+    int   srv, p, st, vero;
 
     /* the home, as login makes it: from root, then handed over, 0700 */
     if (g_uid == 0) snprintf(casa, sizeof(casa), "/root");
@@ -329,18 +357,23 @@ static void sessione(const char *server, const char *pm, const char *c_arg, unsi
     setenv("EXOS_ACCESSO", "1", 1);
     if (chdir(casa) != 0) chdir("/");
 
+    /* ! NOT THE LOGIN SCREEN'S SERVER: this process's toolkit wrote its name
+     * in EXWIN_SERVER (exwin.so 0.040), and pm inherited it - "PID 30 (uid
+     * 1000) non puo' scrivere a PID 27", pm without a server */
+    unsetenv("EXWIN_SERVER");
+
     console_utente(1, g_uid);           /* keyboard, mouse, audio: the user's */
     srv = avvia_server(server, c_arg, g_uid, g_gid);
-    if (srv < 0 || !aspetta_server(g_uid, srv)) {
+    vero = srv >= 0 ? aspetta_server(g_uid, srv) : 0;
+    if (!vero) {
         printf("accesso: il server grafico di %s non parte\n", g_utente);
-        if (srv >= 0) aspetta_fine(srv);
         console_utente(2, 0);
         return;
     }
     console_switch(con);
     pv[0] = (char *)pm; pv[1] = 0;
     p = spawn_utente(pv[0], pv, environ, g_uid, g_gid);
-    waitpid(srv, &st, 0);               /* Esci: the session's server ends */
+    aspetta_fine(g_uid, vero, 0);       /* Esci: the session's server ends */
     if (p >= 0 && waitpid(p, &st, WNOHANG) != p) {
         usleep(500000);
         if (waitpid(p, &st, WNOHANG) != p) { kill(p, 9); waitpid(p, &st, 0); }
@@ -355,7 +388,7 @@ int main(int argc, char **argv)
     ConsoleInfo ci;
     VideoInfo   v;
     char        c_arg[8];
-    int         srv, esito;
+    int         srv, esito, vero;
 
     (void)argc;
     if (getuid() != 0) {
@@ -371,9 +404,9 @@ int main(int argc, char **argv)
     setenv("LANG", "C.UTF-8", 0);
 
     srv = avvia_server(server, c_arg, 0, 0);
-    if (srv < 0 || !aspetta_server(0, srv)) {
+    vero = srv >= 0 ? aspetta_server(0, srv) : 0;
+    if (!vero) {
         printf("accesso: il server grafico non parte\n");
-        if (srv >= 0) aspetta_fine(srv);
         return 2;
     }
     console_switch(ci.totale - 1);
@@ -383,7 +416,8 @@ int main(int argc, char **argv)
     printf("accesso: la finestra dell'accesso (%ux%u)\n", g_sw, g_sh);
     esito = g_sw ? schermata() : FATTO_NIENTE;
     ex_shutdown_desktop();
-    aspetta_fine(srv);
+    aspetta_fine(0, vero, 50);          /* gone before the user's starts */
+    unsetenv("EXWIN_SERVER");
 
     switch (esito) {
     case FATTO_DENTRO:
