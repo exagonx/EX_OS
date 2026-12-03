@@ -3165,13 +3165,28 @@ struct rusage {
 
 int getrusage(int chi, struct rusage *uso);
 
-/* getpriority, setpriority (7 November 2026, Mesa): EX-OS has one priority,
- * 0. setpriority to anything else fails with EACCES. Static libc only. */
+/* getpriority, setpriority, nice (kernel 0.377, voce 143): POSIX's nice
+ * -20..19 on the kernel's five classes (< 0 high, 0 normal, 1..10 low,
+ * 11..19 idle); more priority is root's only. Static and shared libc. */
 #define PRIO_PROCESS 0
 #define PRIO_PGRP    1
 #define PRIO_USER    2
 int getpriority(int quale, unsigned int chi);
 int setpriority(int quale, unsigned int chi, int prio);
+int nice(int quanto);
+
+/* The boot logo (kernel 0.378, voce 150). avvio_logo(LOGO_STATO, 0) -> bit 0
+ * logo = 1 in kernel.cfg (graphical login wanted), bit 1 the logo is on the
+ * screen, bit 2 the screen is in graphics; avvio_logo(LOGO_AVANZA, per
+ * thousand) moves its bar; avvio_logo(LOGO_FINE, 0) brings back the text.
+ * -1 and errno on error (EPERM: AVANZA and FINE are root's). */
+#define LOGO_STATO     0
+#define LOGO_AVANZA    1
+#define LOGO_FINE      2
+#define LOGO_VOLUTO    1
+#define LOGO_SCHERMO   2
+#define LOGO_GRAFICA   4
+int avvio_logo(int op, unsigned int val);
 
 /* wait4: waitpid with the child's resource use - EX-OS keeps none, so *uso
  * comes back zeroed (16 October 2026, LLVM's Program.inc). */

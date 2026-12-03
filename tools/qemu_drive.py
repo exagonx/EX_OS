@@ -198,7 +198,11 @@ def passi(dx, dy):
     return v
 
 
-def vai(mon, tx, ty, a=None):
+# the last correction trusted and applied: QEMU's shortfall of this run
+ULTIMA_CORREZIONE = None
+
+
+def vai(mon, tx, ty, a=None, foglio=False):
     """The pointer to (tx, ty) on the screen, and checked.
 
     ! WHERE THE POINTER REALLY IS IS LOOKED AT, not trusted: from the corner,
@@ -255,14 +259,22 @@ def vai(mon, tx, ty, a=None):
     # (ExPackage's Procedi missed by 20 on 20 November 2026): that one is
     # trusted up to 40, anything else only up to 15. Give or take 2 (30
     # November 2026: (19,18) in the Terminal at 32 bits was left uncorrected).
+    global ULTIMA_CORREZIONE
     ddx, ddy = tx - punta_x, ty - punta_y
     if (ddx, ddy) != (0, 0) and ((abs(ddx) <= 15 and abs(ddy) <= 15) or
                                  (0 < ddx <= 40 and 0 < ddy <= 40 and abs(ddx - ddy) <= 2)):
         mon.rapidi(["mouse_move %d %d" % (tx - punta_x, ty - punta_y)], passo=0.05)
+        ULTIMA_CORREZIONE = (ddx, ddy)
+    elif foglio and ULTIMA_CORREZIONE:
+        # ! WHILE ROWS ARE DRAGGED the sheet beside the pointer changes too,
+        # and its pixels come first: the shortfall of this run is used
+        # (puntaf:, 3 December 2026 - the D12 step of prova_rettangolo)
+        mon.rapidi(["mouse_move %d %d" % ULTIMA_CORREZIONE], passo=0.05)
+        return ULTIMA_CORREZIONE
     return (tx - punta_x, ty - punta_y)
 
 
-def punta(mon, testo, dx=0, dy=0, n=0, zona=None):
+def punta(mon, testo, dx=0, dy=0, n=0, zona=None, foglio=False):
     """`punta:<text>[|dx,dy[,n[,x0,y0,x1,y1]]]`: the pointer on the middle of
     a string drawn on the screen (the n-th from the top, 0 = the first, only
     inside the box x0,y0-x1,y1 if given), plus dx, dy.
@@ -285,7 +297,7 @@ def punta(mon, testo, dx=0, dy=0, n=0, zona=None):
     x, y = dove[n]
     tx = max(0, min(w - 1, x + len(testo) * 8 // 2 + dx))
     ty = max(0, min(h - 1, y + 8 + dy))
-    c = vai(mon, tx, ty, a)
+    c = vai(mon, tx, ty, a, foglio)
     print("PUNTA: %r in (%d,%d), puntatore in (%d,%d), %s"
           % (testo, x, y, tx, ty, "corretto di (%d,%d)" % c if c else "non lo vedo"))
     return True
@@ -361,10 +373,21 @@ def main():
         # che c'e' in entrambe le modalita'.
         marca = os.environ.get("EXOS_MARCA", "")
         deadline = time.time() + 90
+        # ! THE BOOT LOGO (kernel 0.378, voce 150): with logo = 1 the CD
+        # starts the desktop and an installed disk the graphical login, and
+        # the tests type into a shell. Esc while the logo is up is "this time
+        # in text", as a person would press it; kbd.drv eats it. EXOS_LOGO=1
+        # leaves the logo alone (tools/prova_logo.sh).
+        esc = os.environ.get("EXOS_LOGO", "") != "1"
         while time.time() < deadline:
             if os.path.exists(SER):
                 with open(SER, "r", errors="replace") as fh:
                     txt = fh.read()
+                if esc and "LOGO: acceso" in txt and "LOGO: tolto" not in txt:
+                    try:
+                        mon.tasti(["esc"])
+                    except Exception:
+                        pass
                 # ! IL MARCATORE SI PUO' SCEGLIERE, e serve davvero: un
                 # sistema INSTALLATO non arriva al prompt della shell, si
                 # ferma su «nome utente:» finche' non si e' creato il primo
@@ -468,12 +491,14 @@ def main():
                 mon.drain()
             # `punta:<testo>[|dx,dy[,n[,x0,y0,x1,y1]]]`: il puntatore sopra una scritta
             # dello schermo, cercata nei pixel (vedi punta()).
-            elif cmd.startswith("punta:"):
-                testo, _, opz = cmd[6:].partition("|")
+            # `puntaf:` the same while rows are dragged (see vai(), foglio)
+            elif cmd.startswith("punta:") or cmd.startswith("puntaf:"):
+                f = cmd.startswith("puntaf:")
+                testo, _, opz = cmd[7 if f else 6:].partition("|")
                 v = [int(z) for z in opz.split(",")] if opz else []
                 v += [0] * (3 - len(v))
                 punta(mon, testo, v[0], v[1], v[2],
-                      tuple(v[3:7]) if len(v) >= 7 else None)
+                      tuple(v[3:7]) if len(v) >= 7 else None, f)
             # `vai:x,y`: il puntatore in (x,y), controllato e corretto (vai()).
             elif cmd.startswith("vai:"):
                 x, y = (int(z) for z in cmd[4:].split(","))

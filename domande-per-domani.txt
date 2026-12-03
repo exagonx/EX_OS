@@ -76,16 +76,6 @@ D8. Le priorita': il kernel ha una priorita' per processo che si possa
     POSIX). Va bene aggiungerla? Si/no.
     Risposta:Si va benissimo
 
-D9. L'ora dalla rete: serve un client SNTP (non c'e').
-    1) Un comando /bin/ntpdate (sntp) e la finestra dell'orologio lo chiama;
-       server di serie pool.ntp.org, cambiabile; all'avvio una volta, se la
-       rete c'e'.
-    2) Solo a mano dalla finestra.
-    CONSIGLIO: 1.
-    E il fuso: oggi EX-OS tiene l'ora del BIOS come ora locale? Se si, la
-    regione serve solo a mostrare l'ora giusta dopo un SNTP (che da' UTC).
-    Risposta: Usa consigliato 1
-
 ---------------------------------------------------------------------------
 VOCE 119 - ETICHETTE COL TESTO PIU' LUNGO DEL LORO SPAZIO
 ---------------------------------------------------------------------------
@@ -146,16 +136,6 @@ D14. La misura secondo lo schermo:
 ---------------------------------------------------------------------------
 VOCE 102 - shutdown NON SPEGNE IL .253 (serve che tu sia davanti)
 ---------------------------------------------------------------------------
-D15. Quando puoi stare davanti al .253 per riaccenderlo? La prova e' pronta
-    (due bit con sonda.drv, poi shutdown). Se si spegne:
-    1) il kernel mette gli stessi due bit prima dello spegnimento sulle
-       macchine nVidia. PRO: piccolo, subito. CONTRO: vale solo per quel
-       chipset.
-    2) un interprete AML per _PTS (come Linux). PRO: vale per tutte le
-       macchine. CONTRO: grande (settimane).
-    CONSIGLIO: 1 adesso, 2 in coda.
-    Risposta:Attualmente è acceso fai 1 adesso e metti in coda il 2 ma da procedere il prima possibile 
-
 ---------------------------------------------------------------------------
 VOCE 101 - PIU' SCHEDE DI RETE INSIEME
 ---------------------------------------------------------------------------
@@ -256,6 +236,32 @@ D20. VOCE 103: LE TRE DECISIONI RIMASTE (spiegate meglio, come chiesto)
 D23. __unix__ nel GCC di EX-OS dopo LibreOffice (voce 144): procedo quando
     LibreOffice converte un documento?
     Risposta:si ma anche prima se è necessario
+
+D25. VOCE 151, L'INSTALLATORE GRAFICO: quattro scelte prima di cominciare.
+    a) IL NOME. 1. "Installa EX-OS" (descrive cosa fa). 2. Un nome della
+       famiglia Ex (es. ExSetup). Consiglio: 1 nel menu e sull'icona, il file
+       /exwin/bin/installa.
+    b) DA DOVE VENGONO I PACCHETTI GRANDI (LibreOffice, Exilla, Exbird, VLC).
+       1. Dalla rete con netupdate, mentre installa. Pro: CD piccolo, sempre
+          l'ultima versione. Contro: senza rete si installa solo la base.
+       2. Dal CD strumenti (DVD da 4 GB). Pro: senza rete. Contro: un disco
+          in piu' da scaricare.
+       3. Tutti e due: dal DVD se c'e', se no dalla rete.
+       Consiglio: 3.
+    c) ACCANTO A WINDOWS.
+       1. Solo disco intero o spazio/partizioni libere. Pro: piu' semplice,
+          niente rischi per i dati di Windows. Contro: chi ha un solo disco
+          con Windows deve fare spazio da solo.
+       2. Anche restringere una partizione NTFS e un menu all'avvio per
+          scegliere il sistema. Pro: come le distribuzioni Linux. Contro:
+          molto lavoro (NTFS va letto e spostato con cura) e il rischio sui
+          dati di Windows.
+       Consiglio: 1 adesso, 2 come voce a parte piu' avanti.
+    d) UEFI. Oggi EX-OS parte col BIOS (o il modo compatibile delle schede
+       UEFI). 1. Solo BIOS per ora. 2. Anche UEFI (un caricatore nuovo e la
+       partizione EFI). Consiglio: 1 per l'installatore, UEFI come voce a
+       parte: tocca il caricatore, non l'installatore.
+    Risposta:
 
 ---------------------------------------------------------------------------
 QUELLO CHE FACCIO DA SOLO (niente domande)

@@ -1314,6 +1314,38 @@ for (uint32_t pi = 0; pi < npages; pi++) {
  *   proc_set_entry(proc, ...);              // imposta entry point reale
  *   proc_set_ready(proc);                   // ora schedulabile
  * ============================================================================= */
+/* =============================================================================
+ * THE PRIORITY CHANGED WHILE A PROCESS LIVES (0.377, voce 143 D8; the user:
+ * yes to the setpriority syscall, for the "Priorita'" of Gestione risorse)
+ *
+ * The run queues are one per class, and runq_remove reads the class from
+ * the process: so a thread in a queue (next != NULL, the running one too)
+ * leaves its queue with the OLD class and goes into the new one. Every
+ * thread of the group, as Windows' task manager does for a program.
+ * ============================================================================= */
+void proc_priorita_gruppo(Process *p, uint32_t prio)
+{
+    uint32_t i, tgid;
+
+    if (p == NULL || prio > PRIO_HIGH) return;
+    tgid = p->tgid;
+    interrupts_disable();
+    for (i = 0; i < g_proc_posti; i++) {
+        Process *q = PROC_POSTO(i);
+        int      in_coda;
+
+        if (q->state == PROC_UNUSED || q->state == PROC_ZOMBIE || q->tgid != tgid) continue;
+        if (q->priority == prio) continue;
+        in_coda = q->next != NULL;
+        if (in_coda) runq_remove(q);
+        q->priority      = prio;
+        q->quantum_total = quantum_table[prio];
+        if (q->quantum > q->quantum_total) q->quantum = q->quantum_total;
+        if (in_coda) runq_add(q);
+    }
+    interrupts_enable();
+}
+
 void proc_set_ready(Process *proc)
 {
     if (proc == NULL || proc->state == PROC_READY) return;
@@ -1325,7 +1357,9 @@ void proc_set_ready(Process *proc)
      * at the first start: the process is in no run queue yet, so the
      * priority can change without moving it (runq_remove reads it). Its
      * threads inherit it (proc_thread_crea). */
-    if (proc->state == PROC_NASCENTE && proc->is_driver && proc->priority == PRIO_NORMAL) {
+    /* 0.377: < HIGH, not == NORMAL - a driver started from a shell under
+     * nice inherits LOW or IDLE (sys_spawn), and a driver must not starve */
+    if (proc->state == PROC_NASCENTE && proc->is_driver && proc->priority < PRIO_HIGH) {
         proc->priority      = PRIO_HIGH;
         proc->quantum       = quantum_table[PRIO_HIGH];
         proc->quantum_total = quantum_table[PRIO_HIGH];

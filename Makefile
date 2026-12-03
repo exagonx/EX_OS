@@ -427,9 +427,9 @@ PROGRAMMI_FLOPPY := shell id date_prog chmod shutdown ls mem stack ps_prog kill_
 # `make verifica-programmi` — che le due ISO eseguono da sole — confronta
 # le liste con il contenuto di bin/ e si ferma dicendo quali mancano.
 # =============================================================================
-PROGRAMMI_CD := sync_prog guardia polltest modulo wifid extaskbar prova64 sha256sum cattura grep readlink aggiungi dmesg smpprova cpu ahci cdinstall swaptest libctest filiprova hello netdetect nettest ping ipcfg dhcp host tcptest tcpserv crypttest ftp ftpswap soccorso scarica telnet telnetd sshd senderror netspeed xcp winprova exwincmd audio netupdate wifi blkscan automount eject fbprova memprova gfedit zip_prog tar_prog runbas_prog shmtest help_prog kbprova
+PROGRAMMI_CD := sync_prog guardia polltest modulo wifid extaskbar prova64 sha256sum cattura grep readlink aggiungi dmesg smpprova cpu ahci cdinstall swaptest libctest filiprova hello netdetect nettest ping ipcfg dhcp host tcptest tcpserv crypttest ftp ftpswap soccorso scarica telnet telnetd sshd senderror netspeed xcp winprova exwincmd audio netupdate wifi blkscan automount eject fbprova memprova gfedit zip_prog tar_prog runbas_prog shmtest help_prog kbprova nice_prog renice_prog
 # Le applicazioni grafiche non stanno in PROGRAMMI_CD: hanno un albero loro.
-PROGRAMMI_EXWIN := exwin_so exdlg_so exsuono_so exzip_so exdb_so eximg_so exfont_so exhttp_so exhtml_so excss_so exjs_so exdom_so wserver pm filemgr exeditor term fontprova finestreprova orologio exbrowser exide archivi calctor pennello immagini exklondike exspider excell exmajong exgo explayer exvolume exwifi expackage exilla exbird vlcapri scegli salvaschermo
+PROGRAMMI_EXWIN := exwin_so exdlg_so exsuono_so exzip_so exdb_so eximg_so exfont_so exhttp_so exhtml_so excss_so exjs_so exdom_so wserver pm filemgr exeditor term fontprova finestreprova orologio accesso exbrowser exide archivi calctor pennello immagini exklondike exspider excell exmajong exgo explayer exvolume exwifi expackage exilla exbird vlcapri scegli salvaschermo
 
 # I driver, con la stessa regola dei programmi. Quelli di base stanno gia'
 # dentro PROGRAMMI_FLOPPY (floppy_drv, kbd_drv): sul floppy servono a
@@ -2717,6 +2717,9 @@ EXWIN_APPLIST := exwin/lib/applicazioni.cfg
 # Con che cosa si apre un file, per estensione: lo legge il file manager
 # (@IMMAGINI). Si copia accanto all'elenco delle applicazioni.
 EXWIN_TIPI    := exwin/lib/tipi.txt
+# (voce 145) the icon of every type, read by exwin.so (ex_file_icon); the
+# icons themselves are in exwin/icon/tipi (tools/tipi-icone.py)
+EXWIN_TIPI    += exwin/lib/tipi-icone.txt
 
 # ! LE ICONE SONO DATI, E L'ISO DEVE DIPENDERNE. Il comando che le copia c'era
 # gia'; la dipendenza no, e la differenza si vede il giorno che si cambia
@@ -3329,6 +3332,30 @@ $(OROLOGIO_BIN): $(EXINFO_SRC) $(EXINFO_HDR) $(OROLOGIO_SRC) $(OROLOGIO_LD) $(EX
 .PHONY: orologio
 orologio: dirs $(OROLOGIO_BIN)
 
+# --- /exwin/bin/accesso: the graphical login (voce 150) ---------------------
+# login runs it after /boot/avvio.sh when kernel.cfg says logo = 1: root's
+# wserver with the login screen, then the session as the user (its own
+# wserver and pm). See the head of the source.
+ACCESSO_SRC := exwin/bin/accesso/accesso.c
+ACCESSO_BIN := $(BUILD_EXWIN_BIN)/accesso
+ACCESSO_LD  := exwin/bin/accesso/accesso.ld
+
+$(ACCESSO_BIN): $(ACCESSO_SRC) $(ACCESSO_LD) $(EXUSER_SRC) $(EXUSER_HDR) $(EXWIN_SO) \
+             $(EXLIB_HDR) $(EXWIN_HDR) $(WIN_PROTO) $(LIBC_HDR) $(LIBC_DIN) \
+             $(LIBC_START) $(SEGNO_FLAG)
+	@echo "=== Compilazione /exwin/bin/accesso ==="
+	@mkdir -p $(BUILD_EXWIN_BIN) $(BUILD_OBJ)
+	$(CC) $(CFLAGS_USER) -I lib/include -I lib/exwin -I lib/exuser -I drivers/wserver -I drivers/kbd -c $(ACCESSO_SRC) -o $(BUILD_OBJ)/accesso_main.o
+	$(CC) $(CFLAGS_USER) -I lib/include -I lib/exuser -I drivers/kbd -c $(EXUSER_SRC) -o $(BUILD_OBJ)/accesso_user.o
+	$(CC) -m32 -c $(LIBC_START)            -o $(BUILD_OBJ)/accesso_start.o
+	$(LD) -m $(CROSS_LD_EMU) -nostdlib --gc-sections $(LD_DIN) \
+	    $(BUILD_OBJ)/accesso_start.o $(BUILD_OBJ)/accesso_main.o \
+	    $(EXWIN_SO) $(BUILD_OBJ)/accesso_user.o $(LIBC_DIN) -o $@
+	@echo "[OK] accesso compilato: $@"
+
+.PHONY: accesso
+accesso: dirs $(ACCESSO_BIN)
+
 # --- /exwin/bin/attesa: "loading, please wait" for big programs -------------
 # (17 October 2026, @ATTESA-CARICAMENTO) ex_spawn_program sends every program
 # file of 8 MB or more through it: a box with an animated hourglass that
@@ -3520,7 +3547,7 @@ exbrowser browser: dirs $(BROWSER_BIN)
 # dentro: senza, le applicazioni finirebbero sull'immagine e la libreria no —
 # tre programmi che partono e si fermano subito dicendo che non la trovano.
 EXWIN_OUT := $(PM_BIN) $(FILEMGR_BIN) $(EDIT_BIN) $(TERM_BIN) $(FONTPROVA_BIN) $(FINPROVA_BIN) \
-             $(OROLOGIO_BIN) $(ATTESA_BIN) $(BROWSER_BIN) $(EXIDE_BIN) $(ARCHIVI_BIN) $(CALCTOR_BIN) \
+             $(OROLOGIO_BIN) $(ACCESSO_BIN) $(ATTESA_BIN) $(BROWSER_BIN) $(EXIDE_BIN) $(ARCHIVI_BIN) $(CALCTOR_BIN) \
              $(PENNELLO_BIN) $(IMMAGINI_BIN) $(EXPLAYER_BIN) $(EXVOLUME_BIN) $(EXWIFI_BIN) $(EXPACKAGE_BIN) $(GIOCHI_BIN) \
              $(EXHTTP_SO) \
              $(EXWIN_SO) $(EXDLG_SO) $(EXZIP_SO) $(EXSUONO_SO) $(EXDB_SO) \
@@ -4158,6 +4185,40 @@ $(KBPROVA_BIN): $(KBPROVA_SRC) $(KBPROVA_LD) $(LIBC_HDR) $(LIBC_DIN) $(LIBC_STAR
 
 .PHONY: kbprova
 kbprova: dirs $(KBPROVA_BIN)
+
+# --- /bin/nice: un comando con un'altra priorita' (kernel 0.377, voce 143 D8) ---
+NICE_SRC := bin/nice/nice.c
+NICE_BIN := $(BUILD_BIN_CD)/nice
+NICE_LD  := bin/nice/nice.ld
+
+$(NICE_BIN): $(NICE_SRC) $(NICE_LD) $(LIBC_HDR) $(LIBC_DIN) $(LIBC_START) $(SEGNO_FLAG)
+	@echo "=== Compilazione /bin/nice ==="
+	@mkdir -p $(BUILD_BIN_CD) $(BUILD_OBJ)
+	$(CC) $(CFLAGS_USER) -I lib/include -c $(NICE_SRC) -o $(BUILD_OBJ)/nice_main.o
+	$(CC) -m32 -c $(LIBC_START)                          -o $(BUILD_OBJ)/nice_start.o
+	$(LD) -m $(CROSS_LD_EMU) -nostdlib --gc-sections $(LD_DIN) \
+	    $(BUILD_OBJ)/nice_start.o $(BUILD_OBJ)/nice_main.o $(LIBC_DIN) -o $@
+	@echo "[OK] nice compilato: $@"
+
+.PHONY: nice_prog
+nice_prog: dirs $(NICE_BIN)
+
+# --- /bin/renice: la priorita' di un processo che gira (kernel 0.377, voce 143 D8) ---
+RENICE_SRC := bin/renice/renice.c
+RENICE_BIN := $(BUILD_BIN_CD)/renice
+RENICE_LD  := bin/renice/renice.ld
+
+$(RENICE_BIN): $(RENICE_SRC) $(RENICE_LD) $(LIBC_HDR) $(LIBC_DIN) $(LIBC_START) $(SEGNO_FLAG)
+	@echo "=== Compilazione /bin/renice ==="
+	@mkdir -p $(BUILD_BIN_CD) $(BUILD_OBJ)
+	$(CC) $(CFLAGS_USER) -I lib/include -c $(RENICE_SRC) -o $(BUILD_OBJ)/renice_main.o
+	$(CC) -m32 -c $(LIBC_START)                          -o $(BUILD_OBJ)/renice_start.o
+	$(LD) -m $(CROSS_LD_EMU) -nostdlib --gc-sections $(LD_DIN) \
+	    $(BUILD_OBJ)/renice_start.o $(BUILD_OBJ)/renice_main.o $(LIBC_DIN) -o $@
+	@echo "[OK] renice compilato: $@"
+
+.PHONY: renice_prog
+renice_prog: dirs $(RENICE_BIN)
 
 # ! IL BERSAGLIO STA DOPO LE VARIABILI, e ci sono gia' cascato tre volte in
 # questo file: con `:=` make espande quando LEGGE la riga, quindi un
@@ -6388,7 +6449,14 @@ $(RDBOOT_LZ4): Makefile $(PROGRAMMI_FLOPPY_OUT) $(MOD_EXT4_OUT) $(EHCI_OUT) $(OH
 .PHONY: rdboot
 rdboot: $(RDBOOT_LZ4)
 
-$(FLOPPY_IMG): Makefile $(STAGE1_BIN) $(STAGE2_BIN) $(KERNEL_BIN) $(RDBOOT_LZ4) \
+# --- /boot/logo.exl: the boot logo (voce 150) -------------------------------
+# From the PNG WITH the writing EX-OS (the user's choice), in the form the
+# kernel reads by itself: palette + EXLZ block (tools/logo-exl.py).
+LOGO_EXL := $(BUILD_DIR)/logo.exl
+$(LOGO_EXL): ex_os_logo/exos_logo_trasparente.png tools/logo-exl.py tools/lz4exos.py | dirs
+	@python3 tools/logo-exl.py ex_os_logo/exos_logo_trasparente.png $@
+
+$(FLOPPY_IMG): Makefile $(STAGE1_BIN) $(STAGE2_BIN) $(KERNEL_BIN) $(RDBOOT_LZ4) $(LOGO_EXL) \
                boot/kernel.cfg boot/kernel.txt \
                $(TOOLS_DIR)/mkfloppy.sh \
                | dirs
@@ -8409,7 +8477,7 @@ BINARI_SOLO_CD := $(SYNC_BIN) $(GUARDIA_BIN) $(WIFID_BIN) $(EXTASKBAR_BIN) $(PRO
                   $(AUDIO_BIN) $(NETUPDATE_BIN) $(WIFI_BIN) $(BLKSCAN_BIN) $(BLKPROVA_BIN) $(AUTOMOUNT_BIN) \
                   $(EJECT_BIN) $(FTPSWAP_BIN) $(SOCCORSO_BIN) $(SHMTEST_BIN) \
                   $(FBPROVA_BIN) $(MEMPROVA_BIN) $(GFEDIT_BIN) $(ZIP_BIN) $(TAR_BIN) $(GZIP_BIN) $(GUNZIP_BIN) $(RUNBAS_BIN) \
-                  $(HELP_BIN) $(KBPROVA_BIN)
+                  $(HELP_BIN) $(KBPROVA_BIN) $(NICE_BIN) $(RENICE_BIN)
 # ! QUESTA LISTA E' LA DIPENDENZA DELL'ISO, E VA TENUTA ALLINEATA A
 # DRIVER_CD. Sono due elenchi della stessa cosa: DRIVER_CD dice COSA
 # COSTRUIRE (nomi di bersagli .PHONY), questo dice DA COSA DIPENDE L'IMMAGINE
@@ -8496,7 +8564,7 @@ $(ISOX_IMG): Makefile $(FLOPPY_IMG) $(RDBOOT_LZ4) $(MOD_EXT4_OUT) boot/autoexec.
              $(PROVA_WAV) $(PROVA_MID) \
              $(WSERVER_OUT) \
              $(BINARI_SOLO_CD) $(ISO_MKISO) README.md README.it.md \
-             gpl-2.0.txt boot/kernel.cfg boot/kernel.txt boot/help.txt \
+             gpl-2.0.txt boot/kernel.cfg boot/kernel.txt boot/help.txt $(LOGO_EXL) \
              boot/telnetd.cfg \
              | verifica-programmi verifica-dipendenze-cd
 	@echo "=== Creazione CD di EX-OS (avviabile) ==="
@@ -8632,6 +8700,8 @@ $(ISOX_IMG): Makefile $(FLOPPY_IMG) $(RDBOOT_LZ4) $(MOD_EXT4_OUT) boot/autoexec.
 	@# La spiegazione delle voci del .cfg. Il kernel non la legge: sta
 	@# accanto al file che descrive perche' e' li' che serve.
 	@cp boot/kernel.txt $(ISOX_ROOT)/boot/kernel.txt
+	@# The boot logo (voce 150): the kernel reads it from /boot of the CD.
+	@cp $(LOGO_EXL) $(ISOX_ROOT)/boot/logo.exl
 	@# Il testo che /bin/help sfoglia: senza, `help` non ha niente da dire.
 	@cp boot/help.txt $(ISOX_ROOT)/boot/help.txt
 	@# La configurazione del servitore telnet: porta, shell, chi entra e da

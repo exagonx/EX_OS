@@ -369,6 +369,11 @@ ExAppMenu *ex_appmenu_load(const char *path, char *err, unsigned int errlen)
             if (ex_appmenu_set(prog, EX_APP_ICON, val)) { perche = "riga %d: memoria finita%s"; break; }
         } else if (am_ugual(nome, "programram")) {
             if (!val || am_numero(val, &prog->ram)) { perche = "riga %d: <programram=...> vuole i megabyte%s"; break; }
+        } else if (am_ugual(nome, "root")) {
+            unsigned int si = 1;
+
+            if (val && am_numero(val, &si)) { perche = "riga %d: <root=...> vuole 1 o 0%s"; break; }
+            prog->root = si != 0;
         } else if (am_ugual(nome, "autostart")) {
             unsigned int sec = 0;
 
@@ -575,6 +580,7 @@ static void am_scrivi_gruppo(AmBuf *o, const ExAppNode *g, int liv)
         am_campo(o, liv + 1, "programpath", c->path ? c->path : "");
         if (c->icon) am_campo(o, liv + 1, "programicon", c->icon);
         if (c->ram) { snprintf(num, sizeof(num), "%u", c->ram); am_campo(o, liv + 1, "programram", num); }
+        if (c->root) am_campo(o, liv + 1, "root", "1");
         if (c->autostart == 0) { am_rientro(o, liv + 1); am_testo(o, "<autostart>\n"); }
         else if (c->autostart > 0) {
             snprintf(num, sizeof(num), "%d", c->autostart);
@@ -608,7 +614,8 @@ static int am_testo_tutto(const ExAppMenu *m, AmBuf *po)
         "# chiunque con un editore di testo: contano le etichette, non il rientro.\n"
         "# <submenu=Nome> ... </submenu> e' un gruppo, anche dentro un altro;\n"
         "# <program> ha <programname=>, <programpath=>, <programicon=>, <programram=MB>\n"
-        "# e <autostart> (parte con la scrivania) o <autostart=secondi>.\n"
+        "# e <autostart> (parte con la scrivania) o <autostart=secondi>;\n"
+        "# <root=1>: parte da root, chiedendo la password dell'utente.\n"
         "# <hiddenprogram> come <mainmenu>, ma le voci non si vedono nel menu.\n"
         "# Nei valori < > & si scrivono &lt; &gt; &amp;\n"
         "<mainmenu>\n");
@@ -700,6 +707,9 @@ static int am_unisci(ExAppMenu *d, const ExAppMenu *s, const ExAppNode *sroot, c
         x = ex_appmenu_find(d, c->path);
         if (x) {
             if ((how & EX_MERGE_AUTOSTART) && c->autostart >= 0) x->autostart = c->autostart;
+            /* (0.040, voce 152) the system's menu says a program needs root:
+             * that is a fact about the program, not a taste of the user */
+            if (c->root) x->root = 1;
             if ((how & EX_MERGE_HIDDEN) && am_in(x, &d->hidden) != (sroot == &s->hidden) &&
                 (in = am_catena(droot, sroot, c->parent)) != 0)
                 ex_appmenu_move(x, in, in->last);
@@ -712,6 +722,7 @@ static int am_unisci(ExAppMenu *d, const ExAppMenu *s, const ExAppNode *sroot, c
         ex_appmenu_set(x, EX_APP_PATH, c->path);
         ex_appmenu_set(x, EX_APP_ICON, c->icon);
         x->ram = c->ram;
+        x->root = c->root;
         x->autostart = c->autostart;
         if (c->other) x->other = strdup(c->other);
         n++;

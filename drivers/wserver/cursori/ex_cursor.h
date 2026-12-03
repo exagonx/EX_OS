@@ -42,6 +42,12 @@ typedef struct {
 } ex_cursor_def_t;
 
 extern const ex_cursor_def_t ex_cursor_defs[EX_CUR_COUNT];
+/* (3/12/2026, voce 139 D14) the same shapes at 48 px for large screens, and
+ * the table in use: ex_cursor_size(32 or 48) switches it; everything in
+ * ex_cursor.c and the server draws from ex_cursor_tab. */
+extern const ex_cursor_def_t ex_cursor_defs48[EX_CUR_COUNT];
+extern const ex_cursor_def_t *ex_cursor_tab;
+void ex_cursor_size(unsigned int side);
 
 /* Formato del framebuffer (ordine dei byte in memoria, little-endian) */
 typedef enum {

@@ -101,7 +101,7 @@ enum {
     Q_RADICE, Q_MEMINFO, Q_CPUINFO, Q_STAT, Q_UPTIME, Q_MOUNTS, Q_VERSION, Q_DISCO,
     Q_INTERRUPTS, Q_PILE,
     Q_PID, Q_P_STAT, Q_P_STATUS, Q_P_CMDLINE, Q_P_EXE, Q_P_CWD, Q_P_LIMITS,
-    Q_P_FD, Q_P_FD_N, Q_P_TASK, Q_T, Q_T_STAT, Q_T_STATUS
+    Q_P_FD, Q_P_FD_N, Q_P_TASK, Q_T, Q_T_STAT, Q_T_STATUS, Q_T_SYSCALL, Q_T_WCHAN
 };
 
 typedef struct {
@@ -221,6 +221,8 @@ static int capisci(const char *s, Dove *d)
         if (l == 0) return 0;
         if (uguale(s, l, "stat"))        d->cosa = Q_T_STAT;
         else if (uguale(s, l, "status")) d->cosa = Q_T_STATUS;
+        else if (uguale(s, l, "syscall")) d->cosa = Q_T_SYSCALL;
+        else if (uguale(s, l, "wchan"))   d->cosa = Q_T_WCHAN;
         else return ERR(ENOENT);
         s += l;
         return pezzo(&s) ? ERR(ENOTDIR) : 0;
@@ -527,7 +529,14 @@ static void f_p_stat(Usc *u, const Process *p, int gruppo)
     voce(u, "", p->tgid, " ");
     voce(u, "", p->tgid, " 0 -1 0 0 0 0 0 ");      /* session .. cmajflt */
     voce(u, "", tempo(p, gruppo), " 0 0 0 ");       /* utime stime cutime cstime */
-    voce(u, "", p->priority, " 0 ");                /* priority nice */
+    {   /* priority nice (0.377): 20 + nice as Linux, nice -20 .. 19 */
+        int n = p->priority == PRIO_IDLE ? 19 : p->priority == PRIO_LOW ? 10 :
+                p->priority == PRIO_HIGH ? -10 : p->priority == PRIO_RT ? -20 : 0;
+
+        voce(u, "", (uint64_t)(20 + n), " ");
+        if (n < 0) { metti(u, '-'); n = -n; }
+        voce(u, "", (uint64_t)n, " ");
+    }
     voce(u, "", n_fili(p->tgid), " 0 ");            /* num_threads itrealvalue */
     voce(u, "", p->created_tick, " 0 0");           /* starttime vsize rss */
     for (k = 25; k <= 38; k++) testo(u, " 0");
@@ -565,6 +574,55 @@ static void f_p_status(Usc *u, const Process *p)
         }
         metti(u, '\n');
     }
+}
+
+/* =============================================================================
+ * WHERE A THREAD STANDS (voce 144 D17, 3 December 2026; the user: the
+ * procfs way, if the kernel does not grow too much)
+ *
+ * LibreOffice said "pronto" and stood still, and nothing said where its
+ * threads were. syscall is Linux's file: "nr a1 a2 a3 a4 a5 0 sp pc" while
+ * the thread is inside a system call, "-1 sp pc" when it entered the kernel
+ * for something else (a timer, a fault), "running" on a processor now. All
+ * from the frame its last entry left at the top of its kernel stack. wchan
+ * is the address the thread sleeps on (attesa_dove: a futex, a lock), 0 if
+ * none - Linux writes a function's name there, here there is no name to
+ * give. Only for the thread's owner and root, as the rest of /proc/PID.
+ * ============================================================================= */
+static void esa(Usc *u, uint64_t v)
+{
+    char b[20];
+    int  n = 0;
+
+    testo(u, "0x");
+    do { b[n++] = "0123456789abcdef"[v & 15u]; v >>= 4; } while (v);
+    while (n > 0) metti(u, b[--n]);
+}
+
+static void f_t_syscall(Usc *u, const Process *t)
+{
+    const InterruptFrame *f;
+
+    if (t->state == PROC_RUNNING) { testo(u, "running\n"); return; }
+    if (!t->kernel_stack_top || t->state == PROC_ZOMBIE) { testo(u, "-1 0x0 0x0\n"); return; }
+    f = (const InterruptFrame *)(uintptr_t)(t->kernel_stack_top - sizeof(InterruptFrame));
+    /* ! ONLY A FRAME THAT CAME FROM RING 3: a kernel task (PID 1 at 64 bit)
+     * has none at the top of its stack, and its bytes read as sp 0x200 */
+    if ((f->cs & 3) != 3) { testo(u, "-1 0x0 0x0\n"); return; }
+    if (f->int_no == 0x80) {
+        num(u, (uint64_t)FR_NUM(f));
+        metti(u, ' '); esa(u, FR_A1(f));
+        metti(u, ' '); esa(u, FR_A2(f));
+        metti(u, ' '); esa(u, FR_A3(f));
+        metti(u, ' '); esa(u, FR_A4(f));
+        metti(u, ' '); esa(u, FR_A5(f));
+        testo(u, " 0x0");
+    } else {
+        testo(u, "-1");
+    }
+    metti(u, ' '); esa(u, FR_SP(f));
+    metti(u, ' '); esa(u, FR_IP(f));
+    metti(u, '\n');
 }
 
 static void riga_limite(Usc *u, const char *nome, const char *cifre, const char *unita)
@@ -650,6 +708,8 @@ int procfs_read(const char *interno, void *buf, uint32_t size, uint32_t offset)
     case Q_P_FD_N:    voce(&u, "fd:", FDV(d.p, d.fd).type, ""); break;
     case Q_T_STAT:    f_p_stat(&u, d.t, 0); break;
     case Q_T_STATUS:  f_p_status(&u, d.t); break;
+    case Q_T_SYSCALL: f_t_syscall(&u, d.t); break;
+    case Q_T_WCHAN:   esa(&u, d.t->attesa_dove); metti(&u, '\n'); break;
     default:          return ERR(EISDIR);
     }
     return (int)u.scritti;
@@ -726,7 +786,9 @@ int procfs_readdir(const char *interno, VfsDirEntry *out, uint32_t cap, uint32_t
         return (int)n;
     case Q_T:
         if (voce_dir(&visti, da, cap, out, &n, "stat", 0, 0)) return (int)n;
-        voce_dir(&visti, da, cap, out, &n, "status", 0, 0);
+        if (voce_dir(&visti, da, cap, out, &n, "status", 0, 0)) return (int)n;
+        if (voce_dir(&visti, da, cap, out, &n, "syscall", 0, 0)) return (int)n;
+        voce_dir(&visti, da, cap, out, &n, "wchan", 0, 0);
         return (int)n;
     default:
         return ERR(ENOTDIR);

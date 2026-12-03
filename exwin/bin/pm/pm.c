@@ -41,7 +41,7 @@
 #include "wifid_proto.h"      /* the WiFi icon (@WIFI) */
 
 /* +0.001 a ogni modifica: `pm -version` la stampa. Vedi EX_VERSIONE in libc.h. */
-#define VERSIONE_APP "0.034"
+#define VERSIONE_APP "0.036"   /* 0.036: <root=1> in the menu, the password asked before starting (voce 152); 0.035: la misura del puntatore in Impostazioni > Scrivania (voce 139 D14) */
 EX_VERSIONE("pm", VERSIONE_APP);
 
 #define BARRA_H     28
@@ -67,6 +67,7 @@ EX_VERSIONE("pm", VERSIONE_APP);
 #define ID_VEDI_OROLOGIO 117     /* @AVVIO-SCRIVANIA: l'orologio nella barra */
 #define ID_VEDI_VOLUME   118     /* e l'icona del volume */
 #define ID_VEDI_ICONE    119     /* the icons beside the menu's entries (voce 80) */
+#define ID_PUNT_MISURA   125     /* (0.035) the pointer's size */
 /* the screen saver (voce 116) */
 #define ID_SS_TIPO       120
 #define ID_SS_MINUTI     121
@@ -82,6 +83,10 @@ EX_VERSIONE("pm", VERSIONE_APP);
 #define ID_A_LISTA       151
 #define ID_A_SCEGLI      152
 #define ID_A_PREDEF      153
+#define ID_A_NUOVO       154     /* (0.035, voce 145) Nuovo tipo... */
+#define ID_NT_LISTA      160     /* its window: the icons */
+#define ID_NT_OK         161
+#define ID_NT_NO         162
 /* the question after a trial reboot */
 #define ID_P_TIENI       140
 #define ID_P_TORNA       141
@@ -103,6 +108,7 @@ EX_VERSIONE("pm", VERSIONE_APP);
 #define ID_M_SALVA    14
 #define ID_M_APPLICA  15
 #define ID_M_CHIUDI   16
+#define ID_M_ROOT     17   /* (0.036, voce 152) <root=1> */
 
 #define GEST_W      640
 #define GEST_H      440
@@ -321,7 +327,7 @@ static void elenco_carica(void)
  * its tree item.
  * ============================================================================= */
 static ExWindow   g_gest = 0, g_g_albero, g_g_nome, g_g_perc, g_g_icona, g_g_ram,
-                  g_g_auto, g_g_sec, g_g_nasc, g_g_anteprima, g_g_stato;
+                  g_g_auto, g_g_sec, g_g_nasc, g_g_anteprima, g_g_stato, g_g_root;
 static ExWindow   g_g_perc_sf, g_g_icona_sf;
 static ExAppMenu *g_ed = 0;
 static ExAppNode *g_ed_sel = 0;
@@ -434,6 +440,8 @@ static void gest_scheda(ExAppNode *n)
     snprintf(num, sizeof(num), "%d", prog && n->autostart > 0 ? n->autostart : 0);
     ex_set_text(g_g_sec, num);
     ex_set_checked(g_g_nasc, (prog || gruppo) && nascosto(n));
+    ex_set_checked(g_g_root, prog && n->root);
+    ex_enable(g_g_root, prog);
     ex_enable(g_g_nome, prog || gruppo);
     ex_enable(g_g_perc, prog);
     ex_enable(g_g_perc_sf, prog);
@@ -471,6 +479,7 @@ static int gest_scheda_prendi(void)
         if (strcmp(ic ? ic : "", n->icon ? n->icon : "") != 0) { ex_appmenu_set(n, EX_APP_ICON, ic); g_ed_cambiato = 1; }
         if (ram != n->ram) { n->ram = ram; g_ed_cambiato = 1; }
         if (au != n->autostart) { n->autostart = au; g_ed_cambiato = 1; }
+        if (ex_is_checked(g_g_root) != (n->root != 0)) { n->root = ex_is_checked(g_g_root); g_ed_cambiato = 1; }
     }
     return 1;
 }
@@ -713,6 +722,8 @@ static void gest_apri(void)
               g_gest, 0, 0);
     g_g_nasc = ex_create("checkbox", "Nascosto: non nel menu", EX_CHILD, cx, 220, cw, 20,
                          g_gest, ID_M_NASC, 0);
+    g_g_root = ex_create("checkbox", "Parte da root (chiede la password)", EX_CHILD, cx, 246, cw, 20,
+                         g_gest, ID_M_ROOT, 0);
 
     ex_create("button", "Nuovo gruppo", EX_CHILD, 8, GEST_H - 98, 120, 26, g_gest, ID_M_GRUPPO, 0);
     ex_create("button", "Nuovo programma", EX_CHILD, 134, GEST_H - 98, 140, 26, g_gest, ID_M_PROG, 0);
@@ -1347,6 +1358,14 @@ static ExWindow g_impost_suono = 0;
  * scrivania - e lo dice la finestra. */
 static int      g_vedi_orologio = 1, g_vedi_volume = 1;
 static ExWindow g_impost_orologio = 0, g_impost_volume = 0, g_impost_icone = 0;
+/* (0.035, voce 139 D14) the pointer's size: 0 automatic (48 above 1600
+ * pixels of width), 32, 48; `puntatore` in pm.cfg, sent to the server */
+static ExWindow g_impost_punt = 0;
+static int      g_punt_misura = 0;
+static const char *const PUNT_VOCI[3] = {
+    "Automatica (48 sopra i 1600 pixel)", "Normale (32 pixel)", "Grande (48 pixel)"
+};
+static const int PUNT_LATI[3] = { 0, 32, 48 };
 static ExWindow g_barra_f = 0;      /* la barra, per ridisegnarla da qui */
 
 /* =============================================================================
@@ -1463,6 +1482,19 @@ static void app_lista_fai(unsigned int tieni)
         if (strcmp(g_tipi[i].gruppo, g)) continue;
         app_riga_testo(&g_tipi[i], r, sizeof(r));
         ex_list_add(g_a_lista, r);
+        /* (0.035, voce 145) the type's icon, the file manager's own */
+        {
+            size_t l = strlen(g_tipi[i].tipo);
+
+            if (!strcmp(g_tipi[i].tipo, "/"))
+                ex_list_set_icon(g_a_lista, (unsigned int)g_a_righe, ex_file_icon("", S_IFDIR, 16));
+            else if (l && g_tipi[i].tipo[l - 1] != ':') {
+                char n[24];
+
+                snprintf(n, sizeof(n), "x.%s", g_tipi[i].tipo);
+                ex_list_set_icon(g_a_lista, (unsigned int)g_a_righe, ex_file_icon(n, 0, 16));
+            }
+        }
         g_a_riga[g_a_righe++] = i;
     }
     if (g_a_righe) ex_list_select(g_a_lista, tieni < (unsigned int)g_a_righe ? tieni : 0);
@@ -1510,6 +1542,129 @@ static void app_cambia(int scegli)
     }
     app_tipi_leggi();
     app_lista_fai(s);
+    app_dico(msg);
+}
+
+/* =============================================================================
+ * NUOVO TIPO (0.035, voce 145, D3; the user: "se un giorno ci fosse un nuovo
+ * tipo si dovrebbe poter aggiungere dalla finestra opzioni tipi di file")
+ *
+ * Three questions: the extensions, the icon - picked from the icons of
+ * /exwin/icon/tipi shown big, the list's icon view - and the program, which
+ * may wait. The icon goes in /boot/tipi-icone.cfg (ex_file_icon_set), the
+ * program in /boot/tipi.cfg (ex_type_set): the type shows among "Altri".
+ * Both files are root's, as the programs' choices are.
+ * ============================================================================= */
+static int g_nt_fatto = 0;
+
+static long nt_proc(ExWindow f, unsigned int msg, unsigned int wp, long lp)
+{
+    if (msg == EXM_CLOSE) { g_nt_fatto = -1; return 0; }
+    if (msg == EXM_COMMAND && wp == ID_NT_OK) { g_nt_fatto = 1; return 0; }
+    if (msg == EXM_COMMAND && wp == ID_NT_NO) { g_nt_fatto = -1; return 0; }
+    if (msg == EXM_COMMAND && wp == ID_NT_LISTA && EX_IS_OPEN(lp)) { g_nt_fatto = 1; return 0; }
+    return ex_default_proc(f, msg, wp, lp);
+}
+
+/* the icons there are: "testo" for testo.ico, not the <name>16.ico */
+static int nt_icone(char (*v)[32], int max)
+{
+    static const char *const dove[2] = { "/exwin/icon/tipi", "/cdrom/exwin/icon/tipi" };
+    DirEntry e[8];
+    int      d, n, k, start, quante = 0;
+
+    for (d = 0; d < 2 && quante == 0; d++)
+        for (start = 0; (n = listdir_from(dove[d], e, 8, start)) > 0; start += n) {
+            for (k = 0; k < n && quante < max; k++) {
+                size_t l = strlen(e[k].name);
+
+                if (e[k].is_dir || l < 5 || l - 4 >= 32 || strcmp(e[k].name + l - 4, ".ico")) continue;
+                if (l >= 6 && !strcmp(e[k].name + l - 6, "16.ico")) continue;
+                memcpy(v[quante], e[k].name, l - 4);
+                v[quante][l - 4] = '\0';
+                quante++;
+            }
+            if (n < 8) break;
+        }
+    return quante;
+}
+
+static void app_nuovo_tipo(void)
+{
+    char        est[120], prog[200], msg[200], ic[32] = "";
+    char        (*nomi)[32] = (char (*)[32])malloc(64 * 32);
+    int         n, i, aggiunti = 0;
+    ExWindow    f, l;
+    ExMsg       m;
+    char       *p, *t;
+
+    if (!nomi) return;
+    est[0] = '\0';
+    if (!ex_dlg_chiedi("Nuovo tipo", "Le estensioni, separate da spazi (es. kra psd):", "Avanti",
+                       est, sizeof(est)) || !est[0]) { free(nomi); return; }
+    n = nt_icone(nomi, 64);
+    if (n == 0) { app_dico("Non trovo le icone in /exwin/icon/tipi."); free(nomi); return; }
+
+    f = ex_create("window", "Nuovo tipo: l'icona", EX_CAPTION | EX_BORDER | EX_CLOSEBOX,
+                  EX_AUTO, EX_AUTO, 420, 330, 0, 0, nt_proc);
+    if (!f) { free(nomi); return; }
+    l = ex_create("list", "", EX_CHILD, 10, 10, 400, 236, f, ID_NT_LISTA, 0);
+    ex_list_set_view(l, 48);
+    for (i = 0; i < n; i++) {
+        char perc[80];
+
+        ex_list_add(l, nomi[i]);
+        snprintf(perc, sizeof(perc), "/exwin/icon/tipi/%s.ico", nomi[i]);
+        if (access(perc, F_OK) != 0)
+            snprintf(perc, sizeof(perc), "/cdrom/exwin/icon/tipi/%s.ico", nomi[i]);
+        ex_list_set_icon(l, (unsigned int)i, ex_icon_open(perc));
+    }
+    ex_create("label", "Doppio clic o Avanti sull'icona scelta.", EX_CHILD, 10, 254, 400, 18, f, 0, 0);
+    ex_create("button", "Avanti",  EX_CHILD, 420 - 196, 282, 84, 28, f, ID_NT_OK, 0);
+    ex_create("button", "Annulla", EX_CHILD, 420 - 104, 282, 84, 28, f, ID_NT_NO, 0);
+    ex_set_focus(l);
+    ex_default_proc(f, EXM_PAINT, 0, 0);
+    ex_update(f);
+    g_nt_fatto = 0;
+    while (g_nt_fatto == 0 && ex_get_message(&m)) ex_dispatch(&m);
+    if (g_nt_fatto == 1) {
+        unsigned int s = ex_list_get_selected(l);
+
+        if (s < (unsigned int)n) snprintf(ic, sizeof(ic), "%s", nomi[s]);
+    }
+    ex_destroy(f);
+    free(nomi);
+    if (!ic[0]) { app_dico("Nessun tipo aggiunto."); return; }
+
+    prog[0] = '\0';
+    {
+        static const char *const voci[2] = { "Scegli...", "Per ora nessuno" };
+
+        if (ex_dlg_scegli("Nuovo tipo", "Con che programma si aprono?", voci, 2) == 0) {
+            snprintf(prog, sizeof(prog), "/exwin/bin/");
+            if (!ex_dlg_apri(prog, sizeof(prog)) || !app_c_e(prog)) prog[0] = '\0';
+        }
+    }
+
+    for (p = est; *p; ) {
+        while (*p == ' ' || *p == '.' || *p == ',') p++;
+        if (!*p) break;
+        t = p;
+        while (*p && *p != ' ' && *p != ',') { if (*p >= 'A' && *p <= 'Z') *p = (char)(*p + 32); p++; }
+        if (*p) *p++ = '\0';
+        if (strlen(t) >= 16 || strchr(t, '|') || strchr(t, '/')) continue;
+        if (!ex_file_icon_set(t, ic)) {
+            app_dico("Non riesco a scrivere /boot/tipi-icone.cfg (serve root).");
+            return;
+        }
+        if (prog[0]) ex_type_set(t, prog);
+        aggiunti++;
+    }
+    snprintf(msg, sizeof(msg), "%d tipi con l'icona \"%s\"%s%s.", aggiunti, ic,
+             prog[0] ? ", aperti con " : ", senza programma", prog[0] ? prog : "");
+    app_tipi_leggi();
+    app_gruppi_fai();
+    app_lista_fai(0);
     app_dico(msg);
 }
 
@@ -1577,20 +1732,27 @@ static int video_lista_fai(void)
  * ============================================================================= */
 #define COME_ROOT_NO  (-2)
 
-static int come_root(char **av, const char *cosa)
+/* pm becomes root asking the password: 0 = root now (the caller spawns and
+ * calls torna_utente at once), COME_ROOT_NO = cancelled or refused, already
+ * told. solo_amm (0.036, voce 152, the user: "senza privilegi apparira' il
+ * messaggio che l'utente non ha privilegi root"): only a user named in
+ * /boot/amministratori is asked, with his own password; otherwise, as sudo,
+ * root's password is accepted too. */
+static int chiedi_root(const char *cosa, int solo_amm)
 {
     char         chi[64], pass[128], dom[200];
     unsigned int io = (unsigned int)getuid();
-    int          pid, st = 0, rc, i;
+    int          rc, i, amm;
 
-    if (io == 0) {
-        pid = spawn_ex(av[0], av, environ, 0, 0);
-        if (pid < 0) return -1;
-        waitpid(pid, &st, 0);
-        return st & 0xFF;
+    amm = nome_utente(io, chi, sizeof(chi)) && exuser_e_amministratore(0, chi);
+    if (!amm && solo_amm) {
+        snprintf(dom, sizeof(dom), "L'utente %s non ha i privilegi di root: %s "
+                 "lo puo' fare solo un amministratore (/boot/amministratori).",
+                 nome_utente(io, chi, sizeof(chi)) ? chi : "di adesso", cosa);
+        ex_dlg_avviso("Serve root", dom);
+        return COME_ROOT_NO;
     }
-    if (!nome_utente(io, chi, sizeof(chi)) || !exuser_e_amministratore(0, chi))
-        strcpy(chi, "root");
+    if (!amm) strcpy(chi, "root");
     /* the why goes in the title: the question is one line of 396 pixels */
     snprintf(dom, sizeof(dom), "Serve root. Password di %s:", chi);
     if (!ex_dlg_password(cosa, dom, "Va bene", pass, sizeof(pass)))
@@ -1601,15 +1763,30 @@ static int come_root(char **av, const char *cosa)
         /* ! which of the two went wrong is not said, as in sudo */
         ex_dlg_avviso("Serve root", rc == -EAGAIN
                       ? "Troppi tentativi sbagliati: riprova fra qualche minuto."
-                      : "Password sbagliata, o non sei fra gli amministratori "
-                        "(/boot/amministratori).");
+                      : solo_amm ? "Password sbagliata."
+                                 : "Password sbagliata, o non sei fra gli amministratori "
+                                   "(/boot/amministratori).");
         return COME_ROOT_NO;
     }
-    pid = spawn_ex(av[0], av, environ, 0, 0);
+    return 0;
+}
+
+static void torna_utente(unsigned int io)
+{
     if (setuid(io) != 0) {
         log_seriale("pm: non riesco a tornare all'utente dopo root: esco");
         exit(1);
     }
+}
+
+static int come_root(char **av, const char *cosa)
+{
+    unsigned int io = (unsigned int)getuid();
+    int          pid, st = 0;
+
+    if (io != 0 && chiedi_root(cosa, 0) != 0) return COME_ROOT_NO;
+    pid = spawn_ex(av[0], av, environ, 0, 0);
+    if (io != 0) torna_utente(io);
     if (pid < 0) return -1;
     waitpid(pid, &st, 0);
     return st & 0xFF;
@@ -1811,7 +1988,7 @@ static long impost_proc(ExWindow f, unsigned int msg,
     if (msg == EXM_CLOSE) {
         ex_destroy(f);
         g_impost = g_impost_sfondo = g_impost_suono = g_impost_orologio = g_impost_volume = 0;
-        g_impost_icone = 0;
+        g_impost_icone = g_impost_punt = 0;
         g_a_gruppo = g_a_lista = g_a_avviso = 0;
         g_ss_c_tipo = g_ss_c_minuti = g_ss_c_testo = g_ss_c_schermo = g_ss_avviso = 0;
         free(g_tipi); free(g_a_riga); g_tipi = 0; g_a_riga = 0; g_tipi_n = g_a_righe = 0;
@@ -1835,6 +2012,18 @@ static long impost_proc(ExWindow f, unsigned int msg,
         return 0;
     }
 
+    /* (0.035) the pointer's size: at once on the screen, saved at once */
+    if (msg == EXM_COMMAND && wp == ID_PUNT_MISURA && g_impost_punt) {
+        int k = ex_item_get_selected(g_impost_punt);
+
+        if (k >= 0 && k < 3 && PUNT_LATI[k] != g_punt_misura) {
+            g_punt_misura = PUNT_LATI[k];
+            ex_pointer_size(g_punt_misura);
+            if (!sfondo_salva()) log_seriale("pm: non riesco a salvare la misura del puntatore");
+        }
+        return 0;
+    }
+
     /* the menu's icons: from the next opening of the menu, saved at once */
     if (msg == EXM_COMMAND && wp == ID_VEDI_ICONE) {
         g_vedi_icone = ex_is_checked(g_impost_icone);
@@ -1855,6 +2044,7 @@ static long impost_proc(ExWindow f, unsigned int msg,
 
     if (msg == EXM_COMMAND && wp == ID_IMP_SCHEDE) { scheda_mostra((int)lp); return 0; }
     if (msg == EXM_COMMAND && wp == ID_A_GRUPPO) { app_lista_fai(0); return 0; }
+    if (msg == EXM_COMMAND && wp == ID_A_NUOVO) { app_nuovo_tipo(); return 0; }
     if (msg == EXM_COMMAND && (wp == ID_A_SCEGLI || wp == ID_A_PREDEF)) {
         app_cambia(wp == ID_A_SCEGLI);
         return 0;
@@ -2019,6 +2209,14 @@ static void impostazioni_apri(void)
                                12, 156, IMP_W - 24, 20, g_impost, ID_VEDI_ICONE, 0);
     metti(1, g_impost_icone);
     ex_set_checked(g_impost_icone, g_vedi_icone);
+    metti(1, ex_create("label", "Puntatore del mouse:", EX_CHILD, 12, 192, 160, 18, g_impost, 0, 0));
+    g_impost_punt = ex_create("combo", "", EX_CHILD, 176, 190, IMP_W - 188, 22, g_impost,
+                              ID_PUNT_MISURA, 0);
+    metti(1, g_impost_punt);
+    for (i = 0; i < 3; i++) {
+        ex_item_add(g_impost_punt, PUNT_VOCI[i]);
+        if (PUNT_LATI[i] == g_punt_misura) ex_item_select(g_impost_punt, (unsigned int)i);
+    }
 
     /* --- Sistema: the start-up sound and what starts with the desktop -------- */
     g_impost_suono = ex_create("checkbox", "Suono all'avvio della scrivania", EX_CHILD,
@@ -2056,13 +2254,15 @@ static void impostazioni_apri(void)
                        g_impost, ID_A_SCEGLI, 0));
     metti(3, ex_create("button", "Predefinito", EX_CHILD, IMP_W - 162, 302, 150, 28,
                        g_impost, ID_A_PREDEF, 0));
+    metti(3, ex_create("button", "Nuovo tipo...", EX_CHILD, 12, 336, 200, 28,
+                       g_impost, ID_A_NUOVO, 0));
     g_a_avviso = ex_create("label", "Vale subito, per il file manager e la scrivania.", EX_CHILD,
-                           12, 340, IMP_W - 24, 16, g_impost, 0, 0);
+                           12, 374, IMP_W - 24, 16, g_impost, 0, 0);
     metti(3, g_a_avviso);
     metti(3, ex_create("label", "Indirizzi (http, ftp, smb): per ora solo la scelta;", EX_CHILD,
-                       12, 360, IMP_W - 24, 16, g_impost, 0, 0));
+                       12, 394, IMP_W - 24, 16, g_impost, 0, 0));
     metti(3, ex_create("label", "i programmi li apriranno in una prossima versione.", EX_CHILD,
-                       12, 376, IMP_W - 24, 16, g_impost, 0, 0));
+                       12, 410, IMP_W - 24, 16, g_impost, 0, 0));
     app_tipi_leggi();
     if (g_a_gruppo) app_gruppi_fai();
     app_lista_fai(0);
@@ -2107,6 +2307,26 @@ static void avvia(ExAppNode *a)
      * dov'e' la casa di chi l'ha premuta, o si tiene i suoi file dove capita. */
     /* A big program goes through the waiting box (ex_spawn_program,
      * @ATTESA-CARICAMENTO): the person sees at once that the click worked. */
+    /* (0.036, voce 152) <root=1>: the password first, pm root for the length
+     * of the spawn as come_root does, back to the user before anything else */
+    if (a->root && getuid() != 0) {
+        unsigned int io = (unsigned int)getuid();
+        char         cosa[200];
+        int          pid;
+
+        snprintf(cosa, sizeof(cosa), "Avviare %s", a->name);
+        if (chiedi_root(cosa, 1) != 0) { unsetenv("EXWIN_RAM_DETTO"); free(argv[0]); return; }
+        pid = spawn_ex(argv[0], argv, environ, 0, 0);
+        torna_utente(io);
+        if (pid < 0) {
+            char m[160];
+            snprintf(m, sizeof(m), "pm: non riesco ad avviare %s da root", argv[0]);
+            log_seriale(m);
+        }
+        unsetenv("EXWIN_RAM_DETTO");
+        free(argv[0]);
+        return;
+    }
     if (ex_spawn_program(argv[0], argv, strrchr(a->name, '/') ?
                          strrchr(a->name, '/') + 1 : a->name) < 0) {
         char m[160];
@@ -3808,6 +4028,11 @@ static void sfondo_leggi_cfg(void)
         g_ss_testo[k] = '\0';
         if (k == 0) strcpy(g_ss_testo, "EX-OS");
     }
+    /* (0.035) missing = automatic */
+    if ((p = cfg_valore(buf, "puntatore")) != 0) {
+        int v = atoi(p);
+        g_punt_misura = (v == 32 || v == 48) ? v : 0;
+    }
     /* missing (a pm.cfg written before 0.028) = on, as on a fresh install */
     if ((p = strstr(buf, "icone_menu")) && (p = strchr(p, '='))) {
         for (p++; *p == ' ' || *p == '\t'; p++) ;
@@ -3840,11 +4065,12 @@ static int sfondo_salva(void)
                                "sfondo = %s\ndisposizione = %s\nsuono_avvio = %s\n"
                                "orologio = %s\nicona_volume = %s\nicone_menu = %s\n"
                                "salvaschermo = %s\nsalvaschermo_minuti = %u\n"
-                               "salvaschermo_scritta = %s\n",
+                               "salvaschermo_scritta = %s\npuntatore = %s\n",
                  g_sfondo ? g_sfondo : "", DISPOSIZIONI[g_sfondo_modo],
                  g_suono_avvio ? "si" : "no", g_vedi_orologio ? "si" : "no",
                  g_vedi_volume ? "si" : "no", g_vedi_icone ? "si" : "no",
-                 SS_TIPI[g_ss_tipo], g_ss_minuti, g_ss_testo);
+                 SS_TIPI[g_ss_tipo], g_ss_minuti, g_ss_testo,
+                 g_punt_misura == 48 ? "48" : g_punt_misura == 32 ? "32" : "auto");
     if (write(fd, t, (unsigned int)n) != n) { close(fd); return 0; }
     close(fd);
     return 1;
@@ -3992,6 +4218,7 @@ int main(int argc, char **argv)
         g_scr = scr;
         g_sfondo = sfondo;
         if (!g_sfondo) sfondo_leggi_cfg();     /* -s wins over the saved one */
+        ex_pointer_size(g_punt_misura);         /* (0.035) the user's, or automatic */
         desk_dir_trova();
         desk_controlla(1);
         ex_set_timer(scr, DESK_GIRO);

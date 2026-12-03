@@ -66,7 +66,7 @@
 
 /* +0.001 a ogni modifica: `svga.drv -version` la stampa. Vedi
  * EX_VERSIONE in libc.h. */
-EX_VERSIONE("svga.drv", "0.006");
+EX_VERSIONE("svga.drv", "0.007");   /* 0.007: "testo" turns the boot logo's graphics off too (LOGOMODE, voce 150) */
 
 #define PERC_MAX  256
 #define S2_MAX    65536
@@ -666,6 +666,19 @@ static int scrivi_modo(int modo, unsigned int w, unsigned int h, int sedici, con
      * risoluzione, e Stage 2 se lo toglie di mezzo prima di guardare la
      * tabella. Vedi `want16` in bootloader/stage2/loader.asm. */
     immagine[pos_firma + OFF_MODO] = (unsigned char)(modo | (sedici ? 0x80 : 0));
+    /* ! (0.007, voce 150) THE LOGO'S BYTE FOLLOWS: Stage 2 sets 800x600 for
+     * the boot logo when no resolution is chosen, so "testo" must turn that
+     * off too, or it would not be text. A resolution turns it back on. A
+     * Stage 2 older than voce 150 has no 'LOGOMODE': nothing to do. */
+    {
+        long k;
+
+        for (k = 0; k + 9 <= dim_imm; k++)
+            if (memcmp(immagine + k, "LOGOMODE", 8) == 0) {
+                immagine[k + 8] = (unsigned char)(modo == 0 ? 0 : 1);
+                break;
+            }
+    }
     if (modo == 4) {
         immagine[pos_firma + OFF_CUST]     = (unsigned char)(w & 0xFF);
         immagine[pos_firma + OFF_CUST + 1] = (unsigned char)(w >> 8);

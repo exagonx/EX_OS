@@ -463,6 +463,7 @@ void kpanic(const char *fmt, ...)
     __builtin_va_list args;
 
     interrupts_disable();
+    vga_logo_fine(1);           /* a panic is never hidden behind the logo */
 
     vga_setcolor(VGA_COLOR_WHITE, VGA_COLOR_RED);
     vga_clear();

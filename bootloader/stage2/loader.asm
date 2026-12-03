@@ -599,6 +599,8 @@ _start:
     mov  dword [es:di+58], 0      ; rb_firma: niente sistema di base (ancora)
     mov  dword [es:di+62], 0      ; rb_addr
     mov  dword [es:di+66], 0      ; rb_byte
+    mov  dword [es:di+70], 0x4F474F4C ; lg_firma 'LOGO': this Stage 2 knows the logo
+    mov  dword [es:di+74], 0      ; lg_stato: filled below with the video mode
     xor  ax, ax
     mov  es, ax
 
@@ -634,6 +636,27 @@ _start:
     ; schermo nero sarebbe il modo peggiore di dire "non ce la faccio",
     ; perche' e' anche il modo in cui si presenta un kernel che non parte.
     ; =====================================================================
+    ; ! THE BOOT LOGO WANTS GRAPHICS (voce 150, 3 December 2026): with no
+    ; resolution chosen (svgamodo 0) and the logo on (logomodo, 1 unless a
+    ; build says LOGOMODO=0), 800x600 at the best depth - the mode every
+    ; card and every virtual machine has. A chosen resolution stays as it
+    ; is. The kernel learns why from lg_stato: bit 0 the logo is on, bit 1
+    ; the graphics is there only for it. A card without it: text, as always.
+    cmp  byte [logomodo], 0
+    je   .vscelta
+    or   byte [lgstato], 1
+    cmp  byte [svgamodo], 0
+    jne  .vscelta
+    mov  byte [svgamodo], 2
+    or   byte [lgstato], 2
+.vscelta:
+    push es
+    mov  ax, BINFO >> 4
+    mov  es, ax
+    movzx eax, byte [lgstato]
+    mov  dword [es:74], eax
+    pop  es
+
     mov  al, [svgamodo]
     or   al, al
     jz   .novesa                  ; 0 = modo testo: non si tocca niente
@@ -857,6 +880,8 @@ _start:
     ; framebuffer lineare, e li' il rimedio e' un'altra risoluzione ancora.
     cmp  byte [svgamodo], 0
     je   .vfine                   ; nessuno aveva chiesto la grafica
+    test byte [lgstato], 2
+    jnz  .vfine                   ; only the logo asked: it says nothing
 
     mov  si, msg_v1
     call print
@@ -2194,6 +2219,17 @@ vid_str:
     pop  ds
     popa
     ret
+
+; ! THE BOOT LOGO (voce 150), HERE AND NOT AFTER svgacust: svga.drv wants
+; 'RAMDISCO' right after nmodi (ha_cust). The byte after the signature, 1 = the logo
+; (graphics at 800x600 when no resolution is chosen), 0 = the text of
+; always. Built with LOGOMODO=0 for a medium that must boot in text.
+%ifndef LOGOMODO
+%define LOGOMODO 1
+%endif
+logomagic db 'LOGOMODE'
+logomodo  db LOGOMODO
+lgstato   db 0                ; for BootInfo lg_stato
 
 want16   db 0                 ; bit 7 del byte di modo: preferisci 16 bpp
 svgamagic db 'SVGAMODE'

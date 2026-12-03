@@ -1128,6 +1128,9 @@ void     proc_exit(int32_t exit_code);
  * l'interruzione da tastiera; un'uscita volontaria usa proc_exit. */
 void     proc_esci_fatale(int32_t exit_code);
 void     proc_set_ready(Process *proc);   /* BLOCKED → READY, aggiunge alla run queue */
+/* (0.377, voce 143 D8) every thread of p's group to class prio (PRIO_IDLE ..
+ * PRIO_HIGH), moved between the run queues; interrupts off inside */
+void     proc_priorita_gruppo(Process *p, uint32_t prio);
 void     proc_kill(uint32_t pid);
 void     proc_reap_zombie(Process *p); /* Libera risorse zombie, segna UNUSED */
 

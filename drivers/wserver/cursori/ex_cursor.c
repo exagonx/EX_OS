@@ -5,6 +5,14 @@
  */
 #include "ex_cursor.h"
 
+/* (3/12/2026, D14) the table in use, 32 px unless the server says 48 */
+const ex_cursor_def_t *ex_cursor_tab = ex_cursor_defs;
+
+void ex_cursor_size(unsigned int side)
+{
+    ex_cursor_tab = side >= 48 ? ex_cursor_defs48 : ex_cursor_defs;
+}
+
 /* ------------------------------------------------------------------ */
 /* Accesso ai pixel del framebuffer (valore "nativo" in un uint32_t)   */
 /* ------------------------------------------------------------------ */
@@ -124,7 +132,7 @@ static struct {
 
 static void save_under(void)
 {
-    const ex_cursor_def_t *d = &ex_cursor_defs[cur.shape];
+    const ex_cursor_def_t *d = &ex_cursor_tab[cur.shape];
     int ox = cur.x - d->hot_x, oy = cur.y - d->hot_y;
     int x0 = ox < 0 ? 0 : ox, y0 = oy < 0 ? 0 : oy;
     int x1 = ox + d->w, y1 = oy + d->h;
@@ -150,7 +158,7 @@ static void restore_under(void)
 static void paint(void)
 {
     save_under();
-    draw_frame(cur.fb, cur.x, cur.y, &ex_cursor_defs[cur.shape], cur.frame);
+    draw_frame(cur.fb, cur.x, cur.y, &ex_cursor_tab[cur.shape], cur.frame);
 }
 
 void ex_cursor_init(ex_fb_t *fb, uint32_t now_ms)
@@ -199,7 +207,7 @@ void ex_cursor_move(int x, int y)
 
 bool ex_cursor_tick(uint32_t now_ms)
 {
-    const ex_cursor_def_t *d = &ex_cursor_defs[cur.shape];
+    const ex_cursor_def_t *d = &ex_cursor_tab[cur.shape];
     if (d->nframes <= 1)
         return false;
     uint16_t old = cur.frame;
@@ -242,7 +250,7 @@ void ex_cursor_compose(const ex_fb_t *dst, int x, int y,
 {
     if (shape >= EX_CUR_COUNT)
         return;
-    const ex_cursor_def_t *d = &ex_cursor_defs[shape];
+    const ex_cursor_def_t *d = &ex_cursor_tab[shape];
     draw_frame(dst, x, y, d, (uint16_t)(frame % d->nframes));
 }
 
@@ -250,7 +258,7 @@ uint16_t ex_cursor_frame_at(ex_cursor_shape_t shape, uint32_t start_ms, uint32_t
 {
     if (shape >= EX_CUR_COUNT)
         return 0;
-    const ex_cursor_def_t *d = &ex_cursor_defs[shape];
+    const ex_cursor_def_t *d = &ex_cursor_tab[shape];
     if (d->nframes <= 1)
         return 0;
     uint32_t cycle = 0;

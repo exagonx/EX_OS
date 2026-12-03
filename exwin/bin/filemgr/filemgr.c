@@ -220,6 +220,9 @@ static int g_albero_w = ALBERO_W0;
 #define ID_VIS_EST    52
 #define ID_VIS_OK     53
 #define ID_VIS_NO     54
+#define ID_VISTA_RIGHE   55   /* (0.019, voce 145) the view: details */
+#define ID_VISTA_GRANDI  56   /* big icons, 48 px */
+#define ID_VISTA_PICCOLE 57   /* small icons, 16 px */
 
 /* ! WHAT THE USER SEES, NOT WHAT IS THERE: the two choices change only the
  * rows shown. Copy, move and delete of a folder still take its hidden files,
@@ -227,6 +230,10 @@ static int g_albero_w = ALBERO_W0;
  * 0.015 everything was shown, and nobody loses a file from sight by updating. */
 static int g_vedi_nascosti  = 1;    /* names beginning with "." */
 static int g_vedi_estensione = 1;   /* "nota.txt" or "nota" */
+/* (0.019, voce 145; the user: one view for the whole file manager) 0 =
+ * details in columns, 48 = big icons, 16 = small icons; `vista` in
+ * filemgr.cfg */
+static int g_vista = 0;
 
 /* A name to leave out of the rows: "." always, ".x" when hidden are hidden.
  * ".." stays: it is the way up. */
@@ -280,6 +287,7 @@ static unsigned int g_nodi = 0;
 static unsigned char  *g_dir_flag = 0;
 static char          (*g_nome)[DIRENT_NAME_MAX] = 0;
 static unsigned int   *g_dim = 0;
+static unsigned int   *g_modo = 0;      /* (0.019, voce 145) st_mode: the icon's type */
 static time_t         *g_data = 0;
 static unsigned int    g_voci = 0, g_voci_posti = 0;
 
@@ -317,7 +325,7 @@ static int voci_posto(unsigned int n)
     unsigned int   posti;
     unsigned char *df, *sg;
     char         (*nm)[DIRENT_NAME_MAX];
-    unsigned int  *dm, *st;
+    unsigned int  *dm, *st, *md;
     time_t        *dt;
 
     if (n < g_voci_posti) return 1;
@@ -333,7 +341,8 @@ static int voci_posto(unsigned int n)
     dm = (unsigned int *)realloc(g_dim, posti * sizeof(unsigned int));  if (dm) g_dim = dm;
     dt = (time_t *)realloc(g_data, posti * sizeof(time_t));            if (dt) g_data = dt;
     st = (unsigned int *)realloc(g_set, posti * sizeof(unsigned int)); if (st) g_set = st;
-    if (!df || !sg || !nm || !dm || !dt || !st) return 0;
+    md = (unsigned int *)realloc(g_modo, posti * sizeof(unsigned int)); if (md) g_modo = md;
+    if (!df || !sg || !nm || !dm || !dt || !st || !md) return 0;
 
     memset(g_segno + g_voci_posti, 0, posti - g_voci_posti);
     g_voci_posti = posti;
@@ -561,6 +570,7 @@ static void scambia(unsigned int a, unsigned int b)
 
     strcpy(n, g_nome[a]); strcpy(g_nome[a], g_nome[b]); strcpy(g_nome[b], n);
     d = g_dim[a];      g_dim[a]      = g_dim[b];      g_dim[b]      = d;
+    d = g_modo[a];     g_modo[a]     = g_modo[b];     g_modo[b]     = d;
     t = g_data[a];     g_data[a]     = g_data[b];     g_data[b]     = t;
     f = g_dir_flag[a]; g_dir_flag[a] = g_dir_flag[b]; g_dir_flag[b] = f;
     f = g_segno[a];    g_segno[a]    = g_segno[b];    g_segno[b]    = f;
@@ -710,76 +720,14 @@ static void intestazione_incolonna(void)
  * il file manager deve funzionare anche il giorno prima che le icone esistano.
  * E' la stessa regola del pannello di exide.
  * ============================================================================= */
-#define TIPI_N  7
-
-static const char *const g_tipo_nome[TIPI_N] = {
-    "cartella", "programma", "testo", "immagine", "archivio", "sorgente", "file"
-};
-
-/* Aperte una volta sola, alla prima directory che se ne serve. */
-static ExIcon g_tipo_ic[TIPI_N];
-static int     g_tipi_cercati = 0;
-
-static void tipi_apri(void)
+/* (0.019, voce 145) THE TYPES ARE DATA NOW, in exwin.so: ex_file_icon reads
+ * /boot/tipi-icone.cfg and /exwin/lib/tipi-icone.txt, so a type added in
+ * Impostazioni > Applicazioni shows here too. The seven names fixed in this
+ * file, and the guess "a program is what lives in /bin", are gone: the x
+ * bit of stat says it. The rows take the 16 px icon, the big view the 48. */
+static ExIcon icona_di(unsigned int i)
 {
-    static const char *const dove[] = {
-        "/exwin/icon/tipi/",
-        "/cdrom/exwin/icon/tipi/"
-    };
-    char p[PERC_MAX];
-    int  t, d;
-
-    if (g_tipi_cercati) return;
-    g_tipi_cercati = 1;
-
-    for (t = 0; t < TIPI_N; t++)
-        for (d = 0; d < 2; d++) {
-            if (snprintf(p, sizeof(p), "%s%s.ico", dove[d], g_tipo_nome[t])
-                >= (int)sizeof(p)) continue;
-            g_tipo_ic[t] = ex_icon_open(p);
-            if (g_tipo_ic[t]) break;
-        }
-}
-
-/* L'estensione, minuscola, o "" se non ce n'e'. */
-static void estensione(const char *nome, char *out, unsigned int max)
-{
-    const char *p = strrchr(nome, '.');
-    unsigned int k = 0;
-
-    out[0] = '\0';
-    if (!p || p == nome) return;        /* ".profilo" non ha estensione */
-
-    for (p++; *p && k + 1 < max; p++, k++)
-        out[k] = (*p >= 'A' && *p <= 'Z') ? (char)(*p + 32) : *p;
-    out[k] = '\0';
-}
-
-static int tipo_di(unsigned int i)
-{
-    char e[8];
-
-    if (g_dir_flag[i]) return 0;        /* cartella */
-
-    estensione(g_nome[i], e, sizeof(e));
-
-    if (!strcmp(e, "txt") || !strcmp(e, "md")  || !strcmp(e, "cfg") ||
-        !strcmp(e, "cnf") || !strcmp(e, "log") || !strcmp(e, "dis")) return 2;
-    if (!strcmp(e, "bmp") || !strcmp(e, "png") || !strcmp(e, "jpg") ||
-        !strcmp(e, "jpeg")|| !strcmp(e, "gif") || !strcmp(e, "ico") ||
-        !strcmp(e, "webp")) return 3;
-    if (!strcmp(e, "zip") || !strcmp(e, "gz")  || !strcmp(e, "tar")) return 4;
-    if (!strcmp(e, "c")   || !strcmp(e, "h")   || !strcmp(e, "s")   ||
-        !strcmp(e, "bas") || !strcmp(e, "sh")  || !strcmp(e, "py"))  return 5;
-
-    /* ! UN PROGRAMMA NON HA UN'ESTENSIONE, SU QUESTO SISTEMA, e si riconosce
-     * da dove sta: /bin, /dev e /exwin/bin. E' una regola grossolana e lo
-     * resta finche' non ci sara' un modo di chiedere al VFS «questo e'
-     * eseguibile?» — che oggi non c'e'. */
-    if (!strncmp(g_dir, "/bin", 4) || !strncmp(g_dir, "/dev", 4) ||
-        !strncmp(g_dir, "/exwin/bin", 10)) return 1;
-
-    return 6;                           /* file e basta */
+    return ex_file_icon(g_nome[i], g_modo[i], g_vista >= 32 ? 48 : 16);
 }
 
 static void elenco_mostra(void)
@@ -787,7 +735,6 @@ static void elenco_mostra(void)
     unsigned int i;
 
     ex_list_clear(g_elenco);
-    tipi_apri();
 
     for (i = 0; i < g_voci; i++) {
         char riga[RIGA_CAR + 1];
@@ -812,6 +759,16 @@ static void elenco_mostra(void)
                 memcpy(senza, n, l); senza[l] = '\0';
                 n = senza;
             }
+            /* (0.019, voce 145) the icons have the name alone, a mark
+             * before it */
+            if (g_vista) {
+                char rv[DIRENT_NAME_MAX + 4];
+
+                snprintf(rv, sizeof(rv), "%s%s", g_segno[i] ? "* " : "", n);
+                if (ex_list_add(g_elenco, rv))
+                    ex_list_set_icon(g_elenco, i, icona_di(i));
+                continue;
+            }
             campo(riga, C_NOME_X, C_NOME_W, g_da_ricerca ? coda(n, C_NOME_W) : n, 0);
         }
         campo(riga, C_TIPO_X, C_TIPO_W,
@@ -830,7 +787,7 @@ static void elenco_mostra(void)
         campo(riga, C_ORA_X,  C_ORA_W,  hh, 0);
 
         if (ex_list_add(g_elenco, riga))
-            ex_list_set_icon(g_elenco, i, g_tipo_ic[tipo_di(i)]);
+            ex_list_set_icon(g_elenco, i, icona_di(i));
     }
 
     /* ! L'INTESTAZIONE SEGUE LE RIGHE. Se c'e' almeno un'icona la lista
@@ -882,7 +839,8 @@ static void leggi(const char *percorso)
              * farebbe credere che il file non ci sia. La data diventa zero, e
              * zero si stampa con dei trattini. */
             unisci(perc, sizeof(perc), percorso, v[i].name);
-            g_data[quante] = (stat(perc, &st) == 0) ? st.st_mtime : 0;
+            if (stat(perc, &st) == 0) { g_data[quante] = st.st_mtime; g_modo[quante] = (unsigned int)st.st_mode; }
+            else { g_data[quante] = 0; g_modo[quante] = v[i].is_dir ? S_IFDIR : 0; }
 
             quante++;
         }
@@ -1872,7 +1830,8 @@ static void cerca_giu(const char *dir, const char *pezzo, int giu,
                 g_nome[*quanti][DIRENT_NAME_MAX - 1] = '\0';
                 g_dir_flag[*quanti] = v[i].is_dir;
                 g_dim[*quanti]      = v[i].size;
-                g_data[*quanti]     = (stat(perc, &st) == 0) ? st.st_mtime : 0;
+                if (stat(perc, &st) == 0) { g_data[*quanti] = st.st_mtime; g_modo[*quanti] = (unsigned int)st.st_mode; }
+                else { g_data[*quanti] = 0; g_modo[*quanti] = v[i].is_dir ? S_IFDIR : 0; }
                 (*quanti)++;
             }
 
@@ -2051,6 +2010,8 @@ static void separatore_leggi(void)
     if (n == 0 || n == 1) g_vedi_nascosti = n;
     n = cfg_numero(t, "estensione");
     if (n == 0 || n == 1) g_vedi_estensione = n;
+    n = cfg_numero(t, "vista");
+    if (n == 0 || n == 16 || n == 48) g_vista = n;
 }
 
 static void separatore_salva(void)
@@ -2062,7 +2023,8 @@ static void separatore_salva(void)
     fd = open(p, O_WRONLY | O_CREAT | O_TRUNC, 0644);
     if (fd < 0) return;         /* sistema in sola lettura: vale fino alla chiusura */
     n = snprintf(t, sizeof(t), "# filemgr: lo riscrive il file manager.\nalbero = %d\n"
-                 "nascosti = %d\nestensione = %d\n", g_albero_w, g_vedi_nascosti, g_vedi_estensione);
+                 "nascosti = %d\nestensione = %d\nvista = %d\n", g_albero_w, g_vedi_nascosti,
+                 g_vedi_estensione, g_vista);
     write(fd, t, (unsigned int)n);
     close(fd);
 }
@@ -2128,6 +2090,17 @@ static long vis_proc(ExWindow f, unsigned int msg, unsigned int wp, long lp)
 }
 
 static void separatore_salva(void);
+
+/* (0.019, voce 145) details, big or small icons: at once, and saved */
+static void vista_cambia(int v)
+{
+    if (v == g_vista) return;
+    g_vista = v;
+    ex_list_set_view(g_elenco, v);
+    elenco_mostra();
+    separatore_salva();
+    ridisegna();
+}
 
 static void visualizzazione(void)
 {
@@ -2198,7 +2171,13 @@ static void istruzioni(void)
                   "il verso, e la freccia nell'etichetta dice qual e'.  Le "
                   "cartelle restano in cima qualunque colonna si scelga, "
                   "tranne quando si ordina per Tipo.  La data e' quella di "
-                  "MODIFICA: quella di creazione i filesystem non la tengono.");
+                  "MODIFICA: quella di creazione i filesystem non la tengono.  "
+                  "Opzioni > Dettagli, Icone grandi, Icone piccole cambiano la "
+                  "vista per tutte le cartelle, e il file manager la ricorda.  "
+                  "Fra le icone le frecce si muovono nella griglia e il "
+                  "rettangolo parte dallo spazio fra un'icona e l'altra.  Le "
+                  "icone dei tipi si scelgono in Impostazioni > Applicazioni, "
+                  "Nuovo tipo.");
 }
 
 static void informazioni(void)
@@ -2712,6 +2691,10 @@ static long proc(ExWindow f, unsigned int msg, unsigned int wp, long lp)
         if (barra_comando(wp))   { stato_aggiorna(); break; }   /* 0.019 */
         if (wp == ID_ISTRUZIONI) { istruzioni();   break; }
         if (wp == ID_VISUALIZZA) { visualizzazione(); break; }
+        if (wp == ID_VISTA_RIGHE || wp == ID_VISTA_GRANDI || wp == ID_VISTA_PICCOLE) {
+            vista_cambia(wp == ID_VISTA_GRANDI ? 48 : wp == ID_VISTA_PICCOLE ? 16 : 0);
+            break;
+        }
         if (wp == ID_INFO)       { informazioni(); break; }
         return 0;
 
@@ -2868,6 +2851,10 @@ int main(int argc, char **argv)
     ex_menu_add_item(g_menu, "Comandi", "-",                0);
     ex_menu_add_item(g_menu, "Comandi", "Cerca\tCtrl+F",    ID_CERCA);
 
+    ex_menu_add_item(g_menu, "Opzioni", "Dettagli",       ID_VISTA_RIGHE);
+    ex_menu_add_item(g_menu, "Opzioni", "Icone grandi",   ID_VISTA_GRANDI);
+    ex_menu_add_item(g_menu, "Opzioni", "Icone piccole",  ID_VISTA_PICCOLE);
+    ex_menu_add_item(g_menu, "Opzioni", "-",              0);
     ex_menu_add_item(g_menu, "Opzioni", "Visualizzazione...", ID_VISUALIZZA);
 
     ex_menu_add_item(g_menu, "Info", "Istruzioni",      ID_ISTRUZIONI);
@@ -2922,6 +2909,7 @@ int main(int argc, char **argv)
     /* (0.019, voce 127) rows dragged onto the tree light the folder under the
      * pointer, so it is clear where they will go */
     ex_list_set_drop_target(g_albero, 1);
+    ex_list_set_view(g_elenco, g_vista);    /* (0.019, voce 145) the one saved */
     if (!g_albero || !g_elenco) {
         printf("filemgr: non riesco a creare le due aree\n");
         return 1;

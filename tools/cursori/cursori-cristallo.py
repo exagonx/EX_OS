@@ -265,9 +265,17 @@ def doppia(lato=32, angolo=0.0):
 
 
 def main():
+    global K
     out = sys.argv[1] if len(sys.argv) > 1 else "png"
-    lato = int(sys.argv[2]) if len(sys.argv) > 2 else 32
+    misura = int(sys.argv[2]) if len(sys.argv) > 2 else 32
     os.makedirs(out, exist_ok=True)
+    # (3/12/2026, voce 139 D14: 48 px on large screens) the drawings are in
+    # 32-pixel units: a larger pointer is the same drawing with a larger K,
+    # reduced to its size - at 32 nothing changes (byte for byte)
+    if misura % 32 and (8 * misura) % 32:
+        sys.exit("la misura deve essere un multiplo di 4")
+    K = 8 * misura // 32
+    lato = 32
     forme = {
         "arrow": freccia(lato), "ibeam": ibeam(lato), "busy": occupato(lato),
         "load_f0": clessidra(lato, 1.0), "load_f1": clessidra(lato, 0.62),
@@ -278,7 +286,7 @@ def main():
         "size_nwse": doppia(lato, -45), "size_nesw": doppia(lato, 45),
     }
     for n, img in forme.items():
-        riduci(con_ombra(img), lato).save(os.path.join(out, n + ".png"))
+        riduci(con_ombra(img), misura).save(os.path.join(out, n + ".png"))
     print("cursori in", out)
 
 

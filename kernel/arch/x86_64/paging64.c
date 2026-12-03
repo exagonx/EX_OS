@@ -786,8 +786,14 @@ void paging_destroy_directory(PDE *pml4)
 
 void paging_switch(PDE *pd)
 {
-    if (pd == g_corrente) return;
+    /* ! THE CR3 THAT IS LOADED, NOT THE LAST ONE SET HERE (0.377): context_switch
+     * loads CR3 by itself and never told this cache, so it went stale. exec's
+     * new directory can be the frame of the one the previous exec made (freed
+     * when that program ended): same pointer, CR3 not loaded, and the new
+     * program ran on the old one's tables - every exec after the first one
+     * of a boot died (ld-exos.so without auxv, sh on nice's bytes). */
     g_corrente = pd;
+    if ((cr3_leggi() & ~(uint64_t)0xFFF) == (uint64_t)VERSO_FISICO(pd)) return;
     cr3_scrivi(VERSO_FISICO(pd));
 }
 

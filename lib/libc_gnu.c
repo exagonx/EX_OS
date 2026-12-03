@@ -686,21 +686,4 @@ int pthread_getcpuclockid(pthread_t t, int *orologio)
     return 0;
 }
 
-/* ---------------------------------------------------------------------------
- * Priority: there is one, 0 (see sched_get_priority_min/max).
- * --------------------------------------------------------------------------- */
-int getpriority(int quale, unsigned int chi)
-{
-    if (quale < 0 || quale > 2) { errno = EINVAL; return -1; }
-    (void)chi;
-    errno = 0;          /* -1 is a valid priority: callers look at errno */
-    return 0;
-}
-
-int setpriority(int quale, unsigned int chi, int prio)
-{
-    if (quale < 0 || quale > 2) { errno = EINVAL; return -1; }
-    (void)chi;
-    if (prio != 0) { errno = EACCES; return -1; }
-    return 0;
-}
+/* getpriority, setpriority: in libc.c since kernel 0.377 (SYS_PRIORITA). */

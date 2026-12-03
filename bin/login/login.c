@@ -83,7 +83,7 @@
 #include "exuser.h"
 
 /* +0.001 a ogni modifica: `login -version` la stampa. Vedi EX_VERSIONE in libc.h. */
-EX_VERSIONE("login", "0.008");
+EX_VERSIONE("login", "0.009");   /* 0.009: the graphical login after avvio.sh when kernel.cfg says logo = 1 (voce 150) */
 
 #define UTENTI     "/boot/utenti"    /* nome:uid:gid — pubblico */
 #define OMBRA      "/boot/ombra"     /* nome:sale:impronta — di root */
@@ -576,6 +576,49 @@ static void avvio_di_sistema(void)
     aspetta_che_taccia();
 }
 
+/* =============================================================================
+ * THE GRAPHICAL LOGIN (0.009, voce 150)
+ *
+ * The user: with logo = 1 "in automatico il login avverra' in ambito grafico
+ * exwin con una finestra dove chiede username e password". After avvio.sh,
+ * on console 0 only, with logo = 1 and the screen in graphics: /exwin/bin/
+ * accesso, which loops by itself (login screen, session, login screen...).
+ * It comes back only when the person chose "Riga di comando" (1) or when
+ * it cannot start (2): then the logo goes and the text login below goes on.
+ * On a machine with nobody yet (the first user is made here, in text) and
+ * from the network: never.
+ * ============================================================================= */
+#define ACCESSO_GRAFICO "/exwin/bin/accesso"
+
+static void accesso_grafico(void)
+{
+    ConsoleInfo ci;
+    char       *argv[2];
+    int         st, pid, stato = 0;
+
+    if (su_un_pty()) return;
+    if (console_info(&ci) != 0 || ci.mia != 0) return;
+    st = avvio_logo(LOGO_STATO, 0);
+    if (st < 0 || !(st & LOGO_VOLUTO)) return;         /* logo = 0: text */
+    if (!(st & LOGO_SCHERMO)) return;      /* Esc during the boot: text */
+    if (!(st & LOGO_GRAFICA) || access(ACCESSO_GRAFICO, X_OK) != 0 ||
+        !exuser_c_e_qualcuno(0)) {
+        avvio_logo(LOGO_FINE, 0);
+        return;
+    }
+    avvio_logo(LOGO_AVANZA, 960);
+    printf("\n  EX-OS: l'accesso e' grafico (Alt+F5); Alt+F2..F4 danno l'accesso\n"
+           "  in testo. Questa console torna all'accesso in testo quando si\n"
+           "  sceglie \"Riga di comando\".\n");
+    argv[0] = (char *)ACCESSO_GRAFICO;
+    argv[1] = 0;
+    pid = spawn(argv[0], argv);
+    if (pid >= 0) waitpid(pid, &stato, 0);
+    avvio_logo(LOGO_FINE, 0);
+    console_mia();
+    console_switch(0);
+}
+
 int main(int argc, char **argv)
 {
     char nome[NOME_MAX], pass[PASS_MAX];
@@ -625,6 +668,7 @@ int main(int argc, char **argv)
     /* ! PRIMA DEL CICLO, NON DENTRO: lo script di avvio e' del SISTEMA, non
      * della sessione. Dentro il ciclo ripartirebbe a ogni `exit`. */
     avvio_di_sistema();
+    accesso_grafico();
 
     for (;;) {
         static int sbagliati;

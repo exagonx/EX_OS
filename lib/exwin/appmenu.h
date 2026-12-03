@@ -13,6 +13,8 @@
  *           <programram=1024>                  megabytes
  *           <autostart>                        starts when the desktop is ready
  *           <autostart=30>                     ... 30 seconds after it
+ *           <root=1>                           runs as root: pm asks the
+ *                                              user's password (voce 152)
  *         </program>
  *       </submenu>
  *     </mainmenu>
@@ -42,6 +44,9 @@ struct ExAppNode {
     char        *other;          /* unknown tags of a program, as written, or 0 */
     void        *data;           /* the program's own (an icon...), not saved, not freed */
     ExAppNode   *parent, *first, *last, *next, *prev;
+    int          root;           /* <root=1>: pm asks the password and starts it
+                                  * as root (exwin.so 0.040, voce 152); last, so
+                                  * the fields before keep their place */
 };
 
 /* menu: the <mainmenu> groups and programs; hidden: <hiddenprogram>. Both are
@@ -93,7 +98,8 @@ ExAppNode *ex_appmenu_add_line(ExAppMenu *m, const char *line);
  * the same names (made if missing) and the same part (menu or hidden), with
  * everything they have; keep(path) = 0 leaves one out (a program no longer on
  * the disk). For programs in both, `how` says what of src wins:
- * EX_MERGE_AUTOSTART its <autostart>, EX_MERGE_HIDDEN being hidden or not.
+ * EX_MERGE_AUTOSTART its <autostart>, EX_MERGE_HIDDEN being hidden or not;
+ * a <root=1> of src always goes into dst (exwin.so 0.040).
  * Returns how many were added. */
 #define EX_MERGE_AUTOSTART 1
 #define EX_MERGE_HIDDEN    2

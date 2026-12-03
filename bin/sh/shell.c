@@ -103,6 +103,7 @@ typedef __INTPTR_TYPE__  intptr_t;
 #define SYS_STAT        268     /* the 56-byte Stat, kernel 0.339 */
 #define SYS_CONSOLE_SETFG 232   /* dichiara il processo in primo piano */
 #define SYS_PTY_CTL       252   /* lo stesso, ma per uno pseudo-terminale */
+#define SYS_LOGO          293   /* the boot logo, kernel 0.378 (voce 150) */
 #define PTY_CTL_FG          1   /* arg = chi Ctrl+C deve interrompere */
 #define PTY_CTL_LEGGI_MISURA 4  /* rende la misura, o -ENOTTY se non e' un pty */
 
@@ -1150,7 +1151,7 @@ static void verbose_init(void)
  * supera i 256. Un nome che si puo' creare ed elencare ma non digitare e'
  * un nome irraggiungibile per meta'. */
 /* +0.001 a ogni modifica: `sh -version` la stampa. Vedi EX_VERSIONE in libc.h. */
-#define SH_VERSIONE  "0.018"   /* 0.018: HOME = / becomes /root for root, bare cd goes to HOME (voce 132); 0.017: history and editing on a pty */
+#define SH_VERSIONE  "0.020"   /* 0.020: from the CD, with the boot logo, the desktop as root after avvio.sh (voce 150); 0.019: cat prints every file it is given; 0.018: HOME = / becomes /root for root, bare cd goes to HOME (voce 132); 0.017: history and editing on a pty */
 
 
 /* ! LA RIGA DI `sh -c` NON E' UNA RIGA DIGITATA, e non puo' avere lo
@@ -2340,16 +2341,18 @@ static void cmd_cat(int argc, char *argv[])
         return;
     }
 
-    fd = syscall3(SYS_OPEN, (uintptr_t)argv[1], 0, 0);
+    /* (0.019) every file, as POSIX: until 0.018 `cat a b` printed a alone */
+    for (int k = 1; k < argc; k++) {
+    fd = syscall3(SYS_OPEN, (uintptr_t)argv[k], 0, 0);
     if (fd < 0) {
         /* (0.015) the real reason and status 1: until 0.014 a /boot/ombra
          * refused to a user said "file non trovato" and $? was 0 */
         print("cat: ");
-        print(argv[1]);
+        print(argv[k]);
         printerr(fd == -SH_EACCES ? ": permesso negato" :
                  fd == -SH_ENOENT ? ": file non trovato" : ": non si apre");
         g_ultimo_stato = 1;
-        return;
+        continue;
     }
 
     /* Leggi e stampa a blocchi */
@@ -2358,6 +2361,7 @@ static void cmd_cat(int argc, char *argv[])
     }
 
     syscall1(SYS_CLOSE, (uint32_t)fd);
+    }
 }
 
 static void cmd_reboot(void)
@@ -4525,6 +4529,26 @@ static void esegui_avvio(void)
     if (v && v[0]) return;
 
     esegui_script(AVVIO_PREDEFINITO, "avvio", 0);
+
+    /* ! FROM THE CD, WITH THE LOGO, THE DESKTOP (0.020, voce 150, the
+     * user's choice D24a: "si cdlive logo e exwin da root"). Here there is
+     * no login - the CD is not an ext2 root - so the shell of console 0
+     * starts ExWin as root, as typing `exwin` would. Whatever happens, the
+     * logo then goes: when the desktop took the screen it is gone already,
+     * when it did not the text comes back instead of a logo for ever. */
+    {
+        int32_t st = syscall3(SYS_LOGO, 0 /* LOGO_STATO */, 0, 0);
+
+        /* only while the logo is still up: Esc during the boot = the text */
+        if (st > 0 && (st & 1) && (st & 2)) {
+            if (st & 4) {
+                char riga[] = "exwin";
+
+                esegui_riga(riga, 5);
+            }
+            syscall3(SYS_LOGO, 2 /* LOGO_FINE */, 0, 0);
+        }
+    }
 }
 
 static void esegui_autoexec(void)

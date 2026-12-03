@@ -309,6 +309,8 @@ void syscall_init(void)
     syscall_table[SYS_INOTIFY_CREA]   = sys_inotify_crea;
     syscall_table[SYS_INOTIFY_GUARDA] = sys_inotify_guarda;
     syscall_table[SYS_INOTIFY_TOGLI]  = sys_inotify_togli;
+    syscall_table[SYS_PRIORITA]       = sys_priorita;
+    syscall_table[SYS_LOGO]           = sys_logo;
     syscall_table[SYS_CONSOLE_CTRLC]  = sys_console_ctrlc;
     syscall_table[SYS_CONSOLE_PRONTO] = sys_console_pronto;
 

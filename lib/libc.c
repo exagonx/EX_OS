@@ -12609,6 +12609,56 @@ int interrompi(int pid)
     return (int)_syscall1(SYS_INTERROMPI, (unsigned int)pid);
 }
 
+/* getpriority, setpriority, nice (kernel 0.377, voce 143 D8): the kernel's
+ * SYS_PRIORITA answers nice + 20. Five classes, not forty steps: what is
+ * set comes back rounded (-10, 0, 10, 19). PRIO_PGRP and PRIO_USER: EX-OS
+ * has no groups of processes, so only "chi" 0 (the caller's) is accepted. */
+#define SYS_PRIORITA        292
+#define PRIORITA_SOLO_LEGGI 0x7FFFFFFF
+
+int getpriority(int quale, unsigned int chi)
+{
+    int32_t r;
+
+    if (quale < 0 || quale > 2) { errno = EINVAL; return -1; }
+    if (quale != 0 && chi != 0) { errno = ESRCH; return -1; }
+    r = _syscall2(SYS_PRIORITA, quale == 0 ? chi : 0, PRIORITA_SOLO_LEGGI);
+    if (r < 0) { errno = -r; return -1; }
+    errno = 0;          /* -1 is a valid priority: callers look at errno */
+    return r - 20;
+}
+
+int setpriority(int quale, unsigned int chi, int prio)
+{
+    if (quale < 0 || quale > 2) { errno = EINVAL; return -1; }
+    if (quale != 0 && chi != 0) { errno = ESRCH; return -1; }
+    if (prio < -20) prio = -20;
+    if (prio > 19)  prio = 19;
+    return err_posix(_syscall2(SYS_PRIORITA, quale == 0 ? chi : 0, (uint32_t)prio)) < 0 ? -1 : 0;
+}
+
+int nice(int quanto)
+{
+    int ora = getpriority(0 /* PRIO_PROCESS */, 0);
+
+    if (ora == -1 && errno) return -1;
+    if (setpriority(0 /* PRIO_PROCESS */, 0, ora + quanto) < 0) {
+        if (errno == EACCES) errno = EPERM;     /* POSIX's nice says EPERM */
+        return -1;
+    }
+    return getpriority(0 /* PRIO_PROCESS */, 0);
+}
+
+/* The boot logo (kernel 0.378, voce 150): LOGO_STATO answers bit 0 logo = 1
+ * in kernel.cfg, bit 1 the logo on the screen, bit 2 graphics; LOGO_AVANZA
+ * moves the bar to val per thousand, LOGO_FINE puts the text back (root). */
+#define SYS_LOGO 293
+
+int avvio_logo(int op, unsigned int val)
+{
+    return err_posix(_syscall2(SYS_LOGO, (uint32_t)op, val));
+}
+
 int pty_apri(int fd[2])
 {
     return (int)_syscall1(SYS_PTY_APRI, (uintptr_t)fd);

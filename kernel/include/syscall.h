@@ -271,7 +271,7 @@ typedef struct {
  * cioe' sopra qualunque cosa il compilatore avesse messo dopo. Il sintomo era
  * «video_info non risponde», che non somiglia per niente a una scrittura fuori
  * limite. Chi aggiunge una syscall aggiorna anche questo. */
-#define SYSCALL_COUNT   292     /* la piu' alta e' SYS_INOTIFY_TOGLI = 291 */
+#define SYSCALL_COUNT   294     /* la piu' alta e' SYS_LOGO = 293 */
 
 /* =============================================================================
  * Codici errno
@@ -493,6 +493,25 @@ typedef struct {
 #define SYS_INOTIFY_CREA   289
 #define SYS_INOTIFY_GUARDA 290
 #define SYS_INOTIFY_TOGLI  291
+/* (0.377, voce 143 D8) THE PRIORITY OF A PROCESS, as POSIX's nice:
+ * ebx = pid (0 = the caller), ecx = the new nice (-20 .. 19), or
+ * PRIORITA_SOLO_LEGGI to only read. Returns the nice in force + 20 (0 .. 40;
+ * an error is negative). nice < 0 is PRIO_HIGH, 0 NORMAL, 1..10 LOW, 11..19
+ * IDLE; reading, HIGH says -10, LOW 10, IDLE 19, RT -20. Every thread of the
+ * process. Lowering the nice (more priority) and a driver: root only; a
+ * user only his own processes. */
+#define SYS_PRIORITA       292
+#define PRIORITA_SOLO_LEGGI 0x7FFFFFFF
+/* (0.378, voce 150) THE BOOT LOGO: ebx = LOGO_STATO -> bit 0 logo = 1 in
+ * kernel.cfg (the graphical login is wanted), bit 1 the logo is on the
+ * screen, bit 2 the screen is in graphics; LOGO_AVANZA, ecx = per thousand
+ * -> the bar moves forward (never back); LOGO_FINE -> the logo goes and the
+ * text of the visible console is drawn. AVANZA and FINE: root only (login,
+ * the shell of avvio.sh, kbd.drv at Esc). */
+#define SYS_LOGO           293
+#define LOGO_STATO         0
+#define LOGO_AVANZA        1
+#define LOGO_FINE          2
 #define CONSOLE_NESSUNO    0xFFFFFFFFu
 #define STAT_ATTR_SHM      0x80
 typedef struct {
@@ -2141,6 +2160,8 @@ int32_t sys_attesa_sveglia_comune(InterruptFrame *f);  /* 0.373 */
 int32_t sys_inotify_crea(InterruptFrame *f);           /* 0.373 */
 int32_t sys_inotify_guarda(InterruptFrame *f);         /* 0.373 */
 int32_t sys_inotify_togli(InterruptFrame *f);          /* 0.373 */
+int32_t sys_priorita(InterruptFrame *f);               /* 0.377 */
+int32_t sys_logo(InterruptFrame *f);                   /* 0.378 */
 int32_t sys_console_ctrlc(InterruptFrame *f);
 int32_t sys_ipc_register(InterruptFrame *f);
 int32_t sys_ipc_lookup(InterruptFrame *f);

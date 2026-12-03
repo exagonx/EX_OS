@@ -268,6 +268,88 @@ if [ -f /exwin/lib/exwin.so ]; then
         echo "    mostra lettere invece delle icone. netupdate -check -yes"
     fi
 fi
+# ! PROGRAMS OF THE MENU THAT RUN AS ROOT (voce 152, 3 December 2026): pm
+# 0.036 reads <root=1> (ExAppNode.root of exwin.so 0.040, at the end of the
+# structure: a pm 0.036 on an older exwin.so reads past it) and asks the
+# password before starting ExPackage.
+if [ -f /exwin/lib/exwin.so ]; then
+    if [ -f /bin/grep ]; then
+        grep "vuole 1 o 0" /exwin/lib/exwin.so > /dev/null
+        if [ $? != 0 ]; then
+            echo "  - /exwin/lib/exwin.so e' di prima della 0.040: il menu non sa dei"
+            echo "    programmi che partono da root (ExPackage). netupdate -check -yes"
+        fi
+        if [ -f /exwin/bin/pm ]; then
+            /exwin/bin/pm -version | grep "0\.03[0-5]" > /dev/null
+            if [ $? = 0 ]; then
+                echo "  - La scrivania (pm) e' di prima della 0.036: ExPackage parte senza root e"
+                echo "    non salva la sua configurazione. netupdate -check -yes"
+            fi
+        fi
+        if [ -f /exwin/lib/applicazioni.cfg ]; then
+            grep "<root=1>" /exwin/lib/applicazioni.cfg > /dev/null
+            if [ $? != 0 ]; then
+                echo "  - Nel menu Avvio ExPackage non ha <root=1>: parte senza i permessi per"
+                echo "    salvare. netupdate -check -yes lo rimette"
+            fi
+        fi
+    fi
+fi
+# ! THE POINTER'S SIZE, LABELS IN THEIR BOX, THE BOOT LOG (3 December 2026):
+# pm 0.035 calls ex_pointer_size (exwin.so 0.039) and an older exwin.so
+# stops it at start; wserver 0.024 draws the 48 px pointer; dmesg 0.004 has
+# -salva and -install (the boot log in /boot/avvio.log); hwconfig 0.010
+# keeps that line when it rewrites avvio.sh; the file manager's bar draws
+# indietro.ico and shell.ico.
+if [ -f /exwin/lib/exwin.so ]; then
+    if [ -f /bin/grep ]; then
+        grep "ex_pointer_size" /exwin/lib/exwin.so > /dev/null
+        if [ $? != 0 ]; then
+            echo "  - /exwin/lib/exwin.so e' di prima della 0.039: la scrivania (pm 0.035) non"
+            echo "    parte. netupdate -check -yes"
+        fi
+        if [ -f /exwin/bin/wserver ]; then
+            /exwin/bin/wserver -version | grep "0\.02[0-3]" > /dev/null
+            if [ $? = 0 ]; then
+                echo "  - wserver e' di prima della 0.024: il puntatore resta da 32 pixel anche"
+                echo "    se in Impostazioni e' scelto Grande. netupdate -check -yes"
+            fi
+        fi
+    fi
+    if [ ! -f /exwin/icon/strumenti/shell.ico ]; then
+        echo "  - Manca /exwin/icon/strumenti/shell.ico: la barra del file manager mostra"
+        echo "    lettere invece delle icone. netupdate -check -yes"
+    fi
+fi
+# sh 0.019 (3 December 2026): cat prints every file it is given; 0.020: from
+# the CD with the boot logo, the desktop after avvio.sh (voce 150)
+if [ -f /bin/sh ]; then
+    if [ -f /bin/grep ]; then
+        /bin/sh -version | grep "0\.01[0-8]" > /dev/null
+        if [ $? = 0 ]; then
+            echo "  - La shell e' di prima della 0.019: cat stampa solo il primo file."
+            echo "    netupdate -check -yes"
+        fi
+    fi
+fi
+if [ -f /bin/dmesg ]; then
+    if [ -f /bin/grep ]; then
+        /bin/dmesg -version | grep "0\.00[0-3]" > /dev/null
+        if [ $? = 0 ]; then
+            echo "  - dmesg e' di prima della 0.004: manca dmesg -salva (il registro"
+            echo "    dell'avvio in /boot/avvio.log). netupdate -check -yes"
+        fi
+    fi
+fi
+if [ -f /bin/hwconfig ]; then
+    if [ -f /bin/grep ]; then
+        /bin/hwconfig -version | grep "0\.00[0-9]" > /dev/null
+        if [ $? = 0 ]; then
+            echo "  - hwconfig e' di prima della 0.010: riscrivendo /boot/avvio.sh non mette"
+            echo "    il registro dell'avvio (dmesg -salva). netupdate -check -yes"
+        fi
+    fi
+fi
 # ! ESEGUI IN THE FILE MANAGER (voce 146, filemgr 0.018, term 0.003,
 # exwin.so 0.037, 2 December 2026): the right button runs a program or a
 # script, alone or in a Terminale that stays open. term 0.003 needs
@@ -405,6 +487,97 @@ if [ -f /bin/uname ]; then
         if [ $VECCHIO = 1 ]; then
             echo "  - Gira un kernel di prima della 0.376: con il lettore CD vuoto l'avvio"
             echo "    puo' fermarsi sul montaggio di /cdrom. Riavvia per il kernel nuovo."
+        fi
+    fi
+fi
+# ! WHERE A THREAD STANDS (kernel 0.377, 3 December 2026, voce 144):
+# /proc/PID/task/TID/syscall and wchan, read by whoever looks for a program
+# that stands still. Only the running kernel has them: after the update, a
+# reboot.
+if [ -f /bin/uname ]; then
+    if [ -f /bin/grep ]; then
+        uname -a | grep "exos 0\.3[0-6][0-9] " > /dev/null
+        if [ $? = 0 ]; then
+            VECCHIO=1
+        else
+            VECCHIO=0
+        fi
+        uname -a | grep "exos 0\.37[0-6] " > /dev/null
+        if [ $? = 0 ]; then
+            VECCHIO=1
+        fi
+        if [ $VECCHIO = 1 ]; then
+            echo "  - Gira un kernel di prima della 0.377: mancano /proc/PID/task/TID/syscall"
+            echo "    e wchan (dove sta fermo un filo), e la priorita' (nice, renice)."
+            echo "    Riavvia per il kernel nuovo."
+        fi
+    fi
+fi
+# ! THE BOOT LOGO AND THE GRAPHICAL LOGIN (kernel 0.378, voce 150, 3
+# December 2026): the kernel draws /boot/logo.exl with its bar, login 0.009
+# starts /exwin/bin/accesso after avvio.sh, wserver 0.025 keeps the screen
+# in graphics between login and session (-resta), Stage 2 (/boot/stage2.bin)
+# sets 800x600 for the logo, netupdate 0.058 writes logo = 1 into kernel.cfg.
+if [ -f /bin/uname ]; then
+    if [ -f /bin/grep ]; then
+        uname -a | grep "exos 0\.3[0-6][0-9] " > /dev/null
+        if [ $? = 0 ]; then
+            VECCHIO=1
+        else
+            VECCHIO=0
+        fi
+        uname -a | grep "exos 0\.37[0-7] " > /dev/null
+        if [ $? = 0 ]; then
+            VECCHIO=1
+        fi
+        if [ $VECCHIO = 1 ]; then
+            echo "  - Gira un kernel di prima della 0.378: niente logo all'avvio e niente"
+            echo "    accesso grafico. Riavvia per il kernel nuovo."
+        fi
+    fi
+fi
+if [ ! -f /boot/logo.exl ]; then
+    echo "  - Manca /boot/logo.exl: all'avvio la barra senza il logo. netupdate -check -yes"
+fi
+if [ -f /bin/grep ]; then
+    if [ -f /bin/login ]; then
+        /bin/login -version | grep "0\.00[0-8]" > /dev/null
+        if [ $? = 0 ]; then
+            echo "  - login e' di prima della 0.009: dopo il logo l'accesso resta in testo."
+            echo "    netupdate -check -yes"
+        fi
+    fi
+    if [ ! -f /exwin/bin/accesso ]; then
+        if [ -f /exwin/bin/wserver ]; then
+            echo "  - Manca /exwin/bin/accesso: l'accesso resta in testo. netupdate -check -yes"
+        fi
+    fi
+    if [ -f /exwin/bin/wserver ]; then
+        /exwin/bin/wserver -version | grep "0\.02[0-4]" > /dev/null
+        if [ $? = 0 ]; then
+            echo "  - wserver e' di prima della 0.025: l'accesso grafico non parte."
+            echo "    netupdate -check -yes"
+        fi
+    fi
+    if [ -f /boot/stage2.bin ]; then
+        grep "LOGOMODE" /boot/stage2.bin > /dev/null
+        if [ $? != 0 ]; then
+            echo "  - /boot/stage2.bin e' di prima del logo: senza una risoluzione scelta"
+            echo "    lo schermo resta in testo e il logo non si vede. netupdate -check -yes"
+        fi
+    fi
+    if [ -f /boot/kernel.cfg ]; then
+        grep "logo" /boot/kernel.cfg > /dev/null
+        if [ $? != 0 ]; then
+            echo "  - In /boot/kernel.cfg manca logo = 1 (vale lo stesso, e' il predefinito):"
+            echo "    netupdate -check la scrive."
+        fi
+    fi
+    if [ -f /dev/kbd.drv ]; then
+        /dev/kbd.drv -version | grep "0\.01[0-2]" > /dev/null
+        if [ $? = 0 ]; then
+            echo "  - kbd.drv e' di prima della 0.013: Esc non toglie il logo dell'avvio."
+            echo "    netupdate -check -yes"
         fi
     fi
 fi

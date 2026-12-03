@@ -370,7 +370,49 @@ typedef struct {
     /* (0.038, voce 127) rows dragged from another list may be dropped
      * here: the row under the pointer lights up while they travel */
     int           accetta;
+    /* (0.039, voce 145) THE ICON VIEW: vista = 0 rows, else the icons' side
+     * (48: icon above the name, 16: icon beside it), cells in a grid of
+     * `colonne` per line. Then `primo` and `righe` count LINES of cells, not
+     * rows - so the bar, the wheel and the page keys work unchanged on
+     * lista_linee() */
+    int           vista;
+    unsigned int  colonne;
 } Lista;
+
+#define LISTA_CELLA_GRANDE_W 88         /* 48 px: 11 characters of name */
+#define LISTA_CELLA_PICCOLA_W 176       /* 16 px: icon and 19 characters */
+
+static int lista_cella_w(const Lista *L)
+{
+    return L->vista >= 32 ? LISTA_CELLA_GRANDE_W : LISTA_CELLA_PICCOLA_W;
+}
+
+/* a line's height: a row, or a cell (icon, two lines of name, air) */
+static int lista_alto(const Lista *L)
+{
+    if (!L->vista) return LISTA_RIGA_H;
+    return L->vista >= 32 ? L->vista + 6 + 2 * LISTA_RIGA_H + 4 : LISTA_RIGA_H + 4;
+}
+
+static unsigned int lista_linee(const Lista *L)
+{
+    if (!L->vista || L->colonne == 0) return L->n;
+    return (L->n + L->colonne - 1) / L->colonne;
+}
+
+/* how many lines and cells fit in w x h; the bar's place is always kept in
+ * the icon view, or the cells would move when it comes */
+static void lista_geometria(Lista *L, int w, int h)
+{
+    if (!L->vista) {
+        L->righe = (unsigned int)(h / LISTA_RIGA_H);
+    } else {
+        int c = (w - 4 - 14) / lista_cella_w(L);       /* 14 = AREA_BARRA, defined later */
+        L->colonne = c > 0 ? (unsigned int)c : 1;
+        L->righe   = (unsigned int)((h - 4) / lista_alto(L));
+    }
+    if (L->righe == 0) L->righe = 1;
+}
 
 static Lista      **g_lista = 0;
 static unsigned int g_lista_posti = 0;
@@ -972,9 +1014,12 @@ static Voci *voci_da_h(ExWindow f)
  * si vede, e chi guarda crede che il tasto non funzioni. */
 static void lista_segui(Lista *L)
 {
+    unsigned int s;
+
     if (L->righe == 0) return;
-    if (L->sel < L->primo)                L->primo = L->sel;
-    if (L->sel >= L->primo + L->righe)    L->primo = L->sel - L->righe + 1;
+    s = (L->vista && L->colonne) ? L->sel / L->colonne : L->sel;
+    if (s < L->primo)                L->primo = s;
+    if (s >= L->primo + L->righe)    L->primo = s - L->righe + 1;
 }
 
 /* La finestra di primo livello a cui un oggetto appartiene: e' li' che
@@ -1722,11 +1767,9 @@ static void tipo_tieni(const char *gruppo, const char *tipo, const char *prog, v
     S->n += (size_t)snprintf(S->testo + S->n, S->cap - S->n, "%s | %s\n", tipo, prog);
 }
 
-int ex_type_set(const char *tipo, const char *prog)
+/* (0.039) one "type | value" line of a choices file, the rest kept */
+static int tipi_cfg_metti(const char *file, const char *testa, const char *tipo, const char *prog)
 {
-    static const char testa[] =
-        "# /boot/tipi.cfg - the programs chosen in Impostazioni > Applicazioni.\n"
-        "# Rewritten by it; read before /exwin/lib/tipi.txt. \"type | program\".\n";
     TipiScrivi S;
     char      *buf;
     int        fd, ok;
@@ -1735,16 +1778,143 @@ int ex_type_set(const char *tipo, const char *prog)
     S.tipo = tipo; S.cap = 1024; S.n = 0;
     if (!(S.testo = (char *)malloc(S.cap))) return 0;
     S.n = (size_t)snprintf(S.testo, S.cap, "%s", testa);
-    if ((buf = tipi_leggi(TIPI_CFG, 0)) != 0) { tipi_scorri(buf, tipo_tieni, &S); free(buf); }
+    if ((buf = tipi_leggi(file, 0)) != 0) { tipi_scorri(buf, tipo_tieni, &S); free(buf); }
     if (S.testo && prog && prog[0]) {
         S.tipo = "";                       /* so that tipo_tieni writes it */
         tipo_tieni("", tipo, prog, &S);
     }
     if (!S.testo) return 0;
-    fd = open(TIPI_CFG, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    fd = open(file, O_WRONLY | O_CREAT | O_TRUNC, 0644);
     ok = fd >= 0 && write(fd, S.testo, (unsigned int)S.n) == (int)S.n;
     if (fd >= 0) close(fd);
     free(S.testo);
+    return ok;
+}
+
+int ex_type_set(const char *tipo, const char *prog)
+{
+    return tipi_cfg_metti(TIPI_CFG,
+        "# /boot/tipi.cfg - the programs chosen in Impostazioni > Applicazioni.\n"
+        "# Rewritten by it; read before /exwin/lib/tipi.txt. \"type | program\".\n", tipo, prog);
+}
+
+/* =============================================================================
+ * THE ICON OF A FILE (0.039, voce 145, D3)
+ *
+ * The user: the list of types is fine, and "se un giorno ci fosse un nuovo
+ * tipo si dovrebbe poter aggiungere dalla finestra opzioni tipi di file".
+ * So the type of a name is DATA: /exwin/lib/tipi-icone.txt (rewritten by
+ * netupdate) and /boot/tipi-icone.cfg (the user's, read first), lines
+ * "ext ext | icon" as tipi.txt; three special types: "/" a folder, "!x" a
+ * file with an x bit and no known extension, "*" anything else. The icon is
+ * /exwin/icon/tipi/<icon>.ico at 48, <icon>16.ico at 16 and below, opened
+ * once per process and shared by every row that shows it.
+ * ============================================================================= */
+static const char *const TIPI_ICONE_DEF[2] = { "/exwin/lib/tipi-icone.txt",
+                                              "/cdrom/exwin/lib/tipi-icone.txt" };
+static const char *const TIPI_ICONE_CFG = "/boot/tipi-icone.cfg";
+
+typedef struct { char *tipo; char *icona; } TipoIcona;
+static TipoIcona   *g_ti = 0;
+static unsigned int g_ti_n = 0, g_ti_cap = 0;
+static int          g_ti_letti = 0;
+typedef struct { char nome[32]; int piccola; ExIcon ic; } IconaTipo;
+static IconaTipo   *g_it = 0;
+static unsigned int g_it_n = 0, g_it_cap = 0;
+
+static void ti_aggiungi(const char *gruppo, const char *tipo, const char *icona, void *u)
+{
+    unsigned int i;
+
+    (void)gruppo; (void)u;
+    for (i = 0; i < g_ti_n; i++) if (!strcmp(g_ti[i].tipo, tipo)) return;   /* first wins */
+    if (g_ti_n == g_ti_cap) {
+        unsigned int c = g_ti_cap ? g_ti_cap * 2 : 64;
+        TipoIcona   *nv = (TipoIcona *)realloc(g_ti, c * sizeof(TipoIcona));
+
+        if (!nv) return;
+        g_ti = nv; g_ti_cap = c;
+    }
+    g_ti[g_ti_n].tipo  = strdup(tipo);
+    g_ti[g_ti_n].icona = strdup(icona);
+    if (g_ti[g_ti_n].tipo && g_ti[g_ti_n].icona) g_ti_n++;
+}
+
+void ex_file_icons_reload(void)
+{
+    unsigned int i;
+    char        *buf;
+
+    for (i = 0; i < g_ti_n; i++) { free(g_ti[i].tipo); free(g_ti[i].icona); }
+    g_ti_n = 0;
+    g_ti_letti = 1;
+    if ((buf = tipi_leggi(TIPI_ICONE_CFG, 0)) != 0) { tipi_scorri(buf, ti_aggiungi, 0); free(buf); }
+    if ((buf = tipi_leggi(TIPI_ICONE_DEF[0], TIPI_ICONE_DEF[1])) != 0) {
+        tipi_scorri(buf, ti_aggiungi, 0);
+        free(buf);
+    }
+}
+
+static const char *ti_cerca(const char *tipo)
+{
+    unsigned int i;
+
+    for (i = 0; i < g_ti_n; i++) if (!strcmp(g_ti[i].tipo, tipo)) return g_ti[i].icona;
+    return 0;
+}
+
+const char *ex_file_icon_name(const char *nome, unsigned int modo)
+{
+    const char  *pt, *r;
+    char         e[24];
+    unsigned int k = 0;
+
+    if (!g_ti_letti) ex_file_icons_reload();
+    if (S_ISDIR(modo)) return (r = ti_cerca("/")) ? r : "cartella";
+    if (nome && (pt = strrchr(nome, '.')) != 0 && pt != nome && pt[-1] != '/') {
+        for (pt++; *pt && k + 1 < sizeof(e); pt++, k++)
+            e[k] = (*pt >= 'A' && *pt <= 'Z') ? (char)(*pt + 32) : *pt;
+        e[k] = '\0';
+        if (k && (r = ti_cerca(e)) != 0) return r;
+    }
+    if ((modo & 0111) && (r = ti_cerca("!x")) != 0) return r;
+    return (r = ti_cerca("*")) ? r : "file";
+}
+
+ExIcon ex_file_icon(const char *nome, unsigned int modo, int lato)
+{
+    const char  *icona = ex_file_icon_name(nome, modo);
+    int          piccola = lato <= 24;
+    unsigned int i;
+    char         p[128];
+
+    for (i = 0; i < g_it_n; i++)
+        if (g_it[i].piccola == piccola && !strcmp(g_it[i].nome, icona)) return g_it[i].ic;
+    if (g_it_n == g_it_cap) {
+        unsigned int c = g_it_cap ? g_it_cap * 2 : 16;
+        IconaTipo   *nv = (IconaTipo *)realloc(g_it, c * sizeof(IconaTipo));
+
+        if (!nv) return 0;
+        g_it = nv; g_it_cap = c;
+    }
+    snprintf(g_it[g_it_n].nome, sizeof(g_it[g_it_n].nome), "%s", icona);
+    g_it[g_it_n].piccola = piccola;
+    snprintf(p, sizeof(p), "/exwin/icon/tipi/%s%s.ico", icona, piccola ? "16" : "");
+    g_it[g_it_n].ic = ex_icon_open(p);
+    if (!g_it[g_it_n].ic) {
+        snprintf(p, sizeof(p), "/cdrom/exwin/icon/tipi/%s%s.ico", icona, piccola ? "16" : "");
+        g_it[g_it_n].ic = ex_icon_open(p);
+    }
+    return g_it[g_it_n++].ic;          /* 0 kept too: not looked for again */
+}
+
+int ex_file_icon_set(const char *tipo, const char *icona)
+{
+    int ok = tipi_cfg_metti(TIPI_ICONE_CFG,
+        "# /boot/tipi-icone.cfg - the icons of the types added in Impostazioni >\n"
+        "# Applicazioni. Read before /exwin/lib/tipi-icone.txt. \"type | icon\".\n", tipo, icona);
+
+    ex_file_icons_reload();
     return ok;
 }
 
@@ -1920,6 +2090,32 @@ int ex_list_get_selection(ExWindow f, unsigned int *righe, int max)
 }
 
 /* (0.038, voce 127) a list where rows of another list may be dropped */
+/* (0.039, voce 145) rows or icons: 0 = rows, 16 or 48 (any side from 16
+ * up; from 32 the name goes under the icon) = cells in a grid. The texts
+ * and the icons are the same; the program fills the rows with the names
+ * alone for the icons. */
+void ex_list_set_view(ExWindow f, int lato)
+{
+    Oggetto *co = ogg(f);
+    Lista   *L  = co ? lista_di(co) : 0;
+
+    if (!L) return;
+    if (lato < 0) lato = 0;
+    if (lato > 0 && lato < 16) lato = 16;
+    if (lato > 128) lato = 128;
+    L->vista = lato;
+    L->primo = 0;
+    lista_geometria(L, co->w, co->h);
+    lista_segui(L);
+}
+
+int ex_list_get_view(ExWindow f)
+{
+    Lista *L = lista_da_h(f);
+
+    return L ? L->vista : 0;
+}
+
 void ex_list_set_drop_target(ExWindow f, int si)
 {
     Lista *L = lista_da_h(f);
@@ -1950,7 +2146,7 @@ int ex_list_row_at(ExWindow f, int y)
     int          ox, oy, d;
     unsigned int r;
 
-    if (!L || L->n == 0) return -1;
+    if (!L || L->n == 0 || L->vista) return -1;   /* icons: ex_list_item_at */
     origine(co, &ox, &oy);
     (void)ox;
     d = y - (oy + co->y) - 2;
@@ -3407,6 +3603,85 @@ static int casella_sel(const Oggetto *o, unsigned int *a, unsigned int *b);
 static int larg_n(const char *s, unsigned int k);
 
 /* =============================================================================
+ * THE TEXT OF A LABEL INSIDE ITS RECTANGLE (exwin.so 0.039, voce 119; the
+ * user: "le textbox scorrono all'interno ma le label si perdono"; choice of
+ * 3/12/2026, D10 proposal 1)
+ *
+ * It used to be drawn whole: what did not fit wrote over the controls beside
+ * or ran out of the window. Now:
+ *   - a label one line tall: cut at its width, "..." at the end (as Windows'
+ *     SS_ENDELLIPSIS, GTK's ellipsize);
+ *   - two lines or more: wrapped on the words, as Windows' static text; the
+ *     last line that fits ends with "..." if the text goes on;
+ *   - EX_NOWRAP: cut also on a tall label (each '\n' still starts a line).
+ * Where the text fits nothing changes. A word longer than the line is broken
+ * between letters, never inside a UTF-8 letter.
+ * ============================================================================= */
+static void etichetta_riga(Oggetto *o, int x, int y, const char *t, unsigned int k,
+                           int w, int puntini)
+{
+    static char        *b = 0;
+    static unsigned int posti = 0;
+    int                 tre = larg_n("...", 3);
+
+    if (!buf_cresci(&b, &posti, k + 4)) return;
+    if (puntini || larg_n(t, k) > w) {
+        /* as many whole letters as leave room for the dots */
+        unsigned int n = 0;
+
+        while (n < k) {
+            unsigned int d = u8_dopo(t, n);
+
+            if (d > k || larg_n(t, d) + tre > w) break;
+            n = d;
+        }
+        memcpy(b, t, n);
+        memcpy(b + n, "...", 4);
+    } else {
+        memcpy(b, t, k);
+        b[k] = '\0';
+    }
+    ex_draw_text(o->padre, x, y, b, TC.testo);
+}
+
+static void etichetta_testo(Oggetto *o, int x, int y, int w)
+{
+    const char  *t = o->titolo;
+    int          lh = ex_font_height(0), righe, r;
+
+    if (!t || !*t || w <= 0) return;
+    if (lh <= 0) lh = 16;
+    righe = (int)o->h / lh;
+    if (righe < 1) righe = 1;
+    for (r = 0; r < righe && *t; r++) {
+        unsigned int fine = 0, taglio = 0, k;
+        int          ultima = (r == righe - 1);
+
+        while (t[fine] && t[fine] != '\n') fine++;
+        if (righe == 1 || (o->stile & EX_NOWRAP) || larg_n(t, fine) <= w) {
+            k = fine;                       /* the whole line (or cut) */
+        } else {
+            /* the longest run that fits, ended at a space if there is one */
+            unsigned int i = 0;
+
+            while (i < fine) {
+                unsigned int d = u8_dopo(t, i);
+
+                if (larg_n(t, d) > w) break;
+                if (t[i] == ' ') taglio = i;
+                i = d;
+            }
+            k = taglio > 0 ? taglio : (i > 0 ? i : u8_dopo(t, 0));
+        }
+        etichetta_riga(o, x, y + r * lh, t, k, w,
+                       ultima && (t[k] != '\0' && !(t[k] == '\n' && t[k + 1] == '\0')));
+        t += k;
+        if (*t == ' ' && k < fine) t++;     /* the space the line broke at */
+        else if (*t == '\n') t++;
+    }
+}
+
+/* =============================================================================
  * ex_draw_text_buffer — il testo nei PIXEL di chi chiama, non nella finestra
  * (28 settembre 2026, @PAINT: lo strumento Testo di Pennello)
  *
@@ -3762,6 +4037,19 @@ void ex_window_pointer(ExWindow f, int forma)
     (void)ipc_send((unsigned int)g_server, WIN_MSG_PUNTATORE, &w, sizeof(w));
 }
 
+/* (0.039, voce 139 D14) the pointer's size for the whole screen: 32 or 48
+ * pixels, 0 = by the screen (48 above 1600 of width). pm sends the user's
+ * choice; wserver 0.024 or later. */
+void ex_pointer_size(int lato)
+{
+    WinRegione w;
+
+    if (!server_trova()) return;
+    memset(&w, 0, sizeof(w));
+    w.x = (unsigned int)(lato == 32 || lato == 48 ? lato : 0);
+    (void)ipc_send((unsigned int)g_server, WIN_MSG_PUNTATORE_MISURA, &w, sizeof(w));
+}
+
 void ex_pointer_busy(int forma)
 {
     WinRegione w;
@@ -3868,6 +4156,103 @@ static int  g_area_barra = 0;       /* 1 vertical, 2 horizontal: a thumb dragged
 static int  g_area_presa = 0;       /* where the thumb was taken */
 /* The scroll bar of a list (23 October 2026): see lista_barra_clic. */
 static void lista_barra_disegna(const Oggetto *o, Lista *L, int x, int y);
+static void elastico_disegna(Oggetto *o, Lista *L, int x, int y);
+
+/* (0.039, voce 145) one line of a name, centred in w pixels or from x */
+static void cella_testo(ExWindow f, int x, int y, int w, const char *s, unsigned int l,
+                        int centro, unsigned int colore)
+{
+    char t[64];
+
+    if (l > sizeof(t) - 1) l = sizeof(t) - 1;
+    memcpy(t, s, l);
+    t[l] = '\0';
+    ex_draw_text(f, centro ? x + (w - (int)l * LISTA_CAR_W) / 2 : x, y, t, colore);
+}
+
+/* the icon view: the cells of the lines on show. 48 px: icon on top and the
+ * name on two lines under it, broken at a space, a dot or a dash, "..."
+ * when it goes on; 16 px: icon and name on one line. The choice is the
+ * cell's background, as a row's. */
+static void lista_celle_disegna(Oggetto *o, Lista *L, int x, int y, int col_fuoco)
+{
+    int          cw = lista_cella_w(L), ch = lista_alto(L);
+    int          grande = L->vista >= 32;
+    unsigned int k, c, maxc = (unsigned int)((grande ? cw - 4 : cw - L->vista - 8) / LISTA_CAR_W);
+
+    for (k = 0; k < L->righe; k++)
+        for (c = 0; c < L->colonne; c++) {
+            unsigned int v = (L->primo + k) * L->colonne + c;
+            int          cx = x + 2 + (int)c * cw, cy = y + 2 + (int)k * ch;
+            unsigned int fondo = TC.campo, testo_col = TC.campo_testo;
+            const char  *s;
+            unsigned int l;
+            int          scelta;
+
+            if (v >= L->n) return;
+            s = &L->voci[v * L->larg];
+            l = (unsigned int)strlen(s);
+            scelta = v == L->sel || (L->multi && L->segni[v]);
+            if (scelta) {
+                fondo = col_fuoco ? TC.accento : TC.accento_chiaro;
+                if (col_fuoco) testo_col = TC.accento_testo;
+            }
+            if (g_meta_lista == (ExWindow)(o->maniglia) && v == g_meta_riga)
+                fondo = ext_mescola(TC.accento, TC.campo, 160);
+            if (fondo != TC.campo) ex_fill_rect(o->padre, cx + 2, cy + 1, cw - 4, ch - 2, fondo);
+
+            if (grande) {
+                unsigned int a = l, b = 0;
+
+                if (L->ic[v])
+                    ex_icon_draw(o->padre, L->ic[v], cx + (cw - L->vista) / 2, cy + 3,
+                                 (unsigned int)L->vista, fondo);
+                if (l > maxc) {
+                    unsigned int j;
+
+                    a = maxc;
+                    for (j = maxc; j > maxc / 2; j--)
+                        if (s[j - 1] == ' ' || s[j - 1] == '.' || s[j - 1] == '-' || s[j - 1] == '_') {
+                            a = j;
+                            break;
+                        }
+                    b = l - a;
+                }
+                cella_testo(o->padre, cx, cy + L->vista + 6, cw, s, a, 1, testo_col);
+                if (b) {
+                    if (b > maxc) {
+                        char t[64];
+
+                        if (maxc > sizeof(t) - 1 || maxc < 4) b = maxc;
+                        else {
+                            memcpy(t, s + a, maxc - 3);
+                            memcpy(t + maxc - 3, "...", 3);
+                            cella_testo(o->padre, cx, cy + L->vista + 6 + LISTA_RIGA_H, cw,
+                                        t, maxc, 1, testo_col);
+                            continue;
+                        }
+                    }
+                    cella_testo(o->padre, cx, cy + L->vista + 6 + LISTA_RIGA_H, cw, s + a, b, 1,
+                                testo_col);
+                }
+            } else {
+                int tx = cx + 4 + L->vista + 4;
+
+                if (L->ic[v])
+                    ex_icon_draw(o->padre, L->ic[v], cx + 4, cy + 2, (unsigned int)L->vista, fondo);
+                if (l > maxc && maxc >= 4) {
+                    char t[64];
+
+                    if (maxc > sizeof(t) - 1) maxc = sizeof(t) - 1;
+                    memcpy(t, s, maxc - 3);
+                    memcpy(t + maxc - 3, "...", 3);
+                    cella_testo(o->padre, tx, cy + 2, 0, t, maxc, 0, testo_col);
+                } else {
+                    cella_testo(o->padre, tx, cy + 2, 0, s, l, 0, testo_col);
+                }
+            }
+        }
+}
 static int  g_lista_barra = 0;      /* 1: a list's thumb is being dragged */
 static int  g_lista_presa = 0;
 static void disegna_figli(ExWindow padre);
@@ -5352,9 +5737,9 @@ static void disegna_oggetto_nudo(Oggetto *o)
             ex_icon_draw(o->padre, (ExIcon)o->icona, x,
                              y + ((int)o->h - lato) / 2,
                              (unsigned int)lato, TC.fondo);
-            ex_draw_text(o->padre, x + lato + 6, y, o->titolo, TC.testo);
+            etichetta_testo(o, x + lato + 6, y, o->w - lato - 6);
         } else {
-            ex_draw_text(o->padre, x, y, o->titolo, TC.testo);
+            etichetta_testo(o, x, y, o->w);
         }
         break;
 
@@ -5659,6 +6044,13 @@ static void disegna_oggetto_nudo(Oggetto *o)
         if (col_fuoco) ex_draw_rect(o->padre, x + 1, y + 1,
                                            o->w - 2, o->h - 2, TC.accento);
         if (!L) break;
+        if (L->vista) {
+            lista_celle_disegna(o, L, x, y, col_fuoco);
+            if (g_el_attivo && g_el_mosso && g_trascinato == (ExWindow)(o->maniglia))
+                elastico_disegna(o, L, x, y);
+            lista_barra_disegna(o, L, x, y);
+            break;
+        }
 
         /* ! SE UNA RIGA HA UN'ICONA, LO SPAZIO LO LASCIANO TUTTE. Indentare
          * solo quelle che ce l'hanno da' un margine sinistro frastagliato —
@@ -6517,8 +6909,23 @@ static int server_trova(void)
          * suo, un giorno divergerebbero e il client cercherebbe un servizio
          * che nessuno ha registrato. */
         win_nome_servizio(nome, sizeof(nome));
+        /* ! (0.040, voce 152) A PROGRAM STARTED AS ROOT FROM A USER'S
+         * DESKTOP (<root=1>, ExPackage) looks for the server it was started
+         * on, not for root's: each user has a server of its own, and root's
+         * name is plain "wserver". The first client of a desktop writes the
+         * name in EXWIN_SERVER and every program it starts inherits it. Not
+         * a door: the kernel lets only root and the server's own user write
+         * to it (IPC_FILTRO_MIO), so another user's name answers EPERM. */
+        {
+            const char *e = getenv("EXWIN_SERVER");
+
+            if (e && e[0] && strlen(e) < sizeof(nome)) strcpy(nome, e);
+        }
         g_server = ipc_lookup(nome);
-        if (g_server >= 0) return 1;
+        if (g_server >= 0) {
+            setenv("EXWIN_SERVER", nome, 0);
+            return 1;
+        }
         usleep(100000);
     }
     return 0;
@@ -7172,8 +7579,7 @@ void ex_resize(ExWindow f, int w, int h)
     } else if (o->classe == CL_LISTA) {
         Lista *L = lista_di(o);
         if (L) {
-            L->righe = (unsigned int)(h / LISTA_RIGA_H);
-            if (L->righe == 0) L->righe = 1;
+            lista_geometria(L, w, h);
             lista_segui(L);
         }
     } else if (o->classe == CL_AREA) {
@@ -7548,13 +7954,49 @@ static void lista_clic_multi(Lista *L, unsigned int mod)
     }
 }
 
-static void lista_punta(Oggetto *co, int y)
+/* (0.039) the item under (ex, ey), window coordinates: -1 on empty space.
+ * In the icon view a cell, in rows the row (x does not count). */
+static int lista_voce_xy(Oggetto *co, Lista *L, int ex, int ey)
+{
+    int ox, oy, lx, ly;
+    unsigned int r;
+
+    if (!L || L->n == 0) return -1;
+    origine(co, &ox, &oy);
+    lx = ex - (ox + co->x) - 2;
+    ly = ey - (oy + co->y) - 2;
+    if (ly < 0 || lx < 0) return -1;
+    if (!L->vista) {
+        r = L->primo + (unsigned int)(ly / LISTA_RIGA_H);
+    } else {
+        unsigned int c = (unsigned int)(lx / lista_cella_w(L));
+
+        if (c >= L->colonne) return -1;
+        r = (L->primo + (unsigned int)(ly / lista_alto(L))) * L->colonne + c;
+    }
+    return r < L->n ? (int)r : -1;
+}
+
+int ex_list_item_at(ExWindow f, int x, int y)
+{
+    Oggetto *co = ogg(f);
+
+    return co ? lista_voce_xy(co, lista_di(co), x, y) : -1;
+}
+
+static void lista_punta(Oggetto *co, int x, int y)
 {
     Lista *L = lista_di(co);
     int    ox, oy;
     unsigned int r;
 
     if (!L || L->n == 0) return;
+    if (L->vista) {
+        int i = lista_voce_xy(co, L, x, y);
+
+        if (i >= 0) { L->sel = (unsigned int)i; lista_segui(L); }
+        return;
+    }
 
     origine(co, &ox, &oy);
     oy += co->y;
@@ -7599,6 +8041,11 @@ static int elastico_parte(Oggetto *co, Lista *L, int ex, int ey, unsigned int mo
     origine(co, &ox, &oy);
     ox += co->x; oy += co->y;
     ly = ey - oy;
+    if (L->vista) {
+        /* (0.039) icons: only from the space between them, a cell drags */
+        if (lista_voce_xy(co, L, ex, ey) >= 0) return 0;
+        r = L->n;
+    } else
     r  = (ly - 2 < 0) ? L->primo : L->primo + (unsigned int)((ly - 2) / LISTA_RIGA_H);
     if (r < L->n && r < L->primo + L->righe) {
         /* the column of the TEXT: the icon lane, when there is one, is two
@@ -7619,17 +8066,44 @@ static int elastico_parte(Oggetto *co, Lista *L, int ex, int ey, unsigned int mo
     g_el_mod    = mod;
     g_el_riga   = r;
     g_el_ax = ex - ox;
-    g_el_ay = (ly - 2) + (int)(L->primo * LISTA_RIGA_H);
+    g_el_ay = (ly - 2) + (int)L->primo * lista_alto(L);
     g_el_px = ex - ox;
     g_el_py = ly;
     return 1;
 }
 
 /* the rows between the anchor and the pointer, on top of the base */
+/* (0.039) icons: every cell the rectangle touches, in content coordinates */
+static void elastico_celle(Lista *L)
+{
+    int x0 = g_el_ax - 2, x1 = g_el_px - 2;
+    int y0 = g_el_ay, y1 = (g_el_py - 2) + (int)L->primo * lista_alto(L), t;
+    int cw = lista_cella_w(L), ch = lista_alto(L);
+    unsigned int i, primo = L->n, ultimo = L->n;
+
+    if (x0 > x1) { t = x0; x0 = x1; x1 = t; }
+    if (y0 > y1) { t = y0; y0 = y1; y1 = t; }
+    if ((g_el_mod & KBD_MOD_CTRL) && g_el_base_n == L->n) memcpy(L->segni, g_el_base, L->n);
+    else                                                  memset(L->segni, 0, L->n);
+    for (i = 0; i < L->n && L->colonne; i++) {
+        int cx = (int)(i % L->colonne) * cw, cy = (int)(i / L->colonne) * ch;
+
+        if (cx + cw - 4 < x0 || cx + 4 > x1 || cy + ch - 2 < y0 || cy + 2 > y1) continue;
+        L->segni[i] = 1;
+        if (primo == L->n) primo = i;
+        ultimo = i;
+    }
+    if (primo == L->n) return;
+    L->ancora = primo;
+    L->sel    = ultimo;
+}
+
 static void elastico_righe(Lista *L)
 {
     int a = g_el_ay, b = (g_el_py - 2) + (int)(L->primo * LISTA_RIGA_H), t;
     unsigned int r0, r1, i;
+
+    if (L->vista) { elastico_celle(L); return; }
 
     if (a > b) { t = a; a = b; b = t; }
     if (a < 0) a = 0;
@@ -7653,13 +8127,13 @@ static void elastico_muovi(Oggetto *co, Lista *L, int ex, int ey)
     origine(co, &ox, &oy);
     ox += co->x; oy += co->y;
     if (!g_el_mosso && abs(ex - ox - g_el_ax) < 4 &&
-        abs((ey - oy - 2) + (int)(L->primo * LISTA_RIGA_H) - g_el_ay) < 4) return;
+        abs((ey - oy - 2) + (int)L->primo * lista_alto(L) - g_el_ay) < 4) return;
     g_el_mosso = 1;
     g_el_px = ex - ox;
     g_el_py = ey - oy;
     /* past an edge the list scrolls a row per movement */
     if (g_el_py < 2 && L->primo > 0) L->primo--;
-    else if (g_el_py > co->h - 2 && L->primo + L->righe < L->n) L->primo++;
+    else if (g_el_py > co->h - 2 && L->primo + L->righe < lista_linee(L)) L->primo++;
     elastico_righe(L);
 }
 
@@ -7696,7 +8170,7 @@ static int meta_aggiorna(ExWindow f, ExWindow sorgente, int ex, int ey)
     unsigned int riga = 0;
 
     if (L && L->accetta && dove != sorgente) {
-        int r = ex_list_row_at(dove, ey);
+        int r = lista_voce_xy(od, L, ex, ey);
 
         if (r >= 0) { nuova = dove; riga = (unsigned int)r; }
     }
@@ -7710,9 +8184,9 @@ static int meta_aggiorna(ExWindow f, ExWindow sorgente, int ex, int ey)
 
 static void elastico_disegna(Oggetto *o, Lista *L, int x, int y)
 {
-    int x0 = g_el_ax, y0 = g_el_ay - (int)(L->primo * LISTA_RIGA_H) + 2;
+    int x0 = g_el_ax, y0 = g_el_ay - (int)L->primo * lista_alto(L) + 2;
     int x1 = g_el_px, y1 = g_el_py, t;
-    int dx = o->w - 3 - (L->n > L->righe ? AREA_BARRA : 0), dy = o->h - 3;
+    int dx = o->w - 3 - (lista_linee(L) > L->righe ? AREA_BARRA : 0), dy = o->h - 3;
 
     if (x0 > x1) { t = x0; x0 = x1; x1 = t; }
     if (y0 > y1) { t = y0; y0 = y1; y1 = t; }
@@ -7742,12 +8216,12 @@ static void elastico_disegna(Oggetto *o, Lista *L, int x, int y)
  * ============================================================================= */
 static unsigned int lista_barra_max(const Lista *L)
 {
-    return (L && L->n > L->righe) ? L->n - L->righe : 0;
+    return (L && lista_linee(L) > L->righe) ? lista_linee(L) - L->righe : 0;
 }
 
 static void lista_barra_disegna(const Oggetto *o, Lista *L, int x, int y)
 {
-    if (!L || L->n <= L->righe) return;
+    if (!L || lista_linee(L) <= L->righe) return;
     barra_disegna(o->padre, x + o->w - AREA_BARRA - 1, y + 1, o->h - 2, AREA_BARRA, 0,
                   lista_barra_max(L), L->righe, L->primo);
 }
@@ -7760,7 +8234,7 @@ static int lista_barra_clic(Oggetto *co, int x, int y)
     int    ox, oy, pos, lun, gola, cp, cl;
     unsigned int massimo;
 
-    if (!L || L->n <= L->righe) return 0;
+    if (!L || lista_linee(L) <= L->righe) return 0;
     origine(co, &ox, &oy);
     if (x - (ox + co->x) < co->w - AREA_BARRA - 1) return 0;
 
@@ -7857,7 +8331,7 @@ static int rotella_controllo(ExWindow f, int x, int y, int scatti)
 
     if (o->classe == CL_LISTA) {
         Lista *L = lista_di(o);
-        return L ? rotella_sposta(&L->primo, passo, L->n, L->righe) || 1 : 0;
+        return L ? rotella_sposta(&L->primo, passo, lista_linee(L), L->righe) || 1 : 0;
     }
     if (o->classe == CL_AREA) {
         Area *A = area_di(o);
@@ -8602,12 +9076,29 @@ static int tasto_al_fuoco(ExWindow f, unsigned int k)
         Lista *L = lista_di(o);
         unsigned int passo;
 
+        unsigned int riga = 1;          /* (0.039) items per line: cells */
+
         if (!L || L->n == 0) return 0;
-        passo = L->righe ? L->righe : 1;
+        if (L->vista && L->colonne) riga = L->colonne;
+        passo = (L->righe ? L->righe : 1) * riga;
 
         switch (c) {
-        case KBD_K_DOWN:  if (L->sel + 1 < L->n) L->sel++; lista_uno(L);  break;
-        case KBD_K_UP:    if (L->sel > 0) L->sel--; lista_uno(L);         break;
+        case KBD_K_DOWN:
+            if (L->sel + riga < L->n) L->sel += riga;
+            else if (riga > 1 && L->sel / riga < (L->n - 1) / riga) L->sel = L->n - 1;
+            lista_uno(L);
+            break;
+        case KBD_K_UP:    if (L->sel >= riga) L->sel -= riga; lista_uno(L); break;
+        case KBD_K_RIGHT:
+            if (riga == 1) return 0;
+            if (L->sel + 1 < L->n) L->sel++;
+            lista_uno(L);
+            break;
+        case KBD_K_LEFT:
+            if (riga == 1) return 0;
+            if (L->sel > 0) L->sel--;
+            lista_uno(L);
+            break;
         case KBD_K_HOME:  L->sel = 0;                                     break;
         case KBD_K_END:   L->sel = L->n - 1;                              break;
         case KBD_K_PGUP:  L->sel = (L->sel > passo) ? L->sel - passo : 0;  break;
@@ -9473,7 +9964,7 @@ static int prendi_msg(ExMsg *m, int bloccante)
             /* su una lista si sceglie prima la riga sotto il puntatore */
             if (co && co->classe == CL_LISTA) {
                 Lista *L = lista_di(co);
-                lista_punta(co, (int)e.y);
+                lista_punta(co, (int)e.x, (int)e.y);
                 /* una riga fuori dal gruppo scelto ne diventa l'unica */
                 if (L && L->multi && L->sel < L->n && !L->segni[L->sel]) lista_uno(L);
                 ridisegna_finestra(f);
@@ -9686,7 +10177,7 @@ static int prendi_msg(ExMsg *m, int bloccante)
 
                     foglio_via();               /* back inside: no sheet */
                     if (meta_aggiorna(f, g_trascinato, 0, 0)) ridisegna_finestra(f);
-                    lista_punta(co, (int)e.y);
+                    lista_punta(co, (int)e.x, (int)e.y);
                     if (L && L->multi && L->sel != prima && !L->segni[L->sel]) lista_uno(L);
                     if (!ridisegna_controllo(co)) ridisegna_finestra(f);
                 } else if (lista_di(co) && lista_di(co)->n > 0) {
@@ -10163,7 +10654,7 @@ static int prendi_msg(ExMsg *m, int bloccante)
                     continue;
                 }
 
-                lista_punta(co, (int)e.y);
+                lista_punta(co, (int)e.x, (int)e.y);
                 g_trascinato = c;
                 L = lista_di(co);
                 lista_clic_multi(L, e.tasto);
@@ -10749,7 +11240,7 @@ void ex_item_rename(ExWindow c, unsigned int i, const char *testo)
  * modifica di lib/exwin. 0.001 = le tendine laterali e questa funzione;
  * 0.002 = ex_enable() ed EX_DISABLED; 0.003 = 192 oggetti, e il ridisegno
  * dell'applicazione quando si apre una tendina. */
-#define EXWIN_VERSIONE "0.038"   /* 0.038: le righe trascinate accendono la riga di arrivo di una lista che le accetta (ex_list_set_drop_target, voce 127); la selezione col rettangolo nelle liste a scelta multipla (voce 129), dal vuoto sotto le righe e da una colonna scelta con ex_list_set_rubber_column; 0.037: ex_terminal_create, un terminale che avvia un programma con i suoi argomenti (il file manager: Esegui nella shell, voce 146); 0.036: ridimensionare dai bordi (voce 142) - le finestre MDI figlie con EX_RESIZABLE si prendono da ogni lato e angolo con la freccia di cristallo, EXM_SIZE al rilascio; il bordo delle colonne della griglia mostra la freccia sinistra-destra; 0.035: l'albero, classe "tree" (ex_tree_*, albero.c, voce 140): voci con figli senza tetto, cartelle che si aprono, icone, tasti, rotella, spostamento trascinando se il programma lo permette; 0.034: la griglia, classe "grid" (ex_grid_*, griglia.c, voce 141): colonne coi tipi, intestazioni e numeri di riga come un foglio di calcolo, modifica nella cella, controllo del programma prima del cambio, Ctrl+C/X/V a righe e colonne, larghezza delle colonne trascinando; 0.033: ex_spawn_big, l'avviso "si sta caricando" e il registro anche per un programma piccolo con librerie grandi (Exilla, Exbird); 0.032: i puntatori di cristallo - le aree di testo dicono al server dove mostrare la I (WIN_MSG_PUNTATORE_ZONE), ex_window_pointer, ex_pointer_busy (voce 139); 0.031: il Terminale sceglie il testo col mouse e lo copia (Ctrl+Shift+C, Ctrl+Ins), doppio clic una parola; 0.030: gli appunti nel server a finestre, senza tetto, gli stessi di Exilla e Thunderbird (ex_clipboard_take); 0.029: il controllo "menuitem" (icona in un pulsante quadrato, nome accanto, triangolino con EX_SUBMENU; voce 122); 0.028: ex_window_frame, schermo intero e senza telaio (voce 121); 0.027: il foglio accanto al puntatore quando si trascinano righe di una lista, tre fogli per piu' righe (voce 114); 0.026: i temi (extema.c, debug/implementazione_TEMA001), il classico rifinito, ex_tema_colore e ex_tema_nome; 0.025: ex_update_rect (debug/bug_EXIDE001), gli appunti di misura sbagliata rifiutati (debug/bug_SHM001); 0.024: ex_open_file apre le cartelle col programma del tipo "/" (il file manager); 0.023: i programmi per tipo scelti in Impostazioni (ex_types, ex_type_set, ex_type_program, /boot/tipi.cfg); 0.022: tabulazioni nelle aree (ex_textarea_set_tab, ex_textarea_get_column), voci di menu spente (ex_menu_enable) */
+#define EXWIN_VERSIONE "0.040"   /* 0.040: <root=1> nelle voci del menu Avvio (ExAppNode.root, in fondo alla struttura; voce 152); EXWIN_SERVER, il server della scrivania anche per un programma avviato da root; 0.039: le etichette restano nel loro rettangolo - una riga: taglio con "...", piu' righe: a capo sulle parole, EX_NOWRAP (voce 119); ex_pointer_size, il puntatore a 32 o 48 pixel (D14); la vista a icone delle liste, ex_list_set_view a 48 o 16 pixel, ex_list_item_at (voce 145); EXM_DROP_HOVER, le righe trascinate ferme un secondo su una riga di arrivo (D12); 0.038: le righe trascinate accendono la riga di arrivo di una lista che le accetta (ex_list_set_drop_target, voce 127); la selezione col rettangolo nelle liste a scelta multipla (voce 129), dal vuoto sotto le righe e da una colonna scelta con ex_list_set_rubber_column; 0.037: ex_terminal_create, un terminale che avvia un programma con i suoi argomenti (il file manager: Esegui nella shell, voce 146); 0.036: ridimensionare dai bordi (voce 142) - le finestre MDI figlie con EX_RESIZABLE si prendono da ogni lato e angolo con la freccia di cristallo, EXM_SIZE al rilascio; il bordo delle colonne della griglia mostra la freccia sinistra-destra; 0.035: l'albero, classe "tree" (ex_tree_*, albero.c, voce 140): voci con figli senza tetto, cartelle che si aprono, icone, tasti, rotella, spostamento trascinando se il programma lo permette; 0.034: la griglia, classe "grid" (ex_grid_*, griglia.c, voce 141): colonne coi tipi, intestazioni e numeri di riga come un foglio di calcolo, modifica nella cella, controllo del programma prima del cambio, Ctrl+C/X/V a righe e colonne, larghezza delle colonne trascinando; 0.033: ex_spawn_big, l'avviso "si sta caricando" e il registro anche per un programma piccolo con librerie grandi (Exilla, Exbird); 0.032: i puntatori di cristallo - le aree di testo dicono al server dove mostrare la I (WIN_MSG_PUNTATORE_ZONE), ex_window_pointer, ex_pointer_busy (voce 139); 0.031: il Terminale sceglie il testo col mouse e lo copia (Ctrl+Shift+C, Ctrl+Ins), doppio clic una parola; 0.030: gli appunti nel server a finestre, senza tetto, gli stessi di Exilla e Thunderbird (ex_clipboard_take); 0.029: il controllo "menuitem" (icona in un pulsante quadrato, nome accanto, triangolino con EX_SUBMENU; voce 122); 0.028: ex_window_frame, schermo intero e senza telaio (voce 121); 0.027: il foglio accanto al puntatore quando si trascinano righe di una lista, tre fogli per piu' righe (voce 114); 0.026: i temi (extema.c, debug/implementazione_TEMA001), il classico rifinito, ex_tema_colore e ex_tema_nome; 0.025: ex_update_rect (debug/bug_EXIDE001), gli appunti di misura sbagliata rifiutati (debug/bug_SHM001); 0.024: ex_open_file apre le cartelle col programma del tipo "/" (il file manager); 0.023: i programmi per tipo scelti in Impostazioni (ex_types, ex_type_set, ex_type_program, /boot/tipi.cfg); 0.022: tabulazioni nelle aree (ex_textarea_set_tab, ex_textarea_get_column), voci di menu spente (ex_menu_enable) */
 
 const char *ex_version(void) { return EXWIN_VERSIONE; }
 

@@ -6,6 +6,11 @@
 
 **Contents**
 
+- [Process priority: nice and renice, and every exec after the first one of a boot works again at 64 bit; where a thread stands in /proc (kernel 0.377, voci 143 and 144) — tested in QEMU](#process-priority-nice-and-renice-and-every-exec-after-the-first-one-of-a-boot-works-again-at-64-bit-where-a-thread-stands-in-proc-kernel-0377-voci-143-and-144--tested-in-qemu)
+- [Icons in the file manager: big and small icon views, a crystal icon for every type of file, new types from Impostazioni (filemgr 0.019, exwin.so 0.039, pm 0.035, voce 145) — tested in QEMU](#icons-in-the-file-manager-big-and-small-icon-views-a-crystal-icon-for-every-type-of-file-new-types-from-impostazioni-filemgr-0019-exwinso-0039-pm-0035-voce-145--tested-in-qemu)
+- [The mouse pointer at 48 pixels on large screens or by choice (wserver 0.024, exwin.so 0.039, pm 0.035, voce 139) — tested in QEMU](#the-mouse-pointer-at-48-pixels-on-large-screens-or-by-choice-wserver-0024-exwinso-0039-pm-0035-voce-139--tested-in-qemu)
+- [The boot log on disk, and /tmp in RAM on the live CD (dmesg 0.004, hwconfig 0.010, ramdisk.drv 0.003) — tested in QEMU](#the-boot-log-on-disk-and-tmp-in-ram-on-the-live-cd-dmesg-0004-hwconfig-0010-ramdiskdrv-0003--tested-in-qemu)
+- [Smaller things: labels that stay in their box, a folder of the tree that opens under dragged files, Indietro and Avanti in the file manager (exwin.so 0.039, filemgr 0.019, voci 119, 127, 128) — tested in QEMU](#smaller-things-labels-that-stay-in-their-box-a-folder-of-the-tree-that-opens-under-dragged-files-indietro-and-avanti-in-the-file-manager-exwinso-0039-filemgr-0019-voci-119-127-128--tested-in-qemu)
 - [Selecting with a rectangle, the folder that lights up under dragged files, and a tool bar in the file manager (filemgr 0.019, exwin.so 0.038, voci 127, 128, 129) — tested in QEMU](#selecting-with-a-rectangle-the-folder-that-lights-up-under-dragged-files-and-a-tool-bar-in-the-file-manager-filemgr-0019-exwinso-0038-voci-127-128-129--tested-in-qemu)
 - [Esegui and Esegui nella shell in the file manager: a program or a script runs from the right button, alone or in a Terminale that stays open (filemgr 0.018, term 0.003, exwin.so 0.037, voce 146) — tested in QEMU](#esegui-and-esegui-nella-shell-in-the-file-manager-a-program-or-a-script-runs-from-the-right-button-alone-or-in-a-terminale-that-stays-open-filemgr-0018-term-0003-exwinso-0037-voce-146--tested-in-qemu)
 - [EXCell, FreeCell for EX-OS, and a celebration at the end of every won game (exklondike 0.002, exspider 0.002, voce 147) — tested in QEMU](#excell-freecell-for-ex-os-and-a-celebration-at-the-end-of-every-won-game-exklondike-0002-exspider-0002-voce-147--tested-in-qemu)
@@ -292,6 +297,90 @@
 Entries are marked **tested** when the work has been verified running inside
 EX-OS, **to be tested** when the code is there but the proof that counts —
 the one on real hardware or on the real case — has not been done yet.
+
+### Process priority: nice and renice, and every exec after the first one of a boot works again at 64 bit; where a thread stands in /proc (kernel 0.377, voci 143 and 144) — tested in QEMU
+
+- **Before**: every process ran at the same priority - `setpriority` failed for anything but 0,
+  and there was no `nice`. At 64 bit, the second `exec` after boot and every later one ran the
+  new program on the old program's memory tables: a dynamic program died with
+  "ld-exos.so: the shared libc; a program runs it, not you", a static one with a page fault (a
+  program that runs another with exec, like `nice`, `sudo -s` or a shell's `exec`). A program
+  that stood still gave no sign of what its threads were waiting for.
+- **Now**: `nice -n N comando` starts a command with a lower priority (root may also raise it),
+  `renice -n N pid` changes a running process, all its threads together. The kernel has five
+  classes: below 0 high (the drivers'), 0 normal, 1 to 10 low, 11 to 19 idle (it runs only when
+  nobody else wants the processor); the number given is rounded to its class. Programs started by
+  a program inherit its priority, as on Unix, except those started by a driver. A user changes
+  only his own processes and only downwards; more priority, and drivers, only root. The nice is
+  field 19 of /proc/PID/stat. For programmers: `getpriority`, `setpriority` and `nice` in the libc
+  (static and shared), on the new system call SYS_PRIORITA. The exec fault: the kernel skipped
+  loading the new tables when they sat where the previous exec's had been, because it trusted its
+  own note of the current tables instead of the processor's; now it asks the processor, at 32
+  and 64 bit. And, as on Linux, /proc/PID/task/TID/syscall says the system call a thread is in
+  (number, arguments, stack, address; "running" if it is on a processor) and wchan the address it
+  sleeps on: to find where LibreOffice stands still.
+- **Tested in QEMU**: tools/prova_priorita.sh (nice, nice -n 15 and -5, renice of the shell
+  inherited by its children, /proc/PID/stat, a PID that is not there, init refused, three execs
+  in a row and an exec of /bin/sh) and tools/prova_proc_fili.sh at 32 and 64 bit.
+- netupdate -verifica says when the running kernel is older than 0.377 (reboot after the update).
+
+### Icons in the file manager: big and small icon views, a crystal icon for every type of file, new types from Impostazioni (filemgr 0.019, exwin.so 0.039, pm 0.035, voce 145) — tested in QEMU
+
+- **Before**: the file manager showed files only as rows in columns; what a file was came from a
+  list of names written in the program, and a program was "whatever lives in /bin".
+- **Now**: Opzioni > Dettagli, Icone grandi, Icone piccole. Big icons are 48 pixels with the name
+  under them on two lines (broken at a space, a dot or a dash, "..." when it goes on); small icons
+  are 16 pixels with the name beside them, in a grid that fills the width. The view is the same
+  for every folder and the file manager remembers it. What the rows do works among the icons too:
+  a click chooses, Ctrl and Shift add, the arrows move in the grid, the rectangle starts from the
+  space between the icons, the chosen icons drag onto the tree. Fifteen crystal icons for the
+  types - folder, file, text, source code, image, audio, video, document, spreadsheet,
+  presentation, PDF, archive, program, library, web page - also beside the rows of the details
+  view. The type of a file is data, not code: /exwin/lib/tipi-icone.txt says which extensions have
+  which icon (/boot/tipi-icone.cfg, the user's, comes first), and Impostazioni > Applicazioni has
+  **Nuovo tipo...**: the extensions, the icon chosen among the big icons, and the program that
+  opens them; the list of types there shows each type's icon. A program is a file with the x bit.
+  For programmers: `ex_list_set_view` (0 rows, 48 or 16 icons), `ex_list_get_view`,
+  `ex_list_item_at`, `ex_file_icon`, `ex_file_icon_name`, `ex_file_icon_set`,
+  `ex_file_icons_reload` in exwin.so 0.039, also in exwin.bi.
+- **Tested in QEMU**: tools/prova_vista_icone.sh (big icons with the type icons, a click and the
+  arrow, the rectangle over two icons, small icons, back to details, the view saved) at 32 and
+  64 bit.
+
+### The mouse pointer at 48 pixels on large screens or by choice (wserver 0.024, exwin.so 0.039, pm 0.035, voce 139) — tested in QEMU
+
+- **Before**: the crystal pointer was 32 pixels on every screen, small on a wide one.
+- **Now**: Impostazioni > Scrivania > Puntatore del mouse: Automatica (48 pixels on a screen wider
+  than 1600, otherwise 32), Normale (32), Grande (48). It changes at once and is kept in the
+  user's profile (pm.cfg, `puntatore`). For programmers: `ex_pointer_size` in exwin.so 0.039.
+- **Tested in QEMU**: tools/prova_misura_puntatore.sh (32 at the start, Grande makes it half as
+  big again, Normale brings it back, pm.cfg says so) at 32 and 64 bit.
+- netupdate -verifica says when wserver is older than 0.024.
+
+### The boot log on disk, and /tmp in RAM on the live CD (dmesg 0.004, hwconfig 0.010, ramdisk.drv 0.003) — tested in QEMU
+
+- **Before**: the [WARN] lines of the boot scrolled away on the screen; the live CD had no /tmp,
+  and programs that want one (Python's tempfile) failed there.
+- **Now**: `dmesg -salva` writes everything the kernel said at boot to /boot/avvio.log (root only;
+  the one before becomes avvio.log.1), `dmesg -install` puts it in /boot/avvio.sh so every boot
+  is kept, and hwconfig adds it by itself. On the live CD a RAM disk of `tmp = 64` MB ([boot] of
+  kernel.cfg; 0 = none) is made and mounted on /tmp at boot; the RAM is taken as files are
+  written.
+- **Tested in QEMU**: tools/prova_tmp.sh (/tmp in RAM at boot, a file written and read back, a
+  copy of 800 KB intact, avvio.log and avvio.log.1, dmesg -install on the CD says it cannot
+  write) at 32 and 64 bit.
+- netupdate -verifica says when dmesg or hwconfig are older.
+
+### Smaller things: labels that stay in their box, a folder of the tree that opens under dragged files, Indietro and Avanti in the file manager (exwin.so 0.039, filemgr 0.019, voci 119, 127, 128) — tested in QEMU
+
+- Labels stay in their box: one line is cut with "...", taller labels wrap on the words
+  (EX_NOWRAP cuts every line instead).
+- Dragged files held still for a second over a closed folder of the tree open it, as Windows
+  does (EXM_DROP_HOVER).
+- The tool bar has Indietro, Avanti and Su, Rinomina and Shell too; Alt+Left and Alt+Right go back
+  and forward.
+- A PC that stays on after `shutdown`: ACPI is off in its BIOS (help shutdown).
+- **Tested in QEMU**: tools/prova_rettangolo.sh and tools/prova_barra.sh at 32 and 64 bit.
 
 ### Selecting with a rectangle, the folder that lights up under dragged files, and a tool bar in the file manager (filemgr 0.019, exwin.so 0.038, voci 127, 128, 129) — tested in QEMU
 

@@ -207,9 +207,17 @@ typedef struct PACKED {
     uint32_t    rb_firma;
     uint32_t    rb_addr;
     uint32_t    rb_byte;
+
+    /* The boot logo (Stage 2, voce 150, 3 December 2026): valid only when
+     * lg_firma == LG_FIRMA (an older Stage 2 leaves whatever was there).
+     * lg_stato bit 0: the logo is on (LOGOMODE byte of the loader); bit 1:
+     * the graphics was set only for it (no svga chosen). */
+    uint32_t    lg_firma;
+    uint32_t    lg_stato;
 } BootInfo;
 
 #define RB_FIRMA 0x54424452   /* "RDBT" */
+#define LG_FIRMA 0x4F474F4C   /* "LOGO" */
 
 #define VIDINFO_MAGIC  0x49444956   /* "VIDI" */
 

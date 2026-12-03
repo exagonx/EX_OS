@@ -45,6 +45,8 @@
 #include "vga.h"
 #include "rtc.h"      /* the log ring stamps each line with the time */
 #include "sched.h"    /* ... and with the pid of who wrote it */
+#include "kmalloc.h"  /* the boot logo's picture */
+#include "rdlz4.h"    /* ... is an EXLZ block, as rdboot.lz4 */
 
 /* =============================================================================
  * Costanti VGA
@@ -428,6 +430,9 @@ static uint32_t  g_fb_w     = 0;
 static uint32_t  g_fb_h     = 0;
 static uint32_t  g_cur_cella = 0;    /* dove sta disegnato il cursore */
 static uint8_t   g_cur_disegnato = 0;
+static int  g_logo_on;           /* the boot logo: see vga_logo_inizia() */
+static void logo_tutto(void);
+
 
 /* I 16 colori del testo VGA in RGB. Sono quelli veri della tavolozza,
  * non un'approssimazione: il prompt della shell li usa gia' e deve
@@ -482,7 +487,7 @@ static void disegna_cursore(const Console *c, int acceso)
     uint32_t x0, y0, r, b;
     uint32_t colore;
 
-    if (!g_fb) return;
+    if (!g_fb || g_logo_on) return;
 
     if (g_cur_disegnato) {
         disegna_cella(g_cur_cella, c->cella[g_cur_cella]);
@@ -518,6 +523,8 @@ static inline int e_visibile(const Console *c)
 {
     int32_t g;
 
+    if (g_logo_on) return 0;        /* the logo covers every console */
+
     if (c != &g_console[g_visibile]) return 0;
     g = console_grafica_attuale();
     return g < 0 || c != &g_console[g];
@@ -536,7 +543,7 @@ static void barra_disegna(void)
     uint32_t k, base = (g_righe - 1) * g_cols;
     uint16_t cella;
 
-    if (!g_barra_on) return;
+    if (!g_barra_on || g_logo_on) return;
     for (k = 0; k < g_cols; k++) {
         cella = k < BARRA_COL ? g_barra[k] : (uint16_t)((g_barra[BARRA_COL - 1] & 0xFF00) | ' ');
         if (g_fb) disegna_cella(base + k, cella);
@@ -556,6 +563,238 @@ static void riversa_tutto(const Console *c)
         for (i = 0; i < TOTALE_C; i++) vga_buf[i] = c->cella[i];
     }
     barra_disegna();
+}
+
+/* =============================================================================
+ * ! THE BOOT LOGO (voce 150, kernel 0.378, 3 December 2026)
+ *
+ * The user: "agli utenti non servono i messaggi di diagnostica e caricamento"
+ * - with logo = 1 (kernel.cfg, the default) the screen shows the crystal of
+ * ex_os_logo with a bar that grows as the boot goes on, and the graphical
+ * login comes after it. The messages are NOT thrown away: every console
+ * keeps writing its cells as always (e_visibile says no while the logo is
+ * up), the serial port gets everything, and the logo ends - the text drawn
+ * whole - at Esc (kbd.drv), at Alt+F1..F4, at a kernel panic, when
+ * kernel.cfg says logo = 0 or verboseboot = 1, when login gives up on the
+ * graphics. When the desktop takes its console the logo just goes: the
+ * server draws over it.
+ *
+ * /boot/logo.exl is the picture, made by tools/logo-exl.py from the PNG:
+ * palette and one EXLZ block of indices (the format of rdboot.lz4, the same
+ * lz4_blocco). Read at PASSO 13b, when /boot is there; before that the
+ * screen is the logo's night blue and the bar.
+ * =========================================================================== */
+static int       g_logo_on = 0;        /* the logo is what the screen shows */
+static int       g_logo_voluto = 0;    /* kernel.cfg logo = 1 (or not read yet) */
+static uint32_t  g_logo_perm = 0;      /* the bar, per thousand */
+static uint32_t  g_logo_fondo = 0x060A18;
+static uint8_t  *g_logo_ix = 0;        /* indices, w*h, while the logo is up */
+static uint32_t  g_logo_w = 0, g_logo_h = 0;
+static uint32_t  g_logo_tav[256];
+/* where it sits on the screen, computed by logo_misura() */
+static uint32_t  g_lx, g_ly, g_lw, g_lh, g_bx, g_by, g_bw, g_bh;
+
+#define LOGO_BORDO  0x5AC8FF   /* the crystal's light edge */
+#define LOGO_VUOTO  0x101C38   /* the bar not yet filled */
+#define LOGO_PIENO1 0x2A6CE8   /* the filling, from deep blue ... */
+#define LOGO_PIENO2 0x7FE6FF   /* ... to the light at its tip */
+
+static void logo_rett(uint32_t x, uint32_t y, uint32_t w, uint32_t h, uint32_t rgb)
+{
+    uint32_t i, j;
+
+    if (!g_fb) return;
+    for (j = y; j < y + h && j < g_fb_h; j++)
+        for (i = x; i < x + w && i < g_fb_w; i++) pixel(i, j, rgb);
+}
+
+/* The logo about half the screen's height, never enlarged (an enlarged
+ * palette picture shows its squares); the bar under it. */
+static void logo_misura(void)
+{
+    uint32_t alto = g_fb_h * 52 / 100;
+
+    g_lw = g_logo_w; g_lh = g_logo_h;
+    if (g_lh > alto && g_lh) { g_lw = g_logo_w * alto / g_logo_h; g_lh = alto; }
+    if (g_lw > g_fb_w * 9 / 10 && g_lw) { g_lh = g_lh * (g_fb_w * 9 / 10) / g_lw; g_lw = g_fb_w * 9 / 10; }
+    g_bw = g_fb_w * 36 / 100;
+    if (g_lw && g_bw > g_lw * 3 / 4) g_bw = g_lw * 3 / 4;
+    if (g_bw < 120) g_bw = g_fb_w > 160 ? 120 : g_fb_w / 2;
+    g_bh = g_fb_h >= 700 ? 10 : 8;
+    g_lx = (g_fb_w - g_lw) / 2;
+    g_ly = g_fb_h > g_lh + g_bh + 40 ? (g_fb_h - g_lh - g_bh - 40) / 2 : 0;
+    g_bx = (g_fb_w - g_bw) / 2;
+    g_by = g_lh ? g_ly + g_lh + 28 : g_fb_h * 2 / 3;
+    if (g_by + g_bh >= g_fb_h) g_by = g_fb_h - g_bh - 1;
+}
+
+/* The picture, reduced by averaging the source pixels that fall in each
+ * screen pixel (a box filter): the thin orbit lines survive the reduction,
+ * which picking one pixel in two would break into dots. */
+static void logo_immagine(void)
+{
+    uint32_t x, y, sx0, sx1, sy0, sy1, i, j;
+
+    if (!g_fb || !g_logo_ix || !g_lw || !g_lh) return;
+    for (y = 0; y < g_lh; y++) {
+        sy0 = y * g_logo_h / g_lh;
+        sy1 = (y + 1) * g_logo_h / g_lh;
+        if (sy1 <= sy0) sy1 = sy0 + 1;
+        for (x = 0; x < g_lw; x++) {
+            uint32_t r = 0, g = 0, b = 0, n = 0, c;
+
+            sx0 = x * g_logo_w / g_lw;
+            sx1 = (x + 1) * g_logo_w / g_lw;
+            if (sx1 <= sx0) sx1 = sx0 + 1;
+            for (j = sy0; j < sy1; j++)
+                for (i = sx0; i < sx1; i++) {
+                    c = g_logo_tav[g_logo_ix[j * g_logo_w + i]];
+                    r += c >> 16; g += (c >> 8) & 0xFF; b += c & 0xFF; n++;
+                }
+            pixel(g_lx + x, g_ly + y, ((r / n) << 16) | ((g / n) << 8) | (b / n));
+        }
+    }
+}
+
+static void logo_barra(void)
+{
+    uint32_t pieno, i, j, t, rgb;
+
+    if (!g_fb || !g_bw) return;
+    logo_rett(g_bx - 2, g_by - 2, g_bw + 4, 1, LOGO_BORDO);
+    logo_rett(g_bx - 2, g_by + g_bh + 1, g_bw + 4, 1, LOGO_BORDO);
+    logo_rett(g_bx - 2, g_by - 1, 1, g_bh + 2, LOGO_BORDO);
+    logo_rett(g_bx + g_bw + 1, g_by - 1, 1, g_bh + 2, LOGO_BORDO);
+    pieno = g_bw * (g_logo_perm > 1000 ? 1000 : g_logo_perm) / 1000;
+    for (i = 0; i < g_bw; i++) {
+        if (i < pieno) {
+            /* from deep blue to light along the whole bar: the tip is lit */
+            t = i * 255 / (g_bw ? g_bw : 1);
+            rgb = ((((LOGO_PIENO1 >> 16) * (255 - t) + (LOGO_PIENO2 >> 16) * t) / 255) << 16)
+                | (((((LOGO_PIENO1 >> 8) & 0xFF) * (255 - t) + ((LOGO_PIENO2 >> 8) & 0xFF) * t) / 255) << 8)
+                | (((LOGO_PIENO1 & 0xFF) * (255 - t) + (LOGO_PIENO2 & 0xFF) * t) / 255);
+        } else {
+            rgb = LOGO_VUOTO;
+        }
+        for (j = 0; j < g_bh; j++) pixel(g_bx + i, g_by + j, rgb);
+    }
+}
+
+static void logo_tutto(void)
+{
+    logo_misura();
+    logo_rett(0, 0, g_fb_w, g_fb_h, g_logo_fondo);
+    logo_immagine();
+    logo_barra();
+}
+
+/* PASSO 9a: Stage 2 says the logo is on (BootInfo lg_stato bit 0). */
+void vga_logo_inizia(const BootInfo *info)
+{
+    if (!g_fb || info == NULL || info->lg_firma != LG_FIRMA || !(info->lg_stato & 1)) return;
+    g_logo_voluto = 1;
+    g_logo_on = 1;
+    g_logo_perm = 20;
+    logo_tutto();
+    klog(LOG_INFO, "LOGO: acceso");
+}
+
+/* PASSO 13b: what kernel.cfg says. logo = 0, or verboseboot = 1 (the
+ * person wants the messages): the text comes back. logo = 1 with a Stage 2
+ * that did not start it (older than voce 150, graphics from svga): it
+ * starts here. */
+void vga_logo_configura(int logo, int verboso)
+{
+    g_logo_voluto = logo;
+    if (!logo || verboso) { vga_logo_fine(1); return; }
+    if (!g_logo_on && g_fb) {
+        g_logo_on = 1;
+        if (g_logo_perm < 300) g_logo_perm = 300;
+        logo_tutto();
+        klog(LOG_INFO, "LOGO: acceso");
+    }
+}
+
+/* /boot/logo.exl, read by kernel_main. 0, or -1 if it is not one. */
+int vga_logo_immagine(const uint8_t *d, uint32_t n)
+{
+    uint32_t w, h, nc, i, orig, comp;
+    const uint8_t *z;
+    uint8_t *ix;
+
+    if (!g_logo_on || d == NULL || n < 24) return -1;
+    if (d[0] != 'E' || d[1] != 'X' || d[2] != 'L' || d[3] != 'O' || d[4] != 'G' ||
+        d[5] != 'O' || d[6] != '1' || d[7] != 0) return -1;
+    w  = (uint32_t)d[8]  | ((uint32_t)d[9]  << 8);
+    h  = (uint32_t)d[10] | ((uint32_t)d[11] << 8);
+    nc = (uint32_t)d[16] | ((uint32_t)d[17] << 8);
+    if (w == 0 || h == 0 || w > 4096 || h > 4096 || nc == 0 || nc > 256) return -1;
+    if (n < 24 + nc * 3 + 16) return -1;
+    z = d + 24 + nc * 3;
+    if (z[0] != 'E' || z[1] != 'X' || z[2] != 'L' || z[3] != 'Z') return -1;
+    orig = (uint32_t)z[4] | ((uint32_t)z[5] << 8) | ((uint32_t)z[6] << 16) | ((uint32_t)z[7] << 24);
+    comp = (uint32_t)z[8] | ((uint32_t)z[9] << 8) | ((uint32_t)z[10] << 16) | ((uint32_t)z[11] << 24);
+    if (orig != w * h || comp > n - (uint32_t)(z + 16 - d)) return -1;
+    ix = (uint8_t *)kmalloc(orig);
+    if (ix == NULL) return -1;
+    if (lz4_blocco(z + 16, comp, ix, orig) != (int)orig) { kfree(ix); return -1; }
+    {
+        uint32_t somma = 0, attesa;
+
+        for (i = 0; i < orig; i++) somma += ix[i];
+        attesa = (uint32_t)z[12] | ((uint32_t)z[13] << 8) | ((uint32_t)z[14] << 16) | ((uint32_t)z[15] << 24);
+        if (somma != attesa) { kfree(ix); return -1; }
+    }
+    for (i = 0; i < nc; i++)
+        g_logo_tav[i] = ((uint32_t)d[24 + i * 3] << 16) | ((uint32_t)d[25 + i * 3] << 8) | d[26 + i * 3];
+    for (; i < 256; i++) g_logo_tav[i] = 0;
+    g_logo_fondo = (uint32_t)d[12] | ((uint32_t)d[13] << 8) | ((uint32_t)d[14] << 16);
+    if (g_logo_ix) kfree(g_logo_ix);
+    g_logo_ix = ix;
+    g_logo_w = w;
+    g_logo_h = h;
+    logo_tutto();
+    return 0;
+}
+
+/* The bar moves forward, never back. */
+void vga_logo_avanza(uint32_t perm)
+{
+    if (!g_logo_on || perm <= g_logo_perm) return;
+    g_logo_perm = perm > 1000 ? 1000 : perm;
+    logo_barra();
+}
+
+/* A program started while the logo is up: avvio.sh is a list of them, and
+ * how many is not known in advance - each one takes a sixteenth of what is
+ * left up to 95%, so the bar always moves and never says "done" early. */
+void vga_logo_programma(void)
+{
+    if (!g_logo_on || g_logo_perm >= 950) return;
+    vga_logo_avanza(g_logo_perm + (950 - g_logo_perm) / 16 + 1);
+}
+
+/* The logo goes. testo = 1: the visible console is drawn (the screen
+ * cleared first: the cells do not reach the last pixels); 0: someone else
+ * draws (the desktop's console). */
+void vga_logo_fine(int testo)
+{
+    if (!g_logo_on) return;
+    g_logo_on = 0;
+    if (g_logo_ix) { kfree(g_logo_ix); g_logo_ix = 0; }
+    /* on the serial: the tests wait for it (tools/qemu_drive.py, Esc) */
+    klog(LOG_INFO, "LOGO: tolto (%s)", testo ? "testo" : "grafica");
+    if (testo && g_fb && e_visibile(&g_console[g_visibile])) {
+        logo_rett(0, 0, g_fb_w, g_fb_h, 0);
+        riversa_tutto(&g_console[g_visibile]);
+    }
+}
+
+/* SYS_LOGO's question: bit 0 logo = 1 in kernel.cfg, bit 1 the logo is on
+ * the screen, bit 2 the screen is in graphics (a desktop can start). */
+uint32_t vga_logo_stato(void)
+{
+    return (g_logo_voluto ? 1u : 0u) | (g_logo_on ? 2u : 0u) | (g_fb ? 4u : 0u);
 }
 
 /* =============================================================================
@@ -1292,6 +1531,7 @@ void vga_init_grafica(const BootInfo *info)
     }
 
     riversa_tutto(SISTEMA);
+    if (g_logo_on) logo_tutto();    /* a driver changed the mode under the logo */
     klog(LOG_INFO, "VGA: console grafica %ux%u caratteri (%ux%u pixel, %u bpp)",
          g_cols, g_righe, info->fb_width, info->fb_height, info->fb_bpp);
 }
@@ -1368,6 +1608,8 @@ void vga_ripristina_testo(void)
 {
     uint32_t n, i;
     uintptr_t eflags;       /* largo come la pila: vale a 32 e a 64 bit */
+
+    vga_logo_fine(0);       /* no framebuffer after this: no logo */
 
     /* =====================================================================
      * ! DA QUI IN GIU' NON DEVE ENTRARE NESSUNO, e non e' prudenza: e' la
@@ -1612,6 +1854,9 @@ int vga_switch_console(uint32_t n)
     Console *c;
 
     if (n >= VGA_N_CONSOLE) return -1;
+    /* Alt+F1..F4 during the logo: the person wants the text. To the
+     * desktop's console: the server draws. */
+    vga_logo_fine(console_grafica_attuale() != (int32_t)n);
     if (n == g_visibile)    return 0;
 
     g_visibile = n;

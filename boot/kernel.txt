@@ -82,6 +82,46 @@ Frequenza dell'interruzione di temporizzazione, in hertz. E' il battito su
 cui lo scheduler cambia processo.
 
 -------------------------------------------------------------------------------
+logo = 1
+-------------------------------------------------------------------------------
+
+1 (predefinito, anche se la voce manca) mostra all'avvio il logo di EX-OS
+con una barra che cresce man mano che il sistema si accende, e poi
+l'accesso grafico: una finestra con utente e password, e dopo la scrivania
+di chi entra. 0 riporta tutto come prima: i messaggi dell'avvio e l'accesso
+in testo. Dal kernel 0.378.
+
+ESC DURANTE IL LOGO = QUESTA VOLTA IN TESTO: il logo se ne va, e dopo
+avvio.sh arriva l'accesso in testo (o, dal CD, la shell) invece di quello
+grafico. Vale per quell'avvio solo.
+
+I MESSAGGI NON SI PERDONO: le console continuano a scriverli dietro il
+logo, e la porta seriale li riceve tutti. Il logo se ne va, e si vede il
+testo, con Esc, con Alt+F1..F4, se l'avvio si ferma con un errore grave
+(panic), con verboseboot = 1, o se l'accesso grafico non puo' partire
+(manca il server grafico, lo schermo e' in testo). Dalla scrivania le
+console di testo restano dove sono: Alt+F1..F4 (o Ctrl+Alt+F1..F4).
+
+LO SCHERMO DEVE ESSERE IN GRAFICA, e lo imposta il caricatore (Stage 2)
+prima del kernel: con una risoluzione scelta (svga.drv) si usa quella,
+altrimenti 800x600. Con logo = 0 la console resta in grafica, a 100x37
+caratteri: per il testo a 80x25 di una volta, `svga.drv testo` (o un
+caricatore costruito con LOGOMODO=0).
+
+IL DISEGNO E' /boot/logo.exl, fatto da tools/logo-exl.py dal logo di
+ex_os_logo con la scritta EX-OS: il kernel non legge i PNG, e questo e' un
+formato suo (tavolozza e un blocco compresso come rdboot.lz4). Se manca,
+la barra da sola.
+
+LA RIGA LA SCRIVE netupdate nei sistemi aggiornati che non ce l'hanno, col
+valore 1; se c'e' - anche a 0, anche commentata - non la tocca.
+
+L'accesso grafico e' /exwin/bin/accesso: lo avvia `login` sulla prima
+console dopo /boot/avvio.sh. Riga di comando torna all'accesso in testo,
+Riavvia e Spegni fanno cio' che dicono. Dal CD (senza login) si entra
+direttamente nella scrivania, da root.
+
+-------------------------------------------------------------------------------
 verboseboot = 0
 -------------------------------------------------------------------------------
 

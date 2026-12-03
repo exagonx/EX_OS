@@ -1207,9 +1207,14 @@ void paging_pte_scrivi(PDE *pd, vaddr_t virt, uintptr_t valore)
  * ============================================================================= */
 void paging_switch(PDE *pd)
 {
-    if (pd == g_current_pd) return;  /* Stessa PD: nessun switch necessario */
-
+    /* ! THE CR3 THAT IS LOADED, NOT THE LAST ONE SET HERE (0.377): context_switch
+     * loads CR3 by itself and never told this cache, so it went stale. exec's
+     * new directory can be the frame of the one the previous exec made (freed
+     * when that program ended): same pointer, CR3 not loaded, and the new
+     * program ran on the old one's tables - every exec after the first one
+     * of a boot died (ld-exos.so without auxv, sh on nice's bytes). */
     g_current_pd = pd;
+    if ((read_cr3() & ~(uintptr_t)0xFFF) == (uintptr_t)pd) return;
     write_cr3((uint32_t)pd);
 }
 

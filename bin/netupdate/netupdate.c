@@ -71,7 +71,7 @@
 int fsync(int fd);   /* lib/libc.c; its prototype is in unistd.h, not libc.h */
 
 /* +0.001 a ogni modifica: `netupdate -version` la stampa. Vedi EX_VERSIONE. */
-EX_VERSIONE("netupdate", "0.057");
+EX_VERSIONE("netupdate", "0.058");   /* 0.058: <root=1> of the system menu into the user's (ExPackage, voce 152) */
 
 /* =============================================================================
  * DUE ARCHITETTURE, DUE REPOSITORY (10 ottobre 2026)
@@ -2028,6 +2028,7 @@ static unsigned int buono_h(const char *s)
 
 static int leggi_tutto(const char *nome, unsigned char *buf, int max);
 static int firma_video(const unsigned char *b, int n);
+static int firma_logo(const unsigned char *b, int n);
 
 /* ! stage2.bin ON THE DISK NEVER HASHES LIKE THE LIST, AND IT IS STILL THE
  * SERVER'S ONE: bootinstall writes the sectors of rdboot.lz4 in its RDMAPPA
@@ -2053,10 +2054,18 @@ static int stage2_come_server(const char *assoluto, const char *impronta_server)
     sha256_esa(buf, (size_t)n, esa);
     if (strcasecmp(esa, impronta_server) == 0) return 1;
     if ((pos = firma_video(buf, n)) < 0) return 0;
-    for (v = 0; v < 256; v++) {
-        buf[pos] = (unsigned char)v;
-        sha256_esa(buf, (size_t)n, esa);
-        if (strcasecmp(esa, impronta_server) == 0) return 1;
+    {
+        /* (0.058) svga.drv 0.007 writes the logo's byte too: 1 or 0 */
+        int lg = firma_logo(buf, n), l;
+
+        for (l = 0; l < (lg >= 0 ? 2 : 1); l++) {
+            if (lg >= 0) buf[lg] = (unsigned char)(1 - l);
+            for (v = 0; v < 256; v++) {
+                buf[pos] = (unsigned char)v;
+                sha256_esa(buf, (size_t)n, esa);
+                if (strcasecmp(esa, impronta_server) == 0) return 1;
+            }
+        }
     }
     return 0;
 }
@@ -2390,6 +2399,16 @@ static int firma_video(const unsigned char *b, int n)
     return -1;
 }
 
+/* The boot logo's byte (Stage 2 of kernel 0.378, voce 150) */
+static int firma_logo(const unsigned char *b, int n)
+{
+    int k;
+
+    for (k = 0; k + 9 <= n; k++)
+        if (memcmp(b + k, "LOGOMODE", 8) == 0) return k + 8;
+    return -1;
+}
+
 /* ! LA RISOLUZIONE SCELTA STA DENTRO stage2.bin, E UNO STAGE 2 NUOVO NON LA SA
  * (9 ottobre 2026). `svga.drv` scrive il modo in un byte del file, dopo la
  * firma 'SVGAMODE': sostituendo il file con quello del server quel byte
@@ -2406,7 +2425,17 @@ static void porta_modo_video(void)
     if (nv <= 0 || nn <= 0) return;
     pv = firma_video(vecchio, nv);
     pn = firma_video(nuovo, nn);
-    if (pv < 0 || pn < 0 || vecchio[pv] == nuovo[pn]) return;
+    if (pv < 0 || pn < 0) return;
+    {
+        /* ! (0.058) "svga.drv testo" also turned the logo off: it stays off.
+         * An older Stage 2 has no such byte, and the new one keeps its 1:
+         * the update brings the logo (the user: "con il prossimo netupdate
+         * mi aspetto che il sistema di 253 parta con l'interfaccia grafica") */
+        int lv = firma_logo(vecchio, nv), ln = firma_logo(nuovo, nn);
+
+        if (lv >= 0 && ln >= 0 && vecchio[lv] != nuovo[ln]) nuovo[ln] = vecchio[lv];
+        else if (vecchio[pv] == nuovo[pn]) return;
+    }
 
     nuovo[pn] = vecchio[pv];
     fd = open("/boot/stage2.new", O_WRONLY);
@@ -6192,6 +6221,109 @@ static void uso(void)
  * con -c, «solo la configurazione», quando gli strumenti ci sono e il PATH
  * non li nomina. Se va gia' bene non si tocca niente e non si dice niente.
  * ========================================================================== */
+/* =============================================================================
+ * cfg_chiavi_nuove - THE NEW OPTIONS OF kernel.cfg (0.058, voce 150)
+ *
+ * The user, 3 December 2026: "netupdate inserisce le nuove opzioni non
+ * presenti nelle vecchie versioni impostandole con valori di default, quelle
+ * presenti non le tocca". kernel.cfg is this machine's and is never
+ * replaced; a key a newer kernel knows and the file lacks is written at the
+ * end of its section, with its line of explanation, and the value of
+ * serie. A key already there - even "logo = 0" - is not touched, and so
+ * is a commented one ("# logo = 0": somebody wrote it on purpose).
+ *
+ * ! THE KERNEL READS ONLY 8191 BYTES of the file (see its head): a line
+ * that would push the end past them is not written, and it is said.
+ * =========================================================================== */
+static const struct { const char *sez, *chiave, *valore, *spiega; } g_cfg_nuove[] = {
+    { "kernel", "logo", "1",
+      "# 1 = all'avvio il logo con la barra e l'accesso grafico (predefinito);\n"
+      "# 0 = i messaggi dell'avvio e l'accesso in testo, come prima\n" },
+};
+
+static void cfg_chiavi_nuove(void)
+{
+    static char testo[8192], nuovo[8192 + 512];
+    unsigned int k;
+    int  fd, n, cambiate = 0;
+
+    fd = open("/boot/kernel.cfg", O_RDONLY);
+    if (fd < 0) return;
+    n = (int)read(fd, testo, sizeof(testo) - 1);
+    close(fd);
+    if (n <= 0) return;
+    testo[n] = 0;
+
+    for (k = 0; k < sizeof(g_cfg_nuove) / sizeof(g_cfg_nuove[0]); k++) {
+        char  sez[40] = "", *p, *dopo = 0;
+        int   c_e = 0, in_sez = 0, l;
+        size_t lc = strlen(g_cfg_nuove[k].chiave);
+
+        for (p = testo; *p; ) {
+            char *e = strchr(p, '\n'), *r = p;
+
+            while (*r == ' ' || *r == '\t') r++;
+            if (*r == '[') {
+                l = 0;
+                for (r++; *r && *r != ']' && *r != '\n' && l < (int)sizeof(sez) - 1; r++) sez[l++] = *r;
+                sez[l] = 0;
+                in_sez = strcmp(sez, g_cfg_nuove[k].sez) == 0;
+                if (in_sez) dopo = e ? e + 1 : p + strlen(p);
+            } else {
+                char *q = r;
+
+                /* ! AFTER THE LAST SETTING OF THE SECTION, not before the next
+                 * header: the comments above a header are the next section's */
+                if (in_sez && *r != '#' && *r != '\n' && *r != '\r' && *r)
+                    dopo = e ? e + 1 : p + strlen(p);
+
+                if (*q == '#') { q++; while (*q == ' ' || *q == '\t') q++; }
+                if (strncmp(q, g_cfg_nuove[k].chiave, lc) == 0 &&
+                    (q[lc] == ' ' || q[lc] == '\t' || q[lc] == '=')) c_e = 1;
+            }
+            p = e ? e + 1 : p + strlen(p);
+        }
+        if (c_e || !dopo) continue;     /* there, or no such section */
+        {
+            const char *dove = dopo;
+            size_t      prima = (size_t)(dove - testo);
+            int         m;
+
+            m = snprintf(nuovo, sizeof(nuovo), "%.*s%s\n%s%-11s = %s\n%s",
+                         (int)prima, testo,
+                         prima && testo[prima - 1] != '\n' ? "\n" : "",
+                         g_cfg_nuove[k].spiega, g_cfg_nuove[k].chiave, g_cfg_nuove[k].valore,
+                         dove);
+            if (m < 0 || m > 8191) {
+                printf("  ! kernel.cfg: l'opzione nuova %s non ci sta (il kernel legge 8191 byte);\n"
+                       "    vale il suo valore di serie, %s\n", g_cfg_nuove[k].chiave, g_cfg_nuove[k].valore);
+                continue;
+            }
+            memcpy(testo, nuovo, (size_t)m + 1);
+            printf("  kernel.cfg: opzione nuova %s = %s\n", g_cfg_nuove[k].chiave, g_cfg_nuove[k].valore);
+            cambiate++;
+        }
+    }
+    if (!cambiate) return;
+    fd = open("/boot/kernel.cfg.nuovo", O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    if (fd < 0) { printf("  ! /boot/kernel.cfg non si scrive (%s)\n", strerror(errno)); return; }
+    n = (int)strlen(testo);
+    if (write(fd, testo, (size_t)n) != n) {
+        close(fd); remove("/boot/kernel.cfg.nuovo");
+        printf("  ! /boot/kernel.cfg non si scrive\n");
+        return;
+    }
+    close(fd);
+    remove("/boot/kernel.cfg.bak");
+    rename("/boot/kernel.cfg", "/boot/kernel.cfg.bak");
+    if (rename("/boot/kernel.cfg.nuovo", "/boot/kernel.cfg") != 0) {
+        rename("/boot/kernel.cfg.bak", "/boot/kernel.cfg");
+        printf("  ! /boot/kernel.cfg non si sostituisce\n");
+        return;
+    }
+    printf("  (quello di prima in /boot/kernel.cfg.bak; vale dal prossimo riavvio)\n");
+}
+
 static void strumenti_nel_path(void)
 {
     static char testo[8192];
@@ -6299,12 +6431,14 @@ int main(int argc, char **argv)
         else if (argc > 2) { uso(); return 2; }
         else r = comando_check(0);
         strumenti_nel_path();
+        cfg_chiavi_nuove();
         return r;
     }
     if (strcmp(argv[1], "-yes") == 0 || strcmp(argv[1], "-yesall") == 0) {
         int r = comando_check(argv[1][4] == 'a' ? 2 : 1);
 
         strumenti_nel_path();
+        cfg_chiavi_nuove();
         return r;
     }
 

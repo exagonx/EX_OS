@@ -43,6 +43,13 @@ extaskbar -auto
 # exits at once.
 svga.drv -guardia &
 
+# /tmp in RAM on the live CD (voce 43, the user's choice of 3/12/2026): the
+# files there never touch a disk and vanish at power off. The size is `tmp`
+# in [boot] of /boot/kernel.cfg (megabytes, 0 = none); the driver says
+# nothing when it is 0 or when a /tmp exists already. hwconfig does not write
+# this line: an installed system has its disk.
+ramdisk.drv -tmp &
+
 echo Accendo la rete...
 
 # L'ordine non e' modificabile: ogni passo serve al successivo.

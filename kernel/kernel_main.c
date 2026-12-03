@@ -76,6 +76,36 @@ static int str_equal(const char *a, const char *b)
  * Conseguenza pratica per verboseboot=0: le righe stampate da qui e dai
  * PASSI 1-13 vengono emesse comunque. È il PASSO 13c a ripulire lo
  * schermo una volta letta la configurazione — vedi lì. */
+/* =============================================================================
+ * THE BOOT LOGO'S PICTURE (voce 150, kernel 0.378): /boot/logo.exl, made by
+ * tools/logo-exl.py. Read at PASSO 13b with kernel.cfg, from the same /boot.
+ * Missing or not readable: the bar alone, and a line in the log.
+ * ============================================================================= */
+static void logo_carica(const KernelConfig *cfg)
+{
+    VfsStat     st;
+    uint8_t    *b;
+    int         h, n;
+    const char *nome;
+
+    vga_logo_configura((int)cfg->logo, (int)cfg->verbose_boot);
+    if (!(vga_logo_stato() & 2)) return;
+    /* the boot floppy has 8.3 names in capitals, as KERNEL.CFG */
+    nome = vfs_stat("/boot/logo.exl", &st) == 0 ? "/boot/logo.exl" : "/boot/LOGO.EXL";
+    if (vfs_stat(nome, &st) != 0 || st.dimensione < 24 || st.dimensione > (4u << 20)) {
+        klog(LOG_INFO, "logo: /boot/logo.exl non c'e': solo la barra");
+        return;
+    }
+    b = (uint8_t *)kmalloc(st.dimensione);
+    if (b == NULL) return;
+    h = vfs_open(nome, 0x0000);
+    n = h >= 0 ? vfs_read(h, b, st.dimensione, 0) : -1;
+    if (h >= 0) vfs_close(h);
+    if (n != (int)st.dimensione || vga_logo_immagine(b, st.dimensione) != 0)
+        klog(LOG_WARN, "logo: /boot/logo.exl non e' un logo (tools/logo-exl.py): solo la barra");
+    kfree(b);
+}
+
 static void print_boot_banner(void)
 {
     vga_setcolor(VGA_COLOR_LIGHT_CYAN, VGA_COLOR_BLACK);
@@ -324,6 +354,7 @@ static int avvia_driver(KernelConfig *cfg, int dopo_disco)
         }
     }
     klog(LOG_INFO, "[PASSO 14b] Caricamento driver completato");
+    vga_logo_avanza(460);
     return kbd_drv_loaded;
 }
 
@@ -443,6 +474,7 @@ static void avvia_shell(KernelConfig *cfg)
 {
     klog(LOG_INFO, "[PASSO 15] Avvio di %u shell (una per console): %s",
          (unsigned)VGA_N_CONSOLE, cfg->shell_path);
+    vga_logo_avanza(500);
     {
         uint32_t n;
         uint32_t avviate = 0;
@@ -848,11 +880,13 @@ klog(LOG_INFO, "[PASSO 9] Paginazione OK (CR0.PG=1)");
      * ===================================================================== */
     vga_modi_prendi(info);      /* the modes Stage 2 found, for SYS_VIDEO_MODI */
     vga_init_grafica(info);
+    vga_logo_inizia(info);      /* voce 150: the messages go on behind it */
 
     klog(LOG_INFO, "[PASSO 9b] Inizializzazione heap kernel...");
     kmalloc_init();
 kmalloc_stats();
     klog(LOG_INFO, "[PASSO 9b] Heap kernel OK");
+    vga_logo_avanza(50);
 
 /* =========================================================================
      * PASSO 10: Scheduler (PLACEHOLDER — Fase 2a)
@@ -877,6 +911,7 @@ klog(LOG_INFO, "[PASSO 10] Scheduler OK (100Hz, round-robin, %d livelli priorita
     syscall_init();
 
 klog(LOG_INFO, "[PASSO 11] Syscall OK");
+    vga_logo_avanza(100);
 
     /* =========================================================================
      * PASSO 12: Abilita interrupt
@@ -940,6 +975,7 @@ klog(LOG_INFO, "[PASSO 11] Syscall OK");
      * quindi questo passo deve stare dopo l'abilitazione degli interrupt
      * (PASSO 12), come FAT12.
      * ========================================================================= */
+    vga_logo_avanza(150);
     klog(LOG_INFO, "[PASSO 13a] Rilevamento dischi ATA/IDE...");
     {
         int n_dischi = ata_init();
@@ -1014,6 +1050,8 @@ klog(LOG_INFO, "[PASSO 11] Syscall OK");
 KernelConfig *cfg = cfg_load();
     cfg_fuso_carica();   /* the zone of the CMOS clock, before any file is written */
     klog(LOG_INFO, "[PASSO 13b] Configurazione caricata");
+    logo_carica(cfg);
+    vga_logo_avanza(300);
     blk_cache_pagine_avvia();   /* after kernel.cfg: cachedisco (0.344) */
 
     /* ! IL PIO PER SCELTA, E SOLO DA QUI IN AVANTI. `atadma = 0` chiede di
@@ -1106,6 +1144,7 @@ KernelConfig *cfg = cfg_load();
              "dal sistema di base", vfs_sistema_dev());
     else
         montaggi_automatici(cfg);
+    vga_logo_avanza(380);
 
     /* =========================================================================
      * PASSO 13e: l'area di scambio

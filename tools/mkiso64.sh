@@ -96,7 +96,7 @@ if [ "$QUALE" = "intero" ]; then
         mkdir -p "$RADICE/boot"
         cp ${EXOS_FUORI}/build-64/rdboot.lz4 "$RADICE/boot/rdboot.lz4"
         # il minimale a 64 bit e' il sistema di base a 64 bit
-        { printf 'kernel.bin\nloader.bin\nrdboot.lz4\nboot/kernel.cfg\nboot/kernel.txt\n'
+        { printf 'kernel.bin\nloader.bin\nrdboot.lz4\nboot/kernel.cfg\nboot/kernel.txt\nboot/logo.exl\n'
           cat ${EXOS_FUORI}/build-64/rdboot.lista; } | sort -u > "$RADICE/boot/minimale.txt"
     fi
     # i comandi a 64 bit (tools/costruisci-utente64.sh), shell compresa

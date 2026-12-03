@@ -180,6 +180,7 @@
         ex_window_frame;
         ex_window_pointer;
         ex_pointer_busy;
+        ex_pointer_size;
         ex_items_as_tabs;
         ex_item_remove;
         ex_item_rename;
@@ -206,5 +207,12 @@
         ex_terminal_create;
         ex_list_set_rubber_column;
         ex_list_set_drop_target;
+        ex_list_set_view;
+        ex_list_get_view;
+        ex_list_item_at;
+        ex_file_icon;
+        ex_file_icon_name;
+        ex_file_icon_set;
+        ex_file_icons_reload;
     local: *;
 };

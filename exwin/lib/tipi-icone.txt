@@ -1,0 +1,31 @@
+# /exwin/lib/tipi-icone.txt - the icon of every type of file (voce 145, D3;
+# 3 December 2026)
+#
+# A line per icon: the extensions (lower case, separated by spaces), a bar,
+# the icon's name - /exwin/icon/tipi/<name>.ico at 48 pixels and
+# <name>16.ico at 16 (drawn by tools/tipi-icone.py). Read by exwin.so
+# (ex_file_icon) for the file manager and whoever shows files.
+#
+# Three special types: "/" a folder, "!x" a file with an x bit and no known
+# extension (a program), "*" everything else.
+#
+# ! THE USER'S TYPES ARE NOT HERE: this file is rewritten by netupdate. The
+# types added in Impostazioni > Applicazioni go in /boot/tipi-icone.cfg, in
+# the same syntax, read before this one (the first line naming a type wins).
+
+/                                   | cartella
+*                                   | file
+!x                                  | eseguibile
+txt md cfg cnf log ini conf dis     | testo
+c h cpp hpp cc cxx py sh asm s bas bi js css java rs go pl | sorgente
+png jpg jpeg bmp ico gif webp svg tif tiff | immagine
+mp3 ogg wav flac opus m4a aac       | audio
+mp4 mkv avi webm mov mpg mpeg       | video
+odt doc docx rtf                    | documento
+ods xls xlsx csv                    | foglio
+odp ppt pptx                        | presentazione
+pdf                                 | pdf
+zip tar gz tgz xz bz2 7z iso lz4 zst | archivio
+elf drv exe                         | eseguibile
+so a dll mod                        | libreria
+html htm xhtml                      | web

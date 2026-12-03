@@ -10641,6 +10641,122 @@ tools/netinst/velocita tolto da netinst.
       17/11, DOPO IL RIAVVIO NELLA 0.343: il telnetd 0.015 dell'avvio, porta
       23, telnet_piu_prova.py 6 su 6.
 
+  150. AVVIO COL LOGO E ACCESSO GRAFICO (l'utente, 3/12/2026: "agli utenti
+      non servono i messaggi di diagnostica e caricamento"). Chiave logo in
+      [kernel] di kernel.cfg, 1 di serie: al posto dei messaggi di
+      caricamento, [WARN] e diagnostica il kernel mostra il logo, e l'accesso
+      avviene in ExWin con una finestra che chiede utente e password; logo = 0
+      torna all'avvio a riga di comando di oggi. Anche con logo = 1
+      Ctrl+Alt+F1..F4 portano alle console di testo.
+      GUARDATO IL 3/12: le console sono 5 (vga.h: Alt+F1..F4 testo, Alt+F5 la
+      grafica), verboseboot = 0 gia' abbassa i messaggi a WARN, wserver lo
+      accende il sistema prima dell'accesso (avvio.sh), il kernel sa gia'
+      mettere la grafica (vga_init_grafica, VidInfoBoot dal caricatore),
+      /bin/login controlla le password, dmesg -salva tiene il registro.
+      PEZZI: (1) logo nel kernel sul framebuffer del caricatore, i messaggi
+      nel registro e non sullo schermo; un guasto all'avvio (panic, [FAULT] di
+      un driver di base, disco di sistema che non c'e') rimette il testo e
+      mostra tutto; un tasto (Esc) durante il logo mostra i messaggi;
+      (2) un programma d'accesso grafico (finestra utente/password sulla
+      console 5, controllo come /bin/login, poi la sessione ExWin di
+      quell'utente; uscendo torna alla finestra d'accesso); (3) Ctrl+Alt+F1..
+      F4 oltre ad Alt+F1..F4, e Ctrl+Alt+F5 per tornare alla grafica;
+      (4) dmesg -salva automatico a ogni avvio col logo; (5) le prove
+      automatiche partono con logo = 0 (qemu_drive scrive al prompt).
+      SCELTA DELL'UTENTE (3/12/2026, D24a): il CD live parte col logo e ExWin
+      da root; per installare serve l'installatore grafico (voce 151).
+      IL LOGO (l'utente, 3/12/2026: "ce l'hai gia' dentro exos logo"):
+      ex_os_logo/exos_logo_trasparente.png (640x480, fondo trasparente, il
+      cristallo sulla piattaforma con la scritta EX-OS e "Extensible
+      Operating System"; anche .svg). QUELLA CON LA SCRITTA (l'utente,
+      3/12/2026), non logo.png che ha solo il cristallo. Al centro
+      dello schermo su fondo scuro, ridotto o ingrandito alla risoluzione;
+      il kernel lo riceve gia' convertito (niente PNG nel kernel), da un
+      file in /boot scritto da uno strumento in tools/ al momento della
+      costruzione.
+      SCELTE DELL'UTENTE (3/12/2026): un formato che il kernel legga da
+      solo, perche' il PNG il kernel non lo legge; sotto il logo una barra
+      che cresce "a mo' di status bar" e dice a che punto e' il caricamento.
+      IL FORMATO (da fare cosi'): /boot/logo.exl, "EX-OS logo", scritto da
+      tools/logo-exl.py al momento della costruzione dal PNG con la scritta:
+      testata di 16 byte ("EXLOGO1", larghezza e altezza a 16 bit, colore
+      del fondo), poi le righe in RLE di pixel BGRA gia' moltiplicati per
+      l'alfa (il fondo trasparente diventa poche coppie conteggio-colore: il
+      file resta piccolo). Il kernel lo decodifica riga per riga direttamente
+      sul framebuffer, a 16, 24 o 32 bit per pixel, mescolando col colore
+      del fondo e scalando (vicino piu' prossimo) a circa meta' dell'altezza
+      dello schermo; niente librerie, niente PNG, poche centinaia di righe.
+      DOVE: dentro rdboot (il disco in RAM caricato con il kernel), quindi il
+      logo c'e' prima ancora di leggere il disco; nel kernel no, per non
+      gonfiarlo. Se il file manca o e' rovinato: avvio in testo come oggi.
+      LA BARRA: sotto il logo, larga quanto il logo, bordo e riempimento nei
+      colori del cristallo; avanza coi PASSI del kernel (13a dischi, 13b
+      kernel.cfg, 13d montaggi, 14b driver...) e poi con le righe di
+      avvio.sh (una syscall "avvio_avanza" che avvio.sh e i servizi chiamano),
+      piena quando wserver prende lo schermo per l'accesso grafico.
+      D24 b (l'utente, 3/12/2026): logo = 1 nei sistemi nuovi E in quelli
+      aggiornati con netupdate - netupdate aggiunge le chiavi nuove che
+      mancano col valore di serie, quelle presenti non le tocca: col prossimo
+      netupdate il .253 deve partire con l'interfaccia grafica.
+      STATO: in coda.
+
+  152. PROGRAMMI DEL MENU CHE GIRANO DA ROOT: <root=1> NEL LANCIATORE
+      (l'utente, 3/12/2026: "il package manager se eseguito per la prima
+      volta da utente non salva la configurazione"). Una chiave nuova nelle
+      voci <program> di applicazioni.cfg: se c'e', pm prima di avviare il
+      programma chiede la password dell'utente in una finestra; se l'utente
+      ha i privilegi di root il programma parte da root, altrimenti appare il
+      messaggio che l'utente non ha i privilegi di root. Primo caso:
+      ExPackage (netupdate scrive in /boot e nei programmi di sistema).
+      GUARDATO IL 3/12: bin/sudo passa nome e password al kernel (SYS_SU) e
+      decide solo il kernel; chi e' in /boot/amministratori da' la propria
+      password, gli altri quella di root. Quindi pm fa come sudo: finestra
+      della password, SYS_SU nel processo figlio, poi exec del programma; la
+      password non resta in memoria di pm. ex_appmenu (lib/exwin/appmenu.c)
+      legge e scrive la chiave, la finestra Applicazioni di Impostazioni ha
+      la casella "Parte da root (chiede la password)", netupdate la mette
+      nella voce di ExPackage (menu_allinea).
+      DA DECIDERE scrivendolo: <root=1> come detto dall'utente oppure
+      <programroot=1> come le altre chiavi del programma (<programram=>): le
+      due si possono leggere entrambe.
+      STATO: in coda.
+
+  151. L'INSTALLATORE GRAFICO (l'utente, 3/12/2026: "serve l'installatore da
+      interfaccia grafica che crea tutto l'ambiente e che permette di
+      scegliere i componenti graficamente, dovra' essere autonomo meglio
+      dell'attuale install con la possibilita' di creare azzerare partizioni
+      e personalizzare l'installazione, ormai si spinge per essere
+      utilizzabile anche da chi ha scarse competenze").
+      UN PROGRAMMA ExWin sul CD live (icona "Installa EX-OS" sulla scrivania
+      del CD, voce 150), a passi come gli installatori di Windows e delle
+      distribuzioni: lingua e tastiera; il disco (elenco dei dischi con
+      marca, misura e partizioni disegnate in una barra); le partizioni -
+      usare tutto il disco (azzera e crea da solo), oppure a mano: creare,
+      cancellare, ridimensionare dove si puo', scegliere il file system
+      (ext4 di serie, ext2) e dove montarle, una partizione di swap; i
+      componenti da installare con le caselle (sistema base, ExWin, giochi,
+      strumenti di sviluppo, Exilla, Exbird, LibreOffice, VLC, Python...: i
+      pacchetti di netupdate, dal CD o dalla rete); utente e password, nome
+      della macchina, fuso orario e ora dalla rete; il riepilogo di cosa
+      verra' cancellato, detto chiaro, prima di toccare il disco; la barra
+      di avanzamento; il riavvio. Autonomo: non chiede di montare niente a
+      mano, scrive l'avvio, kernel.cfg (logo = 1), utenti, rete (DHCP),
+      menu Avvio; se qualcosa va storto lo dice in parole e si puo' tornare
+      indietro senza aver rovinato il disco.
+      COSA C'E' GIA' (guardato il 3/12): bin/install (2600 righe, copia il
+      sistema su un volume gia' montato e scrive l'avvio, kernel/boot/
+      bootinst.c), bin/fdisk, bin/mkfs (ext2, ext4), bin/disk, netupdate
+      -install per i pacchetti, la verifica delle firme. Il lavoro pesante
+      va nella libreria (fdisk, mkfs e install come funzioni chiamabili),
+      cosi' `install` a riga di comando e l'installatore grafico fanno la
+      stessa cosa e non divergono.
+      DA CHIEDERE prima di cominciare: il nome del programma; se i pacchetti
+      grandi (LibreOffice, Exilla) si installano dal CD strumenti o dalla
+      rete; se serve installare accanto a Windows (ridimensionare NTFS e un
+      menu di avvio per scegliere) o solo su un disco intero/partizioni
+      libere; UEFI oltre al BIOS.
+      STATO: in coda, dopo (o insieme a) la voce 150.
+
   149. UN INTERPRETE AML PER _PTS E LO SPEGNIMENTO ACPI DI TUTTE LE MACCHINE
       (l'utente, 3/12/2026, D15: "metti in coda il 2 ma da procedere il prima
       possibile"). Come Linux (ACPICA): eseguire _PTS(5) e _S5 del DSDT prima
@@ -10728,6 +10844,26 @@ tools/netinst/velocita tolto da netinst.
       tipi va bene, e un tipo nuovo si deve poter aggiungere (icona compresa)
       dalla finestra dei tipi di file dove c'e' l'associazione file-applicazione;
       D4 la vista si ricorda per tutto il file manager (filemgr.cfg).
+      FATTO NEL CODICE (3/12/2026, da provare con tools/prova_vista_icone.sh):
+        - exwin.so 0.039: ex_list_set_view(lista, 0|16|48), ex_list_get_view,
+          ex_list_item_at; nella vista a icone primo/righe contano le righe
+          di celle (barra, rotella, pagine invariate), frecce nella griglia,
+          rettangolo dallo spazio fra le icone, riga accesa al trascinamento;
+          nome a capo su due righe (spazio, punto, trattino) con "...".
+        - exwin.so 0.039: ex_file_icon(nome, st_mode, lato), ex_file_icon_name,
+          ex_file_icon_set, ex_file_icons_reload: i tipi sono dati in
+          /exwin/lib/tipi-icone.txt e /boot/tipi-icone.cfg ("ext | icona",
+          "/" cartella, "!x" programma, "*" il resto).
+        - tools/tipi-icone.py: 15 icone di cristallo (cartella, file, testo,
+          sorgente, immagine, audio, video, documento, foglio, presentazione,
+          pdf, archivio, eseguibile, libreria, web) in exwin/icon/tipi, a 48
+          (<nome>.ico) e 16 (<nome>16.ico).
+        - filemgr 0.019: Opzioni > Dettagli / Icone grandi / Icone piccole,
+          `vista` in filemgr.cfg; le icone da ex_file_icon (g_modo dallo
+          stat: il bit x dice programma, non piu' "sta in /bin").
+        - pm 0.035: Impostazioni > Applicazioni con l'icona di ogni tipo e
+          "Nuovo tipo...": estensioni, l'icona scelta fra quelle di
+          /exwin/icon/tipi mostrate in grande, il programma (anche dopo).
 
   144. IL PORTING DI LIBREOFFICE (l'utente, 1/12/2026: "prossimo step della
       coda il porting di libreoffice: clona i sorgenti e procedi con il
@@ -10894,6 +11030,14 @@ tools/netinst/velocita tolto da netinst.
       SCELTE DELL'UTENTE (3/12/2026, domande-per-domani.txt): D17 i fili di un processo e dove dormono
       in /proc/PID (se non gonfia troppo il kernel), non un gdbserver; D23
       __unix__ nel GCC dopo LibreOffice, ma anche prima se serve.
+      MENU (l'utente, 3/12/2026): LibreOffice va nel gruppo Ufficio del menu
+      Avvio (gruppo nuovo, <submenu=Ufficio> in applicazioni.cfg), con le
+      icone per avviare il programma principale (soffice, il centro di
+      avvio) oppure direttamente ogni componente: Writer, Calc, Impress,
+      Draw, Base, Math (soffice --writer, --calc, --impress, --draw, --base,
+      --math). Le voci le scrive netupdate -install:libreoffice (catalogo,
+      come Exilla ed Exbird) e le toglie -remove; icone di cristallo per
+      ognuno nello stile delle altre.
 
   143. GESTIONE RISORSE COME IL TASK MANAGER DI WINDOWS 10, E IL TASTO DESTRO
       SULL'OROLOGIO DELLA BARRA (l'utente, 1/12/2026, messa in coda, non
@@ -10925,8 +11069,11 @@ tools/netinst/velocita tolto da netinst.
       l'utente normale solo i programmi che ha avviato lui; D7 Chiudi = la
       procedura di chiusura del programma (EXM_CLOSE), Termina = kill
       incondizionato; D8 si' alla syscall delle priorita' (nice/setpriority
-      come POSIX); D9 /bin/ntpdate (SNTP), server di serie pool.ntp.org
-      cambiabile, una volta all'avvio se c'e' la rete, e dalla finestra.
+      come POSIX); D9 l'ora dalla rete con pool.ntp.org di serie, cambiabile,
+      all'avvio e dalla finestra. CORREZIONE (3/12): il client c'e' gia' -
+      `date -ntp[:SERVER]`, `date -fuso`, `date -auto` in avvio.sh (la nota
+      "nessun client NTP" sopra era sbagliata): la finestra dell'orologio
+      usa quelli, niente /bin/ntpdate nuovo.
 
   142. RIDIMENSIONARE DA TUTTI I BORDI, COL PUNTATORE GIUSTO (l'utente,
       1/12/2026: "manca la forma del mouse in frecce su e giu', destra e
@@ -13566,6 +13713,25 @@ tools/netinst/velocita tolto da netinst.
       SCELTE DELL'UTENTE (3/12/2026, domande-per-domani.txt): D15 il .253 era acceso: la prova dei due bit adesso,
       poi i bit nel kernel sulle macchine nVidia; l'interprete AML per _PTS in
       coda (voce 149) ma da fare il prima possibile.
+      PROVA DEL 3/12/2026 (kernel 0.376, sonda.drv 0.012, via telnet):
+        - primo giro: `sonda.drv -porta:4401|=80` senza virgolette, la shell
+          ha preso | come tubo ("exec: comando non trovato: =80"): i bit non
+          sono stati scritti; sync, shutdown: telnet chiuso, il ping
+          rispondeva ancora dopo 12 s; l'utente l'ha riacceso.
+        - secondo giro, con '-porta:4401|=80' fra apici: 0x4401 0x00 ->
+          scritto 0x80 -> riletto 0x00 (il bit non resta: registro di
+          stato); 0x4405 0x14 -> 0x94 (PS1E acceso, resta). sync, shutdown:
+          il ping risponde per ~20 s, poi "No route to host".
+        - DA SAPERE DALL'UTENTE: spenta davvero (ventole e luci) o ferma
+          accesa? Al primo giro il ping e' stato guardato solo 12 s, quindi
+          non dice se senza i bit si sarebbe spenta lo stesso.
+        - RISPOSTA DELL'UTENTE (3/12): "il pc 253 adesso si spegne ho
+          attivato le funzioni BIOS ACPI e funziona mentre prima era
+          disattivato". La causa era l'ACPI spento nel BIOS, non i bit di
+          _PTS: niente bit nel kernel per i chipset nVidia (D15 punto 1
+          non serve). Scritto in help shutdown. La voce 149 (interprete AML
+          per _PTS) resta in coda come l'utente ha deciso, per le macchine
+          il cui _PTS fa davvero qualcosa.
 
   101. PIU' SCHEDE DI RETE INSIEME, OGNUNA COL SUO DRIVER (l'utente, 17/11, alla
       domanda sulla rete nella voce 24: "hwconfig deve rilevare l'hardware

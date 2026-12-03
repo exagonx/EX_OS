@@ -92,6 +92,15 @@ void     vga_init_grafica(const BootInfo *info);
 void     vga_hw_modo3(void);
 void     vga_ripristina_testo(void);
 
+/* The boot logo (voce 150, kernel 0.378): see vga.c. */
+void     vga_logo_inizia(const BootInfo *info);
+void     vga_logo_configura(int logo, int verboso);
+int      vga_logo_immagine(const uint8_t *d, uint32_t n);
+void     vga_logo_avanza(uint32_t perm);
+void     vga_logo_programma(void);
+void     vga_logo_fine(int testo);
+uint32_t vga_logo_stato(void);
+
 int      vga_switch_console(uint32_t n);
 void     vga_lf_nudo(uint32_t n, int si);   /* termios ONLCR off (0.279) */
 

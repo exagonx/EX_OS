@@ -68,7 +68,11 @@ A+=("exwin@14" "key:alt-f5@3"
    # 4. (voce 127) a4 dragged by its name over Documents in the tree: lit
    "punta:Documents@1" "foto:$D/7-prima.ppm@1"
    "punta:a4@1" "mon:mouse_button 1@1" "$(muovi -4 0 6)"
-   "punta:Documents@1" "foto:$D/8-sopra.ppm@1" "mon:mouse_button 0@2"
+   "puntaf:Documents@1" "foto:$D/8-sopra.ppm@3"
+   # (D12) still on the closed Documents for 3 s: it opens by itself
+   # (no mouse_move: the tablet takes it as absolute, the drag left for 0,0)
+   "foto:$D/8b-aperta.ppm@1" "punta:- Documents@1"
+   "mon:mouse_button 0@2"
    "foto:$D/9-lasciato.ppm@1" "punta:Annulla@1" "$(clic 2)"
    "key:alt-f1@2" "echo FINE-RETT@2")
 timeout 1200 python3 tools/qemu_drive.py "${A[@]}" > "$D/qemu.log" 2>&1
@@ -115,6 +119,9 @@ n = int(l[1]) if len(l) > 1 and l[1].isdigit() else 0
 # one row is 16 pixels, of which 15 or 16 are lit
 ok("trascinando sull'albero la cartella sotto il puntatore si accende (%d pixel)" % n) if 12 <= n <= 20 \
     else no("l'albero non si accende come una riga: %r" % l)
+t = [l for l in q.split("\n") if l.startswith("PUNTA: '- Documents'")]
+ok("fermo un secondo sulla cartella chiusa: si apre da sola") if t and " in (" in t[0] \
+    else no("Documents non si apre da sola: %r" % t[:1])
 ok("nessun [FAULT]") if "[FAULT]" not in s else no("un [FAULT] sulla seriale")
 sys.exit(esito)
 PY

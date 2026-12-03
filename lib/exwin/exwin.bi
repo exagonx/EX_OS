@@ -97,6 +97,9 @@ const EX_RESIZABLE    = &h0080
 '' poter aprire due volte lo stesso programma senza sovrapporlo a se stesso.
 const EX_AUTO     = -1
 const EX_CHILD   = &h0100
+'' Un'etichetta alta piu' righe taglia ogni riga con "..." invece di andare a
+'' capo (exwin.so 0.039).
+const EX_NOWRAP  = &h2000
 
 '' --- I colori, in ARGB -------------------------------------------------------
 const EX_BLACK      = &h00000000
@@ -177,6 +180,8 @@ declare sub ex_resize     cdecl alias "ex_resize" (byval f as ExWindow, byval w 
 declare sub ex_window_frame cdecl alias "ex_window_frame" (byval f as ExWindow, byval modo as long)
 declare sub ex_window_pointer cdecl alias "ex_window_pointer" (byval f as ExWindow, byval forma as long)
 declare sub ex_pointer_busy cdecl alias "ex_pointer_busy" (byval forma as long)
+'' La misura del puntatore: 32 o 48 pixel, 0 = secondo lo schermo (exwin.so 0.039).
+declare sub ex_pointer_size cdecl alias "ex_pointer_size" (byval lato as long)
 declare sub ex_show     cdecl alias "ex_show" (byval f as ExWindow, byval visibile as long)
 ' Visible and enabled, for every control (exwin.so 0.014): see exwin.h.
 declare sub ex_set_visible cdecl alias "ex_set_visible" (byval c as ExWindow, byval si as long)
@@ -186,7 +191,7 @@ declare function ex_is_enabled cdecl alias "ex_is_enabled" (byval c as ExWindow)
 ' Mouse over a control, text changed, and the box by the pointer (exwin.so 0.015).
 #define EXM_MOUSE_OVER &h0016
 #define EXM_CHANGED    &h0017
-' Dragged rows resting a second on a row of a drop target list (exwin.so 0.038).
+' Dragged rows resting a second on a row of a drop target list (exwin.so 0.039).
 #define EXM_DROP_HOVER &h001A
 declare sub ex_notify_changes cdecl alias "ex_notify_changes" (byval f as ExWindow, byval si as long)
 declare sub ex_show_popup_pointer cdecl alias "ex_show_popup_pointer" (byval testo as const zstring ptr, byval sfondo as const zstring ptr, byval scritta as const zstring ptr, byval bordo as const zstring ptr)
@@ -331,6 +336,7 @@ type ExAppNode
     last as ExAppNode ptr
     next_ as ExAppNode ptr
     prev as ExAppNode ptr
+    root as long                  '' <root=1>: started as root after the password (0.040)
 end type
 type ExAppMenu
     menu as ExAppNode
@@ -563,5 +569,14 @@ declare sub ex_list_set_rubber_column cdecl alias "ex_list_set_rubber_column" (b
 '' Una lista dove si lasciano righe trascinate da un'altra: la riga sotto il
 '' puntatore si accende mentre viaggiano (exwin.so 0.038).
 declare sub ex_list_set_drop_target cdecl alias "ex_list_set_drop_target" (byval lista as ExWindow, byval si as long)
+'' La vista a icone (exwin.so 0.039): 0 righe, 48 icone grandi, 16 piccole.
+declare sub ex_list_set_view cdecl alias "ex_list_set_view" (byval lista as ExWindow, byval lato as long)
+declare function ex_list_get_view cdecl alias "ex_list_get_view" (byval lista as ExWindow) as long
+declare function ex_list_item_at cdecl alias "ex_list_item_at" (byval lista as ExWindow, byval x as long, byval y as long) as long
+'' L'icona di un file secondo il tipo (exwin.so 0.039): modo = st_mode, lato 16 o 48.
+declare function ex_file_icon cdecl alias "ex_file_icon" (byval nome as const zstring ptr, byval modo as ulong, byval lato as long) as ExIcon
+declare function ex_file_icon_name cdecl alias "ex_file_icon_name" (byval nome as const zstring ptr, byval modo as ulong) as const zstring ptr
+declare function ex_file_icon_set cdecl alias "ex_file_icon_set" (byval tipo as const zstring ptr, byval icona as const zstring ptr) as long
+declare sub ex_file_icons_reload cdecl alias "ex_file_icons_reload" ()
 
 #endif '' EXWIN_BI

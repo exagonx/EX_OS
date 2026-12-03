@@ -215,6 +215,10 @@ attraversare le directory.
   cat /proc/25/status       un processo; self e' chi chiede
   ls /proc/25/task          i fili di un programma
   cat /proc/25/task/26/stat il campo 14 sono i tick di CPU di quel filo
+  cat /proc/25/task/26/syscall  dove sta fermo il filo: numero della chiamata
+                            di sistema, argomenti, pila e indirizzo (running se
+                            sta girando, -1 se non e' in una chiamata)
+  cat /proc/25/task/26/wchan    l'indirizzo su cui dorme (0 = niente)
   readlink /proc/25/exe     il programma
 
 Sola lettura, nel formato di Linux. I dati di un processo sono del suo
@@ -226,6 +230,15 @@ dmesg -segui [PAROLA]
 Avvisi ed errori del kernel man mano che arrivano. Dopo il primo giro non
 carica piu' niente dal disco, quindi scrive anche a disco fermo. Dal PC:
 tools/dmesg-pc.py [macchina] [file].
+
+dmesg -salva[:SECONDI] [FILE]
+
+Il registro dell'avvio su disco, con i [WARN] e gli errori: tutto quello che
+il kernel ha scritto, in /boot/avvio.log (o FILE), leggibile solo da root.
+Quello dell'avvio prima diventa avvio.log.1. Con :30 aspetta 30 secondi, cosi'
+ci sono anche i driver partiti dopo. dmesg -install mette in /boot/avvio.sh
+la riga che lo fa a ogni avvio (hwconfig la aggiunge da solo), dmesg -remove
+la toglie. Sul CD live non c'e' dove scriverlo: dmesg -salva /tmp/avvio.log.
 
 [readlink]
 readlink /proc/self/exe
@@ -279,6 +292,35 @@ e' a posto e non va toccato: chi pubblica rilancia ./exagonx/repo-update.sh
 (caricano i file mancanti, il kernel e netupdate gia' uguali restano), poi
 netupdate -check. Un netupdate piu' vecchio della 0.050 aggiorna se stesso e
 il kernel da catalogo.txt ed elenco.txt, e al giro dopo usa app.txt.
+
+[logo avvio accesso grafico login testo]
+avvio: il logo con la barra, poi l'accesso grafico (kernel 0.378)
+
+Con logo = 1 in [kernel] di /boot/kernel.cfg (il predefinito, anche se la
+riga manca) l'avvio mostra il logo con una barra, e poi una finestra con
+utente e password; entrando parte la scrivania di chi entra, e uscendo si
+torna alla finestra dell'accesso. I messaggi dell'avvio non si perdono:
+Alt+F1 li mostra, e restano sulla seriale. Esc durante il logo: quella
+volta l'accesso in testo.
+
+Se resta il logo e l'accesso non arriva: Alt+F2 da' una console di testo;
+login -version deve dire 0.009 o dopo, /exwin/bin/accesso deve esserci,
+e sulla seriale (dmesg) si legge perche' l'accesso grafico non e' partito.
+Dalla finestra, "Riga di comando" torna all'accesso in testo su Alt+F1.
+Per tornare come prima: logo = 0 in /boot/kernel.cfg e riavvio (la console
+resta in grafica a 100x37 caratteri; per il testo vero: svga.drv testo).
+Se lo schermo resta in testo con logo = 1, /boot/stage2.bin e' di prima
+del logo: netupdate -check -yes e riavvio.
+
+[shutdown poweroff non si spegne acpi bios]
+shutdown: lo schermo si ferma ma la macchina resta accesa
+
+Lo spegnimento lo fa il chipset, attraverso l'ACPI. Se nel BIOS l'ACPI e'
+spento (su alcune schede madri si chiama "ACPI Function" o "ACPI Suspend
+Type", nel menu Power Management), EX-OS chiude i dischi e ferma tutto, ma
+la corrente resta: ventole e luci accese, il ping a volte risponde ancora
+per qualche secondo. Rimedio: accendere l'ACPI nel BIOS. Visto il 3/12/2026
+sul PC di prova con nForce MCP73: con l'ACPI acceso nel BIOS si spegne.
 
 [sudo su troppi tentativi password]
 sudo: "troppi tentativi sbagliati: riprova fra qualche minuto"
@@ -626,6 +668,24 @@ i processi, e chi usa un montaggio
                         directory corrente
 
 Sta nel sistema di base (/rdboot/bin): c'e' anche a disco tolto.
+
+[nice renice priorita]
+la priorita' di un comando o di un processo che gira
+
+  nice                  la priorita' attuale (-20 alta .. 19 bassa)
+  nice -n 15 comando    parte con priorita' bassa (senza -n: 10)
+  renice -n 10 25       il processo 25 (tutti i suoi fili) a 10
+  renice 25             dice la priorita' del 25
+
+Il kernel ha cinque classi: sotto 0 alta (quella dei driver), 0
+normale, da 1 a 10 bassa, da 11 a 19 inattiva (gira solo se nessun
+altro vuole il processore). Il numero dato si arrotonda alla classe:
+renice -n 5 dice 10. I programmi lanciati ereditano la priorita' di
+chi li lancia.
+
+Un utente cambia solo i propri processi e solo verso il basso; piu'
+priorita', e i driver, solo root. Il nice di un processo e' anche il
+campo 19 di /proc/PID/stat.
 
 [kill]
 chiude un processo

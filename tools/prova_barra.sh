@@ -14,7 +14,8 @@
 # the word File of the menu (the bar is under it):
 #   1. the pointer resting on Cancella: the hint "Cancella (Canc)";
 #   2. b1 chosen, Copia; into dest, Incolla: dest/b1 exists;
-#   3. Nuova cartella, "nuova" and Invio: dest/nuova exists.
+#   3. Nuova cartella, "nuova" and Invio: dest/nuova exists;
+#   4. Indietro: back in /disk/casa/barra (the status line).
 # Photographs in /tmp/exos-prove/barra-<bit>.
 # =============================================================================
 cd "$(dirname "$0")/.." || exit 1
@@ -43,11 +44,15 @@ muovi() { local v="" i; for ((i = 0; i < $3; i++)); do v="$v;mouse_move $1 $2"; 
 # a button, 8 more before Cancella, Nuovo file and Cerca
 bottone() {
     local n=$1 x=$((4 + 13 + 27 * $1))
-    [ $n -ge 3 ] && x=$((x + 8)); [ $n -ge 4 ] && x=$((x + 8)); [ $n -ge 6 ] && x=$((x + 8))
+    # 8 more before Taglia (3), Cancella (6), Nuovo file (8), Cerca (10)
+    [ $n -ge 3 ] && x=$((x + 8)); [ $n -ge 6 ] && x=$((x + 8))
+    [ $n -ge 8 ] && x=$((x + 8)); [ $n -ge 10 ] && x=$((x + 8))
     # "File" is drawn from x 14, its centre about 30; the bar's centre 12 px under the menu's
     echo "punta:File|$((x - 30)),23@1"
 }
-mapfile -t B3 < <(bottone 3); mapfile -t B1 < <(bottone 1); mapfile -t B2 < <(bottone 2); mapfile -t B5 < <(bottone 5)
+# Indietro 0, Copia 4, Incolla 5, Cancella 6, Nuova cartella 9
+mapfile -t B3 < <(bottone 6); mapfile -t B1 < <(bottone 4); mapfile -t B2 < <(bottone 5); mapfile -t B5 < <(bottone 9)
+mapfile -t B0 < <(bottone 0)
 A=("keymap us@3" "mkfs -t ext2 -L prova hd0p1@4" "si@40" "mount hd0p1 /disk@6"
    "mkdir /disk/casa@2" "mkdir /disk/casa/barra@2" "mkdir /disk/casa/barra/dest@2"
    "echo uno > /disk/casa/barra/b1@1" "export HOME=/disk/casa@1"
@@ -65,6 +70,8 @@ A=("keymap us@3" "mkfs -t ext2 -L prova hd0p1@4" "si@40" "mount hd0p1 /disk@6"
    "${B2[@]}" "$(clic 3)" "foto:$D/4-incollato.ppm@1"
    # 3. a new folder in dest
    "${B5[@]}" "$(clic 3)" "foto:$D/5-chiede.ppm@1" "nuova@n1" "key:ret@3" "foto:$D/6-nuova.ppm@1"
+   # 4. Indietro: from dest back to barra, where b1 and dest are listed
+   "${B0[@]}" "$(clic 3)" "foto:$D/7-indietro.ppm@1" "punta:barra  -  2 voci@1"
    "key:alt-f1@2"
    "echo DEST; ls /disk/casa/barra/dest@3" "echo FINE-BARRA@2")
 timeout 1200 python3 tools/qemu_drive.py "${A[@]}" > "$D/qemu.log" 2>&1
@@ -96,6 +103,8 @@ i = s.rfind("\nDEST\n"); j = s.find("FINE-BARRA", i)
 d = s[i:j] if i >= 0 else ""
 ok("Copia e Incolla: dest/b1 c'e'") if "b1" in d else no("dest/b1 non c'e': %r" % d[-200:])
 ok("Nuova cartella: dest/nuova c'e'") if "nuova" in d else no("dest/nuova non c'e': %r" % d[-200:])
+t = trovato("barra  -  2 voci")
+ok("Indietro torna in /disk/casa/barra") if t and " in (" in t[0] else no("Indietro: %r" % t[:1])
 ok("nessun [FAULT]") if "[FAULT]" not in s else no("un [FAULT] sulla seriale")
 sys.exit(esito)
 PY

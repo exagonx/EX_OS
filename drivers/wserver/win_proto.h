@@ -390,6 +390,12 @@ static inline void win_nome_foto(char *out, unsigned int max, unsigned int pid)
  * shape. A new list replaces the old one, n = 0 clears it. exwin.so sends
  * the text controls (areas, boxes, the Terminal) when they change. */
 #define WIN_MSG_PUNTATORE_ZONE 0x5717
+
+/* (wserver 0.024, voce 139 D14) THE SIZE OF THE POINTER, for the whole
+ * screen: a WinRegione with x = 32 or 48 pixels, 0 = automatic (48 on a
+ * screen wider than 1600, else 32). The user's choice lives in pm.cfg; pm
+ * sends it when it starts and when Impostazioni changes it. */
+#define WIN_MSG_PUNTATORE_MISURA 0x578A
 typedef struct {
     unsigned int id;
     unsigned int n;

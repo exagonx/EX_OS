@@ -129,7 +129,7 @@
 
 /* +0.001 a ogni modifica: `kbd.drv -version` la stampa. Vedi
  * EX_VERSIONE in libc.h. */
-EX_VERSIONE("kbd.drv", "0.012");
+EX_VERSIONE("kbd.drv", "0.013");   /* 0.013: Esc during the boot logo brings the text (voce 150) */
 
 static const Keymap *g_map = &g_keymaps[0];   /* us */
 
@@ -1483,6 +1483,26 @@ static void kbd_process_scancode(unsigned char sc)
      * rendere impossibile cambiare schermo — cioe' proprio nel caso in
      * cui serve di piu'.
      * ===================================================================== */
+    /* (0.013, voce 150) Esc while the boot logo is on the screen: the
+     * messages behind it, as kernel.txt promises, and the text login and
+     * shell instead of the graphical ones (login and sh look whether the
+     * logo is still up). ! THAT Esc IS EATEN, and so is any other in the
+     * next 2 s: a person who pressed it twice must not find an Esc in front
+     * of the first command (the tests press it until the logo goes). */
+    if (sc == 0x01 && !g_e0) {
+        static unsigned tolto_ms;
+        static int      tolto;
+        int st = avvio_logo(LOGO_STATO, 0);
+
+        if (st > 0 && (st & LOGO_SCHERMO)) {
+            avvio_logo(LOGO_FINE, 0);
+            tolto = 1;
+            tolto_ms = uptime_ms();
+            return;
+        }
+        if (tolto && uptime_ms() - tolto_ms < 2000) return;
+    }
+
     if (KBD_ALT_FN_COMMUTA && g_alt && !g_e0) {
         unsigned n = kbd_func_key(sc);
         if (n >= KBD_K_F1 && n < KBD_K_F1 + KBD_N_CONSOLE) {

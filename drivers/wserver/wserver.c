@@ -76,7 +76,7 @@
 
 /* +0.001 a ogni modifica: `wserver -version` la stampa. Vedi
  * EX_VERSIONE in libc.h. */
-EX_VERSIONE("wserver", "0.023");   /* 0.023: resize from the four sides and corners, a 4 px band outside the frame, the crystal arrow of that side (voce 142); */ /* 0.022: crystal pointers, the shape chosen by the window (WIN_MSG_PUNTATORE, voce 139) */
+EX_VERSIONE("wserver", "0.025");   /* 0.025: -resta, the screen stays in graphics when the server ends: the graphical login starts the next one (voce 150); 0.024: the pointer at 48 px on large screens or by choice (WIN_MSG_PUNTATORE_MISURA, voce 139 D14); 0.023: resize from the four sides and corners, a 4 px band outside the frame, the crystal arrow of that side (voce 142); */ /* 0.022: crystal pointers, the shape chosen by the window (WIN_MSG_PUNTATORE, voce 139) */
 
 /* ! NO FIXED NUMBER OF WINDOWS (wserver 0.013, the user's rule: only the
  * configuration and the hardware set limits). Up to 0.012 there were 16
@@ -467,9 +467,22 @@ static void sporca(int x, int y, int w, int h)
  * shape shown now, placed by its hot spot (the shadow is inside the box). */
 static void sporca_puntatore(int x, int y)
 {
-    const ex_cursor_def_t *d = &ex_cursor_defs[g_punt_forma];
+    const ex_cursor_def_t *d = &ex_cursor_tab[g_punt_forma];
 
     sporca(x - d->hot_x - 1, y - d->hot_y - 1, d->w + 2, d->h + 2);
+}
+
+/* (0.024, D14) the pointer's size: chosen (32, 48) or by the screen, 48
+ * above 1600 pixels of width; the old box and the new one redrawn */
+static unsigned int g_punt_scelta = 0;
+
+static void punt_misura(void)
+{
+    unsigned int lato = g_punt_scelta ? g_punt_scelta : (g_fb_w > 1600 ? 48 : 32);
+
+    sporca_puntatore(g_px, g_py);
+    ex_cursor_size(lato);
+    sporca_puntatore(g_px, g_py);
 }
 
 /* Il rettangolo di una finestra CON la sua cornice, che e' quel che si vede.
@@ -634,6 +647,12 @@ static void mmx_copia32(unsigned int *d, const unsigned int *s, unsigned int n)
  * ============================================================================= */
 /* How many pixels reached the framebuffer: `wserver -conta` prints it. */
 static unsigned int g_conta = 0;
+/* (0.025, voce 150) -resta: given by /exwin/bin/accesso, the graphical
+ * login, to its own server and to every session's. At the end the screen is
+ * NOT put back in text (modo_testo): the next server - the login window, the
+ * next session - starts at once, and from text the graphics could not come
+ * back without a reboot (Stage 2 alone sets a mode). */
+static int g_resta = 0;
 static unsigned int g_conta_px = 0, g_conta_fot = 0;
 
 static unsigned int g_clip_x = 0, g_clip_y = 0;
@@ -2021,7 +2040,7 @@ static void punt_aggiorna(unsigned int ora)
         sporca_puntatore(g_px, g_py);           /* and the new one */
         return;
     }
-    d = &ex_cursor_defs[g_punt_forma];
+    d = &ex_cursor_tab[g_punt_forma];
     if (d->nframes > 1) {
         unsigned int f = ex_cursor_frame_at((ex_cursor_shape_t)g_punt_forma, g_punt_dal, ora);
 
@@ -3908,7 +3927,7 @@ static int servi_messaggio(unsigned int ms)
          *
          * Dopo `modo_testo()` lo schermo e' gia' testo e la console e' gia'
          * ridisegnata: chi arriva adesso, arriva a cose fatte. */
-        modo_testo();
+        if (!g_resta) modo_testo();
         console_grafica(2);     /* la console non e' piu' della grafica */
         log_seriale("wserver: spento");
         exit(0);
@@ -4054,6 +4073,14 @@ static int servi_messaggio(unsigned int ms)
             idx = m;
         }
         g_fin[idx].puntatore = forma;
+        break;
+    }
+
+    case WIN_MSG_PUNTATORE_MISURA: {
+        const WinRegione *w = (const WinRegione *)buf;
+        if (meta.len < sizeof(WinRegione)) break;
+        g_punt_scelta = (w->x == 32 || w->x == 48) ? w->x : 0;
+        punt_misura();
         break;
     }
 
@@ -4370,11 +4397,13 @@ int main(int argc, char **argv)
     for (i = 1; i < argc; i++) {
         if (strcmp(argv[i], "-nommx") == 0) g_mmx = 0;
         if (strcmp(argv[i], "-conta") == 0) g_conta = 1;
+        if (strcmp(argv[i], "-resta") == 0) g_resta = 1;
         if (strcmp(argv[i], "-contorno") == 0) g_tr_contorno = 1;
     }
 
     g_fb_passo = v.passo;
     g_fb_w     = v.larghezza;
+    ex_cursor_size(v.larghezza > 1600 ? 48 : 32);      /* (0.024) until pm says */
     g_fb_h     = v.altezza;
     g_fb_bit   = v.bit;
 

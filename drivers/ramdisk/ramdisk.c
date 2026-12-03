@@ -48,10 +48,11 @@
 
 /* +0.001 a ogni modifica: `ramdisk.drv -version` la stampa. Vedi
  * EX_VERSIONE in libc.h. */
-EX_VERSIONE("ramdisk.drv", "0.002");
+EX_VERSIONE("ramdisk.drv", "0.003");
 
 #define KB_PRED       1024          /* 1 MB: ci sta una FAT16 con dentro qualcosa */
-#define KB_MAX        16384         /* 16 MB: oltre, e' la RAM della macchina */
+/* (0.003) no ceiling: the size is the machine's RAM, and the mmap says no
+ * when there is not enough (the 16 MB of before made a /tmp useless) */
 #define SETTORE       512
 
 /* Il buffer di una richiesta. ! NON PUO' ESSERE PIU' PICCOLO di
@@ -78,6 +79,63 @@ static unsigned int   g_vita = 0;
  * vuole un indice ATA), quindi senza questa opzione quel pezzo di kernel non
  * si potrebbe eseguire affatto. */
 static int            g_tabella = 0;
+
+/* =============================================================================
+ * -tmp: /tmp IN RAM ON THE LIVE CD (0.003, voce 43; the user: "una seconda
+ * directory tmp per i file che non devono mai essere conservati e la scrittura
+ * sul disco ne farebbe rimanere traccia"; choice of 3/12/2026: on the live CD,
+ * the size in kernel.cfg)
+ *
+ *     [boot]
+ *     tmp = 64          megabytes of RAM for /tmp; 0 or missing = no /tmp
+ *
+ * The CD's /boot/avvio.sh runs `ramdisk.drv -tmp &`: the disk is offered as
+ * tmp0, a child formats it ext2 and mounts it on /tmp with 1777 (everyone
+ * writes, each one deletes only his own), and this process stays to serve it.
+ * Everything is gone at power off, which is the point. The pages are taken
+ * by the kernel as they are written (anonymous mmap, no memset): 64 MB asked
+ * is not 64 MB used.
+ * ============================================================================= */
+static unsigned int tmp_dal_cfg(void)
+{
+    FILE *f = fopen("/boot/kernel.cfg", "r");
+    char  riga[256];
+    int   in_boot = 0;
+    unsigned int mb = 0;
+
+    if (!f) return 0;
+    while (fgets(riga, sizeof(riga), f)) {
+        char *t = riga;
+
+        while (*t == ' ' || *t == '\t') t++;
+        if (*t == '[') { in_boot = strncmp(t, "[boot]", 6) == 0; continue; }
+        if (!in_boot || strncmp(t, "tmp", 3) != 0) continue;
+        t += 3;
+        while (*t == ' ' || *t == '\t') t++;
+        if (*t != '=') continue;
+        t++;
+        while (*t == ' ' || *t == '\t') t++;
+        mb = (unsigned int)atoi(t);
+    }
+    fclose(f);
+    return mb;
+}
+
+/* the child that formats and mounts, while the parent serves */
+static void tmp_monta(void)
+{
+    static char *const arg[] = {
+        "sh", "-c",
+        "mkfs -t ext2 -L tmp -f tmp0 > /dev/null && mount tmp0 /tmp && chmod 1777 /tmp"
+        " && echo /tmp in RAM pronta",
+        NULL
+    };
+    /* ! spawn, NOT posix_spawn: that one forks, and a driver serving a
+     * block device does not fork (seen on the CD 3/12/2026: "non riesco a
+     * lanciare", tmp0 left without a filesystem). fetta and dpms do the same. */
+    if (spawn("/bin/sh", (char **)arg) < 0)
+        printf("ramdisk: non riesco a lanciare mkfs e mount per /tmp\n");
+}
 
 /* Una voce della tabella, nei suoi sedici byte.
  *
@@ -135,8 +193,8 @@ static void aiuto(void)
     printf("  mount ram0 /mnt\n");
     printf("  ...\n");
     printf("  umount /mnt\n\n");
-    printf("  ramdisk.drv [KB] [-v]   KB fino a %d, -v dice ogni richiesta\n",
-           KB_MAX);
+    printf("  ramdisk.drv [KB] [-v]   KB quanti ne vuoi, -v dice ogni richiesta\n");
+    printf("  ramdisk.drv -tmp        /tmp in RAM: tmp = MB in [boot] di kernel.cfg\n");
     printf("  ramdisk.drv -vita <s>   esce dopo <s> secondi: serve a provare\n");
     printf("                          cosa succede a chi lo teneva montato\n");
     printf("  ramdisk.drv -tabella    nasce partizionato in due: poi\n");
@@ -152,7 +210,8 @@ int main(int argc, char **argv)
     BlkOfferta   o;
     BlkRichiesta r;
     unsigned int kb = KB_PRED;
-    int          i, rc;
+    int          i, rc, tmp = 0;
+    const char  *nome = "ram0";
 
     /* voce 24: nothing to install, says who starts it */
     if (argc == 2 && (strcmp(argv[1], "-install") == 0 || strcmp(argv[1], "-remove") == 0))
@@ -171,6 +230,7 @@ int main(int argc, char **argv)
         if (strcmp(argv[i], "-h") == 0) { aiuto(); return 0; }
         if (strcmp(argv[i], "-v") == 0) { g_verboso = 1; continue; }
         if (strcmp(argv[i], "-tabella") == 0) { g_tabella = 1; continue; }
+        if (strcmp(argv[i], "-tmp") == 0) { tmp = 1; continue; }
         if (strcmp(argv[i], "-vita") == 0 && i + 1 < argc) {
             g_vita = (unsigned int)atoi(argv[++i]);
             continue;
@@ -178,23 +238,34 @@ int main(int argc, char **argv)
         kb = (unsigned int)atoi(argv[i]);
     }
 
-    if (kb == 0 || kb > KB_MAX) {
-        printf("ramdisk: %u KB non vanno bene (da 1 a %d)\n", kb, KB_MAX);
+    if (tmp) {
+        struct stat st;
+        unsigned int mb = tmp_dal_cfg();
+
+        /* silent when not asked, or when there is a /tmp already (a disk) */
+        if (mb == 0 || stat("/tmp", &st) == 0) return 0;
+        kb   = mb * 1024u;
+        nome = "tmp0";
+    }
+    if (kb == 0 || kb > 0x7FFFFFFFu / 2u) {
+        printf("ramdisk: %u KB non vanno bene\n", kb);
         return 1;
     }
 
     g_settori = kb * 2;                 /* 1 KB = due settori da 512 */
-    g_disco   = (unsigned char *)malloc(kb * 1024);
-    if (g_disco == NULL) {
+    /* (0.003) anonymous pages, zero, taken when written: no memset over the
+     * whole disk, and a size_t product (kb * 1024 overflowed past 4 GB) */
+    g_disco   = (unsigned char *)mmap(NULL, (size_t)kb * 1024u, PROT_READ | PROT_WRITE,
+                                      MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    if (g_disco == MAP_FAILED || g_disco == NULL) {
         printf("ramdisk: non riesco a prendere %u KB di memoria\n", kb);
         return 1;
     }
-    memset(g_disco, 0, kb * 1024);
 
     if (g_tabella) scrivi_tabella();
 
     memset(&o, 0, sizeof(o));
-    strcpy(o.nome, "ram0");
+    strcpy(o.nome, nome);
     o.settori_lo   = g_settori;
     o.settori_hi   = 0;
     o.byte_settore = SETTORE;
@@ -207,8 +278,12 @@ int main(int argc, char **argv)
         return 1;
     }
 
-    printf("ramdisk: ram0 offerto, %u KB (%u settori). Adesso:\n", kb, g_settori);
-    printf("         mkfs -t fat16 ram0   e poi   mount ram0 /mnt\n");
+    if (tmp) {
+        tmp_monta();
+    } else {
+        printf("ramdisk: ram0 offerto, %u KB (%u settori). Adesso:\n", kb, g_settori);
+        printf("         mkfs -t fat16 ram0   e poi   mount ram0 /mnt\n");
+    }
 
     r.dati     = g_buf;
     r.dati_max = sizeof(g_buf);

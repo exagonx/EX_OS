@@ -3885,11 +3885,17 @@ int32_t sys_spawn(InterruptFrame *frame)
 
     /* --- Crea figlio in stato BLOCKED, carica ELF -------------------------- */
 
-Process *child = proc_create(kpath, 0, PRIO_NORMAL, 0);
+/* (0.377, voce 143 D8) the child inherits the parent's priority, as POSIX's
+ * nice: `nice -n 15 sh` makes a whole shell of idle programs. Not from a
+ * driver: its HIGH is its class, not a choice for what it starts. */
+Process *child = proc_create(kpath, 0,
+                             parent->is_driver || parent->priority > PRIO_HIGH
+                                 ? PRIO_NORMAL : parent->priority, 0);
 
 if (!child) {
 kfree(sb);
 return ERR(ENOMEM); }
+    vga_logo_programma();       /* voce 150: avvio.sh is programs, the bar moves */
 
     /* Il figlio nasce sulla console del padre: un programma lanciato dal
      * prompt della console 2 deve scrivere sulla 2, non su quella che si
@@ -6792,7 +6798,10 @@ static int console_ammette(uint32_t uid)
 
 static int ipc_filtro_ammette(const Process *dest, const Process *self)
 {
-    if (dest->ipc_filtro == IPC_FILTRO_MIO) return self->uid == dest->uid;
+    /* ! ROOT TOO, AS syscall.h PROMISES (0.378, voce 152): a program of the
+     * Start menu started as root (<root=1>, ExPackage) draws on the desktop
+     * of the user who started it; with "same uid only" it never found it */
+    if (dest->ipc_filtro == IPC_FILTRO_MIO) return self->uid == 0 || self->uid == dest->uid;
     return console_ammette(self->uid);
 }
 
@@ -9227,4 +9236,75 @@ rotto:
     proc_kill(p->pid);
     proc_reap_zombie(p);
     return NULL;
+}
+
+/* =============================================================================
+ * sys_priorita - POSIX's nice on the scheduler's classes (0.377, voce 143 D8)
+ *
+ * Gestione risorse asks "Priorita'" on a row, libc's setpriority and nice()
+ * end here. The kernel has five classes, not forty steps: nice < 0 is HIGH
+ * (the drivers' class), 0 NORMAL, 1..10 LOW, 11..19 IDLE; RT is not given
+ * by nice. Rules (the user's D6: drivers and services are root's): root
+ * does anything; a user only his own processes, never a driver, and only
+ * downwards - as POSIX, where lowering the nice needs the privilege.
+ * ============================================================================= */
+static int32_t nice_di(uint32_t prio)
+{
+    switch (prio) {
+    case PRIO_IDLE: return 19;
+    case PRIO_LOW:  return 10;
+    case PRIO_HIGH: return -10;
+    case PRIO_RT:   return -20;
+    default:        return 0;
+    }
+}
+
+int32_t sys_priorita(InterruptFrame *frame)
+{
+    uint32_t  pid  = FR_A1(frame);
+    int32_t   nice = (int32_t)FR_A2(frame);
+    Process  *self = proc_get_current();
+    Process  *p;
+    uint32_t  prio;
+
+    if (self == NULL) return ERR(EINVAL);
+    p = pid == 0 ? self : proc_get_by_pid(pid);
+    if (p == NULL || p->state == PROC_UNUSED || p->state == PROC_ZOMBIE) return ERR(ESRCH);
+    if (p->tgid != p->pid) {                            /* a thread: its process */
+        Process *capo = proc_get_by_pid(p->tgid);
+
+        if (capo != NULL) p = capo;
+    }
+    if (nice == PRIORITA_SOLO_LEGGI) return nice_di(p->priority) + 20;
+    if (nice < -20 || nice > 19) return ERR(EINVAL);
+    if (p->pid <= 1) return ERR(EPERM);                 /* init stays as it is */
+
+    if (nice < 0)        prio = PRIO_HIGH;
+    else if (nice == 0)  prio = PRIO_NORMAL;
+    else if (nice <= 10) prio = PRIO_LOW;
+    else                 prio = PRIO_IDLE;
+
+    if (self->uid != 0) {
+        if (self->uid != p->uid || p->is_driver) return ERR(EPERM);
+        if (prio > p->priority) return ERR(EACCES);    /* more priority: root's */
+    }
+    proc_priorita_gruppo(p, prio);
+    klog(LOG_INFO, "SYSCALL priorita(%u, %d) da PID %u: classe %u", p->pid, nice, self->pid, prio);
+    return nice_di(prio) + 20;
+}
+
+/* =============================================================================
+ * SYS_LOGO (293, kernel 0.378, voce 150) - the boot logo, see vga.c and
+ * kernel/include/syscall.h
+ * ========================================================================== */
+int32_t sys_logo(InterruptFrame *frame)
+{
+    uint32_t  op = (uint32_t)FR_A1(frame);
+    Process  *self = proc_get_current();
+
+    if (op == LOGO_STATO) return (int32_t)vga_logo_stato();
+    if (self != NULL && self->uid != 0) return ERR(EPERM);
+    if (op == LOGO_AVANZA) { vga_logo_avanza((uint32_t)FR_A2(frame)); return 0; }
+    if (op == LOGO_FINE)   { vga_logo_fine(1); return 0; }
+    return ERR(EINVAL);
 }

@@ -59,6 +59,12 @@ typedef struct {
      * peggio di uno rumoroso; qui non succede. */
     uint32_t    verbose_boot;
 
+    /* logo (voce 150, kernel 0.378): 1 = the boot logo with its bar and
+     * the graphical login after it (DEFAULT, also when the key is not in
+     * the file: netupdate writes it into the systems it updates); 0 = the
+     * messages and the text login, as before. */
+    uint32_t    logo;
+
     /* atadma: 1 = il DMA del disco si usa (predefinito), 0 = si legge e si
      * scrive in PIO.
      *

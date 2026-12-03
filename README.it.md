@@ -4,7 +4,7 @@
 
 **Scarica le ISO:** <http://exagonx.altervista.org/exos>
 
-**Versione:** 0.376
+**Versione:** 0.378
 **Autore:** Graziano Falcone <exagonx@hotmail.com>
 **Licenza:** GNU General Public License v2 (GPL-2.0)
 **Architettura:** x86 a 32 bit (dal Pentium MMX in su) e x86-64, dagli stessi sorgenti
@@ -120,14 +120,14 @@ Dentro EX-OS gli stessi manuali sono in `/doc/manuali` (dal CD:
 
 ## Ultime novità
 
+- [La priorita' dei processi (nice, renice) e l'exec riparato a 64 bit (kernel 0.377)](manuali/novita.it.md#la-priorita-dei-processi-nice-e-renice-e-a-64-bit-ogni-exec-dopo-il-primo-dellavvio-funziona-di-nuovo-dove-sta-fermo-un-filo-in-proc-kernel-0377-voci-143-e-144--testato-in-qemu) — *testato in QEMU*
+- [Vista a icone e icone dei tipi nel file manager](manuali/novita.it.md#icone-nel-file-manager-vista-a-icone-grandi-e-piccole-unicona-di-cristallo-per-ogni-tipo-di-file-tipi-nuovi-da-impostazioni-filemgr-0019-exwinso-0039-pm-0035-voce-145--testato-in-qemu) — *testato in QEMU*
+- [Il puntatore del mouse a 48 pixel](manuali/novita.it.md#il-puntatore-del-mouse-a-48-pixel-sugli-schermi-grandi-o-per-scelta-wserver-0024-exwinso-0039-pm-0035-voce-139--testato-in-qemu) — *testato in QEMU*
+- [Il registro dell'avvio su disco, /tmp in RAM sul CD live](manuali/novita.it.md#il-registro-dellavvio-su-disco-e-tmp-in-ram-sul-cd-live-dmesg-0004-hwconfig-0010-ramdiskdrv-0003--testato-in-qemu) — *testato in QEMU*
+- [Etichette nel riquadro, cartelle che si aprono sotto i file trascinati, Indietro e Avanti](manuali/novita.it.md#cose-piu-piccole-etichette-che-restano-nel-loro-riquadro-una-cartella-dellalbero-che-si-apre-sotto-i-file-trascinati-indietro-e-avanti-nel-file-manager-exwinso-0039-filemgr-0019-voci-119-127-128--testato-in-qemu) — *testato in QEMU*
 - [Selezione col rettangolo, la cartella che si accende e una barra di strumenti nel file manager](manuali/novita.it.md#selezione-col-rettangolo-la-cartella-che-si-accende-sotto-i-file-trascinati-e-una-barra-di-strumenti-nel-file-manager-filemgr-0019-exwinso-0038-voci-127-128-129--testato-in-qemu) — *testato in QEMU*
 - [Esegui ed Esegui nella shell nel tasto destro del file manager](manuali/novita.it.md#esegui-ed-esegui-nella-shell-nel-file-manager-un-programma-o-uno-script-parte-dal-tasto-destro-da-solo-o-in-un-terminale-che-resta-aperto-filemgr-0018-term-0003-exwinso-0037-voce-146--testato-in-qemu) — *testato in QEMU*
 - [EXCell (FreeCell) e le feste della partita vinta](manuali/novita.it.md#excell-il-freecell-di-ex-os-e-una-festa-alla-fine-di-ogni-partita-vinta-exklondike-0002-exspider-0002-voce-147--testato-in-qemu) — *testato in QEMU*
-- [Python ha decimal, readline, uuid e dbm (mpdecimal, readline, gdbm, libuuid, libintl)](manuali/novita.it.md#python-ha-decimal-readline-uuid-e-dbm-cinque-librerie-condivise-in-piu-mpdecimal-readline-gdbm-libuuid-libintl--testato-in-qemu) — *testato in QEMU*
-- [L'avvio non si ferma piu' su un lettore CD vuoto o muto (kernel 0.376)](manuali/novita.it.md#lavvio-non-si-ferma-piu-su-un-lettore-cd-vuoto-o-muto-kernel-0376--testato-in-qemu) — *testato in QEMU*
-- [Il menu Avvio ad albero](manuali/novita.it.md#il-menu-avvio-ad-albero-pm-0034-netupdate-0057-voce-140--testato-in-qemu-e-sul-pc-di-prova) — *testato in QEMU e sul PC di prova*
-- [Ridimensionare da tutti i lati](manuali/novita.it.md#finestre-ridimensionabili-da-tutti-i-lati-wserver-0023-exwinso-0036-voce-142--testato-in-qemu) — *testato in QEMU*
-- [L'albero: voci a rami con cartelle e trascinamento (exwin.so 0.035)](manuali/novita.it.md#lalbero-voci-a-rami-come-il-menu-avvio-con-cartelle-icone-e-trascinamento-exwinso-0035-voce-140--testato-in-qemu) — *testato in QEMU*
 
 Tutte le altre, dalla più recente: [Novità](manuali/novita.it.md).
 

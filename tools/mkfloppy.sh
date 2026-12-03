@@ -22,6 +22,7 @@ KERNEL="${EXOS_FUORI}/build/kernel.bin"       # Kernel binario
 KERNEL_CFG="boot/kernel.cfg"    # File di configurazione kernel
 KERNEL_TXT="boot/kernel.txt"    # Spiegazione delle voci del .cfg (non letto dal kernel)
 RDBOOT="${EXOS_FUORI}/build/rdboot.lz4"       # Il sistema di base (tools/mkrdboot.sh), @RDBOOT
+LOGO="${EXOS_FUORI}/build/logo.exl"           # The boot logo (tools/logo-exl.py, voce 150)
 
 # Dimensione floppy 1.44MB in byte (512 * 2880 settori)
 FLOPPY_SIZE=1474560
@@ -231,6 +232,15 @@ if [ -f "$KERNEL_TXT" ]; then
     log_ok "KERNEL.TXT copiato in /boot/"
 else
     log_warn "kernel.txt non trovato ($KERNEL_TXT) — /boot resta senza spiegazioni"
+fi
+
+# The boot logo (voce 150): the kernel reads it from /boot at PASSO 13b.
+# Without it the logo screen has the bar alone.
+if [ -f "$LOGO" ]; then
+    mcopy -i "$IMG" "$LOGO" ::/boot/LOGO.EXL
+    log_ok "LOGO.EXL copiato in /boot/"
+else
+    log_warn "logo.exl non trovato ($LOGO): all'avvio la barra senza il logo"
 fi
 
 log_info "Contenuto floppy finale:"

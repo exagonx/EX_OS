@@ -1198,7 +1198,34 @@
  * and atapi_supporto's 250 ms on an empty drive could last for ever; and
  * a CD of [mount] has mount_attesa seconds (kernel.cfg, 15 by default),
  * then atapi_scadenza stops sending commands and the boot goes on. */
-#define EXOS_VERSION    "0.376"
+/* 0.376 -> 0.377 (voce 144 D17, the user: "il comando nel kernel/procfs"
+ * if the kernel does not grow much): /proc/PID/task/TID/syscall (Linux's:
+ * number, arguments, sp, pc from the frame at the top of the kernel stack;
+ * "running" on a processor) and wchan (attesa_dove, the address it sleeps
+ * on) - to see where LibreOffice's threads stand. Also voce 143 D8 (the
+ * user: yes to the priority syscall): SYS_PRIORITA, nice -20..19 on the five
+ * classes, every thread of the process moved between the run queues; spawn
+ * inherits the parent's class (not a driver's); /proc/PID/stat says the
+ * nice; libc getpriority/setpriority/nice for real, /bin/nice, /bin/renice.
+ * EXEC AFTER THE FIRST ONE OF A BOOT (found by tools/prova_priorita.sh at
+ * 64 bit, `nice -n -5 nice`): paging_switch skipped the CR3 load when the
+ * new directory had the pointer it last set itself - context_switch loads
+ * CR3 without telling it, and exec's directory could reuse the frame of the
+ * previous exec's: the new program ran on the old tables (ld-exos.so with no
+ * auxv, sh on another file's bytes). It now compares with the loaded CR3,
+ * at 32 and 64 bit. /proc/.../syscall: a frame only if it came from ring 3. */
+/* 0.377 -> 0.378 (voce 150, the user: "agli utenti non servono i messaggi
+ * di diagnostica e caricamento"): THE BOOT LOGO - Stage 2 sets 800x600 when
+ * no resolution is chosen and its LOGOMODE byte is 1 (BootInfo lg_firma,
+ * lg_stato); vga.c covers every console with the crystal of /boot/logo.exl
+ * (tools/logo-exl.py: palette + EXLZ block, read at PASSO 13b) and a bar
+ * moved by the boot steps and by every program started while it is up; the
+ * consoles keep writing behind it. kernel.cfg logo = 1 by default; logo = 0
+ * or verboseboot = 1 bring the text back. It ends at Alt+Fn, at a panic, at
+ * SYS_LOGO LOGO_FINE (login, kbd.drv at Esc), or under the desktop.
+ * Also (voce 152): IPC_FILTRO_MIO admits root as syscall.h says - a program
+ * started as root from a user's Start menu never reached that user's wserver. */
+#define EXOS_VERSION    "0.378"
 
 /* Autore e contatto */
 #define EXOS_AUTHOR     "Graziano Falcone"

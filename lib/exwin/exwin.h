@@ -197,7 +197,7 @@ typedef long (*ExWindowProc)(ExWindow, unsigned int, unsigned int, long);
  * ============================================================================= */
 #define EXM_KEY_DOWN      0x0018
 #define EXM_KEY_UP        0x0019
-/* (exwin.so 0.038) rows dragged from a list have rested a second on a row of
+/* (exwin.so 0.039) rows dragged from a list have rested a second on a row of
  * a list that accepts them (ex_list_set_drop_target): wp = that list's id,
  * lp = the row. The file manager opens the closed folder there, as Windows
  * does; the rows are still travelling, EXM_DROP comes at the release. */
@@ -310,6 +310,11 @@ int ex_key_info(ExKeyInfo *out);
 /* A "menuitem" that opens a submenu (exwin.so 0.029, voce 122): a small
  * triangle pointing right at the end of the row. */
 #define EX_SUBMENU   0x1000
+/* (exwin.so 0.039, voce 119) a label taller than one line wraps its text on
+ * the words, and the last line ends with "..." if it goes on; with
+ * EX_NOWRAP every line is cut with "..." instead (a '\n' still starts a new
+ * one). A label one line tall is always cut with "..." at its width. */
+#define EX_NOWRAP    0x2000
 
 /* --- I colori, in ARGB --------------------------------------------------- */
 #define EX_BLACK         0x00000000
@@ -516,6 +521,10 @@ void       ex_window_frame(ExWindow f, int modo);
 #define EX_POINTER_SIZE_NESW 8
 void       ex_window_pointer(ExWindow f, int forma);
 void       ex_pointer_busy(int forma);
+/* (exwin.so 0.039) the pointer's size on the whole screen: 32 or 48 pixels,
+ * 0 = by the screen (48 above 1600 pixels of width). Impostazioni sends the
+ * user's choice; needs wserver 0.024. */
+void       ex_pointer_size(int lato);
 
 /* -----------------------------------------------------------------------------
  * Il fuoco: chi riceve i tasti dentro una finestra
@@ -668,6 +677,16 @@ void        ex_list_set_rubber_column(ExWindow lista, int colonna);
  * they travel, the row under the pointer is lit, lighter than a choice (the
  * file manager's tree of folders). The landing comes as EXM_DROP as before. */
 void        ex_list_set_drop_target(ExWindow lista, int si);
+/* (exwin.so 0.039, voce 145) the icon view: lato 0 = rows (as always), 48 =
+ * big icons with the name under them, 16 = small icons with the name beside
+ * them, in a grid that fills the width. Same rows, same icons
+ * (ex_list_set_icon), same choice and keys (the arrows move in the grid);
+ * the program puts just the name in a row for the icons. ex_list_item_at
+ * says which item is under a point (-1 = between them); ex_list_row_at
+ * says -1 in the icon view. */
+void        ex_list_set_view(ExWindow lista, int lato);
+int         ex_list_get_view(ExWindow lista);
+int         ex_list_item_at(ExWindow lista, int x, int y);
 int         ex_list_get_selection(ExWindow lista, unsigned int *righe, int max);
 int         ex_list_row_at(ExWindow lista, int y);
 /* How many items a drag of rows out of this list carries, for a program that
@@ -1061,6 +1080,17 @@ int ex_draw_image_mode(ExWindow f, const char *percorso, int x, int y,
 typedef unsigned int ExIcon;
 
 ExIcon      ex_icon_open(const char *percorso);
+/* (exwin.so 0.039, voce 145) the icon of a file by its type: modo is the
+ * st_mode of stat (a folder, the x bits), lato 16 or 48. The types are data:
+ * /boot/tipi-icone.cfg (the user's, ex_file_icon_set writes it) and then
+ * /exwin/lib/tipi-icone.txt, lines "ext ext | icon"; the icons are
+ * /exwin/icon/tipi/<icon>.ico (48) and <icon>16.ico. Opened once per
+ * process; 0 when the icon file is missing. ex_file_icon_name gives the
+ * icon's name, ex_file_icons_reload reads the files again. */
+ExIcon      ex_file_icon(const char *nome, unsigned int modo, int lato);
+const char *ex_file_icon_name(const char *nome, unsigned int modo);
+int         ex_file_icon_set(const char *tipo, const char *icona);
+void        ex_file_icons_reload(void);
 
 /* Il lato dell'icona com'e' nel file, in pixel. 0 se l'icona non c'e'. */
 unsigned int ex_icon_size(ExIcon ic);

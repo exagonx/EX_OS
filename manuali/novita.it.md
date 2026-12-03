@@ -6,6 +6,11 @@
 
 **Indice**
 
+- [La priorita' dei processi: nice e renice, e a 64 bit ogni exec dopo il primo dell'avvio funziona di nuovo; dove sta fermo un filo in /proc (kernel 0.377, voci 143 e 144) — testato in QEMU](#la-priorita-dei-processi-nice-e-renice-e-a-64-bit-ogni-exec-dopo-il-primo-dellavvio-funziona-di-nuovo-dove-sta-fermo-un-filo-in-proc-kernel-0377-voci-143-e-144--testato-in-qemu)
+- [Icone nel file manager: vista a icone grandi e piccole, un'icona di cristallo per ogni tipo di file, tipi nuovi da Impostazioni (filemgr 0.019, exwin.so 0.039, pm 0.035, voce 145) — testato in QEMU](#icone-nel-file-manager-vista-a-icone-grandi-e-piccole-unicona-di-cristallo-per-ogni-tipo-di-file-tipi-nuovi-da-impostazioni-filemgr-0019-exwinso-0039-pm-0035-voce-145--testato-in-qemu)
+- [Il puntatore del mouse a 48 pixel sugli schermi grandi o per scelta (wserver 0.024, exwin.so 0.039, pm 0.035, voce 139) — testato in QEMU](#il-puntatore-del-mouse-a-48-pixel-sugli-schermi-grandi-o-per-scelta-wserver-0024-exwinso-0039-pm-0035-voce-139--testato-in-qemu)
+- [Il registro dell'avvio su disco, e /tmp in RAM sul CD live (dmesg 0.004, hwconfig 0.010, ramdisk.drv 0.003) — testato in QEMU](#il-registro-dellavvio-su-disco-e-tmp-in-ram-sul-cd-live-dmesg-0004-hwconfig-0010-ramdiskdrv-0003--testato-in-qemu)
+- [Cose piu' piccole: etichette che restano nel loro riquadro, una cartella dell'albero che si apre sotto i file trascinati, Indietro e Avanti nel file manager (exwin.so 0.039, filemgr 0.019, voci 119, 127, 128) — testato in QEMU](#cose-piu-piccole-etichette-che-restano-nel-loro-riquadro-una-cartella-dellalbero-che-si-apre-sotto-i-file-trascinati-indietro-e-avanti-nel-file-manager-exwinso-0039-filemgr-0019-voci-119-127-128--testato-in-qemu)
 - [Selezione col rettangolo, la cartella che si accende sotto i file trascinati e una barra di strumenti nel file manager (filemgr 0.019, exwin.so 0.038, voci 127, 128, 129) — testato in QEMU](#selezione-col-rettangolo-la-cartella-che-si-accende-sotto-i-file-trascinati-e-una-barra-di-strumenti-nel-file-manager-filemgr-0019-exwinso-0038-voci-127-128-129--testato-in-qemu)
 - [Esegui ed Esegui nella shell nel file manager: un programma o uno script parte dal tasto destro, da solo o in un Terminale che resta aperto (filemgr 0.018, term 0.003, exwin.so 0.037, voce 146) — testato in QEMU](#esegui-ed-esegui-nella-shell-nel-file-manager-un-programma-o-uno-script-parte-dal-tasto-destro-da-solo-o-in-un-terminale-che-resta-aperto-filemgr-0018-term-0003-exwinso-0037-voce-146--testato-in-qemu)
 - [EXCell, il FreeCell di EX-OS, e una festa alla fine di ogni partita vinta (exklondike 0.002, exspider 0.002, voce 147) — testato in QEMU](#excell-il-freecell-di-ex-os-e-una-festa-alla-fine-di-ogni-partita-vinta-exklondike-0002-exspider-0002-voce-147--testato-in-qemu)
@@ -292,6 +297,93 @@
 Le voci sono marcate **testato** quando il lavoro è stato verificato girando
 dentro EX-OS, **da testare** quando il codice c'è ma la prova che conta —
 quella sull'hardware o sul caso reale — non è ancora stata fatta.
+
+### La priorita' dei processi: nice e renice, e a 64 bit ogni exec dopo il primo dell'avvio funziona di nuovo; dove sta fermo un filo in /proc (kernel 0.377, voci 143 e 144) — testato in QEMU
+
+- **Prima**: ogni processo girava con la stessa priorita' - `setpriority` falliva per ogni valore
+  diverso da 0, e `nice` non c'era. A 64 bit il secondo `exec` dopo l'avvio e tutti i seguenti
+  facevano girare il programma nuovo sulle tabelle di memoria del vecchio: un programma dinamico
+  moriva con "ld-exos.so: the shared libc; a program runs it, not you", uno statico con un page
+  fault (un programma che ne lancia un altro con exec, come `nice`, `sudo -s` o l'`exec` della
+  shell). Un programma fermo non diceva cosa aspettassero i suoi fili.
+- **Adesso**: `nice -n N comando` fa partire un comando con priorita' piu' bassa (root puo' anche
+  alzarla), `renice -n N pid` cambia un processo che gira, tutti i suoi fili insieme. Il kernel ha
+  cinque classi: sotto 0 alta (quella dei driver), 0 normale, da 1 a 10 bassa, da 11 a 19
+  inattiva (gira solo se nessun altro vuole il processore); il numero si arrotonda alla classe. I
+  programmi lanciati da un programma ne ereditano la priorita', come su Unix, tranne quelli
+  lanciati da un driver. Un utente cambia solo i propri processi e solo verso il basso; piu'
+  priorita', e i driver, solo root. Il nice e' il campo 19 di /proc/PID/stat. Per chi programma:
+  `getpriority`, `setpriority` e `nice` nella libc (statica e condivisa), sulla chiamata di sistema
+  nuova SYS_PRIORITA. Il guasto dell'exec: il kernel saltava il caricamento delle tabelle nuove
+  quando stavano dove erano state quelle dell'exec precedente, perche' si fidava del proprio
+  appunto sulle tabelle in uso invece di chiederlo al processore; adesso lo chiede, a 32 e 64 bit.
+  E, come su Linux, /proc/PID/task/TID/syscall dice la chiamata di sistema in cui sta un filo
+  (numero, argomenti, pila, indirizzo; "running" se sta girando) e wchan l'indirizzo su cui dorme:
+  per trovare dove si ferma LibreOffice.
+- **Testato in QEMU**: tools/prova_priorita.sh (nice, nice -n 15 e -5, renice della shell
+  ereditato dai figli, /proc/PID/stat, un PID che non c'e', init rifiutato, tre exec di fila e un
+  exec di /bin/sh) e tools/prova_proc_fili.sh a 32 e 64 bit.
+- netupdate -verifica avvisa se il kernel che gira e' piu' vecchio della 0.377 (riavviare dopo
+  l'aggiornamento).
+
+### Icone nel file manager: vista a icone grandi e piccole, un'icona di cristallo per ogni tipo di file, tipi nuovi da Impostazioni (filemgr 0.019, exwin.so 0.039, pm 0.035, voce 145) — testato in QEMU
+
+- **Prima**: il file manager mostrava i file solo come righe in colonne; cosa fosse un file lo
+  diceva un elenco di nomi scritto nel programma, e un programma era "quello che sta in /bin".
+- **Adesso**: Opzioni > Dettagli, Icone grandi, Icone piccole. Le icone grandi sono di 48 pixel
+  col nome sotto su due righe (spezzato a uno spazio, un punto o un trattino, "..." se continua);
+  le piccole di 16 pixel col nome a fianco, in una griglia che riempie la larghezza. La vista e' la
+  stessa per tutte le cartelle e il file manager la ricorda. Quello che fanno le righe funziona
+  anche fra le icone: un clic sceglie, Ctrl e Maiusc aggiungono, le frecce si muovono nella
+  griglia, il rettangolo parte dallo spazio fra le icone, le icone scelte si trascinano
+  sull'albero. Quindici icone di cristallo per i tipi - cartella, file, testo, sorgente,
+  immagine, audio, video, documento, foglio di calcolo, presentazione, PDF, archivio, programma,
+  libreria, pagina web - anche accanto alle righe della vista a dettagli. Il tipo di un file e' un
+  dato, non codice: /exwin/lib/tipi-icone.txt dice quali estensioni hanno quale icona
+  (/boot/tipi-icone.cfg, dell'utente, viene prima), e Impostazioni > Applicazioni ha **Nuovo
+  tipo...**: le estensioni, l'icona scelta fra le icone grandi e il programma che le apre;
+  l'elenco dei tipi li' mostra l'icona di ognuno. Un programma e' un file col bit x. Per chi
+  programma: `ex_list_set_view` (0 righe, 48 o 16 icone), `ex_list_get_view`, `ex_list_item_at`,
+  `ex_file_icon`, `ex_file_icon_name`, `ex_file_icon_set`, `ex_file_icons_reload` in exwin.so
+  0.039, anche in exwin.bi.
+- **Testato in QEMU**: tools/prova_vista_icone.sh (icone grandi con le icone dei tipi, un clic e
+  la freccia, il rettangolo su due icone, icone piccole, di nuovo dettagli, la vista salvata) a
+  32 e 64 bit.
+
+### Il puntatore del mouse a 48 pixel sugli schermi grandi o per scelta (wserver 0.024, exwin.so 0.039, pm 0.035, voce 139) — testato in QEMU
+
+- **Prima**: il puntatore di cristallo era di 32 pixel su ogni schermo, piccolo su uno largo.
+- **Adesso**: Impostazioni > Scrivania > Puntatore del mouse: Automatica (48 pixel su uno schermo
+  piu' largo di 1600, altrimenti 32), Normale (32), Grande (48). Cambia subito e resta nel profilo
+  dell'utente (pm.cfg, `puntatore`). Per chi programma: `ex_pointer_size` in exwin.so 0.039.
+- **Testato in QEMU**: tools/prova_misura_puntatore.sh (32 all'inizio, Grande lo fa una volta e
+  mezza, Normale lo riporta, pm.cfg lo dice) a 32 e 64 bit.
+- netupdate -verifica avvisa se wserver e' piu' vecchio della 0.024.
+
+### Il registro dell'avvio su disco, e /tmp in RAM sul CD live (dmesg 0.004, hwconfig 0.010, ramdisk.drv 0.003) — testato in QEMU
+
+- **Prima**: le righe [WARN] dell'avvio scorrevano via sullo schermo; il CD live non aveva /tmp,
+  e i programmi che lo vogliono (tempfile di Python) li' fallivano.
+- **Adesso**: `dmesg -salva` scrive tutto quello che il kernel ha detto all'avvio in
+  /boot/avvio.log (solo root; quello di prima diventa avvio.log.1), `dmesg -install` lo mette in
+  /boot/avvio.sh cosi' ogni avvio resta scritto, e hwconfig lo aggiunge da solo. Sul CD live un
+  disco in RAM di `tmp = 64` MB ([boot] di kernel.cfg; 0 = niente) si crea e si monta su /tmp
+  all'avvio; la RAM si prende man mano che si scrivono file.
+- **Testato in QEMU**: tools/prova_tmp.sh (/tmp in RAM all'avvio, un file scritto e riletto, una
+  copia di 800 KB intera, avvio.log e avvio.log.1, dmesg -install sul CD dice che non puo'
+  scrivere) a 32 e 64 bit.
+- netupdate -verifica avvisa se dmesg o hwconfig sono piu' vecchi.
+
+### Cose piu' piccole: etichette che restano nel loro riquadro, una cartella dell'albero che si apre sotto i file trascinati, Indietro e Avanti nel file manager (exwin.so 0.039, filemgr 0.019, voci 119, 127, 128) — testato in QEMU
+
+- Le etichette restano nel loro riquadro: una riga si taglia con "...", le etichette piu' alte
+  vanno a capo sulle parole (EX_NOWRAP invece taglia ogni riga).
+- I file trascinati tenuti fermi un secondo su una cartella chiusa dell'albero la aprono, come fa
+  Windows (EXM_DROP_HOVER).
+- La barra di strumenti ha anche Indietro, Avanti e Su, Rinomina e Shell; Alt+Sinistra e
+  Alt+Destra vanno indietro e avanti.
+- Un PC che resta acceso dopo `shutdown`: ha l'ACPI spento nel BIOS (help shutdown).
+- **Testato in QEMU**: tools/prova_rettangolo.sh e tools/prova_barra.sh a 32 e 64 bit.
 
 ### Selezione col rettangolo, la cartella che si accende sotto i file trascinati e una barra di strumenti nel file manager (filemgr 0.019, exwin.so 0.038, voci 127, 128, 129) — testato in QEMU
 

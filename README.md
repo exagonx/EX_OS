@@ -4,7 +4,7 @@
 
 **Download the ISOs:** <http://exagonx.altervista.org/exos>
 
-**Version:** 0.376
+**Version:** 0.378
 **Author:** Graziano Falcone <exagonx@hotmail.com>
 **License:** GNU General Public License v2 (GPL-2.0)
 **Architecture:** x86 32-bit (Pentium MMX and up) and x86-64, from the same sources
@@ -120,14 +120,14 @@ Inside EX-OS the same manuals are in `/doc/manuali` (from the CD:
 
 ## Latest changes
 
+- [Process priority (nice, renice) and exec fixed at 64 bit (kernel 0.377)](manuali/novita.md#process-priority-nice-and-renice-and-every-exec-after-the-first-one-of-a-boot-works-again-at-64-bit-where-a-thread-stands-in-proc-kernel-0377-voci-143-and-144--tested-in-qemu) — *tested in QEMU*
+- [Icon views and type icons in the file manager](manuali/novita.md#icons-in-the-file-manager-big-and-small-icon-views-a-crystal-icon-for-every-type-of-file-new-types-from-impostazioni-filemgr-0019-exwinso-0039-pm-0035-voce-145--tested-in-qemu) — *tested in QEMU*
+- [The mouse pointer at 48 pixels](manuali/novita.md#the-mouse-pointer-at-48-pixels-on-large-screens-or-by-choice-wserver-0024-exwinso-0039-pm-0035-voce-139--tested-in-qemu) — *tested in QEMU*
+- [The boot log on disk, /tmp in RAM on the live CD](manuali/novita.md#the-boot-log-on-disk-and-tmp-in-ram-on-the-live-cd-dmesg-0004-hwconfig-0010-ramdiskdrv-0003--tested-in-qemu) — *tested in QEMU*
+- [Labels in their box, folders opening under dragged files, Indietro and Avanti](manuali/novita.md#smaller-things-labels-that-stay-in-their-box-a-folder-of-the-tree-that-opens-under-dragged-files-indietro-and-avanti-in-the-file-manager-exwinso-0039-filemgr-0019-voci-119-127-128--tested-in-qemu) — *tested in QEMU*
 - [Selecting with a rectangle, the lit folder and a tool bar in the file manager](manuali/novita.md#selecting-with-a-rectangle-the-folder-that-lights-up-under-dragged-files-and-a-tool-bar-in-the-file-manager-filemgr-0019-exwinso-0038-voci-127-128-129--tested-in-qemu) — *tested in QEMU*
 - [Esegui and Esegui nella shell in the file manager's right button](manuali/novita.md#esegui-and-esegui-nella-shell-in-the-file-manager-a-program-or-a-script-runs-from-the-right-button-alone-or-in-a-terminale-that-stays-open-filemgr-0018-term-0003-exwinso-0037-voce-146--tested-in-qemu) — *tested in QEMU*
 - [EXCell (FreeCell) and the celebrations of a won game](manuali/novita.md#excell-freecell-for-ex-os-and-a-celebration-at-the-end-of-every-won-game-exklondike-0002-exspider-0002-voce-147--tested-in-qemu) — *tested in QEMU*
-- [Python gets decimal, readline, uuid and dbm (mpdecimal, readline, gdbm, libuuid, libintl)](manuali/novita.md#python-gets-decimal-readline-uuid-and-dbm-five-shared-libraries-more-mpdecimal-readline-gdbm-libuuid-libintl--tested-in-qemu) — *tested in QEMU*
-- [The boot no longer stops on an empty or silent CD drive (kernel 0.376)](manuali/novita.md#the-boot-no-longer-stops-on-an-empty-or-silent-cd-drive-kernel-0376--tested-in-qemu) — *tested in QEMU*
-- [The Start menu as a tree](manuali/novita.md#the-start-menu-as-a-tree-pm-0034-netupdate-0057-voce-140--tested-in-qemu-and-on-the-test-pc) — *tested in QEMU and on the test PC*
-- [Resizing from every side](manuali/novita.md#windows-resizable-from-every-side-wserver-0023-exwinso-0036-voce-142--tested-in-qemu) — *tested in QEMU*
-- [The tree: branching items with folders and drag and drop (exwin.so 0.035)](manuali/novita.md#the-tree-branching-items-like-the-start-menu-with-folders-icons-and-drag-and-drop-exwinso-0035-voce-140--tested-in-qemu) — *tested in QEMU*
 
 All the others, newest first: [What's new](manuali/novita.md).
 
