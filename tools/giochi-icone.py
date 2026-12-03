@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # =============================================================================
-# tools/giochi-icone.py — the icons of the four ExWin games (@GIOCHI, 3 October 2026)
+# tools/giochi-icone.py — the icons of the ExWin games (@GIOCHI, 3 October 2026)
 #
 #     python3 tools/giochi-icone.py
 #
@@ -126,6 +126,23 @@ def spider():
     return ombra(img)
 
 
+def excell():
+    # ExCell (voce 147, 2 December 2026): four aces fanned over a gold burst,
+    # the four free cells and the bang of a won game
+    import math
+    img = Image.new("RGBA", (L, L), (0, 0, 0, 0))
+    d = ImageDraw.Draw(img)
+    punti = []
+    for k in range(32):
+        r = 230 if k % 2 == 0 else 120
+        a = k * math.pi / 16
+        punti.append((256 + r * math.cos(a), 256 + r * math.sin(a)))
+    d.polygon(punti, fill=(255, 196, 60, 255), outline=(220, 140, 20, 255))
+    for k, (ang, seme) in enumerate(((30, "picche"), (10, "cuori"), (-10, "picche"), (-30, "cuori"))):
+        incolla(img, carta((170, 240), seme, "A", ang), 160 + k * 64, 280 + abs(k - 1.5) * 18)
+    return ombra(img)
+
+
 # --- tiles -------------------------------------------------------------------
 def tessera(w, h, disegno):
     t = Image.new("RGBA", (w + 60, h + 60), (0, 0, 0, 0))
@@ -205,7 +222,13 @@ def go():
 
 def main():
     os.makedirs(USCITA, exist_ok=True)
-    for nome, fn in (("exklondike", klondike), ("exspider", spider), ("exmajong", majong), ("exgo", go)):
+    import sys
+    giochi = (("exklondike", klondike), ("exspider", spider), ("excell", excell),
+              ("exmajong", majong), ("exgo", go))
+    # a name on the command line draws only that one
+    for nome, fn in giochi:
+        if len(sys.argv) > 1 and nome not in sys.argv[1:]:
+            continue
         grande = fn()
         for lato in (128, 64):
             scrivi_ico(grande.resize((lato, lato), Image.LANCZOS),

@@ -23,6 +23,12 @@
  * game: with it, an empty column is a resource to fill before dealing.
  *
  * The score is the classic one: 500, minus one per move, plus 100 per run.
+ *
+ * ! A WON GAME ENDS WITH THE CARDS FLYING ROUND (0.002, voce 147, the user:
+ * "le carte iniziano a volare in circolo e spariscono nei bordi"): the eight
+ * runs leave their places and circle wider and wider until they are past the
+ * edges (festa.c). A click or a key cuts it short. -festa solves the deal at
+ * once to show it (tools/prova_festa.sh).
  * ============================================================================= */
 
 #include "libc.h"
@@ -32,7 +38,7 @@
 #include "kbd_proto.h"
 #include "exgioco.h"
 
-#define VERSIONE_APP "0.001"
+#define VERSIONE_APP "0.002"
 EX_VERSIONE("exspider", VERSIONE_APP);
 
 #define NOME_CFG  "exspider"
@@ -302,6 +308,24 @@ static void controlla_fine(void)
     if (g_s.punti > g_record) g_record = g_s.punti;
     statistiche_salva();
     ridisegna();
+    {
+        /* the eight runs, king on top, from where their kings lie */
+        FestaCarta fc[104];
+        int r, v, n = 0;
+        for (v = 12; v >= 0; v--)
+            for (r = 0; r < g_s.fatte; r++) {
+                fc[n].carta = g_s.semi_fatti[r] * 13 + v;
+                fc[n].x = GAP + r * 22;
+                fc[n].y = BASSO_Y;
+                n++;
+            }
+        /* the background: the table without the eight runs */
+        g_s.fatte = 0;
+        disegna_tavolo(-1, 0);
+        g_s.fatte = 8;
+        festa(g_f, &g_t, FESTA_GIRO, fc, n);
+        ridisegna();
+    }
     gioco_tempo_testo(tempo, g_secondi);
     snprintf(t, sizeof(t), "Hai vinto con %d punti, in %u mosse e %s.\n\nUn'altra partita?",
              g_s.punti, g_s.mosse, tempo);
@@ -677,6 +701,18 @@ static long proc(ExWindow f, unsigned int msg, unsigned int wp, long lp)
     return ex_default_proc(f, msg, wp, lp);
 }
 
+/* -festa: the eight runs home, then the end of a won game as the player sees it. */
+static void risolvi_subito(void)
+{
+    int r;
+
+    memset(&g_s, 0, sizeof(g_s));
+    for (r = 0; r < 8; r++) g_s.semi_fatti[r] = (signed char)(r & 3);
+    g_s.fatte = 8;
+    g_s.punti = 500;
+    controlla_fine();
+}
+
 int main(int argc, char **argv)
 {
     ExMsg m;
@@ -728,6 +764,7 @@ int main(int argc, char **argv)
     ex_default_proc(g_f, EXM_PAINT, 0, 0);
     ex_set_timer(g_f, 200);
     nuova(0);
+    if (argc > 1 && strcmp(argv[1], "-festa") == 0) risolvi_subito();
 
     while (ex_get_message(&m)) ex_dispatch(&m);
     return 0;

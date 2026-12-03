@@ -203,5 +203,8 @@
         ex_textarea_set_tab;
         ex_textarea_get_column;
         ex_menu_enable;
+        ex_terminal_create;
+        ex_list_set_rubber_column;
+        ex_list_set_drop_target;
     local: *;
 };

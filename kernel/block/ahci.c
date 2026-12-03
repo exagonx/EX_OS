@@ -42,6 +42,7 @@
 #include "kernel.h"
 #include "paging.h"
 #include "tsc.h"
+#include "crono.h"
 #include "ahci.h"
 #include "smp.h"
 #include "sched.h"      /* g_ticks: the second clock in the log */
@@ -158,46 +159,8 @@ static void pci32_scrivi(uint32_t bus, uint32_t slot, uint32_t fn, uint32_t off,
     port_outl(0xCFC, v);
 }
 
-/* -----------------------------------------------------------------------------
- * ! IL TEMPO NON SI CONTA CON g_ticks (21 ottobre 2026). Il passaggio
- * all'AHCI arriva da una chiamata di sistema, che entra con gli interrupt
- * spenti: il timer non avanza, e un'attesa la cui condizione non arriva mai
- * (il TFD che resta occupato dopo il reset del link, visto sul portatile
- * MCP77 il 14 ottobre) non finiva MAI - la macchina ferma. Il cronometro usa
- * il TSC; senza, conta letture della porta 0x80 (~1 us l'una), come le
- * attese di ata.c.
- * --------------------------------------------------------------------------- */
-/* ! THREE WAYS THIS CLOCK LIED (1 November 2026, voce 58, the disk stopping on
- * the laptop at two cores). tsc_us() stops at 2^32 cycles, so at 2 GHz every
- * "8000 ms" ran out after 2.1 s: the log printed the constant, not the time.
- * A thread can stop and go on later, even on another processor whose TSC is
- * behind: the difference comes out enormous, an instant timeout. And time
- * spent not running was counted as time the disk had to answer. Hence it adds
- * up only the short steps between two looks: a longer one, or a negative one,
- * is this thread having been away, and proves nothing about the disk. */
-#define CRONO_PASSO_MAX(hz) ((uint64_t)(hz) / 10u)      /* 100 ms */
-
-typedef struct { uint64_t ult; uint64_t visti; uint32_t giri; } Cronometro;
-
-static void crono_via(Cronometro *c)
-{
-    c->giri  = 0;
-    c->visti = 0;
-    c->ult   = tsc_c_e() ? tsc_leggi() : 0;
-}
-
-static uint32_t crono_ms(Cronometro *c)
-{
-    if (tsc_c_e()) {
-        uint64_t ora = tsc_leggi(), passo = ora - c->ult;
-
-        if (passo < CRONO_PASSO_MAX(tsc_hz())) c->visti += passo;
-        c->ult = ora;
-        return tsc_ms(c->visti);
-    }
-    (void)port_inb(0x80);
-    return ++c->giri / 1000u;
-}
+/* The stopwatch (Cronometro, crono_via, crono_ms) is in crono.h since
+ * 2/12/2026: ata.c's waits use it too. */
 
 /* Aspetta che (registro & maschera) valga `atteso`. 0 se e' successo. */
 static int aspetta(volatile uint8_t *b, uint32_t off, uint32_t maschera,

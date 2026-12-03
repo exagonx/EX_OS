@@ -42,6 +42,14 @@ if [ $? != 0 ]; then
     echo "    netupdate -check -yes."
     exit 1
 fi
+# ! dprintf AND getlocalename_l (2 December 2026): libuuid (Python's uuid)
+# and libintl (LibreOffice's translations) call them.
+grep "getlocalename_l" /lib/ld-exos.so > /dev/null
+if [ $? != 0 ]; then
+    echo "  ! /lib/ld-exos.so non ha dprintf e getlocalename_l: libuuid e"
+    echo "    libintl (Python, LibreOffice) non partono. netupdate -check -yes."
+    exit 1
+fi
 # ! THE IMAGE AND FONT LIBRARIES (6 November 2026): until then the 64-bit
 # system had no /exwin/lib/eximg.so and exfont.so, and a JPG or PNG
 # wallpaper, the images in Immagini and the TrueType fonts were not read.
@@ -85,6 +93,27 @@ if [ -f /exwin/bin/pm ]; then
         if [ -f /exwin/lib/applicazioni.txt ]; then
             echo "  - Il menu Avvio e' ancora il vecchio applicazioni.txt: diventa"
             echo "    applicazioni.cfg al prossimo avvio di exwin o al prossimo netupdate."
+        fi
+    fi
+fi
+# ! EXCELL AND THE CELEBRATIONS (voce 147, 2 December 2026): FreeCell
+# joins the card games, and a won game ends with roses (EXKlondike), a
+# whirl (EXSpider), a blast (EXCell). exklondike and exspider 0.001 just
+# show the dialog.
+if [ -f /exwin/bin/exklondike ]; then
+    if [ ! -f /exwin/bin/excell ]; then
+        echo "  - Manca /exwin/bin/excell (FreeCell): netupdate -check -yes."
+    fi
+    if [ -f /bin/grep ]; then
+        /exwin/bin/exklondike -version | grep "0\.001" > /dev/null
+        if [ $? = 0 ]; then
+            echo "  - EXKlondike 0.001: la partita vinta finisce senza festa. netupdate -check -yes."
+        fi
+        if [ -f /exwin/bin/exspider ]; then
+            /exwin/bin/exspider -version | grep "0\.001" > /dev/null
+            if [ $? = 0 ]; then
+                echo "  - EXSpider 0.001: la partita vinta finisce senza festa. netupdate -check -yes."
+            fi
         fi
     fi
 fi
@@ -214,6 +243,51 @@ if [ -f /exwin/lib/exwin.so ]; then
         fi
     fi
 fi
+# ! RUBBER BAND, LIT FOLDER, TOOL BAR (voci 129, 127, 128; exwin.so 0.038,
+# filemgr 0.019, 3 December 2026): filemgr 0.019 calls
+# ex_list_set_rubber_column and ex_list_set_drop_target, which an older
+# exwin.so does not have; the bar's pictures are cancella.ico and
+# nuova_cartella.ico (without them, letters).
+if [ -f /exwin/lib/exwin.so ]; then
+    if [ -f /bin/grep ]; then
+        grep "ex_list_set_drop_target" /exwin/lib/exwin.so > /dev/null
+        if [ $? != 0 ]; then
+            echo "  - /exwin/lib/exwin.so e' di prima della 0.038: il file manager 0.019 non"
+            echo "    parte (selezione col rettangolo). netupdate -check -yes"
+        fi
+        if [ -f /exwin/bin/filemgr ]; then
+            /exwin/bin/filemgr -version | grep "0\.01[0-8]" > /dev/null
+            if [ $? = 0 ]; then
+                echo "  - Il file manager e' di prima della 0.019: niente selezione col rettangolo"
+                echo "    ne' barra di strumenti. netupdate -check -yes"
+            fi
+        fi
+    fi
+    if [ ! -f /exwin/icon/strumenti/nuova_cartella.ico ]; then
+        echo "  - Manca /exwin/icon/strumenti/nuova_cartella.ico: la barra del file manager"
+        echo "    mostra lettere invece delle icone. netupdate -check -yes"
+    fi
+fi
+# ! ESEGUI IN THE FILE MANAGER (voce 146, filemgr 0.018, term 0.003,
+# exwin.so 0.037, 2 December 2026): the right button runs a program or a
+# script, alone or in a Terminale that stays open. term 0.003 needs
+# ex_terminal_create, and term 0.002 does not pass the arguments.
+if [ -f /exwin/lib/exwin.so ]; then
+    if [ -f /bin/grep ]; then
+        grep "ex_terminal_create" /exwin/lib/exwin.so > /dev/null
+        if [ $? != 0 ]; then
+            echo "  - /exwin/lib/exwin.so e' di prima della 0.037: il Terminale non parte"
+            echo "    con argomenti (Esegui nella shell del file manager). netupdate -check -yes"
+        fi
+        if [ -f /exwin/bin/filemgr ]; then
+            /exwin/bin/filemgr -version | grep "0\.01[0-7]" > /dev/null
+            if [ $? = 0 ]; then
+                echo "  - Il file manager e' di prima della 0.018: niente Esegui nel tasto destro."
+                echo "    netupdate -check -yes"
+            fi
+        fi
+    fi
+fi
 # ! RESIZING BY THE SIDES (voce 142, wserver 0.023, 1 December 2026): a window
 # is taken by any side or corner, in a band 4 px outside its frame, with the
 # crystal arrow of that side. An older wserver resizes only from the
@@ -308,6 +382,29 @@ if [ -f /bin/uname ]; then
         if [ $VECCHIO = 1 ]; then
             echo "  - Gira un kernel di prima della 0.375: un driver che fa exec lascia le"
             echo "    sue porte al programma nuovo. Riavvia per il kernel nuovo."
+        fi
+    fi
+fi
+# ! AN EMPTY CD DRIVE NO LONGER STOPS THE BOOT (kernel 0.376, 2 December
+# 2026): the IDE waits counted the timer, which stands still with the
+# interrupts off, and a CD of [mount] had no deadline (mount_attesa in
+# kernel.cfg, 15 s). Only the running kernel does it: after the update, a
+# reboot.
+if [ -f /bin/uname ]; then
+    if [ -f /bin/grep ]; then
+        uname -a | grep "exos 0\.3[0-6][0-9] " > /dev/null
+        if [ $? = 0 ]; then
+            VECCHIO=1
+        else
+            VECCHIO=0
+        fi
+        uname -a | grep "exos 0\.37[0-5] " > /dev/null
+        if [ $? = 0 ]; then
+            VECCHIO=1
+        fi
+        if [ $VECCHIO = 1 ]; then
+            echo "  - Gira un kernel di prima della 0.376: con il lettore CD vuoto l'avvio"
+            echo "    puo' fermarsi sul montaggio di /cdrom. Riavvia per il kernel nuovo."
         fi
     fi
 fi

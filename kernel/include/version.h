@@ -1191,7 +1191,14 @@
  * refused for room stayed claimed), and the windows are a list that grows:
  * no more 8 at most. Dead by a fault and 4 drivers racing on 4 processors
  * were already right. */
-#define EXOS_VERSION    "0.375"
+/* 0.375 -> 0.376 (the user, 2/12/2026: a system installed in VirtualBox
+ * stopped at boot waiting for the empty CD drive): the IDE waits of ata.c
+ * (ata_attesa_ms, BSY, DRQ, DMA) count on the stopwatch of crono.h (TSC)
+ * as AHCI did since 21/10 - g_ticks does not move with the interrupts off,
+ * and atapi_supporto's 250 ms on an empty drive could last for ever; and
+ * a CD of [mount] has mount_attesa seconds (kernel.cfg, 15 by default),
+ * then atapi_scadenza stops sending commands and the boot goes on. */
+#define EXOS_VERSION    "0.376"
 
 /* Autore e contatto */
 #define EXOS_AUTHOR     "Graziano Falcone"

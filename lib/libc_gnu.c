@@ -294,6 +294,19 @@ locale_t uselocale(locale_t l)
     return prima;
 }
 
+/* getlocalename_l (POSIX 2024; 2/12/2026, gnulib in gettext's libintl):
+ * the name of one category of a locale object. LC_GLOBAL_LOCALE asks the
+ * global one, as setlocale(category, NULL). The two objects differ in
+ * LC_CTYPE only, so every other category of either is "C"; LC_ALL of an
+ * object: its LC_CTYPE, the name that tells them apart. */
+const char *getlocalename_l(int categoria, locale_t l)
+{
+    if (l == (locale_t)0 || categoria < 0 || categoria > 6) { errno = EINVAL; return NULL; }
+    if (l == LC_GLOBAL_LOCALE_V) return setlocale(categoria, NULL);
+    if (categoria == 2 || categoria == 0) return l->utf8 ? "C.UTF-8" : "C";
+    return "C";
+}
+
 double      strtod_l(const char *s, char **fine, locale_t l)  { (void)l; return strtod(s, fine); }
 float       strtof_l(const char *s, char **fine, locale_t l)  { (void)l; return strtof(s, fine); }
 long double strtold_l(const char *s, char **fine, locale_t l) { (void)l; return strtold(s, fine); }

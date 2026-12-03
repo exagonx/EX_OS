@@ -175,19 +175,24 @@ int carte_misura(int w, int h)
 int carte_w(void) { return g_cw; }
 int carte_h(void) { return g_ch; }
 
-void carta_disegna(Tela *t, int x, int y, int carta)
+const Tela *carta_tela(int carta)
 {
     int k = carta < 0 ? 52 : carta % 52;
     Tela *c = &g_cache[k];
 
     if (!c->px) {
-        if (!tela_crea(c, g_cw, g_ch)) {
-            tela_rett(t, x, y, g_cw, g_ch, 0xFFFFFF);       /* no memory: a plain card */
-            return;
-        }
+        if (!tela_crea(c, g_cw, g_ch)) return NULL;
         memset(c->px, 0, (unsigned int)(g_cw * g_ch) * 4u);  /* transparent corners */
         if (k == 52) dorso(c); else faccia(c, k);
     }
+    return c;
+}
+
+void carta_disegna(Tela *t, int x, int y, int carta)
+{
+    const Tela *c = carta_tela(carta);
+
+    if (!c) { tela_rett(t, x, y, g_cw, g_ch, 0xFFFFFF); return; }   /* no memory: a plain card */
     tela_copia(t, x, y, c, 0, 0, g_cw, g_ch, 1);
 }
 

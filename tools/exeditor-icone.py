@@ -11,6 +11,7 @@
 # them at 16: one drawing serves both.
 # =============================================================================
 import os
+import sys
 import struct
 from PIL import Image, ImageDraw, ImageFont
 
@@ -166,6 +167,66 @@ def stampa():
     return img
 
 
+def cancella():
+    # (3 December 2026, voce 128: the file manager's toolbar) a bin, a red X
+    img, d = tela()
+    d.rectangle((26, 30, 102, 120), fill=GRIGIO, outline=NERO, width=6)
+    d.rectangle((16, 18, 112, 32), fill=GRIGIO, outline=NERO, width=6)
+    d.rectangle((50, 8, 78, 20), fill=GRIGIO, outline=NERO, width=5)
+    for x in (46, 64, 82):
+        d.line([(x, 44), (x, 108)], fill=NERO, width=5)
+    d.line([(58, 52), (122, 116)], fill=(210, 30, 30, 255), width=14)
+    d.line([(122, 52), (58, 116)], fill=(210, 30, 30, 255), width=14)
+    return img
+
+
+def nuova_cartella():
+    # (3 December 2026, voce 128) a folder, a green +
+    img, d = tela()
+    d.polygon([(6, 30), (44, 30), (54, 42), (106, 42), (106, 104), (6, 104)], fill=GIALLO, outline=NERO)
+    d.line([(6, 30), (44, 30), (54, 42), (106, 42), (106, 104), (6, 104), (6, 30)], fill=NERO, width=6)
+    d.rectangle((84, 66, 104, 126), fill=(40, 160, 40, 255), outline=NERO, width=4)
+    d.rectangle((64, 86, 124, 106), fill=(40, 160, 40, 255), outline=NERO, width=4)
+    d.rectangle((88, 70, 100, 122), fill=(40, 160, 40, 255))
+    return img
+
+
+def freccia(verso):
+    # (3 December 2026, voce 128 D13) back, forward, up: a fat blue arrow
+    img, d = tela()
+    if verso == "sin":
+        pt = [(8, 64), (60, 14), (60, 44), (118, 44), (118, 84), (60, 84), (60, 114)]
+    elif verso == "des":
+        pt = [(120, 64), (68, 14), (68, 44), (10, 44), (10, 84), (68, 84), (68, 114)]
+    else:
+        pt = [(64, 8), (114, 60), (84, 60), (84, 118), (44, 118), (44, 60), (14, 60)]
+    d.polygon(pt, fill=BLU, outline=NERO)
+    d.line(pt + [pt[0]], fill=NERO, width=6)
+    return img
+
+
+def rinomina():
+    # (3 December 2026) a box with "ab" and the text cursor
+    img, d = tela()
+    d.rectangle((6, 34, 122, 94), fill=CARTA, outline=NERO, width=6)
+    f = ImageFont.truetype(FONT % "Bold", 54)
+    d.text((16, 36), "ab", font=f, fill=NERO)
+    d.rectangle((92, 22, 100, 106), fill=BLU)
+    d.rectangle((80, 18, 112, 26), fill=BLU)
+    d.rectangle((80, 102, 112, 110), fill=BLU)
+    return img
+
+
+def shell():
+    # (3 December 2026) a terminal: dark window, ">_"
+    img, d = tela()
+    d.rectangle((6, 14, 122, 114), fill=(40, 40, 48, 255), outline=NERO, width=6)
+    d.rectangle((6, 14, 122, 32), fill=GRIGIO, outline=NERO, width=6)
+    d.line([(24, 50), (52, 72), (24, 94)], fill=(80, 220, 80, 255), width=10)
+    d.rectangle((62, 88, 100, 98), fill=(80, 220, 80, 255))
+    return img
+
+
 ICONE = {
     "nuovo": nuovo, "apri": apri, "salva": salva,
     "taglia": taglia, "copia": copia, "incolla": incolla,
@@ -176,12 +237,18 @@ ICONE = {
     "sinistra": lambda: righe("sin"), "centro": lambda: righe("cen"),
     "destra": lambda: righe("des"), "giustifica": lambda: righe("giu"),
     "rientro_meno": lambda: rientro(False), "rientro_piu": lambda: rientro(True),
+    "cancella": cancella, "nuova_cartella": nuova_cartella,           # 3/12/2026, voce 128
+    "indietro": lambda: freccia("sin"), "avanti": lambda: freccia("des"),
+    "su": lambda: freccia("su"), "rinomina": rinomina, "shell": shell,
 }
 
 
 def main():
     os.makedirs(USCITA, exist_ok=True)
-    for nome, fa in ICONE.items():
+    # names on the command line: only those (the others stay byte for byte)
+    scelte = sys.argv[1:] or list(ICONE)
+    for nome in scelte:
+        fa = ICONE[nome]
         img = fa().resize((32, 32), Image.LANCZOS)
         # A hard edge: a half-transparent pixel would mix with whatever the
         # reader assumes is behind it.
@@ -191,7 +258,7 @@ def main():
                 r, g, b, a = px[x, y]
                 px[x, y] = (r, g, b, 255) if a >= 96 else (0, 0, 0, 0)
         scrivi_ico(img, os.path.join(USCITA, nome + ".ico"))
-    print("%d icone in %s" % (len(ICONE), USCITA))
+    print("%d icone in %s" % (len(scelte), USCITA))
 
 
 if __name__ == "__main__":

@@ -49,6 +49,7 @@
 #include "ahci.h"       /* a drive on an AHCI port (0.362) */
 #include "blk.h"        /* blk_conta_lavoro: device time (0.365) */
 #include "tsc.h"
+#include "sched.h"      /* g_ticks: the deadline without a TSC */
 
 /* Un pacchetto ATAPI e' di 12 byte. Ne esistono anche da 16, ma li
  * chiedono solo dispositivi che dichiarano di volerli in IDENTIFY PACKET:
@@ -116,14 +117,66 @@ static int          g_n = 0;
 static int atapi_comando_nl(int indice, const uint8_t *cdb, void *buf,
                             uint32_t max, uint32_t *letti, uint32_t timeout_ms);
 
+/* =============================================================================
+ * THE DEADLINE OF A MOUNT (2 December 2026, the user: a system installed in
+ * VirtualBox stopped at boot waiting for the empty CD drive; "implementare
+ * un timer che se fallisce entro un certo tempo ignora e passa avanti")
+ *
+ * atapi_scadenza(ms) starts it, atapi_scadenza(0) ends it. While it runs and
+ * the time is up, no more commands go to the drive: AT_ERRORE, the mount
+ * fails, and montaggi_automatici skips the CD and boots. One command already
+ * on its way ends by its own timeout (at most TMO_DATI_MS). Real time: the
+ * TSC, or g_ticks without one (a 486).
+ * ============================================================================= */
+static uint64_t g_scad_tsc;
+static uint32_t g_scad_tick;
+static uint32_t g_scad_ms;
+static int      g_scad_scaduta;
+
+void atapi_scadenza(uint32_t ms)
+{
+    g_scad_ms = ms;
+    if (ms == 0) return;            /* ended: atapi_scadenza_passata still tells */
+    g_scad_scaduta = 0;
+    g_scad_tsc     = tsc_c_e() ? tsc_leggi() : 0;
+    g_scad_tick    = g_ticks;
+}
+
+int atapi_scadenza_passata(void)
+{
+    return g_scad_scaduta;
+}
+
+static int scadenza_passata(void)
+{
+    uint32_t ms;
+
+    if (g_scad_ms == 0) return 0;
+    if (g_scad_scaduta) return 1;
+    if (tsc_c_e()) {
+        uint64_t ora = tsc_leggi();
+        ms = ora > g_scad_tsc ? tsc_ms(ora - g_scad_tsc) : 0;
+    } else {
+        ms = (g_ticks - g_scad_tick) * 10u;
+    }
+    if (ms < g_scad_ms) return 0;
+    g_scad_scaduta = 1;
+    klog(LOG_WARN, "ATAPI: il lettore non ha risposto entro %u ms: lasciato stare",
+         g_scad_ms);
+    return 1;
+}
+
 /* Every packet command goes through here: the drive shares its channel's
  * registers with the disks, under the disk lock (ata.h, 0.264). */
 static int atapi_comando(int indice, const uint8_t *cdb, void *buf,
                          uint32_t max, uint32_t *letti, uint32_t timeout_ms)
 {
     int      r;
-    uint64_t da = tsc_c_e() ? tsc_leggi() : 0;
+    uint64_t da;
 
+    if (letti) *letti = 0;
+    if (scadenza_passata()) return AT_ERRORE;
+    da = tsc_c_e() ? tsc_leggi() : 0;
     ata_prendi();
     r = atapi_comando_nl(indice, cdb, buf, max, letti, timeout_ms);
     ata_lascia();

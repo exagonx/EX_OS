@@ -23,6 +23,12 @@
  * so and finishes it: moving forty cards one by one to the foundations is not
  * a game any more.
  *
+ * ! A WON GAME ENDS WITH ROSES (0.002, voce 147, the user: "i quattro mazzi
+ * di carte iniziano a ruotare creando delle rose di carte che volano via"):
+ * the four foundations spin their cards out along rose curves stamped on the
+ * table, then the cards fly away (festa.c). A click or a key cuts it short.
+ * -festa solves the deal at once to show it (tools/prova_festa.sh).
+ *
  * Drawing: lib/exgioco (the table is a picture laid with ex_pixmap; a dragged
  * card is redrawn over a copy of the table without it).
  * ============================================================================= */
@@ -34,7 +40,7 @@
 #include "kbd_proto.h"
 #include "exgioco.h"
 
-#define VERSIONE_APP "0.001"
+#define VERSIONE_APP "0.002"
 EX_VERSIONE("exklondike", VERSIONE_APP);
 
 #define NOME_CFG  "exklondike"
@@ -330,6 +336,24 @@ static void controlla_fine(void)
     g_vinte++;
     statistiche_salva();
     ridisegna();
+    {
+        FestaCarta fc[52];
+        int p, i, n = 0;
+        /* foundation by foundation, ace to king: festa.c gives 13 to each rose */
+        for (p = BASE0; p < COL0; p++)
+            for (i = 0; i < g_s.n[p]; i++) {
+                fc[n].carta = g_s.c[p][i];
+                fc[n].x = pila_x(p);
+                fc[n].y = RIGA_Y;
+                n++;
+            }
+        /* the background: the table with the foundations empty */
+        for (p = BASE0; p < COL0; p++) g_s.n[p] = 0;
+        disegna_tavolo(-1, 0);
+        for (p = BASE0; p < COL0; p++) g_s.n[p] = 13;
+        festa(g_f, &g_t, FESTA_ROSE, fc, n);
+        ridisegna();
+    }
     gioco_tempo_testo(tempo, g_secondi);
     snprintf(t, sizeof(t), "Hai vinto in %u mosse e %s.\n\nUn'altra partita?",
              g_s.mosse, tempo);
@@ -673,11 +697,23 @@ static long proc(ExWindow f, unsigned int msg, unsigned int wp, long lp)
     return ex_default_proc(f, msg, wp, lp);
 }
 
+/* -festa: every card home, then the end of a won game as the player sees it. */
+static void risolvi_subito(void)
+{
+    int s, v;
+
+    memset(&g_s, 0, sizeof(g_s));
+    for (s = 0; s < 4; s++)
+        for (v = 0; v < 13; v++) g_s.c[BASE0 + s][g_s.n[BASE0 + s]++] = (signed char)(s * 13 + v);
+    g_s.mosse = 52;
+    controlla_fine();
+}
+
 int main(int argc, char **argv)
 {
     ExMsg m;
+    int   prova_festa = argc > 1 && strcmp(argv[1], "-festa") == 0;
 
-    (void)argc; (void)argv;
     caso_semina();
     g_pesca   = gioco_cfg_intero(NOME_CFG, "pesca", 1) == 3 ? 3 : 1;
     g_partite = gioco_cfg_intero(NOME_CFG, "partite", 0);
@@ -719,6 +755,7 @@ int main(int argc, char **argv)
     ex_default_proc(g_f, EXM_PAINT, 0, 0);
     ex_set_timer(g_f, 200);
     nuova(0);
+    if (prova_festa) risolvi_subito();
 
     while (ex_get_message(&m)) ex_dispatch(&m);
     return 0;

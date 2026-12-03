@@ -163,15 +163,22 @@ if [ "$SUPPORTO" = "cd" ]; then
     export EXOS_CDROM=dist/exos.iso
 fi
 
+# ! EACH ANSWER WAITS FOR ITS QUESTION (1/12/2026): the copy of the files
+# grew past the fixed 90 s and the passwords were typed into it (the log
+# showed "mar" and "io" among the copied files); aspetta: of qemu_drive.py
+# waits for the question's text on the serial, as long as the copy takes.
 EXOS_QEMU_EXTRA="-drive file=$IMG,format=raw,if=ide" \
     python3 tools/qemu_drive.py \
         "mkfs -t ${EXOS_FS:-ext2} -L exos hd0p1@4" \
         "si@180" \
         "mount hd0p1 /disk@10" \
         "install -t /disk@10" \
-        "$LINGUA@90" \
-        "$PW_ROOT@2" "$PW_ROOT@3" \
-        "$UTENTE@2" "$PW_UTENTE@2" "$PW_UTENTE@3" \
+        "$LINGUA@2" \
+        "aspetta:password di root:@900" "$PW_ROOT@1" \
+        "aspetta:ripetila:@30" "$PW_ROOT@1" \
+        "aspetta:il tuo nome utente:@60" "$UTENTE@1" \
+        "aspetta:password:@30" "$PW_UTENTE@1" \
+        "aspetta:ripetila:@30" "$PW_UTENTE@15" \
         "si@60" \
         "si@30" \
         "si@90" \

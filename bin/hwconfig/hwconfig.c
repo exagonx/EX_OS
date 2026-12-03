@@ -67,7 +67,7 @@
 #include "rete.h"
 
 /* +0.001 a ogni modifica: `hwconfig -version` la stampa. Vedi EX_VERSIONE in libc.h. */
-EX_VERSIONE("hwconfig", "0.009");
+EX_VERSIONE("hwconfig", "0.010");
 
 #define PERC_MAX    256
 #define RIGHE_MAX   64
@@ -1108,6 +1108,17 @@ static void chiudi_avvio(char *out, unsigned int max, const char *radice)
             strncat(out, "pci.drv &\n", max - 1 - strlen(out));
         strncat(out, "nv50.drv -avvio\n", max - 1 - strlen(out));
     }
+    /* (3/12/2026) the boot's kernel messages on disk, the same block as
+     * `dmesg -install`: the [WARN]s of a machine nobody watched boot can be
+     * read afterwards in /boot/avvio.log (the boot before in .1). */
+    if (strstr(out, "# -install dmesg") == NULL)
+        strncat(out,
+            "\n# -install dmesg\n"
+            "# I messaggi del kernel di questo avvio in /boot/avvio.log (quelli\n"
+            "# dell'avvio prima in avvio.log.1), 30 secondi dopo, in sottofondo.\n"
+            "# `dmesg -remove` toglie questo blocco.\n"
+            "dmesg -salva:30 &\n",
+            max - 1 - strlen(out));
     strncat(out, "\n@echo Sistema pronto.\n", max - 1 - strlen(out));
 }
 

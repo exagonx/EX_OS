@@ -362,6 +362,14 @@ typedef struct {
     unsigned char *segni;
     unsigned int  ancora;
     unsigned int  trascina_n;           /* ex_list_set_drag_count, 0 = segni */
+    /* (0.038) the rubber band of a multiple-choice list: it starts from the
+     * empty space under the rows, and from a row at text column
+     * elastico_col - 1 or further (ex_list_set_rubber_column; 0 = only
+     * from the empty space) */
+    int           elastico_col;
+    /* (0.038, voce 127) rows dragged from another list may be dropped
+     * here: the row under the pointer lights up while they travel */
+    int           accetta;
 } Lista;
 
 static Lista      **g_lista = 0;
@@ -708,6 +716,38 @@ static ExWindow g_premuto = 0;
  * che cliccando non lo direbbe a nessuno: la lista si vedrebbe cambiare la
  * barra blu e l'applicazione resterebbe ferma su quella di prima. */
 static unsigned int g_tras_sel = 0;
+
+/* (0.038) THE RUBBER BAND OF A LIST (voce 129; the user: "la selezione con
+ * il mouse dove crea un quadrato che allargandosi seleziona tutti file e
+ * cartelle che tocca il quadrato"). One at a time, like every drag here:
+ * the anchor in the list's own coordinates (y counted from its first row,
+ * so it stays put while the list scrolls), the pointer in the window's, the
+ * choice as it was before (Ctrl adds to it), and whether the pointer moved
+ * at all - a press that does not move is a click. */
+static int            g_el_attivo = 0;
+static int            g_el_ax, g_el_ay;        /* anchor: x in the control, y from row 0 */
+static int            g_el_px, g_el_py;        /* pointer, window coordinates */
+static int            g_el_mosso = 0;
+static unsigned int   g_el_mod = 0;
+static unsigned int   g_el_riga = 0;           /* the row pressed, for a click */
+static unsigned char *g_el_base = 0;
+static unsigned int   g_el_base_n = 0;
+static void elastico_disegna(Oggetto *o, Lista *L, int x, int y);
+
+/* (0.038, voce 127; the user: "quando il puntatore si sposta su una directory
+ * questa venisse selezionata con un colore piu chiaro della selezione
+ * normale cosi da capire su quale percorso sta agendo") the row of a list
+ * that accepts drops, under the dragged rows: lit, not chosen - the choice
+ * of that list does not change, and it goes dark when the pointer leaves or
+ * the rows are let go. */
+static ExWindow     g_meta_lista = 0;
+static unsigned int g_meta_riga  = 0;
+/* (0.038, D12 of 3/12/2026) since when that row is lit, and whether the
+ * program was told: after a second still, EXM_DROP_HOVER (a closed folder of
+ * the tree opens, as in Windows) */
+static unsigned int g_meta_t     = 0;
+static int          g_meta_detto = 0;
+static ExWindow controllo_in(ExWindow padre, int x, int y);
 
 /* =============================================================================
  * IL DOPPIO CLIC — riconosciuto qui, non dal server
@@ -1877,6 +1917,23 @@ int ex_list_get_selection(ExWindow f, unsigned int *righe, int max)
         for (i = 0; i < L->n && n < max; i++) if (L->segni[i]) righe[n++] = i;
     if (n == 0) { righe[0] = L->sel; n = 1; }
     return n;
+}
+
+/* (0.038, voce 127) a list where rows of another list may be dropped */
+void ex_list_set_drop_target(ExWindow f, int si)
+{
+    Lista *L = lista_da_h(f);
+
+    if (L) L->accetta = si ? 1 : 0;
+}
+
+/* (0.038) from which text column a press on a row starts the rubber band;
+ * -1 (the start) = only from the empty space under the rows */
+void ex_list_set_rubber_column(ExWindow f, int colonna)
+{
+    Lista *L = lista_da_h(f);
+
+    if (L) L->elastico_col = colonna < 0 ? 0 : colonna + 1;
 }
 
 void ex_list_set_drag_count(ExWindow f, unsigned int n)
@@ -5632,6 +5689,13 @@ static void disegna_oggetto_nudo(Oggetto *o)
                              o->w - 4 - (L->n > L->righe ? AREA_BARRA : 0),
                              LISTA_RIGA_H, fondo);
             }
+            /* (0.038) where dragged rows would land: lighter than a choice */
+            if (g_meta_lista == (ExWindow)(o->maniglia) && v == g_meta_riga) {
+                fondo = ext_mescola(TC.accento, TC.campo, 160);
+                ex_fill_rect(o->padre, x + 2, ry - 1,
+                             o->w - 4 - (L->n > L->righe ? AREA_BARRA : 0),
+                             LISTA_RIGA_H, fondo);
+            }
 
             /* ! L'ICONA SI FONDE SUL FONDO DELLA RIGA, non sul bianco della
              * lista: sulla riga scelta il fondo e' blu, e un'icona composta
@@ -5664,6 +5728,9 @@ static void disegna_oggetto_nudo(Oggetto *o)
                               ? (col_fuoco ? TC.accento_testo : TC.campo_testo) : TC.campo_testo);
             }
         }
+        /* (0.038) the rubber band, over the rows */
+        if (g_el_attivo && g_el_mosso && g_trascinato == (ExWindow)(o->maniglia))
+            elastico_disegna(o, L, x, y);
         /* Dopo le righe: un testo lungo passa sotto la barra, non sopra. */
         lista_barra_disegna(o, L, x, y);
         break;
@@ -6457,6 +6524,10 @@ static int server_trova(void)
     return 0;
 }
 
+/* ex_terminal_create hands its argv to the terminal made inside ex_create;
+ * 0 the rest of the time (the program is the title). */
+static char *const *g_term_argv;
+
 ExWindow ex_create(const char *classe, const char *titolo, unsigned int stile,
                    int x, int y, int w, int h,
                    ExWindow padre, unsigned int id, ExWindowProc proc)
@@ -6797,7 +6868,11 @@ ExWindow ex_create(const char *classe, const char *titolo, unsigned int stile,
          * an EMPTY environment, not ours (kernel/syscall/syscall_impl.c), so
          * the mark would never arrive - nor did HOME or USER until now. */
         setenv("EXWIN_TERMINALE", "1", 1);
-        t->pid = spawn_ex(sh_argv[0], sh_argv, environ, red, 3);
+        /* ex_terminal_create: the whole argv, not only the title (0.037) */
+        if (g_term_argv && g_term_argv[0])
+            t->pid = spawn_ex(g_term_argv[0], g_term_argv, environ, red, 3);
+        else
+            t->pid = spawn_ex(sh_argv[0], sh_argv, environ, red, 3);
         unsetenv("EXWIN_TERMINALE");
 
         /* ! SI CHIUDE LO SLAVE, per la stessa ragione delle pipe: finche' lo
@@ -7502,6 +7577,154 @@ static int lista_colonna(Oggetto *co, int x)
 
     c = (x - ox - 4) / LISTA_CAR_W;
     return (c < 0) ? 0 : c;
+}
+
+/* =============================================================================
+ * THE RUBBER BAND (0.038, voce 129)
+ *
+ * Pressed in a multiple-choice list on the empty space under the rows, or on
+ * a row from column elastico_col - 1 on (the file manager: Tipo, Dimensione,
+ * Data - the name keeps dragging the rows away), a dashed rectangle follows
+ * the pointer and every row it touches is chosen; with Ctrl the rows chosen
+ * before stay. Past the top or the bottom the list scrolls. A press that
+ * does not move is the click it always was: on a row it chooses the row (a
+ * double click there still opens), on the empty space it clears the choice.
+ * ============================================================================= */
+static int elastico_parte(Oggetto *co, Lista *L, int ex, int ey, unsigned int mod)
+{
+    int          ox, oy, ly;
+    unsigned int r;
+
+    if (!L || !L->multi) return 0;
+    origine(co, &ox, &oy);
+    ox += co->x; oy += co->y;
+    ly = ey - oy;
+    r  = (ly - 2 < 0) ? L->primo : L->primo + (unsigned int)((ly - 2) / LISTA_RIGA_H);
+    if (r < L->n && r < L->primo + L->righe) {
+        /* the column of the TEXT: the icon lane, when there is one, is two
+         * characters before it (see the drawing of CL_LISTA) */
+        int c = lista_colonna(co, ex);
+        unsigned int i;
+
+        for (i = 0; i < L->n; i++) if (L->ic[i]) { c -= LISTA_ICONA_CAR; break; }
+        if (L->elastico_col <= 0 || c < L->elastico_col - 1) return 0;
+    }
+    free(g_el_base);
+    g_el_base = (unsigned char *)malloc(L->n ? L->n : 1);
+    if (!g_el_base) return 0;
+    memcpy(g_el_base, L->segni, L->n);
+    g_el_base_n = L->n;
+    g_el_attivo = 1;
+    g_el_mosso  = 0;
+    g_el_mod    = mod;
+    g_el_riga   = r;
+    g_el_ax = ex - ox;
+    g_el_ay = (ly - 2) + (int)(L->primo * LISTA_RIGA_H);
+    g_el_px = ex - ox;
+    g_el_py = ly;
+    return 1;
+}
+
+/* the rows between the anchor and the pointer, on top of the base */
+static void elastico_righe(Lista *L)
+{
+    int a = g_el_ay, b = (g_el_py - 2) + (int)(L->primo * LISTA_RIGA_H), t;
+    unsigned int r0, r1, i;
+
+    if (a > b) { t = a; a = b; b = t; }
+    if (a < 0) a = 0;
+    if ((g_el_mod & KBD_MOD_CTRL) && g_el_base_n == L->n) memcpy(L->segni, g_el_base, L->n);
+    else                                                  memset(L->segni, 0, L->n);
+    if (b < 0 || L->n == 0) return;
+    r0 = (unsigned int)a / LISTA_RIGA_H;
+    r1 = (unsigned int)b / LISTA_RIGA_H;
+    if (r0 >= L->n) return;
+    if (r1 >= L->n) r1 = L->n - 1;
+    for (i = r0; i <= r1; i++) L->segni[i] = 1;
+    /* the cursor row is the one on the pointer's side, the anchor the other */
+    if (g_el_ay <= (g_el_py - 2) + (int)(L->primo * LISTA_RIGA_H)) { L->sel = r1; L->ancora = r0; }
+    else                                                            { L->sel = r0; L->ancora = r1; }
+}
+
+static void elastico_muovi(Oggetto *co, Lista *L, int ex, int ey)
+{
+    int ox, oy;
+
+    origine(co, &ox, &oy);
+    ox += co->x; oy += co->y;
+    if (!g_el_mosso && abs(ex - ox - g_el_ax) < 4 &&
+        abs((ey - oy - 2) + (int)(L->primo * LISTA_RIGA_H) - g_el_ay) < 4) return;
+    g_el_mosso = 1;
+    g_el_px = ex - ox;
+    g_el_py = ey - oy;
+    /* past an edge the list scrolls a row per movement */
+    if (g_el_py < 2 && L->primo > 0) L->primo--;
+    else if (g_el_py > co->h - 2 && L->primo + L->righe < L->n) L->primo++;
+    elastico_righe(L);
+}
+
+static void elastico_fine(void)
+{
+    g_el_attivo = 0;
+    free(g_el_base);
+    g_el_base = 0;
+    g_el_base_n = 0;
+}
+
+/* a dashed line, three dark and three light: one colour alone vanishes on
+ * the rows it has just chosen (black on the blue of the choice) */
+static void elastico_tratto(ExWindow f, int x, int y, int lung, int oriz, unsigned int c)
+{
+    int i;
+
+    for (i = 0; i < lung; i += 3) {
+        int          l = lung - i < 3 ? lung - i : 3;
+        unsigned int k = ((i / 3) & 1) ? EX_WHITE : c;
+
+        if (oriz) ex_fill_rect(f, x + i, y, l, 1, k);
+        else      ex_fill_rect(f, x, y + i, 1, l, k);
+    }
+}
+
+/* the lit row under the pointer while rows travel: 1 if it changed */
+static int meta_aggiorna(ExWindow f, ExWindow sorgente, int ex, int ey)
+{
+    ExWindow     dove = ex ? controllo_in(f, ex, ey) : 0;
+    Oggetto     *od   = ogg(dove);
+    Lista       *L    = od ? lista_di(od) : 0;
+    ExWindow     nuova = 0;
+    unsigned int riga = 0;
+
+    if (L && L->accetta && dove != sorgente) {
+        int r = ex_list_row_at(dove, ey);
+
+        if (r >= 0) { nuova = dove; riga = (unsigned int)r; }
+    }
+    if (nuova == g_meta_lista && riga == g_meta_riga) return 0;
+    g_meta_lista = nuova;
+    g_meta_riga  = riga;
+    g_meta_t     = uptime_ms();
+    g_meta_detto = 0;
+    return 1;
+}
+
+static void elastico_disegna(Oggetto *o, Lista *L, int x, int y)
+{
+    int x0 = g_el_ax, y0 = g_el_ay - (int)(L->primo * LISTA_RIGA_H) + 2;
+    int x1 = g_el_px, y1 = g_el_py, t;
+    int dx = o->w - 3 - (L->n > L->righe ? AREA_BARRA : 0), dy = o->h - 3;
+
+    if (x0 > x1) { t = x0; x0 = x1; x1 = t; }
+    if (y0 > y1) { t = y0; y0 = y1; y1 = t; }
+    if (x0 < 2) x0 = 2;
+    if (y0 < 2) y0 = 2;
+    if (x1 > dx) x1 = dx;
+    if (y1 > dy) y1 = dy;
+    if (x1 < x0 || y1 < y0) return;
+    elastico_tratto(o->padre, x + x0, y + y0, x1 - x0 + 1, 1, TC.campo_testo);
+    elastico_tratto(o->padre, x + x0, y + y1, x1 - x0 + 1, 1, TC.campo_testo);
+    elastico_tratto(o->padre, x + x0, y + y0, y1 - y0 + 1, 0, TC.campo_testo);
+    elastico_tratto(o->padre, x + x1, y + y0, y1 - y0 + 1, 0, TC.campo_testo);
 }
 
 /* =============================================================================
@@ -8942,6 +9165,19 @@ static int prendi_msg(ExMsg *m, int bloccante)
                     return 1;
                 }
             }
+            /* (0.038) dragged rows resting a second on a lit row. The poll
+             * below wakes every 200 ms, so it comes within 1.2 s. The sheet
+             * goes first: the program will redraw the window under it. */
+            if (g_meta_lista && !g_meta_detto && ogg(g_meta_lista) &&
+                (int)(ora - g_meta_t) >= 1000) {
+                g_meta_detto = 1;
+                foglio_via();
+                m->finestra = destinatario(g_meta_lista);
+                m->msg      = EXM_DROP_HOVER;
+                m->wp       = ogg(g_meta_lista)->id;
+                m->lp       = (long)g_meta_riga;
+                return 1;
+            }
         }
 
         /* ! SI DORME DAVVERO, E SU TUTTE LE SORGENTI INSIEME. poll() mette il
@@ -9425,6 +9661,15 @@ static int prendi_msg(ExMsg *m, int bloccante)
                 if (albero_trascina(co, (int)e.x, (int)e.y)) ridisegna_finestra(f);
                 continue;
             }
+            if (co && co->classe == CL_LISTA && g_el_attivo) {
+                Lista *L = lista_di(co);
+
+                if (L) {
+                    elastico_muovi(co, L, (int)e.x, (int)e.y);
+                    if (g_el_mosso && !ridisegna_controllo(co)) ridisegna_finestra(f);
+                }
+                continue;
+            }
             if (co && co->classe == CL_LISTA && g_lista_barra) {
                 lista_barra_trascina(co, (int)e.y);
                 if (!ridisegna_controllo(co)) ridisegna_finestra(f);
@@ -9440,11 +9685,18 @@ static int prendi_msg(ExMsg *m, int bloccante)
                     unsigned int prima = L ? L->sel : 0;
 
                     foglio_via();               /* back inside: no sheet */
+                    if (meta_aggiorna(f, g_trascinato, 0, 0)) ridisegna_finestra(f);
                     lista_punta(co, (int)e.y);
                     if (L && L->multi && L->sel != prima && !L->segni[L->sel]) lista_uno(L);
                     if (!ridisegna_controllo(co)) ridisegna_finestra(f);
                 } else if (lista_di(co) && lista_di(co)->n > 0) {
-                    /* out of the list: the rows travel, the sheet shows it */
+                    /* out of the list: the rows travel, the sheet shows it;
+                     * (0.038) the sheet goes first, so that the lit row is
+                     * drawn on the screen and not under the sheet's copy */
+                    if (meta_aggiorna(f, g_trascinato, (int)e.x, (int)e.y)) {
+                        foglio_via();
+                        ridisegna_finestra(f);
+                    }
                     foglio_a(f, (int)e.x, (int)e.y, lista_molte(lista_di(co)));
                 }
                 continue;
@@ -9455,6 +9707,7 @@ static int prendi_msg(ExMsg *m, int bloccante)
 
         case WIN_EV_MOUSE_SU: {
             foglio_via();                       /* the dragged rows' sheet */
+            if (meta_aggiorna(f, 0, 0, 0)) ridisegna_finestra(f);   /* (0.038) */
             g_area_barra = 0;                   /* a thumb, if one was held */
             g_lista_barra = 0;
             griglia_su();
@@ -9511,6 +9764,35 @@ static int prendi_msg(ExMsg *m, int bloccante)
              * puntatore: chi preme e poi trascina fuori lascerebbe altrimenti
              * un pulsante schiacciato per sempre.
              * ============================================================= */
+            /* (0.038) the rubber band ends: what it chose, or the click it was */
+            if (g_el_attivo) {
+                Oggetto *co = ogg(g_trascinato);
+                Lista   *L  = co ? lista_di(co) : 0;
+                ExWindow quale = g_trascinato;
+
+                g_trascinato = 0;
+                if (L && !g_el_mosso) {
+                    if (g_el_riga < L->n) {
+                        L->sel = g_el_riga;
+                        lista_segui(L);
+                        /* out of the name a plain click chooses that row
+                         * alone: from here rows are not dragged, so there is
+                         * no group to keep */
+                        if (g_el_mod & (KBD_MOD_CTRL | KBD_MOD_SHIFT)) lista_clic_multi(L, g_el_mod);
+                        else                                         lista_uno(L);
+                    } else if (!(g_el_mod & KBD_MOD_CTRL)) {
+                        memset(L->segni, 0, L->n);
+                    }
+                }
+                elastico_fine();
+                ridisegna_finestra(f);
+                if (!L) continue;
+                m->finestra = destinatario(quale);
+                m->msg = EXM_COMMAND;
+                m->wp  = co->id;
+                m->lp  = (long)(1 << 8);        /* column 0, not "open" */
+                return 1;
+            }
             unsigned int cmd_id = 0;
             long         cmd_lp = 0;
             ExWindow   cmd_h  = 0;
@@ -9871,6 +10153,13 @@ static int prendi_msg(ExMsg *m, int bloccante)
                 if (lista_barra_clic(co, (int)e.x, (int)e.y)) {
                     g_trascinato = c;
                     if (!ridisegna_controllo(co)) ridisegna_finestra(f);
+                    continue;
+                }
+
+                /* (0.038) the rubber band: not on a double click, which
+                 * still opens the row under it */
+                if (!doppio && elastico_parte(co, lista_di(co), (int)e.x, (int)e.y, e.tasto)) {
+                    g_trascinato = c;
                     continue;
                 }
 
@@ -10460,9 +10749,25 @@ void ex_item_rename(ExWindow c, unsigned int i, const char *testo)
  * modifica di lib/exwin. 0.001 = le tendine laterali e questa funzione;
  * 0.002 = ex_enable() ed EX_DISABLED; 0.003 = 192 oggetti, e il ridisegno
  * dell'applicazione quando si apre una tendina. */
-#define EXWIN_VERSIONE "0.036"   /* 0.036: ridimensionare dai bordi (voce 142) - le finestre MDI figlie con EX_RESIZABLE si prendono da ogni lato e angolo con la freccia di cristallo, EXM_SIZE al rilascio; il bordo delle colonne della griglia mostra la freccia sinistra-destra; 0.035: l'albero, classe "tree" (ex_tree_*, albero.c, voce 140): voci con figli senza tetto, cartelle che si aprono, icone, tasti, rotella, spostamento trascinando se il programma lo permette; 0.034: la griglia, classe "grid" (ex_grid_*, griglia.c, voce 141): colonne coi tipi, intestazioni e numeri di riga come un foglio di calcolo, modifica nella cella, controllo del programma prima del cambio, Ctrl+C/X/V a righe e colonne, larghezza delle colonne trascinando; 0.033: ex_spawn_big, l'avviso "si sta caricando" e il registro anche per un programma piccolo con librerie grandi (Exilla, Exbird); 0.032: i puntatori di cristallo - le aree di testo dicono al server dove mostrare la I (WIN_MSG_PUNTATORE_ZONE), ex_window_pointer, ex_pointer_busy (voce 139); 0.031: il Terminale sceglie il testo col mouse e lo copia (Ctrl+Shift+C, Ctrl+Ins), doppio clic una parola; 0.030: gli appunti nel server a finestre, senza tetto, gli stessi di Exilla e Thunderbird (ex_clipboard_take); 0.029: il controllo "menuitem" (icona in un pulsante quadrato, nome accanto, triangolino con EX_SUBMENU; voce 122); 0.028: ex_window_frame, schermo intero e senza telaio (voce 121); 0.027: il foglio accanto al puntatore quando si trascinano righe di una lista, tre fogli per piu' righe (voce 114); 0.026: i temi (extema.c, debug/implementazione_TEMA001), il classico rifinito, ex_tema_colore e ex_tema_nome; 0.025: ex_update_rect (debug/bug_EXIDE001), gli appunti di misura sbagliata rifiutati (debug/bug_SHM001); 0.024: ex_open_file apre le cartelle col programma del tipo "/" (il file manager); 0.023: i programmi per tipo scelti in Impostazioni (ex_types, ex_type_set, ex_type_program, /boot/tipi.cfg); 0.022: tabulazioni nelle aree (ex_textarea_set_tab, ex_textarea_get_column), voci di menu spente (ex_menu_enable) */
+#define EXWIN_VERSIONE "0.038"   /* 0.038: le righe trascinate accendono la riga di arrivo di una lista che le accetta (ex_list_set_drop_target, voce 127); la selezione col rettangolo nelle liste a scelta multipla (voce 129), dal vuoto sotto le righe e da una colonna scelta con ex_list_set_rubber_column; 0.037: ex_terminal_create, un terminale che avvia un programma con i suoi argomenti (il file manager: Esegui nella shell, voce 146); 0.036: ridimensionare dai bordi (voce 142) - le finestre MDI figlie con EX_RESIZABLE si prendono da ogni lato e angolo con la freccia di cristallo, EXM_SIZE al rilascio; il bordo delle colonne della griglia mostra la freccia sinistra-destra; 0.035: l'albero, classe "tree" (ex_tree_*, albero.c, voce 140): voci con figli senza tetto, cartelle che si aprono, icone, tasti, rotella, spostamento trascinando se il programma lo permette; 0.034: la griglia, classe "grid" (ex_grid_*, griglia.c, voce 141): colonne coi tipi, intestazioni e numeri di riga come un foglio di calcolo, modifica nella cella, controllo del programma prima del cambio, Ctrl+C/X/V a righe e colonne, larghezza delle colonne trascinando; 0.033: ex_spawn_big, l'avviso "si sta caricando" e il registro anche per un programma piccolo con librerie grandi (Exilla, Exbird); 0.032: i puntatori di cristallo - le aree di testo dicono al server dove mostrare la I (WIN_MSG_PUNTATORE_ZONE), ex_window_pointer, ex_pointer_busy (voce 139); 0.031: il Terminale sceglie il testo col mouse e lo copia (Ctrl+Shift+C, Ctrl+Ins), doppio clic una parola; 0.030: gli appunti nel server a finestre, senza tetto, gli stessi di Exilla e Thunderbird (ex_clipboard_take); 0.029: il controllo "menuitem" (icona in un pulsante quadrato, nome accanto, triangolino con EX_SUBMENU; voce 122); 0.028: ex_window_frame, schermo intero e senza telaio (voce 121); 0.027: il foglio accanto al puntatore quando si trascinano righe di una lista, tre fogli per piu' righe (voce 114); 0.026: i temi (extema.c, debug/implementazione_TEMA001), il classico rifinito, ex_tema_colore e ex_tema_nome; 0.025: ex_update_rect (debug/bug_EXIDE001), gli appunti di misura sbagliata rifiutati (debug/bug_SHM001); 0.024: ex_open_file apre le cartelle col programma del tipo "/" (il file manager); 0.023: i programmi per tipo scelti in Impostazioni (ex_types, ex_type_set, ex_type_program, /boot/tipi.cfg); 0.022: tabulazioni nelle aree (ex_textarea_set_tab, ex_textarea_get_column), voci di menu spente (ex_menu_enable) */
 
 const char *ex_version(void) { return EXWIN_VERSIONE; }
+
+/* A "terminal" control that runs argv[0] with its arguments (0.037). The
+ * title stays argv[0], as for ex_create("terminal", ...). spawn_ex copies
+ * the strings, so argv only has to live for the call. */
+ExWindow ex_terminal_create(char *const argv[], unsigned int stile,
+                            int x, int y, int w, int h,
+                            ExWindow padre, unsigned int id)
+{
+    ExWindow r;
+
+    if (!argv || !argv[0] || !argv[0][0]) return 0;
+    g_term_argv = argv;
+    r = ex_create("terminal", argv[0], stile, x, y, w, h, padre, id, 0);
+    g_term_argv = 0;
+    return r;
+}
 
 /* =============================================================================
  * IL MENU — l'API. Il perche' sta accanto a #define MENU_INIZIO.

@@ -4,7 +4,7 @@
 
 **Scarica le ISO:** <http://exagonx.altervista.org/exos>
 
-**Versione:** 0.375
+**Versione:** 0.376
 **Autore:** Graziano Falcone <exagonx@hotmail.com>
 **Licenza:** GNU General Public License v2 (GPL-2.0)
 **Architettura:** x86 a 32 bit (dal Pentium MMX in su) e x86-64, dagli stessi sorgenti
@@ -120,14 +120,14 @@ Dentro EX-OS gli stessi manuali sono in `/doc/manuali` (dal CD:
 
 ## Ultime novità
 
+- [Selezione col rettangolo, la cartella che si accende e una barra di strumenti nel file manager](manuali/novita.it.md#selezione-col-rettangolo-la-cartella-che-si-accende-sotto-i-file-trascinati-e-una-barra-di-strumenti-nel-file-manager-filemgr-0019-exwinso-0038-voci-127-128-129--testato-in-qemu) — *testato in QEMU*
+- [Esegui ed Esegui nella shell nel tasto destro del file manager](manuali/novita.it.md#esegui-ed-esegui-nella-shell-nel-file-manager-un-programma-o-uno-script-parte-dal-tasto-destro-da-solo-o-in-un-terminale-che-resta-aperto-filemgr-0018-term-0003-exwinso-0037-voce-146--testato-in-qemu) — *testato in QEMU*
+- [EXCell (FreeCell) e le feste della partita vinta](manuali/novita.it.md#excell-il-freecell-di-ex-os-e-una-festa-alla-fine-di-ogni-partita-vinta-exklondike-0002-exspider-0002-voce-147--testato-in-qemu) — *testato in QEMU*
+- [Python ha decimal, readline, uuid e dbm (mpdecimal, readline, gdbm, libuuid, libintl)](manuali/novita.it.md#python-ha-decimal-readline-uuid-e-dbm-cinque-librerie-condivise-in-piu-mpdecimal-readline-gdbm-libuuid-libintl--testato-in-qemu) — *testato in QEMU*
+- [L'avvio non si ferma piu' su un lettore CD vuoto o muto (kernel 0.376)](manuali/novita.it.md#lavvio-non-si-ferma-piu-su-un-lettore-cd-vuoto-o-muto-kernel-0376--testato-in-qemu) — *testato in QEMU*
 - [Il menu Avvio ad albero](manuali/novita.it.md#il-menu-avvio-ad-albero-pm-0034-netupdate-0057-voce-140--testato-in-qemu-e-sul-pc-di-prova) — *testato in QEMU e sul PC di prova*
 - [Ridimensionare da tutti i lati](manuali/novita.it.md#finestre-ridimensionabili-da-tutti-i-lati-wserver-0023-exwinso-0036-voce-142--testato-in-qemu) — *testato in QEMU*
 - [L'albero: voci a rami con cartelle e trascinamento (exwin.so 0.035)](manuali/novita.it.md#lalbero-voci-a-rami-come-il-menu-avvio-con-cartelle-icone-e-trascinamento-exwinso-0035-voce-140--testato-in-qemu) — *testato in QEMU*
-- [Le griglie si collegano a MariaDB e ai file CSV (exdb.so)](manuali/novita.it.md#le-griglie-si-collegano-a-mariadb-e-ai-file-csv-la-password-fuori-dal-programma-exdbso-voce-141--testato-in-qemu) — *testato in QEMU*
-- [La griglia: righe e colonne come un foglio di calcolo, anche in exide (exwin.so 0.034)](manuali/novita.it.md#la-griglia-righe-e-colonne-come-un-foglio-di-calcolo-nei-programmi-della-scrivania-e-in-exide-exwinso-0034-exide-0031-voce-141--testato-in-qemu) — *testato in QEMU*
-- [Un driver che fa exec restituisce l'hardware; finestre di porte senza tetto (kernel 0.375)](manuali/novita.it.md#un-driver-che-fa-exec-restituisce-lhardware-le-finestre-di-porte-non-hanno-piu-un-tetto-kernel-0375--testato-in-qemu) — *testato in QEMU*
-- [L'accesso a Gmail in Exbird si apre nel browser; Exilla apre gli indirizzi web (netupdate 0.055)](manuali/novita.it.md#laccesso-a-gmail-in-exbird-si-apre-nel-browser-gli-indirizzi-web-vanno-al-programma-scelto-exilla-quando-ce-netupdate-0055--da-testare) — *da testare*
-- [res_query e libresolv: record MX, SRV, TXT; la creazione dell'account di Exbird funziona](manuali/novita.it.md#res_query-e-liblibresolvso2-i-record-dns-oltre-agli-indirizzi-mx-srv-txt-la-creazione-dellaccount-di-exbird-non-gira-piu-a-vuoto--testato-in-qemu) — *testato in QEMU*
 
 Tutte le altre, dalla più recente: [Novità](manuali/novita.it.md).
 

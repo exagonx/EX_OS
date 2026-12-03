@@ -443,6 +443,9 @@ int     vsnprintf(char *buf, size_t dim, const char *fmt, __builtin_va_list args
  * -1 without memory. Ported software, static libc only. */
 int     asprintf(char **out, const char *fmt, ...);
 int     vasprintf(char **out, const char *fmt, __builtin_va_list ap);
+/* dprintf, vdprintf (2/12/2026): printf to a descriptor, POSIX 2008 */
+int     dprintf(int fd, const char *fmt, ...);
+int     vdprintf(int fd, const char *fmt, __builtin_va_list ap);
 /* open_memstream, getline, getdelim (7 November 2026, Mesa): POSIX 2008,
  * static libc only. See lib/libc_gnu.c. */
 FILE   *open_memstream(char **dove, size_t *quanti);
@@ -2311,6 +2314,7 @@ int     listdir(const char *path, DirEntry *buf, int max);
  * di inventarli.
  * ============================================================================= */
 #define EDEADLK          35
+#define EDEADLOCK        EDEADLK   /* the old name, as Linux (2/12/2026, LibreOffice tools) */
 #define ENOLCK           37
 #define ENOMSG           42
 #define ENOTSOCK         88
@@ -2619,8 +2623,9 @@ int            alphasort(const struct dirent **a, const struct dirent **b);
  * remembers; a directory descriptor inherited across exec gives ENOSYS.
  * AT_SYMLINK_NOFOLLOW changes nothing (no symbolic links), nor AT_EACCESS
  * (real and effective user are one). AT_EMPTY_PATH with "" = dirfd itself.
- * ! A directory renamed while open keeps its old name here. Not in the
- * floppy's libc.so. */
+ * ! A directory renamed while open keeps its old name here. Only in the
+ * libc of ports (the cross toolchain's libc.a, ld-exos.so), not in the
+ * Makefile's: the floppy and rdboot have no room for it. */
 #define AT_FDCWD            (-100)
 #define AT_SYMLINK_NOFOLLOW 0x100
 #define AT_EACCESS          0x200
@@ -2935,6 +2940,8 @@ locale_t    newlocale(int maschera, const char *nome, locale_t base);
 locale_t    duplocale(locale_t l);
 void        freelocale(locale_t l);
 locale_t    uselocale(locale_t l);
+/* (2/12/2026) POSIX 2024: the name of a category of l (gettext's gnulib) */
+const char *getlocalename_l(int categoria, locale_t l);
 double      strtod_l(const char *s, char **fine, locale_t l);
 float       strtof_l(const char *s, char **fine, locale_t l);
 long double strtold_l(const char *s, char **fine, locale_t l);
@@ -3001,6 +3008,8 @@ struct lconv *localeconv(void);
 #define _SC_SYMLOOP_MAX         173
 /* the longest name ttyname gives, /dev/pts/N (1/12/2026, CPython's os.ttyname) */
 #define _SC_TTY_NAME_MAX        72
+/* the longest name gethostname gives, HOST_NAME_MAX (2/12/2026, util-linux) */
+#define _SC_HOST_NAME_MAX       180
 
 long    sysconf(int nome);
 

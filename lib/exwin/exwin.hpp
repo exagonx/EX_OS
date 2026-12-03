@@ -132,6 +132,16 @@ EXWIN_CONTROL(MenuItem,  "menuitem");
 
 #undef EXWIN_CONTROL
 
+/* A terminal: a program in a text grid. With argv (exwin.so 0.037) the
+ * program gets its arguments, argv ending with 0. */
+class Terminal : public Object {
+public:
+    Terminal(ExWindow parent, const char *program, int x, int y, int w, int h_, unsigned int id = 0)
+    { h = ex_create("terminal", program, EX_CHILD, x, y, w, h_, parent, id, 0); }
+    Terminal(ExWindow parent, char *const argv[], int x, int y, int w, int h_, unsigned int id = 0)
+    { h = ex_terminal_create(argv, EX_CHILD, x, y, w, h_, parent, id); }
+};
+
 /* The grid (exwin.so 0.034): the C functions, with the handle inside. */
 class Grid : public Object {
 public:

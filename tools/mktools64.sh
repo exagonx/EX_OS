@@ -61,6 +61,11 @@ for f in "$N/build-gcc/gcc/xgcc" "$N/build-gcc/gcc/cc1" "$N/build-gcc/gcc/cc1plu
          "$TC64/lib/gcc/$TARGET/$VER/libgcc.a" "$STRIP"; do
     [ -e "$f" ] || fail "missing $f: run tools/gcc-exos/cross64.sh first"
 done
+# checked before the rm below: a missing piece must not leave $OUT empty
+CXX64=${EXOS_FUORI}/cross_build/cxx-exos64/exos/lib
+for f in libgcc_s.so libgcc_s.so.1 libstdc++.so libstdc++.so.6; do
+    [ -e "$CXX64/$f" ] || fail "missing $CXX64/$f: run tools/librerie-exos/cxx-condivise.sh 64"
+done
 
 rm -rf "$OUT"
 mkdir -p "$E/bin" "$E/libexec/gcc/$TARGET/$VER" "$E/lib/gcc/$TARGET/$VER" \
@@ -118,10 +123,17 @@ done
 # its specs ask for -lc (the libc.so script: ld-exos.so + libexos_avvio.a)
 # and -lgcc_s, and with only libc.a here every gcc on EX-OS died with
 # "cannot find -lgcc_s". The program runs on the system's /lib/ld-exos.so.
-for f in ld-exos.so libc.so libexos_avvio.a libm.so libm.so.4 libgcc_s.so libgcc_s.so.1 \
-         libstdc++.so libstdc++.so.6; do
+for f in ld-exos.so libc.so libexos_avvio.a libm.so libm.so.4; do
     [ -e "$S/lib/$f" ] || fail "missing $S/lib/$f: run tools/gcc-exos/cross64.sh"
     cp -pL "$S/lib/$f" "$E/lib/"
+done
+# ! THE C++ RUNTIME COMES FROM cxx-exos64 (2 December 2026): this sysroot is
+# the plain toolchain's, and tools/librerie-exos/cxx-condivise.sh puts
+# libgcc_s and libstdc++.so only into the threaded one (nasi5deb). Asking
+# for them there stopped tools64 after it had already wiped $OUT, and the
+# netinst came out with empty packages. Same files mkiso64.sh puts in /lib.
+for f in libgcc_s.so libgcc_s.so.1 libstdc++.so libstdc++.so.6; do
+    cp -pL "$CXX64/$f" "$E/lib/"
 done
 for f in crtbegin.o crtend.o crtbeginS.o crtendS.o crti.o crtn.o libgcc.a; do
     [ -f "$G/$f" ] && cp -p "$G/$f" "$E/lib/"

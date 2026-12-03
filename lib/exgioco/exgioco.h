@@ -115,10 +115,35 @@ int  carte_misura(int w, int h);                  /* 0 if there is no memory */
 int  carte_w(void);
 int  carte_h(void);
 void carta_disegna(Tela *t, int x, int y, int carta);
+/* The picture of a card (alpha in the corners), made the first time; NULL
+ * without memory. For whoever draws it turned or scaled (festa.c). */
+const Tela *carta_tela(int carta);
 /* The empty place of a pile: a rounded outline; with segno, a faint letter
  * («A» for a foundation, «K» for an empty column). */
 void carta_posto(Tela *t, int x, int y, const char *segno);
 /* A thin frame around a card, to show what is chosen. */
 void carta_evidenzia(Tela *t, int x, int y, unsigned int c);
+
+/* =============================================================================
+ * festa.c - the celebration of a won game (voce 147, asked by the user on
+ * 1 December 2026: "una animazione con il botto")
+ *
+ *   FESTA_ROSE   EXKlondike: the four foundations spin their cards out along
+ *                rose curves, every frame stamped on the table, so the table
+ *                fills with four roses of cards; then the cards fly away.
+ *   FESTA_GIRO   EXSpider: the cards fly round in a circle that widens, with a
+ *                fading trail, and vanish past the edges.
+ *   FESTA_BOTTO  EXCell: the cards gather in the middle, tremble, a flash, and
+ *                they explode in every direction with sparks, falling.
+ *
+ * `c` are the cards and where they lie now (top left, table coordinates).
+ * ! t MUST HOLD THE TABLE WITHOUT THEM (the foundations drawn empty): it is
+ * the background of every frame, and festa draws each card at its place
+ * until it leaves. It runs on the window for a few seconds and returns; a
+ * click or a key ends it at once. Then the caller redraws.
+ * ============================================================================= */
+typedef struct { int carta, x, y; } FestaCarta;
+enum { FESTA_ROSE = 1, FESTA_GIRO, FESTA_BOTTO };
+void festa(ExWindow f, Tela *t, int tipo, const FestaCarta *c, int n);
 
 #endif /* EXGIOCO_H */

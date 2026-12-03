@@ -102,10 +102,12 @@ ifeq ($(filter $(ARCH),i386 x86_64),)
 $(error ARCH=$(ARCH) non la conosco: i386 oppure x86_64)
 endif
 ifeq ($(ARCH),x86_64)
-ifneq ($(filter-out arch-dice kernel64-prova kernel64-sondaggio kernel64 utente64 iso64 usb64 chiave64 tools64 netinst64 netinst-src pulisci64 ambiente-stato,$(or $(MAKECMDGOALS),all)),)
-$(error ARCH=x86_64: questo bersaglio non e' ancora portato a 64 bit. Quelli che ci sono: iso64 netinst64 tools64 kernel64 kernel64-prova kernel64-sondaggio arch-dice)
+ifneq ($(filter-out arch-dice kernel64-prova kernel64-sondaggio kernel64 utente64 iso64 usb64 chiave64 tools64 netinst64 netinst-src pulisci64 ambiente-stato psl-tabella,$(or $(MAKECMDGOALS),all)),)
+$(error ARCH=x86_64: questo bersaglio non e' ancora portato a 64 bit. Quelli che ci sono: iso64 netinst64 tools64 kernel64 kernel64-prova kernel64-sondaggio arch-dice psl-tabella)
 endif
 endif
+# psl-tabella: host-made headers in build/generati, the same for both widths;
+# tools/costruisci-utente64.sh asks for it with ARCH=x86_64 in the environment
 
 # ! `make` DA SOLO DEVE RESTARE `make all`. I bersagli qui sotto stanno in cima
 # al file, e make prende come predefinito il PRIMO che incontra: senza questa
@@ -427,7 +429,7 @@ PROGRAMMI_FLOPPY := shell id date_prog chmod shutdown ls mem stack ps_prog kill_
 # =============================================================================
 PROGRAMMI_CD := sync_prog guardia polltest modulo wifid extaskbar prova64 sha256sum cattura grep readlink aggiungi dmesg smpprova cpu ahci cdinstall swaptest libctest filiprova hello netdetect nettest ping ipcfg dhcp host tcptest tcpserv crypttest ftp ftpswap soccorso scarica telnet telnetd sshd senderror netspeed xcp winprova exwincmd audio netupdate wifi blkscan automount eject fbprova memprova gfedit zip_prog tar_prog runbas_prog shmtest help_prog kbprova
 # Le applicazioni grafiche non stanno in PROGRAMMI_CD: hanno un albero loro.
-PROGRAMMI_EXWIN := exwin_so exdlg_so exsuono_so exzip_so exdb_so eximg_so exfont_so exhttp_so exhtml_so excss_so exjs_so exdom_so wserver pm filemgr exeditor term fontprova finestreprova orologio exbrowser exide archivi calctor pennello immagini exklondike exspider exmajong exgo explayer exvolume exwifi expackage exilla exbird vlcapri scegli salvaschermo
+PROGRAMMI_EXWIN := exwin_so exdlg_so exsuono_so exzip_so exdb_so eximg_so exfont_so exhttp_so exhtml_so excss_so exjs_so exdom_so wserver pm filemgr exeditor term fontprova finestreprova orologio exbrowser exide archivi calctor pennello immagini exklondike exspider excell exmajong exgo explayer exvolume exwifi expackage exilla exbird vlcapri scegli salvaschermo
 
 # I driver, con la stessa regola dei programmi. Quelli di base stanno gia'
 # dentro PROGRAMMI_FLOPPY (floppy_drv, kbd_drv): sul floppy servono a
@@ -3140,9 +3142,9 @@ salvaschermo: dirs $(SALVASCH_BIN)
 # Quattro programmi con la stessa forma, e quindi una regola sola. Dentro
 # ciascuno: lib/exgioco (la tela, le carte, il caso, il profilo), exinfo e i
 # due stub. Il linker script e' uno per tutti: sono programmi normali.
-GIOCHI      := exklondike exspider exmajong exgo
+GIOCHI      := exklondike exspider excell exmajong exgo
 GIOCHI_BIN  := $(addprefix $(BUILD_EXWIN_BIN)/,$(GIOCHI))
-GIOCO_LIB   := lib/exgioco/tela.c lib/exgioco/carte.c lib/exgioco/exgioco.h
+GIOCO_LIB   := lib/exgioco/tela.c lib/exgioco/carte.c lib/exgioco/festa.c lib/exgioco/exgioco.h
 GIOCO_LD    := lib/exgioco/gioco.ld
 
 define GIOCO_REGOLA
@@ -3154,11 +3156,12 @@ $(BUILD_EXWIN_BIN)/$(1): exwin/bin/$(1)/$(1).c $(GIOCO_LIB) $(GIOCO_LD) $(EXINFO
 	$(CC) $(CFLAGS_USER) -I lib/include -I lib/exwin -I lib/exdlg -I lib/exinfo -I lib/exgioco -I drivers/wserver -I drivers/kbd -c exwin/bin/$(1)/$(1).c -o $(BUILD_OBJ)/$(1)_main.o
 	$(CC) $(CFLAGS_USER) -I lib/include -I lib/exwin -I lib/exgioco -I drivers/wserver -I drivers/kbd -c lib/exgioco/tela.c -o $(BUILD_OBJ)/$(1)_tela.o
 	$(CC) $(CFLAGS_USER) -I lib/include -I lib/exwin -I lib/exgioco -I drivers/wserver -I drivers/kbd -c lib/exgioco/carte.c -o $(BUILD_OBJ)/$(1)_carte.o
+	$(CC) $(CFLAGS_USER) -I lib/include -I lib/exwin -I lib/exgioco -I drivers/wserver -I drivers/kbd -c lib/exgioco/festa.c -o $(BUILD_OBJ)/$(1)_festa.o
 	$(CC) $(CFLAGS_USER) -I lib/include -I lib/exinfo -c $(EXINFO_SRC) -o $(BUILD_OBJ)/$(1)_info.o
 	$(CC) -m32 -c $(LIBC_START) -o $(BUILD_OBJ)/$(1)_start.o
 	$(LD) -m $(CROSS_LD_EMU) -nostdlib --gc-sections $(LD_DIN) \
 	    $(BUILD_OBJ)/$(1)_start.o $(BUILD_OBJ)/$(1)_main.o \
-	    $(BUILD_OBJ)/$(1)_tela.o $(BUILD_OBJ)/$(1)_carte.o \
+	    $(BUILD_OBJ)/$(1)_tela.o $(BUILD_OBJ)/$(1)_carte.o $(BUILD_OBJ)/$(1)_festa.o \
 	    $(EXWIN_SO) $(EXDLG_SO) $(BUILD_OBJ)/$(1)_info.o \
 	    $(LIBC_DIN) -o $$@
 	@echo "[OK] $(1) compilato: $$@"
@@ -7286,9 +7289,15 @@ $(ISO_IMG): Makefile $(BINARI_ESTERNI) $(ISO_MKISO) $(ISO_PROVE) $(ESOS_STUB) $(
 	    for o in crtbeginS.o crtendS.o; do \
 	        cp $(EXOS_CROSS)/lib/gcc/i386-exos/$$V/$$o $$LG/ 2>/dev/null || true; \
 	    done; \
-	    for f in ld-exos.so libc.so libexos_avvio.a libm.so libm.so.4 libgcc_s.so libgcc_s.so.1 \
-	             libstdc++.so libstdc++.so.6; do \
+	    for f in ld-exos.so libc.so libexos_avvio.a libm.so libm.so.4; do \
 	        cp -pL $(CROSS_SYSROOT)/lib/$$f $(ISO_ROOT)/exos/lib/ || exit 1; \
+	    done; \
+	    : "! THE SHARED C++ RUNTIME IS NOT IN THE PLAIN SYSROOT (3 December 2026,"; \
+	    : "as tools/mktools64.sh): tools/librerie-exos/cxx-condivise.sh builds it"; \
+	    : "in cross_build/cxx-exos32, and the cp above stopped make iso."; \
+	    for f in libgcc_s.so libgcc_s.so.1 libstdc++.so libstdc++.so.6; do \
+	        cp -pL $(EXOS_FUORI)/cross_build/cxx-exos32/exos/lib/$$f $(ISO_ROOT)/exos/lib/ || \
+	            { echo "     ! manca cross_build/cxx-exos32/exos/lib/$$f: tools/librerie-exos/cxx-condivise.sh 32"; exit 1; }; \
 	    done; \
 	    cp -r $(EXOS_CROSS)/i386-exos/include/c++ $(ISO_ROOT)/exos/include/ 2>/dev/null || true; \
 	    cp $(CROSS_SYSROOT)/lib/libstdc++.a $(ISO_ROOT)/exos/lib/ 2>/dev/null || true; \

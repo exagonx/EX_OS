@@ -6,6 +6,11 @@
 
 **Contents**
 
+- [Selecting with a rectangle, the folder that lights up under dragged files, and a tool bar in the file manager (filemgr 0.019, exwin.so 0.038, voci 127, 128, 129) — tested in QEMU](#selecting-with-a-rectangle-the-folder-that-lights-up-under-dragged-files-and-a-tool-bar-in-the-file-manager-filemgr-0019-exwinso-0038-voci-127-128-129--tested-in-qemu)
+- [Esegui and Esegui nella shell in the file manager: a program or a script runs from the right button, alone or in a Terminale that stays open (filemgr 0.018, term 0.003, exwin.so 0.037, voce 146) — tested in QEMU](#esegui-and-esegui-nella-shell-in-the-file-manager-a-program-or-a-script-runs-from-the-right-button-alone-or-in-a-terminale-that-stays-open-filemgr-0018-term-0003-exwinso-0037-voce-146--tested-in-qemu)
+- [EXCell, FreeCell for EX-OS, and a celebration at the end of every won game (exklondike 0.002, exspider 0.002, voce 147) — tested in QEMU](#excell-freecell-for-ex-os-and-a-celebration-at-the-end-of-every-won-game-exklondike-0002-exspider-0002-voce-147--tested-in-qemu)
+- [Python gets decimal, readline, uuid and dbm; five shared libraries more (mpdecimal, readline, gdbm, libuuid, libintl) — tested in QEMU](#python-gets-decimal-readline-uuid-and-dbm-five-shared-libraries-more-mpdecimal-readline-gdbm-libuuid-libintl--tested-in-qemu)
+- [The boot no longer stops on an empty or silent CD drive (kernel 0.376) — tested in QEMU](#the-boot-no-longer-stops-on-an-empty-or-silent-cd-drive-kernel-0376--tested-in-qemu)
 - [The Start menu as a tree (pm 0.034, netupdate 0.057, voce 140) — tested in QEMU and on the test PC](#the-start-menu-as-a-tree-pm-0034-netupdate-0057-voce-140--tested-in-qemu-and-on-the-test-pc)
 - [Windows resizable from every side (wserver 0.023, exwin.so 0.036, voce 142) — tested in QEMU](#windows-resizable-from-every-side-wserver-0023-exwinso-0036-voce-142--tested-in-qemu)
 - [The tree: branching items like the Start menu, with folders, icons and drag and drop (exwin.so 0.035, voce 140) — tested in QEMU](#the-tree-branching-items-like-the-start-menu-with-folders-icons-and-drag-and-drop-exwinso-0035-voce-140--tested-in-qemu)
@@ -287,6 +292,100 @@
 Entries are marked **tested** when the work has been verified running inside
 EX-OS, **to be tested** when the code is there but the proof that counts —
 the one on real hardware or on the real case — has not been done yet.
+
+### Selecting with a rectangle, the folder that lights up under dragged files, and a tool bar in the file manager (filemgr 0.019, exwin.so 0.038, voci 127, 128, 129) — tested in QEMU
+
+- **Before**: several files were chosen only with Ctrl and Shift and a click per row; dragging
+  files onto the tree of folders gave no sign of where they would go until they were let go; every
+  command was in the menus or in the right button.
+- **Now**: in the list of files, pressing the button on empty space, or on the Tipo, Dimensione
+  or Data columns, and moving the mouse draws a dotted rectangle: the rows it touches are chosen
+  (with Ctrl they are added to the ones already chosen), and the list scrolls when the rectangle
+  reaches its edge. A press on the name still drags the rows as before, and a click without
+  moving chooses that row alone. While rows are dragged over the tree, the folder under the
+  pointer lights up in a colour lighter than a choice, so it is clear where they will land. Under
+  the menu a tool bar with crystal icons: Taglia, Copia, Incolla, Cancella, Nuovo file, Nuova
+  cartella, Cerca; each acts on the rows chosen, marked or under the cursor, like the menu
+  items, shows its name when the pointer rests on it, and is dimmed when there is nothing to do.
+  For programmers: `ex_list_set_rubber_column` (from which column a press starts the rectangle)
+  and `ex_list_set_drop_target` (a list that lights the row where dragged rows would land) in
+  exwin.so 0.038, also in exwin.bi.
+- **Tested in QEMU**: tools/prova_rettangolo.sh (rectangle from empty space upwards and from the
+  Data column downwards, a click on Data chooses one row, the folder of the tree lights up under
+  a dragged file) and tools/prova_barra.sh (the hint on Cancella, Copia and Incolla into another
+  folder, Nuova cartella) at 32 and 64 bit.
+- netupdate -verifica says when exwin.so is older than 0.038, the file manager older than 0.019
+  or the bar's icons are missing.
+
+### Esegui and Esegui nella shell in the file manager: a program or a script runs from the right button, alone or in a Terminale that stays open (filemgr 0.018, term 0.003, exwin.so 0.037, voce 146) — tested in QEMU
+
+- **Before**: a program or a `.sh` script seen in the file manager could only be opened with
+  the program of its type; running it meant opening a shell and typing its path.
+- **Now**: on a file that can be run (an x bit, a name ending in `.sh`, or an ELF program) the
+  right button has two more items after Apri. **Esegui** starts it by itself in its own folder:
+  a desktop program opens its windows, a script runs with `/bin/sh`. **Esegui nella shell** opens
+  a Terminale in the file's folder that runs it, writes `-- fine, codice N --` with how it ended,
+  and stays open with a shell, to read what it wrote and go on. On other files the two items are
+  not there. For programmers: `ex_terminal_create` (exwin.so 0.037, also in exwin.hpp as
+  `Terminal` and in exwin.bi) makes a terminal whose program gets arguments, and the Terminale
+  takes them too: `term /bin/sh -c "comando"`.
+- **Tested in QEMU**: tools/prova_esegui.sh all checks passed at 32 and 64 bit (no Esegui on a
+  text file; Esegui and Esegui nella shell on a script, which runs in its folder both times; the
+  Terminale shows its output and the exit code, and its shell answers afterwards in the same
+  folder; no fault).
+- netupdate -verifica says when exwin.so is older than 0.037 or the file manager older than 0.018.
+
+### EXCell, FreeCell for EX-OS, and a celebration at the end of every won game (exklondike 0.002, exspider 0.002, voce 147) — tested in QEMU
+
+- **Before**: the card games were EXKlondike and EXSpider, and a won game ended with the
+  "Hai vinto" dialog and nothing else.
+- **Now**: **EXCell**, the FreeCell solitaire, in Giochi next to the others with its crystal
+  icon: four free cells, four foundations, eight columns; moving several cards at once as many as
+  the free cells and empty columns allow; the safe cards go to the foundations by themselves;
+  numbered deals from 1 to 1000000, the same as the classic FreeCell (deal 1 starts with JD 2D
+  9H JC), F3 to pick one; undo with Ctrl+Z, statistics and series. And **a won game ends with a
+  celebration**, a different one per game: in EXKlondike the four foundations turn into four
+  roses of cards that draw their petals and fly away; in EXSpider the cards fly in a widening
+  circle and vanish at the edges; in EXCell the cards gather in the middle, tremble, a flash,
+  and they explode with sparks. A click or a key ends it at once. The motion follows the clock:
+  a slow PC sees fewer frames of the same celebration, all of it. The three games take
+  `-festa` (the deal solved at once, to see the celebration), EXCell also `-partita N`.
+- **Tested in QEMU**: tools/prova_festa.sh all checks passed at 32 and 64 bit (the cards move, spread over the table and stop on the dialog; EXCell deal 1 with its eight columns; no fault).
+- netupdate -verifica says when excell is missing or EXKlondike/EXSpider are 0.001.
+
+### Python gets decimal, readline, uuid and dbm; five shared libraries more (mpdecimal, readline, gdbm, libuuid, libintl) — tested in QEMU
+
+- **Before**: CPython 3.15.2 on EX-OS lacked `_decimal`, `readline`, `_uuid` and `dbm`: the
+  libraries they stand on were not ported.
+- **Now**: five shared libraries in the sysroot and in the system, at 32 and 64 bit, from
+  verified archives: **mpdecimal 4.0.1** (libmpdec.so.4, `decimal` at C speed), **readline 8.3**
+  with its official patches (libreadline.so.8, libhistory.so.8: line editing and history in the
+  Python prompt), **gdbm 1.26** (libgdbm.so.6 and libgdbm_compat.so.4: `dbm.gnu` and `dbm.ndbm`),
+  **libuuid** from util-linux 2.42.4 (libuuid.so.1: `uuid` without spawning programs) and **libintl**
+  from gettext 1.0 (libintl.so.8, for programs that speak other languages; LibreOffice uses it).
+  Built by tools/mpdecimal-exos, readline-exos, gdbm-exos, libuuid-exos, libintl-exos. The libc
+  learnt what they asked for: `dprintf`/`vdprintf`, `sysconf(_SC_HOST_NAME_MAX)`,
+  `getlocalename_l`, `EDEADLOCK`, `math_errhandling`.
+- **Tested in QEMU**: tools/prova_python.sh all at 32 and 64 bit, with the new checks decimal, readline (history written and read back), uuid and dbm (gnu and ndbm). The live CD has no /tmp: the test gives TMPDIR on its disk.
+
+### The boot no longer stops on an empty or silent CD drive (kernel 0.376) — tested in QEMU
+
+- **Before**: with `/cdrom = cd0` in [mount] of /boot/kernel.cfg, the installed system could stay
+  still on the mount of the CD when the drive was empty or did not answer: seen in VirtualBox
+  without an ISO inserted. The IDE waits counted the timer, which inside the kernel stands still
+  while interrupts are off: a wait of 30 seconds could last for ever.
+- **Now**: every IDE wait (busy, data ready, DMA) is measured on the processor's clock, the same
+  stopwatch AHCI already used (kernel/include/crono.h). The automatic mounts of a CD have a
+  deadline: `mount_attesa = 15` seconds by default in [kernel] of kernel.cfg. A drive that does
+  not answer in time is left alone, the mount is skipped with a line in the log, and the boot
+  goes on. A mount cut halfway by the deadline is taken back, not left half done. An empty drive
+  says "nessun disco nel lettore, montaggio saltato" as before.
+- **Tested in QEMU** at 64 bit, system installed from the 0.376 ISO: empty IDE drive and empty
+  AHCI drive (boot to the login), CD inserted (mounted), and a CD slowed to one command a
+  second with `mount_attesa = 1` ("il lettore non ha risposto entro 1 s, montaggio saltato",
+  both at rdboot and at PASSO 13d, boot to the login). The VirtualBox hang could not be
+  reproduced here: to be seen on the user's VirtualBox.
+- **If it happens again**: help problemi, "L'AVVIO SI FERMA SUL MONTAGGIO DEL CD".
 
 ### The Start menu as a tree (pm 0.034, netupdate 0.057, voce 140) — tested in QEMU and on the test PC
 

@@ -68,6 +68,14 @@ costruisci() {
     lib_pc "$PC" panel 6.6 "-I$CROSS/$T/include" "-L$CROSS/$T/lib -lpanel -lncurses"
     [ -f "$CROSS/$T/lib/pkgconfig/libffi.pc" ] || manca "libffi nel sysroot" "tools/libffi-exos/costruisci.sh $BIT"
     cp "$CROSS/$T/lib/pkgconfig/libffi.pc" "$PC/"
+    # Odioso Python di merda: the libraries of _decimal, readline, _uuid and
+    # dbm (the user's list, 2/12/2026), each from its tools/*-exos
+    for l in libmpdec:mpdecimal readline:readline uuid:libuuid; do
+        [ -f "$CROSS/$T/lib/pkgconfig/${l%%:*}.pc" ] ||
+            manca "${l%%:*} nel sysroot" "tools/${l#*:}-exos/costruisci.sh $BIT"
+        cp "$CROSS/$T/lib/pkgconfig/${l%%:*}.pc" "$PC/"
+    done
+    [ -f "$CROSS/$T/lib/libgdbm_compat.so.4" ] || manca "gdbm nel sysroot" "tools/gdbm-exos/costruisci.sh $BIT"
     # Odioso Python di merda: what a cross configure cannot run to find out,
     # answered for EX-OS (each one checked on the system, see the comments)
     cat > "$B/config.site" <<FINE2
@@ -85,6 +93,7 @@ FINE2
         --prefix=/exos --enable-shared --with-build-python="$HOSTPY" \
         --with-system-expat --with-openssl="$CROSS/$T" --without-ensurepip \
         --disable-test-modules --enable-ipv6 \
+        --with-system-libmpdec --with-readline=readline --with-dbmliborder=gdbm:ndbm \
         CC=$CC CXX=$CXX AR=$AR RANLIB=$RANLIB CFLAGS="$CFLAGS" READELF=$T-readelf \
         CPPFLAGS="-DEXOS_SOLO_POSIX" ) \
         > "$B/configura.log" 2>&1 || { tail -25 "$B/configura.log"; exit 1; }

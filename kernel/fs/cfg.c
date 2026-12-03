@@ -181,6 +181,11 @@ static void cfg_apply_key(KernelConfig *cfg, const char *section,
             return;
         }
         /* Come atadma: solo uno zero scritto per bene spegne. */
+        if (cfg_strcmp(key, "mount_attesa") == 0) {
+            if (value[0] >= '0' && value[0] <= '9')
+                cfg->mount_attesa = (uint32_t)cfg_atoi(value);
+            return;
+        }
         if (cfg_strcmp(key, "ahci") == 0) {
             cfg->ahci = value[0] == '1' ? 1 : (value[0] >= '2' && value[0] <= '9') ? 2 : 0;
             return;
@@ -410,6 +415,7 @@ KernelConfig *cfg_load(void)
     g_config.ata_dma      = 1;   /* default: il DMA si usa. Vedi cfg.h */
     g_config.smp          = 2;   /* default: every processor works (voce 92) */
     g_config.ahci         = 0;   /* default: i dischi restano dove sono. Vedi cfg.h */
+    g_config.mount_attesa = 15;  /* seconds for a CD of [mount] at boot (cfg.h) */
     g_config.keymap[0]    = '\0'; /* nessuna: il driver tiene la sua */
     cfg_strcpy(g_config.shell_path, "/bin/sh", sizeof(g_config.shell_path));
 

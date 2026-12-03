@@ -96,6 +96,12 @@ typedef struct {
      * MCP77 wants it (ata_prova_ahci); ahci -s writes it after ahci -t. */
     uint32_t    ahci;
 
+    /* mount_attesa = seconds (2/12/2026): how long a CD of [mount] may take
+     * at boot before it is skipped and the boot goes on (atapi_scadenza).
+     * 15 by default, 0 = no limit. A drive that answers is never cut: an
+     * empty one says so in a fraction of a second. */
+    uint32_t    mount_attesa;
+
     /* fdmax: how many descriptors a program may have open together - files,
      * sockets, pipes, epoll sets - the hard RLIMIT_NOFILE every process
      * starts with (kernel 0.281). 0, the default, means "from the RAM": one

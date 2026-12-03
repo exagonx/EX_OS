@@ -34,6 +34,9 @@
  * usleep sotto il tick): un'attesa ancorata alla velocita' della CPU vale
  * tempi diversi su macchine diverse, e su hardware vero fallisce. Qui si
  * usa g_ticks, che e' il PIT.
+ * ! (2/12/2026) Now the stopwatch of crono.h (TSC, or I/O reads without
+ * one): g_ticks does not move with the interrupts off - inside a system
+ * call - and a CD mount on an empty drive waited for ever there.
  *
  * TRAPPOLE DEL PROTOCOLLO ATA, e come sono trattate:
  *
@@ -66,6 +69,7 @@
 #include "power.h"
 #include "smp.h"      /* bkl_fai_passare: clock waits on processor 1 (0.320) */
 #include "tsc.h"      /* the PIO copy yields by time (0.362) */
+#include "crono.h"    /* every wait of this file (2/12/2026) */
 
 /* Le porte, gli offset dei registri e i bit di stato stanno in ata.h:
  * sono lo stesso bus che usa kernel/block/atapi.c, e una seconda copia
@@ -425,7 +429,7 @@ static int ata_dma_blocco(int canale, int unita, uint64_t lba, uint32_t n,
 {
     uint16_t io = base_io(canale);
     uint16_t bm = g_can[canale].bm;
-    uint32_t scaduto = 0;
+    Cronometro cr_dma;
     uint8_t  st;
     uint32_t giri = 0;
 
@@ -482,7 +486,7 @@ static int ata_dma_blocco(int canale, int unita, uint64_t lba, uint32_t n,
     port_outb(bm + BM_CMD,
               (uint8_t)((scrivi ? 0 : BM_CMD_LEGGI) | BM_CMD_AVVIA));
 
-    scaduto = g_ticks + (ATA_TMO_DMA_MS + 9u) / 10u;
+    crono_via(&cr_dma);
 
     for (;;) {
         st = port_inb(bm + BM_STATUS);
@@ -517,7 +521,7 @@ static int ata_dma_blocco(int canale, int unita, uint64_t lba, uint32_t n,
          * quanto valga un giro dipende da quanto e' lento il bus, cioe' la
          * scadenza cambiava da macchina a macchina senza che nessuno lo
          * dicesse. Vedi ATA_TMO_DMA_MS. */
-        if (g_ticks >= scaduto) {
+        if (crono_ms(&cr_dma) > ATA_TMO_DMA_MS) {
             /* ! E SI STAMPA ANCHE COSA DICE IL DISCO, perche' «fermo» da solo
              * non distingue un disco che sta ancora lavorando (BSY alto) da uno
              * che ha gia' risposto di no (ERR) da uno che non c'e' piu' (0xFF).
@@ -669,8 +673,12 @@ void ata_ritardo(int canale)
  * qualche secondo e vanno risondati a intervalli, non a raffica. */
 void ata_attesa_ms(uint32_t ms)
 {
-    uint32_t fine = g_ticks + (ms + 9) / 10;
-    while (g_ticks < fine) bkl_fai_passare(); /* il PIT avanza sotto interrupt, sul processore 0 */
+    Cronometro c;
+
+    /* ! NOT g_ticks (2/12/2026): with the interrupts off it never moved and
+     * the 250 ms of an empty CD drive lasted for ever */
+    crono_via(&c);
+    while (crono_ms(&c) < ms) bkl_fai_passare();
 }
 
 /* Aspetta che BSY si abbassi, entro una scadenza REALE.
@@ -708,13 +716,13 @@ static void ata_cedi(uint32_t *giri)
  * "timeout BSY" with 5 s and with 30 s - was it a slow disk or a command
  * that would never end? The message could not tell. */
 static uint32_t ata_detentore_ora(void);
-static void ata_tmo_bsy_dici(int canale, uint8_t st, uint32_t via, void *chi)
+static void ata_tmo_bsy_dici(int canale, uint8_t st, uint32_t ms, void *chi)
 {
     Process *p = proc_get_current();
 
     klog(LOG_ERROR, "ATA: timeout BSY sul canale %d (stato=0x%02x) dopo %u ms, "
                     "chiamato da %x, pid %u, disco preso da %u",
-         canale, st, (g_ticks - via) * 10u, (uint32_t)(uintptr_t)chi,
+         canale, st, ms, (uint32_t)(uintptr_t)chi,
          p != NULL ? p->pid : 0u, ata_detentore_ora());
 }
 
@@ -722,18 +730,18 @@ static void ata_tmo_bsy_dici(int canale, uint8_t st, uint32_t via, void *chi)
  * the disk's time (end of a DMA run, FLUSH CACHE). */
 static int ata_attendi_non_bsy_cedendo(int canale, uint32_t timeout_ms)
 {
-    uint16_t io    = base_io(canale);
-    uint32_t via   = g_ticks;
-    uint32_t scad  = via + (timeout_ms + 9) / 10;
-    uint32_t giri  = 0;
-    uint8_t  st;
+    uint16_t   io    = base_io(canale);
+    Cronometro c;
+    uint32_t   giri  = 0, ms;
+    uint8_t    st;
 
+    crono_via(&c);
     for (;;) {
         st = port_inb(io + ATA_REG_STATUS);
         if (st == 0xFF) return -1;
         if (!(st & ATA_SR_BSY)) return (int)st;
-        if (g_ticks >= scad) {
-            ata_tmo_bsy_dici(canale, st, via, __builtin_return_address(0));
+        if ((ms = crono_ms(&c)) > timeout_ms) {
+            ata_tmo_bsy_dici(canale, st, ms, __builtin_return_address(0));
             return -1;
         }
         ata_cedi(&giri);
@@ -742,11 +750,12 @@ static int ata_attendi_non_bsy_cedendo(int canale, uint32_t timeout_ms)
 
 int ata_attendi_non_bsy(int canale, uint32_t timeout_ms)
 {
-    uint16_t io    = base_io(canale);
-    uint32_t via   = g_ticks;
-    uint32_t scad  = via + (timeout_ms + 9) / 10;
-    uint8_t  st;
+    uint16_t   io    = base_io(canale);
+    Cronometro c;
+    uint32_t   ms;
+    uint8_t    st;
 
+    crono_via(&c);
     for (;;) {
         st = port_inb(io + ATA_REG_STATUS);
 
@@ -755,8 +764,8 @@ int ata_attendi_non_bsy(int canale, uint32_t timeout_ms)
 
         if (!(st & ATA_SR_BSY)) return (int)st;
 
-        if (g_ticks >= scad) {
-            ata_tmo_bsy_dici(canale, st, via, __builtin_return_address(0));
+        if ((ms = crono_ms(&c)) > timeout_ms) {
+            ata_tmo_bsy_dici(canale, st, ms, __builtin_return_address(0));
             return -1;
         }
     }
@@ -769,15 +778,16 @@ int ata_attendi_non_bsy(int canale, uint32_t timeout_ms)
  * risposta, non un guasto. */
 int ata_attendi_drq_muto(int canale, uint32_t timeout_ms, uint8_t *stato_out)
 {
-    uint16_t io   = base_io(canale);
-    uint32_t scad = g_ticks + (timeout_ms + 9) / 10;
-    uint32_t giri = 0;
+    uint16_t   io   = base_io(canale);
+    Cronometro c;
+    uint32_t   giri = 0;
     /* ! THE SEEK OF A PIO READ IS WAITED YIELDING (kernel 0.360, voce 117),
      * as the end of a run already was: BSY stays up milliseconds per
      * command, and spinning here kept the kernel's lock and the processor
      * from everyone. Only with interrupts on (sched_yield turns them on). */
     int      cede = (read_eflags() & 0x200u) != 0;
 
+    crono_via(&c);
     for (;;) {
         uint8_t st = port_inb(io + ATA_REG_STATUS);
 
@@ -793,7 +803,7 @@ int ata_attendi_drq_muto(int canale, uint32_t timeout_ms, uint8_t *stato_out)
          * its first status read, the disk was registered with no partitions
          * and a system installed on it found no root (14 October 2026). */
         if (st & ATA_SR_BSY) {
-            if (g_ticks >= scad) return -1;
+            if (crono_ms(&c) > timeout_ms) return -1;
             if (cede) ata_cedi(&giri);
             continue;
         }
@@ -805,7 +815,7 @@ int ata_attendi_drq_muto(int canale, uint32_t timeout_ms, uint8_t *stato_out)
 
         if (!(st & ATA_SR_BSY) && (st & ATA_SR_DRQ)) return 0;
 
-        if (g_ticks >= scad) return -1;
+        if (crono_ms(&c) > timeout_ms) return -1;
     }
 }
 

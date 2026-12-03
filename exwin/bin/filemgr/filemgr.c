@@ -80,7 +80,7 @@
 #include "kbd_proto.h"
 
 /* +0.001 a ogni modifica: `filemgr -version` la stampa. Vedi EX_VERSIONE in libc.h. */
-#define VERSIONE_APP "0.017"
+#define VERSIONE_APP "0.019"   /* 0.019: la cartella dell'albero sotto le righe trascinate si accende (voce 127); selezione col rettangolo dal vuoto e dalle colonne Tipo, Dimensione, Data (voce 129); 0.018: Esegui ed Esegui nella shell nel tasto destro (voce 146) */
 EX_VERSIONE("filemgr", VERSIONE_APP);
 
 #define VOCI_INIZIO 512     /* rows of a folder: the first, then doubling (0.014) */
@@ -89,8 +89,11 @@ EX_VERSIONE("filemgr", VERSIONE_APP);
 #define PROFONDITA  8       /* quanto in giu' vanno copia ricorsiva e ricerca */
 
 #define FIN_W       740
-#define FIN_H       440
+#define FIN_H       466     /* 0.019: +26 for the tool bar, the lists as tall as before */
 #define MENU_H      20
+/* (0.019, voce 128) the tool bar under the menu: the areas start under both */
+#define BARRA_H     26
+#define CIMA        (MENU_H + BARRA_H)
 #define BASSO       24
 /* ! LA LARGHEZZA DELL'ALBERO E' UNA VARIABILE (9 ottobre 2026): il separatore
  * fra le due aree si trascina. ALBERO_W resta il nome che tutto il file usa -
@@ -166,7 +169,7 @@ static int g_albero_w = ALBERO_W0;
 #define INT_T0          (ALBERO_W + 10 + 4)
 #define INT_X(dal)      (INT_T0 + ((dal) - 1) * 8)
 #define INT_W(dal, al)  (((al) - (dal) + 1) * 8)
-#define INT_Y           (MENU_H + 3)
+#define INT_Y           (CIMA + 3)
 
 #define ID_ALBERO    1
 #define ID_ELENCO    2
@@ -201,6 +204,17 @@ static int g_albero_w = ALBERO_W0;
 #define ID_ORD_DATA   43
 
 /* Opzioni > Visualizzazione (0.016, voce 114) */
+/* (0.019, voce 128) the tool bar */
+#define ID_BT_TAGLIA  60
+#define ID_BT_COPIA   61
+#define ID_BT_INCOLLA 62
+#define ID_BT_CANC    63
+#define ID_BT_FILE    64
+#define ID_BT_DIR     65
+#define ID_BT_CERCA   66
+#define ID_INDIETRO   67      /* also Alt+Sinistra */
+#define ID_AVANTI     68      /* also Alt+Destra */
+
 #define ID_VISUALIZZA 50
 #define ID_VIS_NASC   51
 #define ID_VIS_EST    52
@@ -944,6 +958,7 @@ static void ordina_per(int colonna)
 
 /* Definita piu' sotto, insieme al gruppo su cui agiscono i comandi. */
 static unsigned int quanti_segnati(void);
+static void barra_aggiorna(void);
 
 static void stato_aggiorna(void)
 {
@@ -964,6 +979,7 @@ static void stato_aggiorna(void)
     else               sprintf(s, "%s  -  %u voci", g_dir, g_voci);
 
     ex_set_text(g_stato, s);
+    barra_aggiorna();
 }
 
 static void ridisegna(void)
@@ -982,8 +998,37 @@ static void ridisegna(void)
  * cambiare sara' quella che qualcuno usa meno, quindi il difetto si vedra' per
  * ultimo.
  * ============================================================================= */
+/* (0.019, voce 128 D13) Indietro and Avanti: where we have been, as a
+ * browser. Two lists that grow as needed; a new place clears Avanti. */
+typedef struct { char **v; unsigned int n, posti; } Storia;
+static Storia g_indietro, g_avanti;
+static int    g_storia_salto = 0;     /* vai() called by Indietro/Avanti */
+
+static void storia_metti(Storia *s, const char *p)
+{
+    if (s->n == s->posti) {
+        unsigned int nuovi = s->posti ? s->posti * 2 : 16;
+        char **v = realloc(s->v, nuovi * sizeof(char *));
+
+        if (!v) return;
+        s->v = v;
+        s->posti = nuovi;
+    }
+    s->v[s->n] = strdup(p);
+    if (s->v[s->n]) s->n++;
+}
+
+static void storia_svuota(Storia *s)
+{
+    while (s->n) free(s->v[--s->n]);
+}
+
 static void vai(const char *percorso)
 {
+    if (!g_storia_salto && strcmp(percorso, g_dir) != 0) {
+        storia_metti(&g_indietro, g_dir);
+        storia_svuota(&g_avanti);
+    }
     strncpy(g_dir, percorso, PERC_MAX - 1);
     g_dir[PERC_MAX - 1] = '\0';
     leggi(g_dir);
@@ -2043,7 +2088,7 @@ static void disponi(int w, int h)
      * i pulsanti delle colonne, e non si poteva piu' ordinare. Si e' visto
      * col pulsante «a tutto schermo» (10 ottobre 2026); con la presa
      * nell'angolo succedeva da sempre. */
-    int alt = h - MENU_H - 4 - INTEST_H - BASSO;
+    int alt = h - CIMA - 4 - INTEST_H - BASSO;
 
     if (alt < 40) alt = 40;
     g_fin_w = w;
@@ -2052,10 +2097,10 @@ static void disponi(int w, int h)
     if (g_albero_w > w - 14 - ELENCO_W_MIN) g_albero_w = w - 14 - ELENCO_W_MIN;
     if (g_albero_w < ALBERO_W_MIN) g_albero_w = ALBERO_W_MIN;
 
-    ex_move(g_albero, 4, MENU_H + 4 + INTEST_H);
+    ex_move(g_albero, 4, CIMA + 4 + INTEST_H);
     ex_resize(g_albero, ALBERO_W, alt);
 
-    ex_move(g_elenco, ALBERO_W + 10, MENU_H + 4 + INTEST_H);
+    ex_move(g_elenco, ALBERO_W + 10, CIMA + 4 + INTEST_H);
     ex_resize(g_elenco, w - ALBERO_W - 14, alt);
 
     ex_move(g_stato, 6, h - 22);
@@ -2303,6 +2348,214 @@ static void comando_shell(void)
     else         snprintf(g_avviso, sizeof(g_avviso), "una shell in %s", g_dir);
 }
 
+/* =============================================================================
+ * RUN A FILE (0.018, voce 146; the user: "esegui in shell e esegui cosi che
+ * se si tratta di script .sh o un file eseguibile programma posso aprirli
+ * direttamente dal file manager")
+ *
+ * A file can be run when it has an x bit, ends in .sh, or is an ELF. An ELF
+ * starts by itself, anything else goes to /bin/sh. Both start in the file's
+ * own folder, as comando_shell does with the folder shown.
+ *   "Esegui"              the program alone: a window program opens its
+ *                         windows, a text one runs unseen
+ *   "Esegui nella shell"  a Terminale that runs it and stays open with a
+ *                         shell, to read what it wrote (term with arguments,
+ *                         ex_terminal_create of exwin.so 0.037)
+ * ============================================================================= */
+static int file_elf(const char *perc)
+{
+    unsigned char m[4];
+    int fd = open(perc, O_RDONLY), n;
+
+    if (fd < 0) return 0;
+    n = (int)read(fd, m, 4);
+    close(fd);
+    return n == 4 && m[0] == 0x7f && m[1] == 'E' && m[2] == 'L' && m[3] == 'F';
+}
+
+static int file_eseguibile(const char *perc)
+{
+    struct stat st;
+    size_t      l = strlen(perc);
+
+    if (stat(perc, &st) != 0 || S_ISDIR(st.st_mode)) return 0;
+    if (st.st_mode & 0111) return 1;
+    if (l > 3 && strcmp(perc + l - 3, ".sh") == 0) return 1;
+    return file_elf(perc);
+}
+
+static void comando_esegui(int in_shell)
+{
+    static const char *const dove[2] = { "/exwin/bin/term", "/cdrom/exwin/bin/term" };
+    char  perc[PERC_MAX], cartella[PERC_MAX], prima[PERC_MAX], riga[PERC_MAX + 64];
+    char *av[6];
+    char *barra;
+    int   elf, i, pid = -1;
+    unsigned int s = ex_list_get_selected(g_elenco);
+
+    if (!voce_percorso(s, perc, sizeof(perc)) || g_dir_flag[s]) return;
+    if (!file_eseguibile(perc)) {
+        snprintf(g_avviso, sizeof(g_avviso), "%s non si puo' eseguire", perc);
+        return;
+    }
+    elf = file_elf(perc);
+    /* the folder of the file: g_dir, or the path's own for a search result */
+    strcpy(cartella, perc);
+    barra = strrchr(cartella, '/');
+    if (barra == cartella) cartella[1] = '\0';
+    else if (barra)        *barra = '\0';
+    else                   strcpy(cartella, g_dir);
+
+    if (in_shell && strchr(perc, '\'')) {
+        /* the sh line quotes the path with ' and sh has no escape inside it */
+        snprintf(g_avviso, sizeof(g_avviso), "il nome contiene un apice: usa Esegui");
+        return;
+    }
+    if (!getcwd(prima, sizeof(prima))) strcpy(prima, "/");
+    if (chdir(cartella) != 0) {
+        snprintf(g_avviso, sizeof(g_avviso), "non entro in %s: %s", cartella, strerror(errno));
+        return;
+    }
+    if (!in_shell) {
+        if (elf) { av[0] = perc; av[1] = 0; }
+        else     { av[0] = (char *)"/bin/sh"; av[1] = perc; av[2] = 0; }
+        pid = ex_spawn_program(av[0], av, base(perc));
+    } else {
+        /* the program, a line with how it ended, then an interactive shell
+         * in the same window: exec sh keeps the Terminale open */
+        snprintf(riga, sizeof(riga), "%s'%s'; echo; echo \"-- fine, codice $? --\"; exec sh",
+                 elf ? "" : "/bin/sh ", perc);
+        for (i = 0; i < 2 && pid < 0; i++) {
+            if (access(dove[i], F_OK) != 0) continue;
+            av[0] = (char *)dove[i];
+            av[1] = (char *)"/bin/sh";
+            av[2] = (char *)"-c";
+            av[3] = riga;
+            av[4] = 0;
+            pid = ex_spawn_program(av[0], av, "Terminale");
+        }
+    }
+    if (chdir(prima) != 0) { /* the next spawn chdirs again anyway */ }
+    if (pid < 0) snprintf(g_avviso, sizeof(g_avviso), "non riesco ad avviare %s", perc);
+    else         snprintf(g_avviso, sizeof(g_avviso), "%s %s", in_shell ? "nella shell:" : "avviato", perc);
+}
+
+/* =============================================================================
+ * THE TOOL BAR (0.019, voce 128; the user: "un pannello strumenti a icone per
+ * il taglia, copia, incolla, elimina, nuovo file, nuova directory, cerca dove
+ * agiscono su uno o piu file e directory selezionate")
+ *
+ * Each button calls the command the menus and the right button already call,
+ * so it works on the same rows: the marked ones, the ones chosen with the
+ * mouse, or the row of the cursor. Pictures from /exwin/icon/strumenti
+ * (tools/exeditor-icone.py, the same set as ExEditor's); without them a
+ * letter. The name comes in a hint when the pointer rests on a button.
+ * Dimmed when there is nothing to do: no rows for cut, copy, delete; nothing
+ * taken for paste.
+ * ============================================================================= */
+#define BT_N 12
+/* gruppo: 1 = a gap before it */
+static const struct { unsigned int id; const char *icona, *lettera, *nome; int gruppo; } BT[BT_N] = {
+    { ID_INDIETRO,   "indietro",       "<", "Indietro (Alt+Sinistra)", 0 },
+    { ID_AVANTI,     "avanti",         ">", "Avanti (Alt+Destra)",     0 },
+    { ID_SU,         "su",             "^", "Su",                      0 },
+    { ID_BT_TAGLIA,  "taglia",         "X", "Taglia",                  1 },
+    { ID_BT_COPIA,   "copia",          "C", "Copia",                   0 },
+    { ID_BT_INCOLLA, "incolla",        "V", "Incolla qui",             0 },
+    { ID_BT_CANC,    "cancella",       "D", "Cancella (Canc)",         1 },
+    { ID_RINOMINA,   "rinomina",       "R", "Rinomina (F2)",           0 },
+    { ID_BT_FILE,    "nuovo",          "F", "Nuovo file",              1 },
+    { ID_BT_DIR,     "nuova_cartella", "+", "Nuova cartella",          0 },
+    { ID_BT_CERCA,   "cerca",          "?", "Cerca (Ctrl+F)",          1 },
+    { ID_SHELL,      "shell",          "$", "Apri una shell qui",      0 },
+};
+/* index of each button whose state changes */
+enum { BI_INDIETRO = 0, BI_AVANTI = 1, BI_TAGLIA = 3, BI_COPIA = 4, BI_INCOLLA = 5,
+       BI_CANC = 6, BI_RINOMINA = 7 };
+static ExWindow g_bt[BT_N];
+
+static void barra_crea(void)
+{
+    int i, x = 4;
+
+    for (i = 0; i < BT_N; i++) {
+        char   p[96];
+        ExIcon ic;
+
+        if (BT[i].gruppo) x += 8;
+        snprintf(p, sizeof(p), "/exwin/icon/strumenti/%s.ico", BT[i].icona);
+        ic = ex_icon_open(p);
+        g_bt[i] = ex_create("button", ic ? "" : BT[i].lettera, EX_CHILD,
+                            x, MENU_H + 2, 26, 22, g_f, BT[i].id, 0);
+        if (ic && g_bt[i]) ex_set_icon(g_bt[i], ic, 16);
+        x += 27;
+    }
+    ex_track_mouse_hover(g_f, 1);
+}
+
+static void barra_aggiorna(void)
+{
+    int righe = g_voci > 0;
+
+    if (!g_bt[0]) return;
+    ex_set_enabled(g_bt[BI_INDIETRO], g_indietro.n > 0);
+    ex_set_enabled(g_bt[BI_AVANTI],   g_avanti.n > 0);
+    ex_set_enabled(g_bt[BI_TAGLIA],   righe);
+    ex_set_enabled(g_bt[BI_COPIA],    righe);
+    ex_set_enabled(g_bt[BI_INCOLLA],  g_app_n > 0);
+    ex_set_enabled(g_bt[BI_CANC],     righe);
+    ex_set_enabled(g_bt[BI_RINOMINA], righe);
+}
+
+/* the hint of the button the pointer rests on; 1 if it was one of ours */
+static int barra_suggerisci(unsigned int id)
+{
+    int i;
+
+    for (i = 0; i < BT_N; i++)
+        if (BT[i].id == id) { ex_show_popup_pointer(BT[i].nome, 0, 0, 0); return 1; }
+    return 0;
+}
+
+/* Indietro / Avanti: one list gives, the other takes where we are */
+static void storia_salta(Storia *da, Storia *a)
+{
+    char *p;
+
+    if (!da->n) return;
+    p = da->v[--da->n];
+    storia_metti(a, g_dir);
+    g_storia_salto = 1;
+    vai(p);
+    g_storia_salto = 0;
+    {
+        int nodo = albero_apri_fino_a(p);
+
+        if (nodo >= 0) ex_list_select(g_albero, (unsigned int)nodo);
+    }
+    free(p);
+}
+
+static int barra_comando(unsigned int id)
+{
+    g_avviso[0] = '\0';
+    switch (id) {
+    case ID_BT_TAGLIA:  appunti_prendi(1);     break;
+    case ID_BT_COPIA:   appunti_prendi(0);     break;
+    case ID_BT_INCOLLA: appunti_incolla();     break;
+    case ID_BT_CANC:    comando_cancella();    break;
+    case ID_BT_FILE:    comando_nuovo_file();  break;
+    case ID_BT_DIR:     comando_nuova_dir();   break;
+    case ID_BT_CERCA:   comando_cerca();       break;
+    case ID_INDIETRO:   storia_salta(&g_indietro, &g_avanti); break;
+    case ID_AVANTI:     storia_salta(&g_avanti, &g_indietro); break;
+    default: return 0;
+    }
+    ex_clear_focus(g_f);        /* the keys go back to the lists */
+    ex_set_focus(g_elenco);
+    return 1;
+}
+
 static void menu_destro(ExWindow c, int x, int y)
 {
     static const char *const V[] = {
@@ -2324,7 +2577,24 @@ static void menu_destro(ExWindow c, int x, int y)
         else if (k == 4) comando_shell();
         return;
     }
-    k = ex_popup_menu(g_f, x, y, V, 13);
+    /* on a file that can be run, Esegui and Esegui nella shell after Apri */
+    {
+        static const char *const VE[] = {
+            "Apri", "Esegui", "Esegui nella shell", "-", "Nuova cartella", "Nuovo file", "-",
+            "Rinomina", "Copia", "Taglia", "Incolla", "-", "Cancella",
+            "-", "Apri una shell qui"
+        };
+        char         perc[PERC_MAX];
+        unsigned int s = ex_list_get_selected(g_elenco);
+
+        if (voce_percorso(s, perc, sizeof(perc)) && !g_dir_flag[s] && file_eseguibile(perc)) {
+            k = ex_popup_menu(g_f, x, y, VE, 15);
+            if (k == 1 || k == 2) { comando_esegui(k == 2); return; }
+            if (k > 2) k -= 2;      /* the same items as V from here */
+        } else {
+            k = ex_popup_menu(g_f, x, y, V, 13);
+        }
+    }
     switch (k) {
     case 0:  scegli_elenco(1); break;
     case 2:  comando_nuova_dir(); break;
@@ -2439,6 +2709,7 @@ static long proc(ExWindow f, unsigned int msg, unsigned int wp, long lp)
         if (wp == ID_ORD_DIM)  { ordina_per(ORD_DIM);  break; }
         if (wp == ID_ORD_DATA) { ordina_per(ORD_DATA); break; }
 
+        if (barra_comando(wp))   { stato_aggiorna(); break; }   /* 0.019 */
         if (wp == ID_ISTRUZIONI) { istruzioni();   break; }
         if (wp == ID_VISUALIZZA) { visualizzazione(); break; }
         if (wp == ID_INFO)       { informazioni(); break; }
@@ -2456,6 +2727,13 @@ static long proc(ExWindow f, unsigned int msg, unsigned int wp, long lp)
             if (c == 'f' || c == 'F') { comando_cerca();  break; }
             if (c == 'q' || c == 'Q') { ex_quit(0); return 0; }
         }
+        /* (0.019) Alt+Sinistra / Alt+Destra: Indietro / Avanti, as a browser */
+        if ((wp & KBD_MOD_ALT) && (wp & KBD_KEY_MASK) == KBD_K_LEFT) {
+            barra_comando(ID_INDIETRO); stato_aggiorna(); break;
+        }
+        if ((wp & KBD_MOD_ALT) && (wp & KBD_KEY_MASK) == KBD_K_RIGHT) {
+            barra_comando(ID_AVANTI); stato_aggiorna(); break;
+        }
 
         /* ! LA BARRA E IL TASTO CANC VALGONO SOLO SE IL FUOCO E' SULL'ELENCO.
          * Nell'albero non c'e' niente da segnare e non c'e' niente da
@@ -2470,6 +2748,26 @@ static long proc(ExWindow f, unsigned int msg, unsigned int wp, long lp)
             if (c == KBD_K_F(2)) { comando_rinomina(); break; }
         }
         return ex_default_proc(f, msg, wp, lp);
+
+    /* (0.019, D12) rows dragged and resting a second on a closed folder of
+     * the tree: it opens, as in Windows, so a deep folder is reached without
+     * letting go */
+    case EXM_DROP_HOVER:
+        if (wp == ID_ALBERO && lp >= 0 && (unsigned int)lp < g_nodi && !g_nodo[lp].aperto) {
+            albero_espandi((int)lp);
+            albero_mostra();
+            return 0;
+        }
+        return EX_NO_REDRAW;
+
+    /* (0.019) the tool bar's hints; the pointer passing is not a redraw */
+    case EXM_MOUSE_OVER:
+        /* ! the hint shows at the redraw after the handler: 0, not
+         * EX_NO_REDRAW, when one was set (as exide's _MouseOver) */
+        return barra_suggerisci(wp) ? 0 : EX_NO_REDRAW;
+    case EXM_MOUSE_ENTER:
+    case EXM_MOUSE_LEAVE:
+        return EX_NO_REDRAW;
 
     case EXM_RIGHT_CLICK:
         g_avviso[0] = '\0';
@@ -2491,7 +2789,7 @@ static long proc(ExWindow f, unsigned int msg, unsigned int wp, long lp)
      * exwin.h): si sposta mentre si trascina e si salva al rilascio. */
     case EXM_MOUSE_DOWN:
         if (EX_X(lp) >= 4 + ALBERO_W - 1 && EX_X(lp) <= 4 + ALBERO_W + SEPARA_W &&
-            EX_Y(lp) >= MENU_H) {
+            EX_Y(lp) >= CIMA + INTEST_H) {
             g_separa = 1;
             return 0;
         }
@@ -2574,6 +2872,7 @@ int main(int argc, char **argv)
 
     ex_menu_add_item(g_menu, "Info", "Istruzioni",      ID_ISTRUZIONI);
     ex_menu_add_item(g_menu, "Info", "Informazioni su", ID_INFO);
+    barra_crea();
 
     {
         /* ! LE COORDINATE DEI PULSANTI ESCONO DALLE STESSE COSTANTI DELLA
@@ -2608,14 +2907,21 @@ int main(int argc, char **argv)
     }
 
     g_albero = ex_create("list", "", EX_CHILD,
-                       4, MENU_H + 4 + INTEST_H, ALBERO_W,
-                       FIN_H - MENU_H - 4 - INTEST_H - BASSO,
+                       4, CIMA + 4 + INTEST_H, ALBERO_W,
+                       FIN_H - CIMA - 4 - INTEST_H - BASSO,
                        g_f, ID_ALBERO, 0);
     g_elenco = ex_create("list", "", EX_CHILD,
-                       ALBERO_W + 10, MENU_H + 4 + INTEST_H, ELENCO_W,
-                       FIN_H - MENU_H - 4 - INTEST_H - BASSO,
+                       ALBERO_W + 10, CIMA + 4 + INTEST_H, ELENCO_W,
+                       FIN_H - CIMA - 4 - INTEST_H - BASSO,
                        g_f, ID_ELENCO, 0);
     ex_list_set_multiselect(g_elenco, 1);   /* Ctrl+clic e Shift+clic (@LISTA-MULTI) */
+    /* (0.019, voce 129; the user: "basta che ci sia uno spazio vuoto dove il
+     * mouse puo iniziare oppure dalla dimensione o data") the rubber band from
+     * the empty space and from Tipo on; the name drags the rows */
+    ex_list_set_rubber_column(g_elenco, C_TIPO_X);
+    /* (0.019, voce 127) rows dragged onto the tree light the folder under the
+     * pointer, so it is clear where they will go */
+    ex_list_set_drop_target(g_albero, 1);
     if (!g_albero || !g_elenco) {
         printf("filemgr: non riesco a creare le due aree\n");
         return 1;

@@ -156,6 +156,16 @@ declare function ex_create cdecl alias "ex_create" ( _
     byval id    as ulong, _
     byval proc  as ExWindowProc) as ExWindow
 
+'' Un terminale il cui programma ha argomenti (exwin.so 0.037): argv(0) e'
+'' il programma, l'ultimo elemento e' 0.
+declare function ex_terminal_create cdecl alias "ex_terminal_create" ( _
+    byval argv as zstring ptr ptr, _
+    byval stile as ulong, _
+    byval x as long, byval y as long, _
+    byval w as long, byval h as long, _
+    byval padre as ExWindow, _
+    byval id    as ulong) as ExWindow
+
 declare sub ex_destroy cdecl alias "ex_destroy" (byval f as ExWindow)
 declare sub ex_set_title     cdecl alias "ex_set_title" (byval f as ExWindow, byval s as const zstring ptr)
 declare sub ex_move     cdecl alias "ex_move" (byval f as ExWindow, byval x as long, byval y as long)
@@ -176,6 +186,8 @@ declare function ex_is_enabled cdecl alias "ex_is_enabled" (byval c as ExWindow)
 ' Mouse over a control, text changed, and the box by the pointer (exwin.so 0.015).
 #define EXM_MOUSE_OVER &h0016
 #define EXM_CHANGED    &h0017
+' Dragged rows resting a second on a row of a drop target list (exwin.so 0.038).
+#define EXM_DROP_HOVER &h001A
 declare sub ex_notify_changes cdecl alias "ex_notify_changes" (byval f as ExWindow, byval si as long)
 declare sub ex_show_popup_pointer cdecl alias "ex_show_popup_pointer" (byval testo as const zstring ptr, byval sfondo as const zstring ptr, byval scritta as const zstring ptr, byval bordo as const zstring ptr)
 declare sub ex_hide_popup_pointer cdecl alias "ex_hide_popup_pointer" ()
@@ -543,5 +555,13 @@ declare function ex_appmenu_text cdecl alias "ex_appmenu_text" (byval m as const
 #define EX_COD_FUNZIONE          EX_CODE_FUNCTION
 #define EX_COD_SIMBOLO           EX_CODE_SYMBOL
 #endif
+
+'' La selezione col rettangolo in una lista a scelta multipla (exwin.so
+'' 0.038): da quale colonna di testo una riga fa partire il rettangolo;
+'' -1 = solo dal vuoto sotto le righe.
+declare sub ex_list_set_rubber_column cdecl alias "ex_list_set_rubber_column" (byval lista as ExWindow, byval colonna as long)
+'' Una lista dove si lasciano righe trascinate da un'altra: la riga sotto il
+'' puntatore si accende mentre viaggiano (exwin.so 0.038).
+declare sub ex_list_set_drop_target cdecl alias "ex_list_set_drop_target" (byval lista as ExWindow, byval si as long)
 
 #endif '' EXWIN_BI

@@ -386,6 +386,7 @@ def main():
 
         time.sleep(1.0)
         mark = os.path.getsize(SER)
+        dove = mark     # aspetta: looks for its text after here
 
         # Sintassi argomenti: "comando" oppure "comando@attesa_secondi"
         # (attesa 0 = type-ahead: manda il comando successivo senza
@@ -480,6 +481,26 @@ def main():
                 print("VAI: (%d,%d), %s" % (x, y, "corretto di (%d,%d)" % c if c else "non lo vedo"))
             elif cmd.startswith("key:"):
                 mon.tasti(cmd[4:].split(","))
+            # `aspetta:TESTO@secondi` sends nothing: it waits until TESTO
+            # shows on the serial after the last text it found, at most those
+            # seconds (1/12/2026, mkhd.sh: the installer's copy got longer
+            # than the fixed 90 s and the passwords were typed into it).
+            elif cmd.startswith("aspetta:"):
+                testo = cmd[8:].encode()
+                fine = time.time() + wait
+                trovato = False
+                while time.time() < fine:
+                    with open(SER, "rb") as fh:
+                        fh.seek(dove)
+                        k = fh.read().find(testo)
+                    if k >= 0:
+                        dove += k + len(testo)
+                        trovato = True
+                        break
+                    time.sleep(0.5)
+                print("    %s %r" % ("trovato" if trovato else "NON TROVATO", cmd[8:]))
+                time.sleep(0.5)
+                continue
             else:
                 with open(SER, "r", errors="replace") as fh:
                     prima = fh.read().count("ex-os")

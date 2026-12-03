@@ -10641,6 +10641,51 @@ tools/netinst/velocita tolto da netinst.
       17/11, DOPO IL RIAVVIO NELLA 0.343: il telnetd 0.015 dell'avvio, porta
       23, telnet_piu_prova.py 6 su 6.
 
+  149. UN INTERPRETE AML PER _PTS E LO SPEGNIMENTO ACPI DI TUTTE LE MACCHINE
+      (l'utente, 3/12/2026, D15: "metti in coda il 2 ma da procedere il prima
+      possibile"). Come Linux (ACPICA): eseguire _PTS(5) e _S5 del DSDT prima
+      di SLP_TYP|SLP_EN, cosi' ogni chipset fa quello che il suo BIOS vuole,
+      senza i bit scritti a mano per nVidia della voce 102.
+      STATO: in coda, da fare il prima possibile.
+
+  148. TK PER EXWIN, PER tkinter DI PYTHON (l'utente, 3/12/2026, D18: Python
+      senza tkinter per adesso, il backend di Tk per ExWin in coda). Tk vuole
+      X11: un backend come quelli di Windows e macOS di Tk (tk/win, tk/macosx)
+      che parli col server a finestre.
+      STATO: in coda.
+
+  147. GIOCHI: EXCELL (FREECELL) E LE ANIMAZIONI DI VITTORIA (l'utente,
+      1/12/2026 notte: "se e' una cosa lunga metti in coda e falla quando di
+      notte dormo e non posso interagire"; DA FARE DI NOTTE):
+      (a) EXCELL, un clone di FreeCell nella suite dei giochi accanto a
+      exklondike ed exspider (exwin/bin/excell, lib/exgioco/carte.c per le
+      carte): quattro celle libere, quattro fondazioni, otto colonne, le
+      mosse di piu' carte quante ne permettono celle e colonne vuote,
+      partite numerate, annulla; icona di cristallo, voce nel menu Giochi,
+      verifica di netupdate.
+      (b) LA CONCLUSIONE CON IL BOTTO, un'animazione diversa per gioco:
+      - Klondike: i quattro mazzi delle fondazioni girano su se stessi e
+        fanno delle rose di carte che volano via;
+      - Spider: le carte volano in cerchio e spariscono ai bordi;
+      - ExCell: le carte esplodono.
+      DA GUARDARE PRIMA: come exklondike ed exspider disegnano (exwin.so,
+      doppio buffer?), il timer di exwin per i fotogrammi, quanto costa
+      ridisegnare una carta ruotata (carte.c ha solo carte dritte: serve il
+      disegno ruotato o pre-ruotato), prova in QEMU con tools/qemu_drive.py
+      e le foto, poi il .253.
+      FATTO (2/12/2026 notte): exwin/bin/excell 0.001 (partite numerate come
+      il FreeCell classico, la 1 comincia JD 2D 9H JC; mosse multiple quante
+      ne permettono celle e colonne vuote, carte sicure da sole, F3 sceglie
+      la partita, Ctrl+Z annulla, statistiche e serie, icona di cristallo da
+      tools/giochi-icone.py, voce in Giochi), lib/exgioco/festa.c (carte
+      ruotate e scalate a mappa inversa, seno a polinomio perche' i giochi
+      non hanno libm): rose per exklondike 0.002, giro per exspider 0.002,
+      botto per excell; il movimento segue l'orologio (un PC lento vede meno
+      fotogrammi ma tutta la festa), EXGIOCO_FESTA_MS la rallenta per le
+      prove; -festa nei tre giochi, -partita N in excell; verifica di
+      netupdate (sistema.sh). tools/prova_festa.sh tutto a posto a 32 e 64
+      bit. Manca la prova sul .253 con l'utente.
+
   146. FILE MANAGER: ESEGUI ED ESEGUI NELLA SHELL (l'utente, 1/12/2026,
       messa in coda, non ancora cominciata): sui file senza estensione
       riconosciuti col permesso di esecuzione, il menu del tasto destro deve
@@ -10648,6 +10693,23 @@ tools/netinst/velocita tolto da netinst.
       resta aperto per leggere l'uscita).
       DA GUARDARE PRIMA: come filemgr legge i permessi (stat st_mode & 0111),
       il menu contestuale attuale, ex_spawn/Terminale di exwin.so.
+      FATTA il 2/12/2026 (insieme alla 130, che chiedeva la stessa cosa):
+      filemgr 0.018 - su un file col bit x, che finisce in .sh o che e' un
+      ELF, il tasto destro ha Esegui ed Esegui nella shell dopo Apri (sugli
+      altri file non ci sono). Esegui: l'ELF parte da solo, il resto con
+      /bin/sh, nella cartella del file (anche per un risultato della
+      ricerca). Esegui nella shell: /exwin/bin/term /bin/sh -c
+      "'<file>'; echo; echo -- fine, codice $? --; exec sh" nella cartella
+      del file: il Terminale resta aperto con la shell (un nome con un
+      apice: rifiutato, sh non ha l'escape dentro gli apici). Per farlo:
+      exwin.so 0.037 ex_terminal_create (il controllo terminale con argv;
+      exwin.h, exwin.ver, exwin.hpp classe Terminal, exwin.bi), term 0.003
+      (term programma argomenti...). Verifica di netupdate (sistema.sh).
+      Prova: tools/prova_esegui.sh 7 su 7 a 32 e 64 bit; prova_partenza_shell
+      come prima. Scelta mia, da dire all'utente: Esegui su un programma di
+      solo testo lo avvia senza finestra (non si vede): per quello c'e'
+      Esegui nella shell.
+      STATO: FATTA, provata in QEMU.
 
   145. FILE MANAGER: VISTA A ICONE COME ESPLORA RISORSE (l'utente, 1/12/2026,
       messa in coda, non ancora cominciata): nel menu Opzioni >
@@ -10660,6 +10722,12 @@ tools/netinst/velocita tolto da netinst.
       dove stanno le icone (exwin/icon, tipi.txt, /boot/tipi.cfg), se il
       controllo elenco di exwin.so sa gia' disporre a griglia di icone o va
       aggiunto (con la selezione col rettangolo, il trascinamento e i tasti).
+      SCELTE DELL'UTENTE (3/12/2026, domande-per-domani.txt): D1 un modo della lista in exwin.so (ex_list_set_view, EX_LIST_ICONS),
+      valido per tutti i programmi e la scrivania; D2 due misure, grandi 48 px
+      col nome sotto su due righe e piccole 16 px in colonne; D3 l'elenco dei
+      tipi va bene, e un tipo nuovo si deve poter aggiungere (icona compresa)
+      dalla finestra dei tipi di file dove c'e' l'associazione file-applicazione;
+      D4 la vista si ricorda per tutto il file manager (filemgr.cfg).
 
   144. IL PORTING DI LIBREOFFICE (l'utente, 1/12/2026: "prossimo step della
       coda il porting di libreoffice: clona i sorgenti e procedi con il
@@ -10784,10 +10852,48 @@ tools/netinst/velocita tolto da netinst.
       (tools/gcc-exos/exos.h ed exos64.h), GCC ricostruito a 32 e 64 bit
       DOPO la costruzione di LibreOffice; poi togliere la patch di boost
       (external/boost/exos.patch.0) e riprovare i porting gia' fatti.
-      DOPO: LibreOffice a 32; readline, mpdecimal, uuid per Python (da
-      chiedere); pacchetti [python] [nss] e [libreoffice] (ICU,
+      FATTO (2/12 notte, richiesta dell'utente "_decimal, readline, _uuid,
+      dbm, tkinter"): librerie condivise a 32 e 64 bit con gli archivi
+      verificati - tools/mpdecimal-exos (libmpdec 4.0.1, SHA-256 della
+      pagina di bytereef), tools/readline-exos (8.3 con le patch 001-006,
+      firme GNU), tools/gdbm-exos (1.26 con ndbm, firma di Poznyakoff),
+      tools/libuuid-exos (util-linux 2.42.4, firma di Karel Zak); la libc:
+      dprintf/vdprintf, _SC_HOST_NAME_MAX. CPython ricostruito con
+      --with-system-libmpdec, readline, gdbm:ndbm: _decimal, readline,
+      _uuid, _gdbm, _dbm costruiti a 32 e 64 bit; prove in pyprova.py.
+      TKINTER: da chiedere all'utente (Tk non ha un motore per ExWin: un
+      porting nativo di Tk su ExWin, o altro); Tcl/Tk 9.1.0 scaricati.
+      FATTO (2/12 notte) per LibreOffice: math_errhandling in math.h,
+      EDEADLOCK, getlocalename_l (POSIX 2024) nella libc, tools/libintl-exos
+      (gettext 1.0, firma di Bruno Haible) a 32 e 64 bit; LibreOfficeKit,
+      bridges (USE_DOUBLE_MMAP), oosplash senza X11, svl con curl, il
+      plugin Qt senza OpenGL quando Qt non l'ha (QT_CONFIG(opengl)).
+      FATTO (2/12 notte, dopo): LIBREOFFICE 64 SI COSTRUISCE FINO IN FONDO
+      (make -k FINE 0): utl con -lintl su EXOS; libtiff interna (statica,
+      con zlib) porta -lz a chi la usa (RepositoryExternal.mk); gli
+      eseguibili chiedono main per primi (gb_Executable_TARGETTYPEFLAGS
+      -Wl,-u,main in exos.mk e la riga in unxgcc.mk: main stava in
+      libvclmain.a e libexos_avvio.a lo chiede solo in fondo); cppunit,
+      hunspell, libcmis, libexttextcat, libnumbertext, xmlsec rispacchettati
+      con libtool-exos.sh (cppunit era solo statica senza PIC).
+      tools/libreoffice-exos/prova.sh (instdir + Qt + le librerie per
+      DT_NEEDED su un disco ext2, QEMU 64): "soffice.bin --version" risponde
+      "LibreOfficeDev 26.8.3.1" DENTRO EX-OS. MA --headless --convert-to pdf
+      e --terminate_after_init restano fermi: dopo 10 minuti niente profilo
+      in HOME, registro vuoto anche con SAL_LOG=+INFO+WARN (senza
+      --enable-sal-log i messaggi non ci sono, quindi non dice dove), ps dice
+      soffice "pronto" mentre QEMU sta al 13% (ospite fermo): un filo pronto
+      che non gira sa di scheduler o di un'attesa nel kernel, non di
+      LibreOffice. PROSSIMO PASSO: vedere i fili del processo (dove sta
+      ciascuno, su cosa aspetta) - serve uno strumento (DA CHIEDERE
+      all'utente: un "ps -t <pid>" col punto e la chiamata di ogni filo dal
+      kernel, oppure ricostruire LO con --enable-sal-log); poi la finestra Qt.
+      DOPO: LibreOffice a 32; pacchetti [python] [nss] e [libreoffice] (ICU,
       libharfbuzz-icu, fontconfig, libffi), verifiche di netupdate, icona e
       voce di menu.
+      SCELTE DELL'UTENTE (3/12/2026, domande-per-domani.txt): D17 i fili di un processo e dove dormono
+      in /proc/PID (se non gonfia troppo il kernel), non un gdbserver; D23
+      __unix__ nel GCC dopo LibreOffice, ma anche prima se serve.
 
   143. GESTIONE RISORSE COME IL TASK MANAGER DI WINDOWS 10, E IL TASTO DESTRO
       SULL'OROLOGIO DELLA BARRA (l'utente, 1/12/2026, messa in coda, non
@@ -10814,6 +10920,13 @@ tools/netinst/velocita tolto da netinst.
       le priorita' (il kernel ha nice/priorita' per processo o va aggiunta
       la syscall?); il server dell'ora (pool.ntp.org di serie, scelto
       nella finestra).
+      SCELTE DELL'UTENTE (3/12/2026, domande-per-domani.txt): D5 i driver video misurano il tempo in cui il motore 2D lavora
+      (percentuale come Windows); D6 driver e servizi li termina solo root,
+      l'utente normale solo i programmi che ha avviato lui; D7 Chiudi = la
+      procedura di chiusura del programma (EXM_CLOSE), Termina = kill
+      incondizionato; D8 si' alla syscall delle priorita' (nice/setpriority
+      come POSIX); D9 /bin/ntpdate (SNTP), server di serie pool.ntp.org
+      cambiabile, una volta all'avvio se c'e' la rete, e dalla finestra.
 
   142. RIDIMENSIONARE DA TUTTI I BORDI, COL PUNTATORE GIUSTO (l'utente,
       1/12/2026: "manca la forma del mouse in frecce su e giu', destra e
@@ -11097,6 +11210,8 @@ tools/netinst/velocita tolto da netinst.
       la mano sui collegamenti) a costruzioni finite; la misura secondo lo
       schermo (48 px sopra i 1600?); Qt; il .253 e il portatile.
       STATO: in corso.
+      SCELTE DELL'UTENTE (3/12/2026, domande-per-domani.txt): D14 la misura del puntatore scelta in Impostazioni,
+      di serie 32 px fino a 1600 di larghezza e 48 sopra.
 
   138. VLC DAL MENU APRE SOLO LA FINESTRA APRI, NON LA SUA INTERFACCIA
       (l'utente, 30/11/2026: "vlc quando viene avviato continua a mostrare
@@ -11512,7 +11627,7 @@ tools/netinst/velocita tolto da netinst.
         l'uscita. term prende come argomento il programma da avviare
         (g_prog): serve "/bin/sh -c '<file>; exec sh'" o un'opzione di term
         per lasciare la shell dopo il comando.
-      STATO: in coda, non cominciata.
+      STATO: FATTA il 2/12/2026 con la voce 146 (vedi li').
 
   129. FILE MANAGER: SELEZIONE COL RETTANGOLO DEL MOUSE (26/11/2026, appunto
       dell'utente mentre si lavorava alla voce 123, in coda). L'utente: "va
@@ -11528,7 +11643,17 @@ tools/netinst/velocita tolto da netinst.
       sotto l'ultima riga e a destra delle colonne: forse partire anche da
       una riga tenendo premuto Shift, o col tasto premuto fuori dal nome.
       Da decidere con l'utente dove si comincia il rettangolo.
-      STATO: in coda, non cominciata.
+      SCELTA DELL'UTENTE (2/12/2026): "basta che ci sia uno spazio vuoto dove
+      il mouse puo iniziare oppure dalla dimensione o data" - il rettangolo
+      parte dal vuoto della lista (sotto l'ultima riga, a destra delle
+      colonne) e da una riga fuori dalla prima colonna (Tipo, Dimensione,
+      Data); dalla prima colonna (il nome) resta il trascinamento.
+      FATTA 3/12/2026: exwin.so 0.038 (Lista.elastico_col,
+      ex_list_set_rubber_column; tratteggio a due colori, scorre al bordo,
+      Ctrl aggiunge, clic fermo = una riga sola), filemgr 0.019
+      (ex_list_set_rubber_column(g_elenco, C_TIPO_X): dal vuoto o da Tipo,
+      Dimensione, Data). tools/prova_rettangolo.sh tutto a posto a 32 e 64 bit.
+      STATO: FATTA, provata in QEMU.
 
   128. FILE MANAGER: BARRA DI STRUMENTI A ICONE (26/11/2026, appunto
       dell'utente mentre si lavorava alla voce 123, in coda). L'utente:
@@ -11544,7 +11669,16 @@ tools/netinst/velocita tolto da netinst.
       taglia/copia/elimina senza righe scelte). Icone da disegnare (16 o 24
       pixel) in /exwin/icon/baseapp; se exwin.so non ha un controllo
       "barra di strumenti" conviene farlo li', per gli altri programmi.
-      STATO: in coda, non cominciata.
+      FATTA 3/12/2026: filemgr 0.019 - barra sotto il menu (BARRA_H 26,
+      finestra 466 di altezza): Taglia, Copia, Incolla, Cancella, Nuovo file,
+      Nuova cartella, Cerca, gli stessi comandi dei menu; suggerimento al
+      passaggio (EXM_MOUSE_OVER, ex_show_popup_pointer), spenti quando non c'e'
+      niente da fare. Icone cancella.ico e nuova_cartella.ico nuove in
+      tools/exeditor-icone.py (ora accetta i nomi da rifare). Prova:
+      tools/prova_barra.sh. Domanda D13: altri pulsanti?
+      STATO: FATTA, provata in QEMU.
+      SCELTE DELL'UTENTE (3/12/2026, domande-per-domani.txt): D13 aggiungere Su, Indietro/Avanti, Rinomina,
+      Apri una shell qui e Vista elenco/icone (con la voce 145).
 
   127. TRASCINANDO, LA CARTELLA SOTTO IL PUNTATORE SI ACCENDE (26/11/2026,
       appunto dell'utente mentre si lavorava alla voce 123, in coda).
@@ -11562,7 +11696,16 @@ tools/netinst/velocita tolto da netinst.
       la selezione vera non cambia; si spegne uscendo o lasciando. Probabile
       un controllo in exwin.so (la lista sa chi accetta) piu' una chiamata
       del file manager per dire quali righe sono cartelle.
-      STATO: in coda, non cominciata.
+      FATTA 3/12/2026: exwin.so 0.038 ex_list_set_drop_target (Lista.accetta;
+      la riga sotto il puntatore mentre le righe viaggiano fuori dalla loro
+      lista, colore ext_mescola(accento, campo, 160), spenta al rilascio o
+      tornando dentro); filemgr 0.019 la chiama sull'albero. Prova nella 4a
+      parte di tools/prova_rettangolo.sh (16 pixel accesi) a 32 e 64 bit.
+      Domanda aperta (domande-per-domani.txt D12): aprire da sola una
+      cartella chiusa dopo un secondo, come Windows.
+      STATO: FATTA, provata in QEMU.
+      SCELTE DELL'UTENTE (3/12/2026, domande-per-domani.txt): D12 una cartella chiusa dell'albero si apre da sola
+      dopo un secondo fermo sopra, trascinando, come Windows.
 
   126. FILE MANAGER: "APRI UNA SHELL QUI" (26/11/2026). L'utente: "sul
       file manager bisogna implementare sul tasto destro e aggiungere una
@@ -11860,6 +12003,8 @@ tools/netinst/velocita tolto da netinst.
       - lo stesso guasto di oggi, spostato in giu'.
       Con UTF-8 e TrueType (ex_text_width), provato in QEMU a 1366x768 sui
       pannelli di pm, filemgr, exide.
+      SCELTE DELL'UTENTE (3/12/2026, domande-per-domani.txt): D10 la proposta 1 (una riga: taglio con "..."; due o
+      piu': a capo sulle parole, "..." sull'ultima; EX_NOWRAP).
 
   118. FIREFOX E LE APPLICAZIONI DEL SISTEMA (24/11/2026, appunto
       dell'utente, in coda). L'utente: "firefox non ha applicazioni associate,
@@ -12689,6 +12834,9 @@ tools/netinst/velocita tolto da netinst.
       Poi: filemgr con vista a icone (oltre all'elenco), trascinare fra
       cartelle e scrivania, la scrivania come cartella ~/Desktop.
       In coda, non cominciata.
+      SCELTE DELL'UTENTE (3/12/2026, domande-per-domani.txt): D11 l'utente: "sembra che il problema sia stato
+      risolto tramite altre modifiche, selezione e click funzionano, ma se puoi
+      controllare e' meglio": si misura in QEMU.
 
   107. IL NUOVO NETUPDATE: UN ARCHIVIO NUOVO, PER APPLICAZIONE (l'utente, 20/11
       mattina: "netupdate non leggera' piu il vecchio archivio ma ne cerchera'
@@ -13415,6 +13563,9 @@ tools/netinst/velocita tolto da netinst.
       kernel, prima di SLP_TYP, gli stessi due bit sulle macchine nVidia
       (base dalla FADT + 0x400), oppure un interprete AML per _PTS: da
       decidere con l'utente. Se no: foto della riga "S5 non riuscito".
+      SCELTE DELL'UTENTE (3/12/2026, domande-per-domani.txt): D15 il .253 era acceso: la prova dei due bit adesso,
+      poi i bit nel kernel sulle macchine nVidia; l'interprete AML per _PTS in
+      coda (voce 149) ma da fare il prima possibile.
 
   101. PIU' SCHEDE DI RETE INSIEME, OGNUNA COL SUO DRIVER (l'utente, 17/11, alla
       domanda sulla rete nella voce 24: "hwconfig deve rilevare l'hardware
@@ -13433,6 +13584,8 @@ tools/netinst/velocita tolto da netinst.
       modello trovato e commenta quelli senza scheda. Prova: QEMU con due
       ne2k e una e1000. Fino ad allora `-install` di una seconda scheda la
       scrive nella catena, ma il suo driver trova "rete0" preso ed esce.
+      SCELTE DELL'UTENTE (3/12/2026, domande-per-domani.txt): D16 si comincia nell'ordine della voce, in QEMU con
+      due ne2k e una e1000; DHCP su tutte le schede col cavo.
 
   100. I NIPOTI DI UNA SESSIONE TELNET RESTANO VIVI (17/11, sul .253): chiusa
       la connessione di dmesg-pc.py, telnetd ferma la sua shell ma dmesg -segui,
@@ -13857,6 +14010,8 @@ tools/netinst/velocita tolto da netinst.
          battuto finiva sulla console 5): stessa correzione in
          prova_ridimensiona.sh.
       Stato: in coda.
+      SCELTE DELL'UTENTE (3/12/2026, domande-per-domani.txt): D19 si', /tmp in RAM sul CD live, dimensione scelta in
+      kernel.cfg.
 
   42. GTK 2 E GTK 3 IN EXWIN (l'utente, 29/10: "a me serve GTK2 e 3 su
       exwin e' fattibile ?"). Fattibile: il cancello vero (i thread) e'

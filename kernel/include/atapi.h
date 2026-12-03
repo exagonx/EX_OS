@@ -94,4 +94,11 @@ int atapi_read(int indice, uint32_t lba, uint32_t n, void *buf);
  * montato: qui non si sa nulla dei montaggi. */
 int atapi_vassoio(int indice, int apri);
 
+/* (2/12/2026) A total deadline for what follows, in ms; 0 ends it. Past it
+ * no command goes to any drive (AT_ERRORE): montaggi_automatici sets it
+ * around a CD's mount (mount_attesa of kernel.cfg). atapi_scadenza_passata
+ * says whether it fired. */
+void atapi_scadenza(uint32_t ms);
+int  atapi_scadenza_passata(void);
+
 #endif /* ATAPI_H */

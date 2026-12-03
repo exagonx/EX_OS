@@ -33,7 +33,7 @@
 #include "exinfo.h"
 
 /* +0.001 a ogni modifica: `term -version` la stampa. Vedi EX_VERSIONE in libc.h. */
-#define VERSIONE_APP "0.002"
+#define VERSIONE_APP "0.003"   /* 0.003: term programma argomenti... (ex_terminal_create, voce 146) */
 EX_VERSIONE("term", VERSIONE_APP);
 
 /* ! LA FINESTRA E' UN MULTIPLO ESATTO DELLA CELLA. Il font e' 8x16 e il
@@ -61,6 +61,7 @@ EX_VERSIONE("term", VERSIONE_APP);
 static ExWindow g_f;
 static ExWindow g_t;                  /* il controllo «terminale» */
 static const char *g_prog = "/bin/sh";
+static char *const *g_argv;          /* term prog arg...: the program with its arguments */
 
 #define ID_INFO   1
 
@@ -136,6 +137,7 @@ int main(int argc, char **argv)
     char         titolo[96];
 
     if (argc >= 2) g_prog = argv[1];
+    if (argc >= 3) g_argv = argv + 1;   /* argv ends with 0, as spawn wants */
 
     /* ! LA POSIZIONE LA SCEGLIE IL SERVER, dal 18 agosto 2026. Qui c'era «in
      * mezzo allo schermo», con accanto scritto che due terminali si sarebbero
@@ -173,8 +175,12 @@ int main(int argc, char **argv)
     /* ! IL TITOLO DEL CONTROLLO E' IL PROGRAMMA DA AVVIARE, non un'etichetta:
      * e' la convenzione del controllo «terminale», ed e' scritta in exwin.h
      * accanto all'elenco delle classi. */
-    g_t = ex_create("terminal", g_prog, EX_CHILD,
-                  BORDO, BORDO + MENU_H, AREA_W, AREA_H, g_f, 0, 0);
+    if (g_argv)
+        g_t = ex_terminal_create(g_argv, EX_CHILD,
+                                 BORDO, BORDO + MENU_H, AREA_W, AREA_H, g_f, 0);
+    else
+        g_t = ex_create("terminal", g_prog, EX_CHILD,
+                      BORDO, BORDO + MENU_H, AREA_W, AREA_H, g_f, 0, 0);
     t = g_t;
     if (t == 0) {
         printf("term: non riesco ad avviare %s nella finestra\n", g_prog);

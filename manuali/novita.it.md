@@ -6,6 +6,11 @@
 
 **Indice**
 
+- [Selezione col rettangolo, la cartella che si accende sotto i file trascinati e una barra di strumenti nel file manager (filemgr 0.019, exwin.so 0.038, voci 127, 128, 129) — testato in QEMU](#selezione-col-rettangolo-la-cartella-che-si-accende-sotto-i-file-trascinati-e-una-barra-di-strumenti-nel-file-manager-filemgr-0019-exwinso-0038-voci-127-128-129--testato-in-qemu)
+- [Esegui ed Esegui nella shell nel file manager: un programma o uno script parte dal tasto destro, da solo o in un Terminale che resta aperto (filemgr 0.018, term 0.003, exwin.so 0.037, voce 146) — testato in QEMU](#esegui-ed-esegui-nella-shell-nel-file-manager-un-programma-o-uno-script-parte-dal-tasto-destro-da-solo-o-in-un-terminale-che-resta-aperto-filemgr-0018-term-0003-exwinso-0037-voce-146--testato-in-qemu)
+- [EXCell, il FreeCell di EX-OS, e una festa alla fine di ogni partita vinta (exklondike 0.002, exspider 0.002, voce 147) — testato in QEMU](#excell-il-freecell-di-ex-os-e-una-festa-alla-fine-di-ogni-partita-vinta-exklondike-0002-exspider-0002-voce-147--testato-in-qemu)
+- [Python ha decimal, readline, uuid e dbm; cinque librerie condivise in piu' (mpdecimal, readline, gdbm, libuuid, libintl) — testato in QEMU](#python-ha-decimal-readline-uuid-e-dbm-cinque-librerie-condivise-in-piu-mpdecimal-readline-gdbm-libuuid-libintl--testato-in-qemu)
+- [L'avvio non si ferma piu' su un lettore CD vuoto o muto (kernel 0.376) — testato in QEMU](#lavvio-non-si-ferma-piu-su-un-lettore-cd-vuoto-o-muto-kernel-0376--testato-in-qemu)
 - [Il menu Avvio ad albero (pm 0.034, netupdate 0.057, voce 140) — testato in QEMU e sul PC di prova](#il-menu-avvio-ad-albero-pm-0034-netupdate-0057-voce-140--testato-in-qemu-e-sul-pc-di-prova)
 - [Finestre ridimensionabili da tutti i lati (wserver 0.023, exwin.so 0.036, voce 142) — testato in QEMU](#finestre-ridimensionabili-da-tutti-i-lati-wserver-0023-exwinso-0036-voce-142--testato-in-qemu)
 - [L'albero: voci a rami come il menu Avvio, con cartelle, icone e trascinamento (exwin.so 0.035, voce 140) — testato in QEMU](#lalbero-voci-a-rami-come-il-menu-avvio-con-cartelle-icone-e-trascinamento-exwinso-0035-voce-140--testato-in-qemu)
@@ -287,6 +292,102 @@
 Le voci sono marcate **testato** quando il lavoro è stato verificato girando
 dentro EX-OS, **da testare** quando il codice c'è ma la prova che conta —
 quella sull'hardware o sul caso reale — non è ancora stata fatta.
+
+### Selezione col rettangolo, la cartella che si accende sotto i file trascinati e una barra di strumenti nel file manager (filemgr 0.019, exwin.so 0.038, voci 127, 128, 129) — testato in QEMU
+
+- **Prima**: piu' file si sceglievano solo con Ctrl e Shift e un clic per riga; trascinando file
+  sull'albero delle cartelle non si vedeva dove sarebbero finiti fino al rilascio; ogni comando
+  stava nei menu o nel tasto destro.
+- **Adesso**: nell'elenco dei file, premendo il tasto su uno spazio vuoto, o sulle colonne Tipo,
+  Dimensione o Data, e muovendo il mouse si disegna un rettangolo tratteggiato: le righe che
+  tocca sono scelte (con Ctrl si aggiungono a quelle gia' scelte), e l'elenco scorre quando il
+  rettangolo arriva al bordo. Premendo sul nome si trascinano le righe come prima, e un clic senza
+  muovere sceglie solo quella riga. Mentre si trascinano righe sull'albero, la cartella sotto il
+  puntatore si accende di un colore piu' chiaro della selezione, cosi' si vede dove finiranno.
+  Sotto il menu una barra di strumenti con icone di cristallo: Taglia, Copia, Incolla, Cancella,
+  Nuovo file, Nuova cartella, Cerca; ognuna agisce sulle righe scelte, segnate o sotto il
+  cursore come le voci dei menu, dice il suo nome quando il puntatore ci si ferma ed e' spenta
+  quando non c'e' niente da fare. Per i programmatori: `ex_list_set_rubber_column` (da quale
+  colonna una pressione comincia il rettangolo) ed `ex_list_set_drop_target` (una lista che
+  accende la riga dove arriverebbero le righe trascinate) in exwin.so 0.038, anche in exwin.bi.
+- **Testato in QEMU**: tools/prova_rettangolo.sh (rettangolo dal vuoto in su e dalla colonna Data
+  in giu', un clic su Data sceglie una riga, la cartella dell'albero si accende sotto un file
+  trascinato) e tools/prova_barra.sh (il suggerimento su Cancella, Copia e Incolla in un'altra
+  cartella, Nuova cartella) a 32 e 64 bit.
+- netupdate -verifica avvisa se exwin.so e' di prima della 0.038, il file manager di prima della
+  0.019 o mancano le icone della barra.
+
+### Esegui ed Esegui nella shell nel file manager: un programma o uno script parte dal tasto destro, da solo o in un Terminale che resta aperto (filemgr 0.018, term 0.003, exwin.so 0.037, voce 146) — testato in QEMU
+
+- **Prima**: un programma o uno script `.sh` visto nel file manager si poteva solo aprire col
+  programma del suo tipo; per eseguirlo bisognava aprire una shell e scriverne il percorso.
+- **Ora**: su un file che si puo' eseguire (col bit x, col nome che finisce in `.sh` o un
+  programma ELF) il tasto destro ha due voci in piu' dopo Apri. **Esegui** lo avvia da solo nella
+  sua cartella: un programma della scrivania apre le sue finestre, uno script gira con `/bin/sh`.
+  **Esegui nella shell** apre un Terminale nella cartella del file che lo esegue, scrive
+  `-- fine, codice N --` con come e' finito, e resta aperto con una shell, per leggere cosa ha
+  scritto e andare avanti. Sugli altri file le due voci non ci sono. Per chi programma:
+  `ex_terminal_create` (exwin.so 0.037, anche in exwin.hpp come `Terminal` e in exwin.bi) crea un
+  terminale il cui programma riceve argomenti, e il Terminale li accetta anche lui:
+  `term /bin/sh -c "comando"`.
+- **Testato in QEMU**: tools/prova_esegui.sh tutto a posto a 32 e 64 bit (niente Esegui su un file
+  di testo; Esegui ed Esegui nella shell su uno script, che gira tutte e due le volte nella sua
+  cartella; il Terminale mostra cosa ha scritto e il codice di uscita, e la sua shell risponde dopo
+  nella stessa cartella; nessun guasto).
+- netupdate -verifica dice quando exwin.so e' di prima della 0.037 o il file manager della 0.018.
+
+### EXCell, il FreeCell di EX-OS, e una festa alla fine di ogni partita vinta (exklondike 0.002, exspider 0.002, voce 147) — testato in QEMU
+
+- **Prima**: i giochi di carte erano EXKlondike ed EXSpider, e una partita vinta finiva col
+  dialogo "Hai vinto" e basta.
+- **Ora**: **EXCell**, il solitario FreeCell, in Giochi accanto agli altri con la sua icona di
+  cristallo: quattro celle libere, quattro fondazioni, otto colonne; si spostano piu' carte
+  insieme quante ne permettono le celle e le colonne vuote; le carte sicure vanno da sole sulle
+  fondazioni; partite numerate da 1 a 1000000, le stesse del FreeCell classico (la partita 1
+  comincia con JD 2D 9H JC), F3 per sceglierne una; annulla con Ctrl+Z, statistiche e serie. E
+  **una partita vinta finisce con una festa**, diversa per ogni gioco: in EXKlondike le quattro
+  fondazioni diventano quattro rose di carte che disegnano i petali e volano via; in EXSpider le
+  carte volano in un cerchio che si allarga e spariscono ai bordi; in EXCell le carte si
+  raccolgono al centro, tremano, un lampo, ed esplodono con le scintille. Un clic o un tasto la
+  chiude subito. Il movimento segue l'orologio: un PC lento vede meno fotogrammi della stessa
+  festa, tutta intera. I tre giochi accettano `-festa` (la partita risolta subito, per vedere la
+  festa), EXCell anche `-partita N`.
+- **Testato in QEMU**: tools/prova_festa.sh tutto a posto a 32 e 64 bit (le carte si muovono, si spargono sul tavolo e si fermano sul dialogo; la partita 1 di EXCell con le sue otto colonne; nessun guasto).
+- netupdate -verifica avvisa se manca excell o se EXKlondike/EXSpider sono la 0.001.
+
+### Python ha decimal, readline, uuid e dbm; cinque librerie condivise in piu' (mpdecimal, readline, gdbm, libuuid, libintl) — testato in QEMU
+
+- **Prima**: a CPython 3.15.2 su EX-OS mancavano `_decimal`, `readline`, `_uuid` e `dbm`: le
+  librerie su cui stanno non erano portate.
+- **Ora**: cinque librerie condivise nel sysroot e nel sistema, a 32 e 64 bit, da archivi
+  verificati: **mpdecimal 4.0.1** (libmpdec.so.4, `decimal` alla velocita' del C), **readline
+  8.3** con le sue patch ufficiali (libreadline.so.8, libhistory.so.8: modifica della riga e
+  storia nel prompt di Python), **gdbm 1.26** (libgdbm.so.6 e libgdbm_compat.so.4: `dbm.gnu` e
+  `dbm.ndbm`), **libuuid** di util-linux 2.42.4 (libuuid.so.1: `uuid` senza lanciare programmi) e
+  **libintl** di gettext 1.0 (libintl.so.8, per i programmi che parlano altre lingue; la usa
+  LibreOffice). Le costruiscono tools/mpdecimal-exos, readline-exos, gdbm-exos, libuuid-exos,
+  libintl-exos. La libc ha imparato quello che chiedevano: `dprintf`/`vdprintf`,
+  `sysconf(_SC_HOST_NAME_MAX)`, `getlocalename_l`, `EDEADLOCK`, `math_errhandling`.
+- **Testato in QEMU**: tools/prova_python.sh tutto a posto a 32 e 64 bit, con le prove nuove decimal, readline (storia scritta e riletta), uuid e dbm (gnu e ndbm). Il CD live non ha /tmp: la prova da' TMPDIR sul suo disco.
+
+### L'avvio non si ferma piu' su un lettore CD vuoto o muto (kernel 0.376) — testato in QEMU
+
+- **Prima**: con `/cdrom = cd0` in [mount] di /boot/kernel.cfg il sistema installato poteva
+  restare fermo sul montaggio del CD quando il lettore era vuoto o non rispondeva: visto in
+  VirtualBox senza ISO inserita. Le attese IDE contavano il timer, che dentro il kernel sta fermo
+  a interruzioni spente: un'attesa di 30 secondi poteva durare per sempre.
+- **Ora**: ogni attesa IDE (occupato, dati pronti, DMA) si misura sull'orologio del processore,
+  lo stesso cronometro che gia' usava l'AHCI (kernel/include/crono.h). I montaggi automatici di
+  un CD hanno una scadenza: `mount_attesa = 15` secondi di serie in [kernel] di kernel.cfg. Un
+  lettore che non risponde in tempo viene lasciato stare, il montaggio si salta con una riga nel
+  registro e l'avvio prosegue. Un montaggio tagliato a meta' dalla scadenza si toglie, non resta
+  a meta'. Un lettore vuoto dice "nessun disco nel lettore, montaggio saltato" come prima.
+- **Testato in QEMU** a 64 bit, sistema installato dalla ISO 0.376: lettore IDE vuoto e lettore
+  AHCI vuoto (avvio fino al login), CD inserito (montato), e un CD rallentato a un comando al
+  secondo con `mount_attesa = 1` ("il lettore non ha risposto entro 1 s, montaggio saltato", sia
+  in rdboot sia al PASSO 13d, avvio fino al login). Il blocco di VirtualBox qui non si e'
+  riprodotto: da vedere sul VirtualBox dell'utente.
+- **Se ricapita**: help problemi, "L'AVVIO SI FERMA SUL MONTAGGIO DEL CD".
 
 ### Il menu Avvio ad albero (pm 0.034, netupdate 0.057, voce 140) — testato in QEMU e sul PC di prova
 

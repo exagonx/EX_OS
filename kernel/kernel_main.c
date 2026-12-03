@@ -357,8 +357,30 @@ static void montaggi_automatici(KernelConfig *cfg)
                 else klog(LOG_WARN, "[PASSO 13d] opzione '%s' ignorata", o);
             }
 
+            /* ! A CD HAS A DEADLINE (2/12/2026, the user's VirtualBox stopped
+             * here with the drive empty): mount_attesa seconds, then
+             * skipped and the boot goes on. See atapi_scadenza. */
+            if (dev[0] == 'c' && dev[1] == 'd' && cfg->mount_attesa)
+                atapi_scadenza(cfg->mount_attesa * 1000u);
             r = vfs_mount(dev, cfg->mounts[i].punto, ro);
+            atapi_scadenza(0);
+            /* ! A MOUNT THE DEADLINE CUT IS NOT A MOUNT: iso9660 takes a failed
+             * read of the Joliet descriptor as "no Joliet" and mounted a
+             * volume with the short names (seen with a throttled drive in
+             * QEMU, 2/12/2026). Taken down again, and skipped. */
+            if (r == 0 && dev[0] == 'c' && dev[1] == 'd' && atapi_scadenza_passata()) {
+                vfs_umount(cfg->mounts[i].punto);
+                r = -1;
+            }
             if (r == 0) { fatti++; continue; }
+            if (dev[0] == 'c' && dev[1] == 'd' && atapi_scadenza_passata()) {
+                klog(LOG_WARN, "[PASSO 13d] '%s' su '%s': il lettore non ha "
+                     "risposto entro %u s, montaggio saltato (mount_attesa "
+                     "in kernel.cfg)", cfg->mounts[i].dev,
+                     cfg->mounts[i].punto, cfg->mount_attesa);
+                saltati++;
+                continue;
+            }
 
             /* UN LETTORE VUOTO NON E' UN PROBLEMA, ed e' l'unico caso in
              * cui questo passo tace invece di avvisare.

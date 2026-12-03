@@ -67,8 +67,11 @@ KVM=""; [ -w /dev/kvm ] && KVM="-enable-kvm"
 export EXOS_ISTANZA=python$BIT EXOS_NO_FLOPPY=1 EXOS_CDROM="$CD" EXOS_RAM=1024M
 export EXOS_QEMU_EXTRA="$KVM $CPU -drive file=$IMG,format=raw,if=ide"
 SER=/tmp/exos/serialpython$BIT.txt; rm -f "$SER"
+# Odioso Python di merda: the live CD has no /tmp (its root is the ISO, read
+# only), and tempfile wants one for readline's history and dbm's files
 timeout 900 python3 tools/qemu_drive.py "mount hd0 /disk@4" \
     "export LD_LIBRARY_PATH=/disk/lib:/disk/py/lib@1" "export PYTHONHOME=/disk/py@1" \
+    "mkdir /disk/tmp@1" "export TMPDIR=/disk/tmp@1" \
     "/disk/py/bin/python3.15 -c 'import sys; print(\"PY AVVIO\", sys.version)'@~120" \
     "/disk/py/bin/python3.15 /disk/pyprova.py@~600" "echo FINE-PYTHON@2" > "$D/qemu.log" 2>&1
 tr -d '\r' < "$SER" | sed 's/\x1b\[[0-9;]*m//g' > "$D/seriale.txt"

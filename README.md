@@ -4,7 +4,7 @@
 
 **Download the ISOs:** <http://exagonx.altervista.org/exos>
 
-**Version:** 0.375
+**Version:** 0.376
 **Author:** Graziano Falcone <exagonx@hotmail.com>
 **License:** GNU General Public License v2 (GPL-2.0)
 **Architecture:** x86 32-bit (Pentium MMX and up) and x86-64, from the same sources
@@ -120,14 +120,14 @@ Inside EX-OS the same manuals are in `/doc/manuali` (from the CD:
 
 ## Latest changes
 
+- [Selecting with a rectangle, the lit folder and a tool bar in the file manager](manuali/novita.md#selecting-with-a-rectangle-the-folder-that-lights-up-under-dragged-files-and-a-tool-bar-in-the-file-manager-filemgr-0019-exwinso-0038-voci-127-128-129--tested-in-qemu) — *tested in QEMU*
+- [Esegui and Esegui nella shell in the file manager's right button](manuali/novita.md#esegui-and-esegui-nella-shell-in-the-file-manager-a-program-or-a-script-runs-from-the-right-button-alone-or-in-a-terminale-that-stays-open-filemgr-0018-term-0003-exwinso-0037-voce-146--tested-in-qemu) — *tested in QEMU*
+- [EXCell (FreeCell) and the celebrations of a won game](manuali/novita.md#excell-freecell-for-ex-os-and-a-celebration-at-the-end-of-every-won-game-exklondike-0002-exspider-0002-voce-147--tested-in-qemu) — *tested in QEMU*
+- [Python gets decimal, readline, uuid and dbm (mpdecimal, readline, gdbm, libuuid, libintl)](manuali/novita.md#python-gets-decimal-readline-uuid-and-dbm-five-shared-libraries-more-mpdecimal-readline-gdbm-libuuid-libintl--tested-in-qemu) — *tested in QEMU*
+- [The boot no longer stops on an empty or silent CD drive (kernel 0.376)](manuali/novita.md#the-boot-no-longer-stops-on-an-empty-or-silent-cd-drive-kernel-0376--tested-in-qemu) — *tested in QEMU*
 - [The Start menu as a tree](manuali/novita.md#the-start-menu-as-a-tree-pm-0034-netupdate-0057-voce-140--tested-in-qemu-and-on-the-test-pc) — *tested in QEMU and on the test PC*
 - [Resizing from every side](manuali/novita.md#windows-resizable-from-every-side-wserver-0023-exwinso-0036-voce-142--tested-in-qemu) — *tested in QEMU*
 - [The tree: branching items with folders and drag and drop (exwin.so 0.035)](manuali/novita.md#the-tree-branching-items-like-the-start-menu-with-folders-icons-and-drag-and-drop-exwinso-0035-voce-140--tested-in-qemu) — *tested in QEMU*
-- [Grids connect to MariaDB and CSV files (exdb.so)](manuali/novita.md#grids-connect-to-mariadb-and-to-csv-files-the-password-outside-the-program-exdbso-voce-141--tested-in-qemu) — *tested in QEMU*
-- [The grid: rows and columns like a spreadsheet, also in exide (exwin.so 0.034)](manuali/novita.md#the-grid-rows-and-columns-like-a-spreadsheet-in-desktop-programs-and-in-exide-exwinso-0034-exide-0031-voce-141--tested-in-qemu) — *tested in QEMU*
-- [A driver that execs gives the hardware back; port windows with no fixed number (kernel 0.375)](manuali/novita.md#a-driver-that-execs-gives-the-hardware-back-port-windows-have-no-fixed-number-any-more-kernel-0375--tested-in-qemu) — *tested in QEMU*
-- [Gmail login in Exbird opens in the browser; Exilla opens web addresses (netupdate 0.055)](manuali/novita.md#gmail-login-in-exbird-opens-in-the-browser-web-addresses-go-to-the-chosen-program-exilla-when-installed-netupdate-0055--to-be-tested) — *to be tested*
-- [res_query and libresolv: MX, SRV, TXT records; Exbird's account wizard works](manuali/novita.md#res_query-and-liblibresolvso2-dns-records-beyond-addresses-mx-srv-txt-exbirds-account-wizard-no-longer-spins-forever--tested-in-qemu) — *tested in QEMU*
 
 All the others, newest first: [What's new](manuali/novita.md).
 

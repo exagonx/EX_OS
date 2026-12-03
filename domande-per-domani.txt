@@ -1,0 +1,269 @@
+DOMANDE PER DOMANI (3/12/2026) - una per voce della coda
+==========================================================
+Rispondi accanto a ogni domanda (basta il numero dell'opzione, o "consiglio").
+Le voci che posso fare da solo sono in fondo, con quello che faro'.
+
+---------------------------------------------------------------------------
+VOCE 145 - FILE MANAGER: VISTA A ICONE
+---------------------------------------------------------------------------
+D1. Dove si fa la vista a icone?
+    Esempio: oggi l'elenco del file manager e' il controllo "lista" di
+    exwin.so; la vista a icone puo' essere un modo nuovo di quella lista o un
+    disegno fatto dal solo file manager.
+    1) Un modo della lista in exwin.so (ex_list_set_view(lista, EX_LIST_ICONS)):
+       rettangolo, trascinamento, tasti, selezione multipla gia' fatti valgono
+       anche li'; exide e ogni programma possono usarla (anche la scrivania,
+       voce 108).
+       PRO: una volta sola per tutti. CONTRO: piu' lavoro adesso (le frecce
+       sinistra/destra, le righe che vanno a capo con la larghezza).
+    2) Solo dentro filemgr.
+       PRO: piu' corta. CONTRO: la scrivania e gli altri la rifanno da capo.
+    CONSIGLIO: 1.
+    Risposta: Modo 1 ( Un modo della lista in exwin.so)
+
+D2. Le misure delle icone: quali?
+    1) Due: grandi (48 px, nome sotto su due righe) e piccole (16 px accanto
+       al nome, in colonne come "Elenco" di Esplora risorse).
+    2) Tre come Windows 10: 32, 48, 96.
+    3) Una sola, 48.
+    CONSIGLIO: 1 (le icone di cristallo ci sono a 64 e 128: 48 si ricava bene,
+    16 sta gia' nell'elenco di oggi).
+    Risposta: 1 due grandi e piccole
+
+D3. I tipi di file che hanno un'icona propria (stile di cristallo, disegnate
+    da uno script come tools/icone-cristallo.py). Proposta:
+    cartella, file generico, testo (.txt .md .cfg), sorgente (.c .h .cpp .py
+    .sh .asm .bas), immagine (.png .jpg .bmp .ico .gif), audio (.mp3 .ogg
+    .wav .flac), video (.mp4 .mkv .avi .webm), documento (.odt .doc .docx
+    .rtf), foglio (.ods .xls .xlsx .csv), presentazione (.odp .ppt .pptx),
+    pdf, archivio (.zip .tar .gz .xz .iso), eseguibile (ELF), libreria (.so),
+    pagina web (.html).
+    Il tipo si decide con l'estensione, e per gli eseguibili guardando il file
+    (come fa gia' Esegui). Va bene l'elenco? Ne aggiungi o togli?
+    Risposta: Va bene  l'elenco sarebbe comodo se fosse implementabile se un giorno ci fosse un nuovo tipo si dovrebbe poter aggiungere dalla finestra opzioni tipi di file dove ce l'associazione file applicazione
+
+D4. La vista scelta si ricorda:
+    1) per tutto il file manager (in filemgr.cfg). PRO: semplice.
+    2) per ogni cartella, come Windows. CONTRO: un file nascosto in ogni
+       cartella o un elenco in ~/.exwin che cresce.
+    CONSIGLIO: 1.
+    Risposta: Per tutto il file manager proposta 1
+
+---------------------------------------------------------------------------
+VOCE 143 - GESTIONE RISORSE E TASTO DESTRO SULL'OROLOGIO
+---------------------------------------------------------------------------
+D5. L'uso della GPU: i driver sis, nv40, nv50 oggi non lo contano.
+    1) I driver misurano il tempo in cui il motore 2D lavora (percentuale come
+       Windows). PRO: un numero vero. CONTRO: ogni driver video da toccare.
+    2) Solo la memoria video usata. PRO: subito. CONTRO: non dice quanto lavora.
+    3) Niente GPU per adesso, la colonna arriva dopo.
+    CONSIGLIO: 2 subito, 1 driver per driver dopo.
+    Risposta: Scelta 1 I driver misurano il tempo in cui il motore 2D lavora
+
+D6. Chi puo' terminare driver e servizi?
+    1) Solo root (come kill oggi); l'utente normale solo i suoi programmi.
+    2) Tutti. CONTRO: un utente spegne la rete o il disco di tutti.
+    CONSIGLIO: 1.
+    Risposta: proposta 1 solo root mentre l'utente normale puo terminare solo i suoi che ha avviato
+
+D7. "Chiudi" e "Termina": va bene come Windows?
+    Chiudi = chiede al programma di chiudersi (EXM_CLOSE: puo' chiedere di
+    salvare); Termina = kill subito. Si/no.
+    Risposta:Esatto Chiudi avvia la procedura di chiusura del programma, Termina fa il kill incondizionato.
+
+D8. Le priorita': il kernel ha una priorita' per processo che si possa
+    cambiare da fuori? Se manca va aggiunta la syscall (nice/setpriority come
+    POSIX). Va bene aggiungerla? Si/no.
+    Risposta:Si va benissimo
+
+D9. L'ora dalla rete: serve un client SNTP (non c'e').
+    1) Un comando /bin/ntpdate (sntp) e la finestra dell'orologio lo chiama;
+       server di serie pool.ntp.org, cambiabile; all'avvio una volta, se la
+       rete c'e'.
+    2) Solo a mano dalla finestra.
+    CONSIGLIO: 1.
+    E il fuso: oggi EX-OS tiene l'ora del BIOS come ora locale? Se si, la
+    regione serve solo a mostrare l'ora giusta dopo un SNTP (che da' UTC).
+    Risposta: Usa consigliato 1
+
+---------------------------------------------------------------------------
+VOCE 119 - ETICHETTE COL TESTO PIU' LUNGO DEL LORO SPAZIO
+---------------------------------------------------------------------------
+D10. La proposta scritta nella voce:
+    1) Etichetta alta una riga: il testo si taglia con "..."; alta due righe o
+       piu': a capo sulle parole di serie, "..." sull'ultima se non basta;
+       EX_NOWRAP per chi vuole il taglio anche su piu' righe.
+       PRO: dove il testo ci sta non cambia niente; dove non ci sta smette di
+       scrivere sopra gli altri controlli.
+    2) A capo sempre: il testo in piu' cade sotto e copre il controllo di
+       sotto (lo stesso guasto di oggi, spostato in giu').
+    CONSIGLIO: 1.
+    Risposta:Consiglio 1
+
+---------------------------------------------------------------------------
+VOCE 108 - ICONE DELLA SCRIVANIA LENTE AL CLIC
+---------------------------------------------------------------------------
+D11. Prima misuro dove va il tempo (lo faccio da solo in QEMU). Se il tempo e'
+    nell'avvio di filemgr:
+    1) La scrivania la disegna filemgr (un processo solo, come Explorer): un
+       doppio clic apre una finestra nello stesso processo, subito.
+       PRO: veloce, trascinare fra scrivania e cartelle viene da se'.
+       CONTRO: se filemgr si chiude male, sparisce anche la scrivania (va
+       rilanciato da pm come fa Windows con Explorer).
+    2) pm tiene la scrivania e filemgr resta un programma a parte, piu'
+       leggero all'avvio.
+    CONSIGLIO: 1, dopo la vista a icone (voce 145, D1 opzione 1).
+    Risposta: Sembra che il problema sia stato risolto tramite altre modifiche e correzioni attualmente selezione e click funzionano ma se puoi controllare è meglio
+
+---------------------------------------------------------------------------
+VOCE 127 - LA CARTELLA SOTTO IL PUNTATORE SI ACCENDE (fatta, una domanda)
+---------------------------------------------------------------------------
+D12. Trascinando sopra una cartella chiusa dell'albero (col "+"):
+    1) dopo un secondo fermo si apre da sola, come Windows. PRO: si arriva in
+       fondo all'albero senza lasciare. CONTRO: l'albero si muove sotto il
+       puntatore.
+    2) resta chiusa.
+    CONSIGLIO: 1.
+    Risposta: Accetto il consiglio 1
+
+---------------------------------------------------------------------------
+VOCE 128 - BARRA DI STRUMENTI (fatta, una domanda)
+---------------------------------------------------------------------------
+D13. Oggi: Taglia, Copia, Incolla | Cancella | Nuovo file, Nuova cartella |
+    Cerca, coi suggerimenti al passaggio. Ne vuoi altri? (Su, Indietro/Avanti,
+    Rinomina, Vista elenco/icone quando c'e' la 145, Apri una shell qui.)
+    Risposta: si aggiungi le altre voci
+
+---------------------------------------------------------------------------
+VOCE 139 - PUNTATORI DI CRISTALLO
+---------------------------------------------------------------------------
+D14. La misura secondo lo schermo:
+    1) 32 px fino a 1600 di larghezza, 48 sopra (disegni ingranditi dallo
+       stesso script). 2) Sempre 32. 3) Scelta in Impostazioni.
+    CONSIGLIO: 3 con 1 come valore di serie.
+    Risposta: Accetto il consiglio 3
+
+---------------------------------------------------------------------------
+VOCE 102 - shutdown NON SPEGNE IL .253 (serve che tu sia davanti)
+---------------------------------------------------------------------------
+D15. Quando puoi stare davanti al .253 per riaccenderlo? La prova e' pronta
+    (due bit con sonda.drv, poi shutdown). Se si spegne:
+    1) il kernel mette gli stessi due bit prima dello spegnimento sulle
+       macchine nVidia. PRO: piccolo, subito. CONTRO: vale solo per quel
+       chipset.
+    2) un interprete AML per _PTS (come Linux). PRO: vale per tutte le
+       macchine. CONTRO: grande (settimane).
+    CONSIGLIO: 1 adesso, 2 in coda.
+    Risposta:Attualmente è acceso fai 1 adesso e metti in coda il 2 ma da procedere il prima possibile 
+
+---------------------------------------------------------------------------
+VOCE 101 - PIU' SCHEDE DI RETE INSIEME
+---------------------------------------------------------------------------
+D16. Posso cominciare (in QEMU con due ne2k e una e1000) nell'ordine scritto
+    nella voce: driver che guidano tutte le loro schede (rete0, rete1...),
+    ip.drv con piu' interfacce e un solo gateway, dhcp/ipcfg per interfaccia,
+    hwconfig che scrive un driver per modello? E il DHCP:
+    1) su tutte le schede col cavo. 2) solo sulla prima, le altre da ipcfg.
+    CONSIGLIO: 1.
+    Risposta:accetto il consiglio 1
+
+---------------------------------------------------------------------------
+LE DOMANDE RIMASTE DAI GIORNI SCORSI
+---------------------------------------------------------------------------
+D17. LibreOffice fermo dopo "pronto": per vedere dove stanno i suoi fili
+    serve uno strumento che stampi i fili di un processo e dove sono fermi
+    (come "gdb thread apply all bt" o /proc/PID/task/*/stack di Linux).
+    1) Un comando nel kernel/procfs: /proc/PID/fili con lo stato e
+       l'indirizzo dove dorme ogni filo. 2) Un gdbserver minimo (piu' grande).
+    CONSIGLIO: 1.
+    Risposta: Se non aumenta eccessivamente il volume del kernel preferisco il comando nel kernel/procfs gdbserver minimo
+    
+D19. /tmp in RAM sul CD live (oggi il CD live non ha /tmp: le prove usano
+    TMPDIR=/disk/tmp). 1) Si', un ramdisk di dimensione scelta in kernel.cfg.
+    2) No. CONSIGLIO: 1.
+    Risposta: accetto il consiglio 1
+    
+D20. VOCE 103: LE TRE DECISIONI RIMASTE (spiegate meglio, come chiesto)
+
+  D20a. DUE PROGRAMMI CHE SCRIVONO NELLO STESSO FILE MAPPATO (MAP_SHARED)
+    Il problema, con un esempio: Exbird e Exilla (o due copie di sqlite3)
+    aprono lo stesso database in modo WAL. SQLite mette un file piccolo,
+    places.sqlite-shm, in memoria con mmap(MAP_SHARED) e lo usa come
+    lavagna comune: chi scrive segna li' "la pagina 12 e' cambiata", e
+    l'altro processo lo legge subito senza passare dal disco. Su Linux le
+    due mmap sono LA STESSA memoria fisica. Su EX-OS oggi ognuna e' una
+    COPIA del file, che torna su disco solo a msync/munmap: il secondo
+    programma non vede la lavagna del primo, e il database puo' rovinarsi
+    o restare "occupato" (NS_ERROR_STORAGE_BUSY visto in Exbird). Dentro un
+    solo processo non succede (misurato con tools/prove/sqliteio.c). Lo
+    stesso limite ha fatto togliere a LibreOffice il suo "doppio mmap"
+    (voce 144) e lo incontreranno PostgreSQL, i database di Qt, chi usa
+    memoria condivisa via file.
+    A) NEL KERNEL, COME LINUX: ogni file aperto ha UN oggetto con le sue
+       pagine in memoria (la "page cache"); mmap MAP_SHARED mette quelle
+       pagine, le stesse, nei due processi; read e write passano dalle
+       stesse pagine (chi legge con read vede quello che l'altro ha scritto
+       nella mmap); le pagine sporche tornano su disco a msync, a munmap,
+       alla chiusura e ogni tanto da sole. Va rifatta la filecache del
+       kernel (oggi e' una fotografia del file con chiave nome+dimensione+
+       data: ogni scrittura ne fa una nuova).
+       PRO: corretto per tutti i programmi, di oggi e futuri, senza toccarli;
+       anche piu' veloce (un file letto da due programmi sta in RAM una
+       volta). CONTRO: lavoro grosso nel kernel (una-due settimane), da
+       provare bene con ext4 e i dischi veri (rischio di perdere dati se
+       sbagliato: prove con e2fsck dopo ogni giro).
+    B) NELLA LIBC: la libc finge la condivisione copiando avanti e indietro.
+       Funziona solo dentro un processo: e' un ripiego, vietato dalla tua
+       regola "niente ripieghi".
+    C) NON FARE NIENTE: i due programmi sullo stesso database restano
+       rischiosi.
+    CONSIGLIO: A.
+
+  D20b. LE FUNZIONI SPENTE NEI MOZCONFIG DI EXILLA ED EXBIRD
+    Esempio: un video di YouTube in Exilla non ha audio, perche' Exilla e'
+    costruito con --disable-audio-backends (copiato dai primi tentativi,
+    prima della regola "mai spegnere funzioni"). Sono spente: audio,
+    parental controls, sandbox, webrtc (videochiamate), accessibilita'
+    (lettori di schermo). Ognuna vuole qualcosa da EX-OS:
+      - audio: un backend cubeb (la libreria audio di Firefox) che parli
+        con exsuono/ac97 (il driver c'e'). Medio.
+      - parental controls: quasi niente, una risposta "non attivi". Piccolo.
+      - sandbox: il kernel deve poter limitare le syscall di un processo
+        (come seccomp di Linux). Grande.
+      - webrtc: rete UDP (c'e') e la webcam/microfono (driver da fare).
+        Grande.
+      - accessibilita': un bus per i lettori di schermo (ATK/AT-SPI non
+        c'e'). Grande.
+    CONSIGLIO: in quest'ordine: audio, parental controls, sandbox, webrtc,
+    accessibilita'. Va bene l'ordine? Ne togli qualcuna?
+
+  D20c. LO STATO DELLA RETE PER FIREFOX (netlink)
+    Esempio: stacchi il cavo e lo riattacchi, o il DHCP cambia indirizzo;
+    Firefox su Linux lo sa subito (riprova le pagine, chiude le connessioni
+    morte) perche' ascolta il kernel con una presa AF_NETLINK. Su EX-OS non
+    lo sa: aspetta che le connessioni scadano da sole (decine di secondi).
+    A) AF_NETLINK nel kernel. CONTRO: la rete di EX-OS non e' nel kernel
+       (sta in ip.drv): il kernel dovrebbe chiedere tutto a ip.drv.
+    B) Nella libc: socket(AF_NETLINK) apre un canale verso ip.drv, che
+       risponde con gli elenchi (schede, indirizzi, rotte) e avvisa quando
+       dhcp/ifconfig/route cambiano qualcosa; il descrittore si sveglia nel
+       poll come una presa vera. Stessa strada delle prese TCP di oggi.
+    In tutti e due i casi Firefox vede netlink esattamente come su Linux.
+    CONSIGLIO: B (coerente con come EX-OS fa gia' la rete). Si lega alla
+    voce 101 (piu' schede): ip.drv con piu' interfacce sapra' gia' dire
+    quali ci sono.
+
+D23. __unix__ nel GCC di EX-OS dopo LibreOffice (voce 144): procedo quando
+    LibreOffice converte un documento?
+    Risposta:si ma anche prima se è necessario
+
+---------------------------------------------------------------------------
+QUELLO CHE FACCIO DA SOLO (niente domande)
+---------------------------------------------------------------------------
+- 136 disco lento in QEMU: la stessa prova con un'ISO vecchia da git, per
+  capire se cambia EX-OS o QEMU.
+- 108: la misura del tempo fra il doppio clic e la finestra.
+- Il CD strumenti a 32 bit prende libgcc_s/libstdc++ dal sysroot semplice
+  (lo stesso errore corretto in mktools64.sh): lo correggo nel Makefile.
+- 137, 113, 110: aspettano te (accesso Google dal .253, la segnalazione a
+  Mozilla da inviare, piu' agenti rimandata da te).

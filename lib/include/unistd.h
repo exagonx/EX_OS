@@ -53,6 +53,12 @@
 #define _POSIX_MONOTONIC_CLOCK  200809L   /* CLOCK_MONOTONIC */
 #define _POSIX_THREADS          200809L   /* pthread (tappa 1 di Exilla) */
 #define _POSIX_SEMAPHORES       200809L   /* <semaphore.h> */
+/* mmap, munmap, msync on files (1 December 2026, LibreOffice: orcus reads
+ * files through boost.interprocess file_mapping).
+ * ! Two WRITABLE MAP_SHARED mappings of one file in two processes are not
+ * yet the same memory (voce 103, the user's decision: pages in the kernel);
+ * read-only and within one process it is as POSIX says. */
+#define _POSIX_MAPPED_FILES     200809L
 /* (19/11/2026, voce 105) pthread_condattr_setclock and clock_nanosleep;
  * posix_spawn in <spawn.h> */
 #define _POSIX_CLOCK_SELECTION  200809L

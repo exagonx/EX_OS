@@ -16,6 +16,8 @@
  *     dmesg -u         solo gli ultimi
  *     dmesg PAROLA     solo le righe che contengono PAROLA
  *     dmesg -segui     avvisi ed errori man mano che arrivano
+ *     dmesg -salva[:S] [FILE]   l'avvio e gli ultimi su disco (0.004)
+ *     dmesg -install / -remove  -salva a ogni accensione, in avvio.sh
  *
  * -segui is for a machine that may lose its disk: it asks for nothing after
  * the first round, so it goes on printing when no program can be loaded.
@@ -31,7 +33,7 @@
 #include "libc.h"
 
 /* +0.001 a ogni modifica: `dmesg -version` la stampa. */
-EX_VERSIONE("dmesg", "0.003");
+EX_VERSIONE("dmesg", "0.004");
 
 #define ZONA 32768
 
@@ -69,6 +71,66 @@ static void stampa(int n, const char *parola)
     }
 }
 
+/* (0.004; the user, 3/12/2026: "vedo dei messaggi [WARN], possono essere
+ * memorizzati in un log di avvio cosi' che tu li possa analizzare?") the
+ * kernel's zones live in RAM and die with the machine: -salva writes them to
+ * a file, the previous one kept as FILE.1, so two boots can be compared.
+ * stdout goes to the file, so stampa() serves both. */
+#define LOG_AVVIO "/boot/avvio.log"
+
+static int salva(const char *file, int attesa)
+{
+    char vecchio[256];
+    int  fd, n;
+
+    if (attesa > 0) sleep((unsigned int)attesa);    /* late drivers have their say */
+    snprintf(vecchio, sizeof(vecchio), "%s.1", file);
+    unlink(vecchio);
+    rename(file, vecchio);
+    fd = open(file, O_WRONLY | O_CREAT | O_TRUNC, 0600);   /* root's: addresses, names */
+    if (fd < 0) {
+        printf("dmesg: non riesco a scrivere %s (errno %d).\n", file, errno);
+        return 1;
+    }
+    fflush(stdout);
+    if (dup2(fd, 1) < 0) { close(fd); return 1; }
+    close(fd);
+    n = klog_leggi(g_buf, ZONA, 0);
+    if (n < 0) { printf("dmesg: registro del kernel non leggibile (%d)\n", n); return 1; }
+    stampa(n, NULL);
+    n = klog_leggi(g_buf, ZONA, 1);
+    if (n > 0) {
+        printf("----- gli ultimi messaggi -----\n");
+        stampa(n, NULL);
+    }
+    fflush(stdout);
+    return 0;
+}
+
+/* -install / -remove: the block in /boot/avvio.sh (avvio_blocco, libc), kept
+ * by hwconfig when it rewrites the file. '&' and 30 s: the boot does not wait,
+ * and what the drivers started with '&' say in their first seconds is in. */
+static int installa(int togli)
+{
+    int rc;
+
+    if (getuid() != 0) { printf("dmesg: -install e -remove solo da root.\n"); return 1; }
+    rc = avvio_blocco("dmesg", NULL);
+    if (rc == 0 && !togli)
+        rc = avvio_blocco("dmesg",
+                          "# I messaggi del kernel di questo avvio in /boot/avvio.log (quelli\n"
+                          "# dell'avvio prima in avvio.log.1), 30 secondi dopo, in sottofondo.\n"
+                          "# `dmesg -remove` toglie questo blocco.\n"
+                          "dmesg -salva:30 &\n");
+    if (rc < 0) {
+        printf("dmesg: non riesco a scrivere /boot/avvio.sh (errno %d).\n", errno);
+        return 1;
+    }
+    printf(togli ? "dmesg: niente piu' registro dell'avvio su disco.\n"
+                 : "dmesg: a ogni accensione i messaggi in " LOG_AVVIO " (/boot/avvio.sh).\n");
+    return 0;
+}
+
 /* The ring is rewritten as it fills, so what is new is what follows the end of
  * the previous reading. */
 static void segui(const char *parola)
@@ -101,15 +163,24 @@ int main(int argc, char **argv)
     int avvio = 1, ultimi = 1, segue = 0, i, n;
 
     for (i = 1; i < argc; i++) {
+        if (strcmp(argv[i], "-install") == 0) return installa(0);
+        if (strcmp(argv[i], "-remove") == 0)  return installa(1);
+        if (strncmp(argv[i], "-salva", 6) == 0 && (argv[i][6] == 0 || argv[i][6] == ':')) {
+            return salva(i + 1 < argc ? argv[i + 1] : LOG_AVVIO,
+                         argv[i][6] == ':' ? atoi(argv[i] + 7) : 0);
+        }
         if (strcmp(argv[i], "-segui") == 0)  { segue = 1; }
         else if (strcmp(argv[i], "-a") == 0) ultimi = 0;
         else if (strcmp(argv[i], "-u") == 0) avvio = 0;
         else if (argv[i][0] == '-') {
             printf("uso: dmesg [-a | -u | -segui] [PAROLA]\n");
+            printf("     dmesg -salva[:SECONDI] [FILE]    dmesg -install | -remove\n");
             printf("  -a      solo quel che il kernel ha detto all'avvio\n");
             printf("  -u      solo gli ultimi messaggi\n");
             printf("  -segui  avvisi ed errori man mano che arrivano\n");
-            printf("  PAROLA  solo le righe che la contengono\n");
+            printf("  PAROLA  solo le righe che la contengono (WARN: gli avvisi)\n");
+            printf("  -salva  avvio e ultimi in FILE (" LOG_AVVIO ", il vecchio in .1),\n"
+                   "          dopo SECONDI; -install lo fa a ogni accensione\n");
             return 2;
         } else parola = argv[i];
     }

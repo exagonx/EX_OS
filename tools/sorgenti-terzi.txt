@@ -53,3 +53,15 @@ libffi|https://github.com/libffi/libffi.git|^v[0-9]+\.[0-9]+\.[0-9]+$|s/^v//|-|l
 # here. NSPR's EX-OS port comes from Exilla (firefox-main/nsprpub)
 nss|https://github.com/nss-dev/nss.git|^NSS_3_[0-9]+(_[0-9]+)?_RTM$|s/^NSS_//;s/_RTM$//;s/_/./g|-|nss
 nspr|https://github.com/mozilla/nspr.git|^NSPR_4_[0-9]+(_[0-9]+)?_RTM$|s/^NSPR_//;s/_RTM$//;s/_/./g|-|nspr
+# Odioso Python di merda (2/12/2026, the user's list "_decimal, readline,
+# _uuid, dbm, tkinter"): readline (GNU, .sig with gnu-keyring.gpg, plus the
+# official patches readline83-NNN), gdbm (.sig, KEYS from keys.openpgp.org),
+# util-linux for libuuid (.tar.sign over the tar, KEYS from kernel.org's
+# pgpkeys). mpdecimal has no public git: its version and SHA-256 are read by
+# hand on https://www.bytereef.org/mpdecimal/download.html (see
+# tools/mpdecimal-exos/costruisci.sh). gettext (libintl, LibreOffice): .sig
+# with the current gnu-keyring.gpg.
+readline|https://git.savannah.gnu.org/git/readline.git|^readline-[0-9]+\.[0-9]+$|s/^readline-//|https://ftp.gnu.org/gnu/readline/readline-@V@.tar.gz
+gdbm|https://git.savannah.gnu.org/git/gdbm.git|^v[0-9]+\.[0-9]+(\.[0-9]+)?$|s/^v//|https://ftp.gnu.org/gnu/gdbm/gdbm-@V@.tar.gz
+libuuid|https://github.com/util-linux/util-linux.git|^v[0-9]+\.[0-9]+(\.[0-9]+)?$|s/^v//|-
+libintl|https://git.savannah.gnu.org/git/gettext.git|^v[0-9]+\.[0-9]+(\.[0-9]+)?$|s/^v//|https://ftp.gnu.org/gnu/gettext/gettext-@V@.tar.xz

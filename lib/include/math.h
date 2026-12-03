@@ -84,6 +84,13 @@ extern "C" {
 #define FP_ILOGB0       (-2147483647)
 #define FP_ILOGBNAN     2147483647
 
+/* How errors are told (C99 7.12; 2/12/2026, LibreOffice's sc): openlibm,
+ * like FreeBSD's msun, raises the floating point exceptions (fenv.h) and
+ * does not set errno - the answer is MATH_ERREXCEPT, as openlibm says. */
+#define MATH_ERRNO       1
+#define MATH_ERREXCEPT   2
+#define math_errhandling MATH_ERREXCEPT
+
 #define fpclassify(x)   __builtin_fpclassify(FP_NAN, FP_INFINITE, FP_NORMAL, \
                                              FP_SUBNORMAL, FP_ZERO, (x))
 #define isfinite(x)     __builtin_isfinite(x)

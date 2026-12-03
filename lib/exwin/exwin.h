@@ -197,6 +197,11 @@ typedef long (*ExWindowProc)(ExWindow, unsigned int, unsigned int, long);
  * ============================================================================= */
 #define EXM_KEY_DOWN      0x0018
 #define EXM_KEY_UP        0x0019
+/* (exwin.so 0.038) rows dragged from a list have rested a second on a row of
+ * a list that accepts them (ex_list_set_drop_target): wp = that list's id,
+ * lp = the row. The file manager opens the closed folder there, as Windows
+ * does; the rows are still travelling, EXM_DROP comes at the release. */
+#define EXM_DROP_HOVER    0x001A
 
 typedef struct {
     unsigned int code;      /* the same as EXM_KEY's wp: char or KBD_K_*,
@@ -420,6 +425,14 @@ const char  *ex_tema_nome(void);     /* "classico" */
 ExWindow ex_create(const char *classe, const char *titolo, unsigned int stile,
                    int x, int y, int w, int h,
                    ExWindow padre, unsigned int id, ExWindowProc proc);
+
+/* A "terminal" control whose program gets arguments: argv[0] is the program
+ * (and the title), argv ends with 0. ex_create("terminal", prog, ...) runs a
+ * bare program; this runs, say, { "/bin/sh", "-c", "./prova; exec sh", 0 }.
+ * Since exwin.so 0.037. */
+ExWindow ex_terminal_create(char *const argv[], unsigned int stile,
+                            int x, int y, int w, int h,
+                            ExWindow padre, unsigned int id);
 
 /* =============================================================================
  * ! AGGIUNGERE UN CONTROLLO E' UNA COSA CHE SI FA, e i posti da toccare sono
@@ -645,6 +658,16 @@ int         ex_type_set(const char *tipo, const char *prog);
  * off, or nothing marked, it is the current row alone. ex_list_row_at is
  * the row under the window y, or -1. All three optional in the stub. */
 void        ex_list_set_multiselect(ExWindow lista, int si);
+/* (exwin.so 0.038) the rubber band of a multiple-choice list: pressed on the
+ * empty space under the rows, or on a row from text column `colonna` on, a
+ * dashed rectangle chooses the rows it touches (Ctrl keeps the others). -1,
+ * the start, = only from the empty space. The file manager gives the column
+ * of Tipo: the name still drags the rows. */
+void        ex_list_set_rubber_column(ExWindow lista, int colonna);
+/* (exwin.so 0.038) rows dragged out of another list may land here: while
+ * they travel, the row under the pointer is lit, lighter than a choice (the
+ * file manager's tree of folders). The landing comes as EXM_DROP as before. */
+void        ex_list_set_drop_target(ExWindow lista, int si);
 int         ex_list_get_selection(ExWindow lista, unsigned int *righe, int max);
 int         ex_list_row_at(ExWindow lista, int y);
 /* How many items a drag of rows out of this list carries, for a program that

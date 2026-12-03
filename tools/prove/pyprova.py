@@ -188,6 +188,69 @@ def _():
     return r.stdout.strip()
 
 
+@prova("decimal")
+def _():
+    # Odioso Python di merda: the C _decimal on libmpdec 4.0.1 (2/12/2026),
+    # not the pure-Python fallback
+    import decimal, _decimal
+    assert decimal.Decimal is _decimal.Decimal
+    decimal.getcontext().prec = 50
+    r = decimal.Decimal(1) / decimal.Decimal(7)
+    assert str(r) == "0.14285714285714285714285714285714285714285714285714", r
+    assert decimal.Decimal("0.1") + decimal.Decimal("0.2") == decimal.Decimal("0.3")
+    assert str(decimal.Decimal(2).sqrt())[:22] == "1.41421356237309504880"
+    return "libmpdec " + _decimal.__libmpdec_version__
+
+
+@prova("readline")
+def _():
+    # Odioso Python di merda: GNU readline 8.3 on ncurses (2/12/2026)
+    import readline, os, tempfile
+    readline.clear_history()
+    readline.add_history("print(1)")
+    readline.add_history("print(2)")
+    assert readline.get_current_history_length() == 2
+    assert readline.get_history_item(2) == "print(2)"
+    f = os.path.join(tempfile.mkdtemp(), "storia")
+    readline.write_history_file(f)
+    readline.clear_history()
+    readline.read_history_file(f)
+    assert readline.get_history_item(1) == "print(1)"
+    readline.parse_and_bind("tab: complete")
+    return readline._READLINE_LIBRARY_VERSION
+
+
+@prova("uuid")
+def _():
+    # Odioso Python di merda: _uuid on util-linux's libuuid (2/12/2026)
+    import uuid, _uuid
+    a = uuid.uuid1()
+    b = uuid.uuid1()
+    assert a != b and a.version == 1 and b.version == 1
+    raw, safe = _uuid.generate_time_safe()
+    assert len(raw) == 16
+    c = uuid.uuid4()
+    assert c.version == 4 and c != uuid.uuid4()
+    return str(a)[:8] + "... safe=%s" % safe
+
+
+@prova("dbm")
+def _():
+    # Odioso Python di merda: dbm.gnu and dbm.ndbm on gdbm 1.26 (2/12/2026)
+    import dbm, dbm.gnu, dbm.ndbm, os, tempfile
+    d = tempfile.mkdtemp()
+    for nome, m in (("gnu", dbm.gnu), ("ndbm", dbm.ndbm)):
+        f = os.path.join(d, nome)
+        with m.open(f, "c") as db:
+            for i in range(500):
+                db[b"chiave%d" % i] = b"valore%d" % (i * i)
+        with m.open(f, "r") as db:
+            assert db[b"chiave77"] == b"valore5929"
+            assert len(db.keys()) == 500
+    assert dbm.whichdb(os.path.join(d, "gnu")) == "dbm.gnu"
+    return dbm.gnu.open_flags
+
+
 @prova("moduli")
 def _():
     import importlib

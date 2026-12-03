@@ -759,6 +759,7 @@ void longjmp(jmp_parola *env, int val) __attribute__((noreturn));
 #define _SC_AVPHYS_PAGES       86
 #define _SC_SYMLOOP_MAX       173   /* (18/11/2026, Qt) */
 #define _SC_TTY_NAME_MAX      72    /* (1/12/2026, CPython) */
+#define _SC_HOST_NAME_MAX    180    /* (2/12/2026, util-linux) */
 
 typedef long clock_t;
 struct tms { clock_t tms_utime, tms_stime, tms_cutime, tms_cstime; };
@@ -5082,7 +5083,15 @@ static int32_t err_posix(int32_t r)
  * argomento — i permessi — EX-OS lo IGNORA, perche' non ha proprietari
  * ne' permessi sui file; leggerlo lo stesso e' l'unico modo di non
  * lasciare un argomento sullo stack che nessuno toglie. */
-#ifndef EXOS_LIBC_SO
+/* Directory descriptors only in the libc of ports (the cross toolchain's
+ * libc.a and ld-exos.so): in the Makefile's libc, open() would drag
+ * realpath, malloc and a lock into every program of the floppy and of
+ * rdboot, ~11 KB each - the 1.44 MB boot image of exos64.iso stopped
+ * closing (1/12/2026), as backtrace did before. */
+#if defined(EXOS_LIBC_PORTATI) && !defined(EXOS_LIBC_SO)
+#define EXOS_DIRFD 1
+#endif
+#ifdef EXOS_DIRFD
 static int dirfd_dopo_open(int fd, const char *path, int flags);   /* below */
 #endif
 int open(const char *path, int flags, ...)
@@ -5096,7 +5105,7 @@ int open(const char *path, int flags, ...)
     /* O_NOFOLLOW e O_NOCTTY: vedi libc.h. Il kernel non li conosce.
      * O_CLOEXEC goes through: the kernel keeps it since 0.349 */
     /* O_DIRECTORY (0x10000) is the libc's: see DIRECTORY DESCRIPTORS */
-#ifndef EXOS_LIBC_SO
+#ifdef EXOS_DIRFD
     return dirfd_dopo_open(err_posix(_syscall3(SYS_OPEN, (uintptr_t)path,
                                      (uint32_t)(flags & ~(0x20000 | 0x100 | 0x10000)), 0)),
                            path, flags);
@@ -5288,7 +5297,7 @@ static int     epoll_chiudi(int fd);
 ssize_t        send(int fd, const void *buf, size_t n, int flag);
 ssize_t        recv(int fd, void *buf, size_t n, int flag);
 
-#ifndef EXOS_LIBC_SO
+#ifdef EXOS_DIRFD
 /* =============================================================================
  * DIRECTORY DESCRIPTORS (1 December 2026, the user's choice: in the libc, by
  * path; LibreOffice's boost filesystem, CPython, coreutils)
@@ -5430,7 +5439,7 @@ static char *at_percorso(int dirfd, const char *path)
     free(base);
     return r;
 }
-#endif /* !EXOS_LIBC_SO: directory descriptors */
+#endif /* EXOS_DIRFD: directory descriptors */
 
 int close(int fd)
 {
@@ -5438,6 +5447,8 @@ int close(int fd)
     if (E_EPFD(fd))  return epoll_chiudi(fd);
 #ifndef EXOS_LIBC_SO
     if (E_SHMFD(fd) && g_shm_chiudi) return g_shm_chiudi(fd);
+#endif
+#ifdef EXOS_DIRFD
     dirfd_togli(fd);
 #endif
     return err_posix(_syscall1(SYS_CLOSE, (uint32_t)fd));
@@ -5464,7 +5475,7 @@ int dup(int fd)
         return -1;
     }
 #endif
-#ifndef EXOS_LIBC_SO
+#ifdef EXOS_DIRFD
     {
         int n = (int)err_posix(_syscall1(SYS_DUP, (uint32_t)fd));
         dirfd_copia_su(fd, n);
@@ -5481,7 +5492,7 @@ int dup2(int vecchio, int nuovo)
         errno = 95;
         return -1;
     }
-#ifndef EXOS_LIBC_SO
+#ifdef EXOS_DIRFD
     {
         int n = (int)err_posix(_syscall2(SYS_DUP2, (uint32_t)vecchio, (uint32_t)nuovo));
         dirfd_copia_su(vecchio, n);
@@ -5610,6 +5621,8 @@ int fcntl(int fd, int cmd, ...)
         if (!g_shm_dup || SHMFD_ZONA(fd) == 0) { errno = EBADF; return -1; }
         return (cmd == 3 /* F_GETFL */) ? 2 /* O_RDWR */ : 0;
     }
+#endif
+#ifdef EXOS_DIRFD
     if (cmd == 0 /* F_DUPFD */ || cmd == 1030 /* F_DUPFD_CLOEXEC */) {
         int n = (int)err_posix(_syscall3(SYS_FCNTL, (uint32_t)fd, (uint32_t)cmd, arg));
         dirfd_copia_su(fd, n);
@@ -7533,7 +7546,7 @@ void rewinddir(DIR *d)
 int closedir(DIR *d)
 {
     if (d == NULL) { errno = EBADF; return -1; }
-#ifndef EXOS_LIBC_SO
+#ifdef EXOS_DIRFD
     if (d->fd >= 0) close(d->fd);
 #endif
     free(d->percorso);
@@ -7541,7 +7554,7 @@ int closedir(DIR *d)
     return 0;
 }
 
-#ifndef EXOS_LIBC_SO
+#ifdef EXOS_DIRFD
 /* fdopendir: the DIR of a directory descriptor, which it owns from now on
  * (closedir closes it, as POSIX says). dirfd: the descriptor of a DIR,
  * opened the first time it is asked. See DIRECTORY DESCRIPTORS. */
@@ -7912,7 +7925,7 @@ int fchmodat(int dirfd, const char *path, mode_t modo, int flag)
 {
     if (!path) { errno = EFAULT; return -1; }
     if (flag & ~0x100 /* AT_SYMLINK_NOFOLLOW */) { errno = EINVAL; return -1; }
-#ifndef EXOS_LIBC_SO
+#ifdef EXOS_DIRFD
     {
         char *p = at_percorso(dirfd, path);
         int   r;
@@ -9023,6 +9036,7 @@ long sysconf(int nome)
         case _SC_ARG_MAX:           return 16 * 320;
         case _SC_SYMLOOP_MAX:       return 8;     /* _POSIX_SYMLOOP_MAX: there are no symlinks */
         case _SC_TTY_NAME_MAX:      return 32;    /* ttyname: /dev/pts/N, /dev/ttyN fit in 24 */
+        case _SC_HOST_NAME_MAX:     return 64;    /* HOST_NAME_MAX of <limits.h>, gethostname */
         default:                    errno = EINVAL; return -1;
     }
 }
@@ -11000,7 +11014,7 @@ int utimensat(int dirfd, const char *path, const struct timespec ts[2], int flag
 {
     (void)flag;                         /* no symbolic links to not follow */
     if (!path) { errno = EFAULT; return -1; }
-#ifndef EXOS_LIBC_SO
+#ifdef EXOS_DIRFD
     {
         char *p = at_percorso(dirfd, path);
         int   r;
@@ -15481,7 +15495,7 @@ int symlink(const char *b, const char *p)                  { (void)b; (void)p; e
 int link(const char *a, const char *b)                     { (void)a; (void)b; errno = ENOSYS; return -1; }
 int linkat(int a, const char *p1, int b, const char *p2, int f)
 {
-#ifndef EXOS_LIBC_SO
+#ifdef EXOS_DIRFD
     char *p, *q;
     int   r;
 
@@ -16383,7 +16397,7 @@ long double wcstold(const wchar_t *s, wchar_t **fine) { return wcstod(s, fine); 
  * ============================================================================= */
 int faccessat(int dirfd, const char *path, int modo, int flag)
 {
-#ifndef EXOS_LIBC_SO
+#ifdef EXOS_DIRFD
     char *p;
     int   r;
 
@@ -16404,7 +16418,7 @@ int faccessat(int dirfd, const char *path, int modo, int flag)
 #endif
 }
 
-#ifndef EXOS_LIBC_SO
+#ifdef EXOS_DIRFD
 /* =============================================================================
  * The *at functions on the libc's directory descriptors (1 December 2026):
  * the path through at_percorso (see DIRECTORY DESCRIPTORS), then the plain
@@ -16578,7 +16592,7 @@ int fchdir(int fd)
     free(p);
     return r;
 }
-#endif /* !EXOS_LIBC_SO: the *at functions */
+#endif /* EXOS_DIRFD: the *at functions */
 
 /* random: xorshift a 32 bit, con uno stato suo (rand() ha il proprio).
  * ! THE STATE IS IN A BUFFER THE CALLER MAY GIVE (1 December 2026,
@@ -21304,6 +21318,43 @@ int vasprintf(char **out, const char *fmt, __builtin_va_list ap)
     if (!b) { *out = NULL; return -1; }
     vsnprintf(b, (size_t)n + 1, fmt, ap);
     *out = b;
+    return n;
+}
+
+/* dprintf, vdprintf (POSIX 2008; 2/12/2026, util-linux's libuuid): printf
+ * straight to a descriptor, no FILE in between. A short text is made on the
+ * stack - util-linux calls it from signal handlers, where malloc is not
+ * safe - a longer one with vasprintf. Every byte written, or -1. */
+int vdprintf(int fd, const char *fmt, __builtin_va_list ap)
+{
+    char              corto[512], *b = corto;
+    __builtin_va_list a2;
+    int               n;
+    size_t            fatti = 0;
+
+    __builtin_va_copy(a2, ap);
+    n = vsnprintf(corto, sizeof(corto), fmt, a2);
+    __builtin_va_end(a2);
+    if (n < 0) return -1;
+    if ((size_t)n >= sizeof(corto) && vasprintf(&b, fmt, ap) < 0) return -1;
+    while (fatti < (size_t)n) {
+        ssize_t w = write(fd, b + fatti, (size_t)n - fatti);
+        if (w < 0 && errno == EINTR) continue;
+        if (w <= 0) { if (b != corto) free(b); return -1; }
+        fatti += (size_t)w;
+    }
+    if (b != corto) free(b);
+    return n;
+}
+
+int dprintf(int fd, const char *fmt, ...)
+{
+    __builtin_va_list ap;
+    int n;
+
+    __builtin_va_start(ap, fmt);
+    n = vdprintf(fd, fmt, ap);
+    __builtin_va_end(ap);
     return n;
 }
 

@@ -1068,6 +1068,17 @@ sistema: `system -unload`, `chkdsk -r`, `system -load` - oppure
 l'avvio, prima di montarla.
 
 [problemi guasti]
+L'AVVIO SI FERMA SUL MONTAGGIO DEL CD (/cdrom = cd0 in [mount] di
+  /boot/kernel.cfg) quando il lettore e' vuoto o non risponde: visto in
+  VirtualBox col sistema installato e senza ISO inserita. Prima del kernel
+  0.376 le attese del disco IDE contavano il timer, che dentro il kernel
+  a interrupt spenti sta fermo, e il CD non aveva un tempo massimo. Dal
+  0.376 (2/12/2026) un CD di [mount] ha mount_attesa secondi (15 di
+  serie, in [kernel] di kernel.cfg; 0 = nessun limite): passati quelli il
+  registro dice "il lettore non ha risposto entro N s, montaggio saltato"
+  e l'avvio prosegue. Rimedio: netupdate -check -yes e riavvio. Se non
+  puoi aggiornare: commenta la riga in [mount] (#/cdrom = cd0) e monta il
+  CD a mano quando serve (mount cd0 /cdrom).
 IL MENU AVVIO E' VUOTO O MANCANO VOCI DOPO UNA MODIFICA A MANO DI
   /exwin/lib/applicazioni.cfg (dal 01/12/2026 il menu e' un albero di
   etichette): se il file non si legge pm lo dice sulla seriale ("pm: il
