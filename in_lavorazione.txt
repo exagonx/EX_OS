@@ -10655,6 +10655,13 @@ tools/netinst/velocita tolto da netinst.
       macro procedurale .so usata, macro rotta = "proc macro panicked".
       DA FARE: provarlo installato da netupdate (serve il server pubblicato:
       dopo il .253).
+      4/12 22:30: .253 aggiornato a 0.382 dal server locale, riavvio
+      riuscito (Stage 2 nuovo sul ferro), verifiche a posto, collegamenti
+      provati sul suo ext4. Repo-update lanciato dopo.
+      DA FARE (sh): i commenti in fondo a una riga (POSIX: '#' all'inizio
+      di una parola). Ora solo a inizio riga: la verifica di exwin.so in
+      sistema.sh passava "#" a grep come file.
+      DA FARE (.253, con l'utente davanti): spegnimento con acpi.mod.
       IN CODA, il 32 bit: rustc dentro EX-OS non c'e' mai stato (@RUST-4).
       Serve: i686-unknown-exos come bersaglio interno di rustc
       (applica.py, come x86_64_unknown_exos.rs); panic=unwind con la

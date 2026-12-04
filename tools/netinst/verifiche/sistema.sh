@@ -345,7 +345,11 @@ if [ -f /exwin/lib/exwin.so ]; then
             fi
         fi
         # exwin.so 0.041: one lit row in a menu; EX_POINTER_NONE
-        grep "0\.04[1-9]" /exwin/lib/exwin.so > /dev/null    # ex_version()
+        # the version string of ex_version(). ! No comment at the end of a
+        # command line: EX-OS sh passed "#" and "ex_version()" to grep as
+        # files, grep failed and the check said "before 0.041" on the .253
+        # with exwin.so 0.042 (4 December 2026)
+        grep "0\.04[1-9]" /exwin/lib/exwin.so > /dev/null
         if [ $? != 0 ]; then
             echo "  - /exwin/lib/exwin.so e' di prima della 0.041: nel menu Avvio possono"
             echo "    restare accese due righe. netupdate -check -yes"
