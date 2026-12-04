@@ -65,3 +65,10 @@ readline|https://git.savannah.gnu.org/git/readline.git|^readline-[0-9]+\.[0-9]+$
 gdbm|https://git.savannah.gnu.org/git/gdbm.git|^v[0-9]+\.[0-9]+(\.[0-9]+)?$|s/^v//|https://ftp.gnu.org/gnu/gdbm/gdbm-@V@.tar.gz
 libuuid|https://github.com/util-linux/util-linux.git|^v[0-9]+\.[0-9]+(\.[0-9]+)?$|s/^v//|-
 libintl|https://git.savannah.gnu.org/git/gettext.git|^v[0-9]+\.[0-9]+(\.[0-9]+)?$|s/^v//|https://ftp.gnu.org/gnu/gettext/gettext-@V@.tar.xz
+# acpica (4/12/2026, voce 149: the user chose ACPICA for the AML interpreter,
+# ported as the kernel module acpi.mod): the repository moved to open-acpica;
+# no signature upstream, GitHub publishes only the asset digest (API).
+# 20260930: acpica-unix-20260930.tar.gz sha256 aa18901b...71a5 equal to the
+# API digest, and its source/ equal file by file to the 20260930 tag (only
+# source/os_specific/efi missing from the unix archive), by hand on 4/12/2026
+acpica|https://github.com/open-acpica/acpica.git|^20[0-9]{6}$|s/^//|-|acpica

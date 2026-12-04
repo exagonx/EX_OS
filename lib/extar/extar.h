@@ -53,6 +53,7 @@ typedef struct {
     unsigned long dim;
     char          tipo;                 /* '0' file, '5' directory, others as in ustar */
     int           directory;
+    char          bersaglio[EXTAR_NOME_MAX]; /* '1' and '2': the link's target (kernel 0.382) */
     unsigned int  anno, mese, giorno, ore, minuti;
 } ExTarVoce;
 

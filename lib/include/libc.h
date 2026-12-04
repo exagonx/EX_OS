@@ -698,6 +698,10 @@ int     creat(const char *path, mode_t mode);
 int     close(int fd);
 ssize_t read(int fd, void *buf, size_t n);
 ssize_t readlink(const char *percorso, char *buf, size_t n);
+/* (kernel 0.382) links on ext2/ext4: symlink makes a symbolic one, link a
+ * second name (same volume); EPERM on FAT and on the CD */
+int     symlink(const char *bersaglio, const char *percorso);
+int     link(const char *esistente, const char *nuovo);
 ssize_t write(int fd, const void *buf, size_t n);
 int     getpid(void);
 int     chdir(const char *path);
@@ -2226,6 +2230,7 @@ typedef struct {
     unsigned int   size;
     unsigned int   ident;
     unsigned char  is_dir;
+    unsigned char  tipo;    /* (kernel 0.382) 0x87 a symbolic link; older kernels: no 0x80 */
 } DirEntry;
 
 /* listdir — elenca una directory in un colpo solo (non e' la classica
@@ -3004,7 +3009,8 @@ struct lconv *localeconv(void);
 /* Quanto buffer chiede getpwuid_r (vedi <pwd.h>): 64 + 256. */
 #define _SC_GETPW_R_SIZE_MAX    70
 #define _SC_GETGR_R_SIZE_MAX    69   /* getgrgid_r: Linux's number (1/12/2026) */
-/* No symlinks on EX-OS: the POSIX minimum, 8 (18/11/2026, Qt's time zones) */
+/* how many symbolic links a path may cross: 40 since kernel 0.382, as Linux
+ * (ELOOP after); before, no links and the POSIX minimum 8 (Qt's time zones) */
 #define _SC_SYMLOOP_MAX         173
 /* the longest name ttyname gives, /dev/pts/N (1/12/2026, CPython's os.ttyname) */
 #define _SC_TTY_NAME_MAX        72
@@ -3187,6 +3193,11 @@ int nice(int quanto);
 #define LOGO_SCHERMO   2
 #define LOGO_GRAFICA   4
 int avvio_logo(int op, unsigned int val);
+
+/* The syscalls of this process on the serial line (kernel 0.382, /bin/traccia):
+ * 0 off, 1 the failed ones, 2 all; children and threads made later inherit
+ * it. Returns the previous level, -1 and errno (ENOSYS before 0.382). */
+int traccia_syscall(int livello);
 
 /* wait4: waitpid with the child's resource use - EX-OS keeps none, so *uso
  * comes back zeroed (16 October 2026, LLVM's Program.inc). */
@@ -4300,10 +4311,10 @@ int     ioport_out(unsigned int port, unsigned int value);
  * ioport_in16 non ha il problema (0..65535 sta nei positivi) e
  * restituisce il valore direttamente.
  *
- * La porta deve essere allineata all'ampiezza (multipla di 2 o di 4):
- * un accesso disallineato viene spezzato dal chipset in due cicli e sul
- * bus PCI il secondo non è più un ciclo di configurazione. Il kernel
- * risponde -EINVAL invece di leggere dati inventati.
+ * Dal kernel 0.381 la porta puo' essere disallineata: la porta dati
+ * dell'interfaccia Bochs (0x1CF) si usa a parole, il registro dei valori
+ * della SVGA II di VMware e VirtualBox (BAR0 + 1) a 32 bit. La
+ * configurazione PCI (0xCF8/0xCFC) resta di pci.drv, che la usa allineata.
  * --------------------------------------------------------------------------- */
 int     ioport_in16(unsigned int port);
 int     ioport_out16(unsigned int port, unsigned int value);

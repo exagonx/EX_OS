@@ -176,7 +176,7 @@ fatte=0; saltate=""
 # (font8x16.c e' il carattere di sistema: sta col kernel, e entra in exwin.so;
 # qui entra nell'archivio dei programmi statici)
 # gfbasic/gf_basic.c is the BASIC interpreter `runbas` runs.
-for s in lib/rete.c lib/dns.c lib/audio.c lib/wifi.c kernel/arch/x86/font8x16.c gfbasic/gf_basic.c lib/ex*/*.c lib/exwin/temi/*.c; do
+for s in lib/rete.c lib/dns.c lib/audio.c lib/schede_video.c lib/wifi.c kernel/arch/x86/font8x16.c gfbasic/gf_basic.c lib/ex*/*.c lib/exwin/temi/*.c; do
     # The stubs of the six libraries are gone (they are linked as .so); the
     # optional ones stay - exjs_stub.c, excss_stub.c, exsuono_stub.c - and open
     # their library with dlopen. ExJs and QuickJS export the same names: they

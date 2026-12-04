@@ -228,6 +228,8 @@ declare sub ex_fill_rect           cdecl alias "ex_fill_rect" (byval f as ExWind
 declare sub ex_draw_rect cdecl alias "ex_draw_rect" (byval f as ExWindow, byval x as long, byval y as long, byval w as long, byval h as long, byval c as ulong)
 declare sub ex_draw_text           cdecl alias "ex_draw_text" (byval f as ExWindow, byval x as long, byval y as long, byval s as const zstring ptr, byval c as ulong)
 declare sub ex_update         cdecl alias "ex_update" (byval f as ExWindow)
+'' The controls into the buffer without sending it (exwin.so 0.042).
+declare sub ex_draw_children  cdecl alias "ex_draw_children" (byval f as ExWindow)
 
 '' --- Le immagini -------------------------------------------------------------
 '' Rende 1 se l'ha disegnata, 0 se il formato non e' (ancora) riconosciuto.

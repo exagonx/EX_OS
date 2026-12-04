@@ -73,6 +73,7 @@
 #include "blk.h"
 #include "vol.h"
 #include "rtc.h"
+#include "syscall.h"  /* ERR and the errno values: links (0.382) */
 
 /* =============================================================================
  * EXT3 AND EXT4, READ HERE, WRITTEN BY THE MODULE (@EXT4-MODULO, 2026-10)
@@ -736,7 +737,7 @@ static int ext2_registra(const Ext2Ops *ops)
     }
     if (!ops->create || !ops->chown || !ops->chmod || !ops->mkdir || !ops->rmdir ||
         !ops->unlink || !ops->rename || !ops->write || !ops->truncate || !ops->sync ||
-        !ops->tempi)
+        !ops->tempi || !ops->symlink || !ops->link)
         return -1;
 
     g_ops = ops;
@@ -1045,6 +1046,103 @@ int ext2_stat(int mnt, const char *percorso, Ext2DirEntry *out)
     return 0;
 }
 
+/* =============================================================================
+ * SYMBOLIC LINKS (kernel 0.382, voce 144 - the user's choice: real links).
+ *
+ * The VFS follows them (vfs.c, segui_nl), because a link may lead to another
+ * volume; this file only says where the first one is and what it holds.
+ * A fast link (target < 60 bytes) is text in i_block; a slow one has its
+ * target in its first data block, mapped like any file (extents or not).
+ * ! UNTIL 0.381 A LINK WAS A FILE OF ITS OWN: open read its target as data
+ * and the VFS refused it with EPERM - fontconfig's conf.d, made of links,
+ * read none of its rules.
+ * ============================================================================= */
+static int leggi_link(Ext2Mount *m, int mnt, const uint8_t *inode, char *dst, uint32_t max)
+{
+    uint32_t dim = le32(inode + 4), i;
+    const uint8_t *da;
+
+    if (dim == 0 || dim >= max || dim >= m->dim_blocco) return ERR(ENAMETOOLONG);
+    if (ext2_link_veloce(inode, m->dim_blocco)) {
+        if (dim > 60u) return ERR(EIO);         /* inline data past i_block: not read here */
+        da = inode + 40;
+    } else {
+        uint32_t blk = mappa_blocco(m, mnt, inode, 0);
+
+        if (blk == 0 || leggi_blocco(m, blk, b_dati) != 0) return ERR(EIO);
+        da = b_dati;
+    }
+    for (i = 0; i < dim; i++) {
+        if (da[i] == 0) return ERR(EIO);        /* a NUL inside: a broken link */
+        dst[i] = (char)da[i];
+    }
+    dst[dim] = '\0';
+    return (int)dim;
+}
+
+int ext2_link_primo(int mnt, const char *percorso, int ultimo, uint32_t *fine,
+                    char *dest, uint32_t max)
+{
+    Ext2Mount *m = prendi(mnt);
+    uint8_t    inode[128];
+    uint32_t   ino, i, len;
+    int        r;
+
+    if (m == NULL || percorso == NULL || percorso[0] != '/') return 0;
+
+    /* ! THE COMMON CASE COSTS ONE LOOK IN risolvi's CACHE: a path that
+     * resolves has no link in the middle (a link is not a directory, the
+     * walk stops on it), and the operation that follows finds it cached. */
+    ino = risolvi(m, mnt, percorso, inode);
+    if (ino != 0) {
+        if ((le16(inode) & MODE_TIPO) != MODE_LINK) return 0;
+        for (len = 0; percorso[len]; len++) {}
+        while (len > 1 && percorso[len - 1] == '/') len--;
+        if (!ultimo && percorso[len] == '\0') return 0;   /* "/a/l/" follows anyway */
+        r = leggi_link(m, mnt, inode, dest, max);
+        if (r < 0) return r;
+        *fine = len;
+        return 1;
+    }
+
+    /* It does not resolve: missing, or a link on the way. Walk it again and
+     * stop at the first link (the same steps as risolvi_dal_disco). */
+    if (leggi_inode(m, INODE_RADICE, inode) != 0) return ERR(EIO);
+    i = 1;
+    while (percorso[i]) {
+        uint32_t inizio = i;
+
+        while (percorso[i] && percorso[i] != '/') i++;
+        len = i - inizio;
+        if (len > 0) {
+            if ((le16(inode) & MODE_TIPO) != MODE_DIR) return 0;   /* ENOTDIR: the op says it */
+            ino = cerca_voce(m, mnt, inode, percorso + inizio, len);
+            if (ino == 0) return 0;
+            if (leggi_inode(m, ino, inode) != 0) return ERR(EIO);
+            if ((le16(inode) & MODE_TIPO) == MODE_LINK) {
+                if (!ultimo && percorso[i] == '\0') return 0;
+                r = leggi_link(m, mnt, inode, dest, max);
+                if (r < 0) return r;
+                *fine = i;
+                return 1;
+            }
+        }
+        if (percorso[i] == '/') i++;
+    }
+    return 0;
+}
+
+int ext2_readlink(int mnt, const char *percorso, char *dest, uint32_t max)
+{
+    Ext2Mount *m = prendi(mnt);
+    uint8_t    inode[128];
+
+    if (m == NULL || dest == NULL) return ERR(EINVAL);
+    if (risolvi(m, mnt, percorso, inode) == 0) return ERR(ENOENT);
+    if ((le16(inode) & MODE_TIPO) != MODE_LINK) return ERR(EINVAL);
+    return leggi_link(m, mnt, inode, dest, max);
+}
+
 int ext2_readdir(int mnt, const char *percorso, Ext2DirEntry *out,
                  uint32_t max, uint32_t start)
 {
@@ -1112,9 +1210,11 @@ int ext2_readdir(int mnt, const char *percorso, Ext2DirEntry *out,
                     if (leggi_inode(m, vino, sub) == 0) {
                         o->is_dir     = ((le16(sub) & MODE_TIPO) == MODE_DIR);
                         o->dimensione = le32(sub + 4);
+                        o->modo       = le16(sub);      /* a link: DT_LNK (0.382) */
                     } else {
                         o->is_dir     = (tipo == DIRTIPO_DIR);
                         o->dimensione = 0;
+                        o->modo       = tipo == DIRTIPO_LINK ? MODE_LINK : 0;
                     }
                 }
 
@@ -1286,6 +1386,12 @@ int ext2_truncate(int mnt, const char *p, uint32_t nuova_dim)
 
 int ext2_tempi(int mnt, const char *p, uint32_t atime, uint32_t mtime, uint32_t quali)
 { VIA_MODULO(tempi(mnt, p, atime, mtime, quali)); }
+
+int ext2_symlink(int mnt, const char *p, const char *dest, uint32_t uid, uint32_t gid)
+{ VIA_NOMI(symlink(mnt, p, dest, uid, gid)); }
+
+int ext2_link(int mnt, const char *esistente, const char *nuovo)
+{ VIA_NOMI(link(mnt, esistente, nuovo)); }
 
 #undef VIA_MODULO
 #undef VIA_NOMI

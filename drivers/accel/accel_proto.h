@@ -99,6 +99,13 @@
 #define ACC_MSG_INFO    0x2D01u   /* chiede chi c'e' e su cosa disegna  */
 #define ACC_MSG_RIEMPI  0x2D02u   /* un rettangolo pieno                */
 #define ACC_MSG_COPIA   0x2D03u   /* schermo -> schermo                 */
+/* (voce 155, vmsvga.drv) a card that shows only what it is told: VMware's SVGA
+ * II, VirtualBox's VMSVGA. NO ANSWER to these two: they cost wserver one send
+ * per composed frame, never a wait. A service that wants them says so in
+ * AccInfo.vuole (ACC_VUOLE_MOSTRA); to the others wserver never sends them. */
+#define ACC_MSG_MOSTRA  0x2D04u   /* AccMostra: this rectangle has changed */
+#define ACC_MSG_SCHERMO 0x2D05u   /* AccSchermo: wserver takes (1) or
+                                   * leaves (0) the screen (Alt+Fn, end)   */
 #define ACC_MSG_ESITO   0x2D80u   /* la risposta a RIEMPI e a COPIA     */
 #define ACC_MSG_INFO_R  0x2D81u   /* la risposta a INFO                 */
 
@@ -120,6 +127,16 @@ typedef struct {
 } AccEsito;
 
 typedef struct {
+    unsigned int x, y, w, h;
+} AccMostra;
+
+typedef struct {
+    unsigned int mio;             /* 1 = the screen is wserver's now */
+} AccSchermo;
+
+#define ACC_VUOLE_MOSTRA 1u       /* AccInfo.vuole: send MOSTRA and SCHERMO */
+
+typedef struct {
     unsigned int larghezza, altezza, bit, passo;
     char         nome[16];        /* «sis», per dire chi sta accelerando */
 
@@ -133,6 +150,11 @@ typedef struct {
      * usi» in un numero. Zero dopo aver mosso le finestre vuol dire che il
      * server sta disegnando da se', e allora c'e' qualcosa da capire. */
     unsigned int servite;
+
+    /* (voce 155) AT THE END, so an older service answers a shorter AccInfo
+     * and wserver reads 0: what the service wants to be told
+     * (ACC_VUOLE_MOSTRA). */
+    unsigned int vuole;
 } AccInfo;
 
 #endif /* ACCEL_PROTO_H */

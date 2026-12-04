@@ -13,9 +13,11 @@
  * DEFLATE of lib/exzip/deflate.c, read back with lib/eximg/inflate.c. What
  * this is for, and why it is compiled in rather than shared: extar.h.
  *
- * Covered: ustar, GNU long names ('L'), pax headers (their "path" is
- * honoured, the rest skipped). Not covered: links, devices, sparse files —
- * they are listed, and extracting them says so.
+ * Covered: ustar, GNU long names ('L', and 'K' for a link's target), pax
+ * headers (their "path" and "linkpath" are honoured, the rest skipped),
+ * symbolic and hard links ('2', '1', kernel 0.382: written and extracted;
+ * a hard link becomes a copy where the disk has none). Not covered:
+ * devices, sparse files - they are listed, and extracting them says so.
  * ============================================================================= */
 
 #include "libc.h"
@@ -33,6 +35,7 @@ typedef struct {
     unsigned long mtime;
     unsigned int  modo;         /* the permission bits of the header */
     char          tipo;
+    char         *bersaglio;    /* '1' and '2': the link's target (malloc), else NULL */
 } Voce;
 
 struct ExTar {
@@ -256,6 +259,10 @@ static long arrotonda(unsigned long dim)
     return (long)((dim + BLOCCO - 1) / BLOCCO * BLOCCO);
 }
 
+/* (kernel 0.382) the target of the '2' entry being written, NULL for the
+ * others: a GNU 'K' entry before it when longer than the header's 100 */
+static const char *g_bersaglio;
+
 static int testa_scrivi(ExTar *w, const char *nome, char tipo, unsigned long dim,
                         unsigned int modo, unsigned long mtime)
 {
@@ -263,6 +270,24 @@ static int testa_scrivi(ExTar *w, const char *nome, char tipo, unsigned long dim
     unsigned int  l = (unsigned int)strlen(nome);
 
     memset(h, 0, BLOCCO);
+    if (g_bersaglio && tipo == '2') {
+        const char  *b  = g_bersaglio;
+        unsigned int lb = (unsigned int)strlen(b);
+
+        g_bersaglio = NULL;
+        if (lb > 100) {
+            unsigned char d[BLOCCO];
+            unsigned int  fatti;
+            if (!testa_scrivi(w, "././@LongLink", 'K', lb + 1, 0644, 0)) return 0;
+            for (fatti = 0; fatti <= lb; fatti += BLOCCO) {
+                memset(d, 0, BLOCCO);
+                memcpy(d, b + fatti, (lb + 1 - fatti) < BLOCCO ? (lb + 1 - fatti) : BLOCCO);
+                if (!uscita(w, d, BLOCCO)) return 0;
+            }
+            lb = 100;
+        }
+        memcpy(h + 157, b, lb);
+    }
     if (l > 100) {
         /* GNU long name: an 'L' entry carrying the name as data */
         unsigned char d[BLOCCO];
@@ -289,35 +314,37 @@ static int testa_scrivi(ExTar *w, const char *nome, char tipo, unsigned long dim
     return uscita(w, h, BLOCCO);
 }
 
-/* Finds "path=" in a pax extended header. */
-static int pax_path(const unsigned char *d, unsigned long n, char *fuori)
+/* Finds " path=" (or " linkpath=", kernel 0.382) in a pax extended header. */
+static int pax_chiave(const unsigned char *d, unsigned long n, const char *chiave, char *fuori)
 {
-    unsigned long i = 0;
+    unsigned long i = 0, lc = strlen(chiave);
 
     while (i < n) {
         unsigned long len = 0, j = i;
         while (j < n && d[j] >= '0' && d[j] <= '9') len = len * 10 + (d[j++] - '0');
         if (len == 0 || i + len > n) return 0;
-        if (j + 6 < i + len && memcmp(d + j, " path=", 6) == 0) {
-            unsigned long l = i + len - (j + 6) - 1;
+        if (j + lc < i + len && memcmp(d + j, chiave, lc) == 0) {
+            unsigned long l = i + len - (j + lc) - 1;
             if (l >= EXTAR_NOME_MAX) return 0;
-            memcpy(fuori, d + j + 6, l); fuori[l] = 0;
+            memcpy(fuori, d + j + lc, l); fuori[l] = 0;
             return 1;
         }
         i += len;
     }
     return 0;
 }
+#define pax_path(d, n, f) pax_chiave((d), (n), " path=", (f))
 
 /* ---------------------------------------------------------------------------
  * Reading: the whole archive in memory, and an index of its entries
  * ------------------------------------------------------------------------- */
 static int indicizza(ExTar *t)
 {
-    char lungo[EXTAR_NOME_MAX];
+    char lungo[EXTAR_NOME_MAX], lungo_b[EXTAR_NOME_MAX];
     long i = 0;
 
     lungo[0] = 0;
+    lungo_b[0] = 0;
     t->fine = 0;
     while (i + BLOCCO <= t->n) {
         unsigned char *h = t->d + i;
@@ -335,12 +362,14 @@ static int indicizza(ExTar *t)
         i += BLOCCO;
         if ((unsigned long)(t->n - i) < dim) { errore("l'archivio finisce a meta'"); return 0; }
 
-        if (tipo == 'L' || tipo == 'x') {
-            if (tipo == 'L') {
+        if (tipo == 'L' || tipo == 'x' || tipo == 'K') {
+            if (tipo == 'L' || tipo == 'K') {
+                char *dove = tipo == 'L' ? lungo : lungo_b;
                 unsigned long l = dim < EXTAR_NOME_MAX ? dim : EXTAR_NOME_MAX - 1;
-                memcpy(lungo, t->d + i, l); lungo[l] = 0;
-            } else if (!pax_path(t->d + i, dim, lungo)) {
-                lungo[0] = 0;
+                memcpy(dove, t->d + i, l); dove[l] = 0;
+            } else {
+                if (!pax_path(t->d + i, dim, lungo)) lungo[0] = 0;
+                if (!pax_chiave(t->d + i, dim, " linkpath=", lungo_b)) lungo_b[0] = 0;
             }
             i += arrotonda(dim);
             t->fine = i;
@@ -375,11 +404,22 @@ static int indicizza(ExTar *t)
         v->dim   = dim;
         v->dati  = i;
         v->tipo  = tipo;
+        v->bersaglio = NULL;
+        if (tipo == '1' || tipo == '2') {
+            char b[EXTAR_NOME_MAX];
+
+            if (lungo_b[0]) snprintf(b, sizeof(b), "%s", lungo_b);
+            else            snprintf(b, sizeof(b), "%.100s", (char *)h + 157);
+            v->bersaglio = strdup(b);
+            if (!v->bersaglio) { errore("non c'e' memoria per l'elenco"); return 0; }
+        }
+        lungo_b[0] = 0;
         v->mtime = ottale(h + 136, 12);
         v->modo  = (unsigned int)ottale(h + 100, 8) & 0777;
         i += arrotonda(dim);
         t->fine = i;
         if (v->nome[0] && strcmp(v->nome, ".") != 0) t->nv++;
+        else if (v->bersaglio) { free(v->bersaglio); v->bersaglio = NULL; }
     }
     return 1;
 }
@@ -431,6 +471,7 @@ int ex_tar_voce(ExTar *t, unsigned int i, ExTarVoce *v)
     strcpy(v->nome, s->nome);
     v->dim  = s->dim;
     v->tipo = s->tipo ? s->tipo : '0';
+    if (s->bersaglio) snprintf(v->bersaglio, sizeof(v->bersaglio), "%s", s->bersaglio);
     l = strlen(v->nome);
     v->directory = s->tipo == '5' || (l > 0 && v->nome[l - 1] == '/');
     if (s->tipo == '5' && l > 0 && v->nome[l - 1] != '/' && l + 1 < EXTAR_NOME_MAX) {
@@ -519,7 +560,53 @@ int ex_tar_estrai(ExTar *t, unsigned int i, const char *dove)
         if (v->modo & 0111) chmod(dest, 0755);
         return 1;
     }
-    errore("tipo di voce non supportato (collegamento o dispositivo)");
+    /* (kernel 0.382) a symbolic link: the target as written in the archive;
+     * an old one in the way goes first, as GNU tar */
+    if (v->tipo == '2' && v->bersaglio) {
+        struct stat st;
+
+        crea_cartelle(dest, 0);
+        if (lstat(dest, &st) == 0 && !S_ISDIR(st.st_mode)) unlink(dest);
+        if (symlink(v->bersaglio, dest) != 0) {
+            errore(errno == EPERM ? "collegamento simbolico: questo disco non li tiene (FAT, CD)"
+                                  : "il collegamento simbolico non si crea");
+            return 0;
+        }
+        return 1;
+    }
+    /* A hard link: the target is another name of the archive, under the same
+     * root as this one. Where links cannot be (FAT), a copy of that file. */
+    if (v->tipo == '1' && v->bersaglio) {
+        char        radice[PERC_MAX], primo[PERC_MAX];
+        size_t      ld = strlen(dest), ln = strlen(v->nome);
+        struct stat st;
+
+        if (!nome_sicuro(v->bersaglio)) { errore("collegamento fuori dalla destinazione"); return 0; }
+        if (ln > ld || strcmp(dest + ld - ln, v->nome) != 0) { errore("collegamento: radice non trovata"); return 0; }
+        memcpy(radice, dest, ld - ln); radice[ld - ln] = 0;
+        if (snprintf(primo, sizeof(primo), "%s%s", radice, v->bersaglio) >= (int)sizeof(primo)) {
+            errore("percorso troppo lungo"); return 0;
+        }
+        crea_cartelle(dest, 0);
+        if (lstat(dest, &st) == 0 && !S_ISDIR(st.st_mode)) unlink(dest);
+        if (link(primo, dest) == 0) return 1;
+        {
+            int  da = open(primo, O_RDONLY, 0), a, ok = 1, r;
+            char buf[4096];
+
+            if (da < 0) { errore("collegamento: il primo file non c'e'"); return 0; }
+            a = open(dest, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+            if (a < 0) { close(da); errore("il file non si scrive"); return 0; }
+            while ((r = (int)read(da, buf, sizeof(buf))) > 0)
+                if (!scrivi_tutto(a, (const unsigned char *)buf, (unsigned int)r)) { ok = 0; break; }
+            if (r < 0) ok = 0;
+            close(da); close(a);
+            if (!ok) { errore("il file non si scrive"); return 0; }
+            if (stat(primo, &st) == 0 && (st.st_mode & 0111)) chmod(dest, 0755);
+            return 1;
+        }
+    }
+    errore("tipo di voce non supportato (dispositivo o fifo)");
     return 0;
 }
 
@@ -527,10 +614,17 @@ int ex_tar_estrai_tutto(ExTar *t, const char *dove)
 {
     char         dest[PERC_MAX], riga[PERC_MAX + 80];
     unsigned int i;
-    int          falliti = 0;
+    int          falliti = 0, giro;
 
+    /* ! THE SYMBOLIC LINKS LAST (kernel 0.382), as GNU tar does with the
+     * ones it cannot trust: an archive with "a -> /boot" and then
+     * "a/kernel.bin" wrote through the link, outside the destination.
+     * Made after every file, no entry of the archive can go through one. */
+    for (giro = 0; giro < 2; giro++)
     for (i = 0; i < ex_tar_quante(t); i++) {
         const char *nome = t->v[i].nome;
+
+        if ((t->v[i].tipo == '2') != (giro == 1)) continue;
 
         if (!nome_sicuro(nome)) {
             snprintf(riga, sizeof(riga), "! nome pericoloso saltato: %s", nome);
@@ -592,7 +686,21 @@ int ex_tar_aggiungi(ExTar *w, const char *perc, const char *nome)
     struct stat st;
 
     if (!w || !w->scrittura) { errore("questo archivio non e' in scrittura"); return 0; }
-    if (stat(perc, &st) != 0) { errore("il file non c'e'"); return 0; }
+    /* (kernel 0.382) lstat: a symbolic link goes in as a link ('2'), as GNU
+     * tar - its target is not read, a link to a folder is not walked */
+    if (lstat(perc, &st) != 0) { errore("il file non c'e'"); return 0; }
+
+    if (S_ISLNK(st.st_mode)) {
+        char    b[EXTAR_NOME_MAX];
+        ssize_t l = readlink(perc, b, sizeof(b) - 1);
+
+        if (l <= 0) { errore("il collegamento non si legge"); return 0; }
+        b[l] = 0;
+        g_bersaglio = b;
+        if (!testa_scrivi(w, nome, '2', 0, 0777, (unsigned long)st.st_mtime)) { g_bersaglio = NULL; return 0; }
+        if (g_eco) g_eco(nome);
+        return 1;
+    }
 
     if (S_ISDIR(st.st_mode)) {
         char sotto_p[PERC_MAX], sotto_n[PERC_MAX];
@@ -717,7 +825,12 @@ void ex_tar_chiudi(ExTar *t)
         if (t->tmp[0]) unlink(t->tmp);
     }
     if (t->d) free(t->d);
-    if (t->v) free(t->v);
+    if (t->v) {
+        unsigned int k;
+
+        for (k = 0; k < t->nv; k++) if (t->v[k].bersaglio) free(t->v[k].bersaglio);
+        free(t->v);
+    }
     free(t);
 }
 

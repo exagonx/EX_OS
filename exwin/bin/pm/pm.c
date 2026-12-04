@@ -41,7 +41,7 @@
 #include "wifid_proto.h"      /* the WiFi icon (@WIFI) */
 
 /* +0.001 a ogni modifica: `pm -version` la stampa. Vedi EX_VERSIONE in libc.h. */
-#define VERSIONE_APP "0.037"   /* 0.037: the row of the Start menu under the pointer lights up as with the arrows; 0.036: <root=1> in the menu, the password asked before starting (voce 152); 0.035: la misura del puntatore in Impostazioni > Scrivania (voce 139 D14) */
+#define VERSIONE_APP "0.038"   /* 0.038: deleting from the desktop does not follow a symbolic link into its folder (kernel 0.382); 0.037: the row of the Start menu under the pointer lights up as with the arrows; 0.036: <root=1> in the menu, the password asked before starting (voce 152); 0.035: la misura del puntatore in Impostazioni > Scrivania (voce 139 D14) */
 EX_VERSIONE("pm", VERSIONE_APP);
 
 #define BARRA_H     28
@@ -3718,7 +3718,11 @@ static int desk_copia(const char *da, const char *a, int giu)
  * is not something to trust. */
 static int desk_cancella(const char *p, int giu)
 {
-    if (!desk_e_dir(p)) return unlink(p) == 0 ? 0 : -1;
+    struct stat st;
+
+    /* ! lstat (kernel 0.382): a link to a folder goes as a link; with stat
+     * the delete went into the target through it and emptied it */
+    if (lstat(p, &st) != 0 || !S_ISDIR(st.st_mode)) return unlink(p) == 0 ? 0 : -1;
     if (giu > DESK_PROF) return -1;
     for (;;) {
         DIR           *d = opendir(p);

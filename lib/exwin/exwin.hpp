@@ -90,6 +90,7 @@ public:
 
     void set_title(const char *s) { ex_set_title(h, s); }
     void update()                 { ex_update(h); }
+    void draw_children()          { ex_draw_children(h); }
     void fill_rect(int x, int y, int w, int h_, unsigned int c)
                                   { ex_fill_rect(h, x, y, w, h_, c); }
     void draw_text(int x, int y, const char *s, unsigned int c)

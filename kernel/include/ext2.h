@@ -101,6 +101,17 @@ int  ext2_readdir(int mnt, const char *percorso, Ext2DirEntry *out,
                   uint32_t max, uint32_t start);
 int  ext2_stat(int mnt, const char *percorso, Ext2DirEntry *out);
 
+/* SYMBOLIC LINKS (kernel 0.382). ext2_link_primo: the first link met along
+ * `percorso` - an intermediate component always, the last only if `ultimo`
+ * (or the path ends in '/'). 1 with *fine = the offset in percorso just
+ * after that component and its target in dest (NUL-terminated); 0 = no
+ * link (the path may still not exist: the operation will say so); <0 errno.
+ * ext2_readlink: the target of the link `percorso` itself, its length, or
+ * -EINVAL when it is not a link. */
+int  ext2_link_primo(int mnt, const char *percorso, int ultimo, uint32_t *fine,
+                     char *dest, uint32_t max);
+int  ext2_readlink(int mnt, const char *percorso, char *dest, uint32_t max);
+
 /* Legge `size` byte dal file a partire da `offset`.
  * Ritorna i byte letti (0 = fine file), <0 su errore. */
 int  ext2_read(int mnt, const char *percorso, void *buf,
@@ -155,6 +166,9 @@ int  ext2_truncate(int mnt, const char *percorso, uint32_t nuova_dim);
 /* (0.373) the dates: atime and/or mtime (quali: 1 = a, 2 = m), Unix seconds */
 int  ext2_tempi   (int mnt, const char *percorso, uint32_t atime, uint32_t mtime,
                    uint32_t quali);
+/* (0.382) a symbolic link and a hard link: see Ext2Ops in ext2_interno.h */
+int  ext2_symlink (int mnt, const char *percorso, const char *dest, uint32_t uid, uint32_t gid);
+int  ext2_link    (int mnt, const char *esistente, const char *nuovo);
 int  ext2_sync    (int mnt);
 /* fsync (0.285): ext2_sync without the disk flush; returns the block
  * device for the caller to flush outside the VFS lock, -1 if none. */

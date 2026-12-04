@@ -1321,6 +1321,10 @@ KernelConfig *cfg = cfg_load();
         else if (g_init_task != NULL) t->ppid = g_init_task->pid;
     }
 
+    /* /dev/acpi.mod (voce 149): ACPICA builds the namespace in its own task,
+     * so the boot does not wait for the AML. See acpi.c. */
+    acpi_modulo_avvio((int)cfg->acpi);
+
     /* Il pipeline proc_create+elf_load+proc_set_entry+proc_set_ready è
      * stato verificato stabile con un processo di test (/bin/hello):
      * nessun freeze, tutte le fasi completano correttamente. */

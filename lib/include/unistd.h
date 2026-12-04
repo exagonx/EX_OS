@@ -80,9 +80,10 @@ pid_t   vfork(void);
 
 /* POSIX che EX-OS ha a meta' o non ha (@EXILLA-JS): pread/pwrite passano da
  * lseek e rimettono la posizione; fsync rende 0 (i filesystem scrivono gia'
- * sul disco a ogni write); getppid c'e'. I link simbolici, i proprietari
- * cambiati per descrittore, chroot e le FIFO con nome non esistono: ENOSYS
- * o, per readlink su un file che non e' un link, EINVAL — come vuole POSIX. */
+ * sul disco a ogni write); getppid c'e'. I proprietari cambiati per
+ * descrittore, chroot e le FIFO con nome non esistono: ENOSYS. I link
+ * simbolici e fisici ci sono dal kernel 0.382 su ext2/ext4 (EPERM su FAT e
+ * sul CD); readlink di un file che non e' un link: EINVAL, come vuole POSIX. */
 pid_t   getppid(void);
 ssize_t pread(int fd, void *buf, size_t n, off_t pos) EXOS_LFS(pread);
 ssize_t pwrite(int fd, const void *buf, size_t n, off_t pos) EXOS_LFS(pwrite);
@@ -93,7 +94,7 @@ void    sync(void);
 int     fdatasync(int fd);   /* the same as fsync: the disk has no lighter flush */
 ssize_t readlink(const char *percorso, char *buf, size_t n);
 int     symlink(const char *bersaglio, const char *percorso);
-int     link(const char *esistente, const char *nuovo);   /* ENOSYS: one name per file */
+int     link(const char *esistente, const char *nuovo);   /* same volume, not a folder (0.382) */
 int     linkat(int dfd1, const char *p1, int dfd2, const char *p2, int flag);
 int     lchown(const char *percorso, unsigned int uid, unsigned int gid);
 int     fchown(int fd, unsigned int uid, unsigned int gid);

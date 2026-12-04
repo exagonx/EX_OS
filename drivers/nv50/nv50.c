@@ -48,7 +48,7 @@
 #include "accel_proto.h"
 
 /* +0.001 a ogni modifica: `nv50.drv -version` la stampa. */
-EX_VERSIONE("nv50.drv", "0.013");   /* 0.013: its windows shareable (kernel 0.374) */
+EX_VERSIONE("nv50.drv", "0.014");   /* 0.014: -i reads the architecture (voce 157) */
 
 #define NV_VENDITORE   0x10DE
 
@@ -1765,11 +1765,21 @@ int main(int argc, char **argv)
 
     /* hwconfig -d probes the catalogue with -i: 0 = copy me. Without it this
      * driver was never chosen, on the very machines that need it. */
+    /* ! (0.014, voce 157) AND ONLY ON A G80 OR LATER: the first NVIDIA card
+     * was enough, and an NV4x (GeForce 6/7, the C73 of the .253) answered
+     * "yes" here too - netupdate -check would have told its owner to turn on
+     * the wrong driver. NV4x are 0x40-0x4F and 0x60-0x6F, nv40.drv's. */
     if (argc >= 2 && strcmp(argv[1], "-i") == 0) {
         PciDispositivo s;
+        unsigned int   a;
 
         g_zitto = 1;
-        return trova_scheda(&s) == 0 ? 0 : 1;
+        if (trova_scheda(&s) != 0) return 1;
+        g_bar0 = s.bar[0];
+        g_bar1 = s.bar[1];
+        if (mappa(0) != 0) return 1;
+        a = (rd(0) >> 20) & 0x1ff;
+        return (a == 0x50 || (a >= 0x80 && a <= 0xaf)) ? 0 : 1;
     }
     if (argc >= 2 && strcmp(argv[1], "-install") == 0) return installa(0, argc >= 3 ? argv[2] : NULL);
     if (argc >= 2 && strcmp(argv[1], "-remove") == 0)  return installa(1, NULL);

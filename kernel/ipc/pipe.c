@@ -105,6 +105,10 @@ typedef struct {
     Attese    att_scrittori;/* chi aspetta spazio */
     uint32_t  scritti;      /* bytes ever written (wraps): see PipeAllegato */
     PipeAllegato *all_testa, *all_coda;     /* in order of position */
+    /* shutdown() of a unix end (0.382): spenta_scr = nobody writes any more
+     * (readers see the end of data once it is empty), spenta_let = nobody
+     * reads any more (writers get EPIPE, what is in it is never read) */
+    uint8_t   spenta_scr, spenta_let;
     uint8_t   buf[PIPE_DIM];                /* ! last: pipe_crea clears up to it */
 } Pipe;
 
@@ -190,6 +194,9 @@ int pipe_crea(void)
                  * una finestra in cui la pipe sembra orfana. */
                 p->lettori   = 1;
                 p->scrittori = 1;
+                /* ! a reused pipe kept the shutdown of the connection before
+                 * it: every write after one shutdown(SHUT_RD) was EPIPE */
+                p->spenta_scr = p->spenta_let = 0;
                 p->att_lettori.uno = p->att_scrittori.uno = 0;
                 p->att_lettori.n   = p->att_scrittori.n   = 0;
                 interrupts_enable();
@@ -323,8 +330,24 @@ int32_t pipe_stato_locked(int h, uint32_t *quanti, uint32_t *spazio,
 
     if (quanti)    *quanti    = p->quanti;
     if (spazio)    *spazio    = PIPE_DIM - p->quanti;
-    if (lettori)   *lettori   = p->lettori;
-    if (scrittori) *scrittori = p->scrittori;
+    if (lettori)   *lettori   = p->spenta_let ? 0 : p->lettori;
+    if (scrittori) *scrittori = p->spenta_scr ? 0 : p->scrittori;
+    return 0;
+}
+
+/* shutdown() of a unix end (0.382, see pipe.h) */
+int32_t pipe_spegni(int h, int scrittura)
+{
+    Pipe *p;
+
+    interrupts_disable();
+    p = pipe_da_handle(h);
+    if (p == NULL) { interrupts_enable(); return -EBADF; }
+    if (scrittura) p->spenta_scr = 1;
+    else { p->spenta_let = 1; p->testa = (p->testa + p->quanti) % PIPE_DIM; p->quanti = 0; }
+    attese_sveglia_locked(&p->att_lettori);
+    attese_sveglia_locked(&p->att_scrittori);
+    interrupts_enable();
     return 0;
 }
 
@@ -373,11 +396,14 @@ int32_t pipe_leggi_con(int h, void *buf, uint32_t n, int nonblocca,
         p = pipe_da_handle(h);
         if (p == NULL) { interrupts_enable(); return -EBADF; }
 
+        /* (0.382) this end said shutdown(SHUT_RD): the end of data */
+        if (p->spenta_let) { interrupts_enable(); return 0; }
+
         if (p->quanti > 0) break;               /* c'e' roba: si esce col cli */
 
         /* ! VUOTA E SENZA SCRITTORI = FINE DEI DATI. Vuota CON scrittori =
          * si aspetta. E' la distinzione su cui si regge tutto. */
-        if (p->scrittori == 0) { interrupts_enable(); return 0; }
+        if (p->scrittori == 0 || p->spenta_scr) { interrupts_enable(); return 0; }
 
         /* ! O_NONBLOCK: EAGAIN, not a wait. Up to 0.316 the flag was kept by
          * fcntl and ignored here: Valkey reads its child-info pipe that way
@@ -477,7 +503,10 @@ int32_t pipe_scrivi_con(int h, const void *buf, uint32_t n, int nonblocca,
          * nessuno mai. Su Unix arriverebbe anche SIGPIPE; EX-OS non ha i
          * segnali, quindi chi non controlla il ritorno di write() non se
          * ne accorge. Limite noto. */
-        if (p->lettori == 0) { interrupts_enable(); return -EPIPE; }
+        if (p->lettori == 0 || p->spenta_let || p->spenta_scr) {
+            interrupts_enable();
+            return -EPIPE;                      /* (0.382) or shut down */
+        }
 
         if (p->quanti < PIPE_DIM) break;        /* c'e' spazio: si esce col cli */
 

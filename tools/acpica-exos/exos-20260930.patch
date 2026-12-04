@@ -1,0 +1,17 @@
+diff --git a/source/include/platform/acenv.h b/source/include/platform/acenv.h
+index dfd30ef45..4a66ec42f 100644
+--- a/source/include/platform/acenv.h
++++ b/source/include/platform/acenv.h
+@@ -167,7 +167,11 @@
+ 
+ #endif
+ 
+-#if defined(_LINUX) || defined(__linux__)
++#if defined(_EXOS)
++/* EX-OS: the kernel module acpi.mod (kernel/moduli/acpi/acexos.h) */
++#include "acexos.h"
++
++#elif defined(_LINUX) || defined(__linux__)
+ #include "aclinux.h"
+ 
+ #elif defined(_APPLE) || defined(__APPLE__)

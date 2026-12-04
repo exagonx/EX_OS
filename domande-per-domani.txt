@@ -237,72 +237,33 @@ D23. __unix__ nel GCC di EX-OS dopo LibreOffice (voce 144): procedo quando
     LibreOffice converte un documento?
     Risposta:si ma anche prima se è necessario
 
-D25. VOCE 151, L'INSTALLATORE GRAFICO: quattro scelte prima di cominciare.
-    a) IL NOME. 1. "Installa EX-OS" (descrive cosa fa). 2. Un nome della
-       famiglia Ex (es. ExSetup). Consiglio: 1 nel menu e sull'icona, il file
-       /exwin/bin/installa.
-    b) DA DOVE VENGONO I PACCHETTI GRANDI (LibreOffice, Exilla, Exbird, VLC).
-       1. Dalla rete con netupdate, mentre installa. Pro: CD piccolo, sempre
-          l'ultima versione. Contro: senza rete si installa solo la base.
-       2. Dal CD strumenti (DVD da 4 GB). Pro: senza rete. Contro: un disco
-          in piu' da scaricare.
-       3. Tutti e due: dal DVD se c'e', se no dalla rete.
-       Consiglio: 3.
-    c) ACCANTO A WINDOWS.
-       1. Solo disco intero o spazio/partizioni libere. Pro: piu' semplice,
-          niente rischi per i dati di Windows. Contro: chi ha un solo disco
-          con Windows deve fare spazio da solo.
-       2. Anche restringere una partizione NTFS e un menu all'avvio per
-          scegliere il sistema. Pro: come le distribuzioni Linux. Contro:
-          molto lavoro (NTFS va letto e spostato con cura) e il rischio sui
-          dati di Windows.
-       Consiglio: 1 adesso, 2 come voce a parte piu' avanti.
-    d) UEFI. Oggi EX-OS parte col BIOS (o il modo compatibile delle schede
-       UEFI). 1. Solo BIOS per ora. 2. Anche UEFI (un caricatore nuovo e la
-       partizione EFI). Consiglio: 1 per l'installatore, UEFI come voce a
-       parte: tocca il caricatore, non l'installatore.
-    Risposta:
-
-D26 (voce 155) IL VIDEO DELLA MACCHINA VIRTUALBOX .102
-    Oggi: la scheda "VirtualBox VGA" (80ee:beef) va con la VESA generica,
-    svga.drv a 1024x768. Funziona, ma la risoluzione si cambia solo
-    riavviando, si sceglie fra i modi del BIOS video, e niente
-    accelerazione. Esempio: per 1920x1080 serve che il BIOS di VirtualBox
-    lo offra, e ogni prova e' un riavvio.
-       1. Un driver per l'interfaccia Bochs/BGA (porte 0x1CE/0x1CF), che e'
-          quella di "VirtualBox VGA" e anche della scheda standard di QEMU.
-          Pro: qualunque risoluzione, cambiata senza riavviare; lavoro
-          piccolo; si prova in QEMU con le stesse prove di sempre. Contro:
-          niente accelerazione 2D (la scheda non ce l'ha), wserver riempie
-          con MMX come oggi.
-       2. Un driver per VMSVGA (SVGA II, da scegliere nelle impostazioni
-          della macchina virtuale). Pro: accelerazione 2D (riempimenti,
-          copie), come chiede la regola "driver dedicato = tutta la scheda".
-          Contro: lavoro molto piu' grande (FIFO di comandi), e si prova
-          solo in VirtualBox/VMware (QEMU ha vmware-svga, piu' vecchio).
-       3. Tutti e due: prima 1, poi 2.
-       Consiglio: 3 - il primo subito utile anche in QEMU, il secondo per
-       sfruttare la scheda intera.
-    Risposta:
-
-D27 (voce 157) I DRIVER CON GLI AGGIORNAMENTI
-    Oggi netupdate -check aggiorna i file ma non guarda l'hardware. Esempio:
-    sulla .102 ac97.drv conosceva la scheda audio, ma senza `audio -i` a
-    mano la macchina restava muta; quando arrivera' il driver video di
-    VirtualBox succedera' lo stesso.
-       1. Installare da soli: a ogni netupdate -check si sondano i driver
-          (come hwconfig -d -n) e chi trova la sua scheda e non e' in
-          kernel.cfg si installa col suo -install. Pro: l'utente non fa
-          niente. Contro: un driver nuovo che si rivela difettoso entra in
-          macchina senza che nessuno l'abbia chiesto (il video al riavvio).
-       2. Solo istruzioni: netupdate scrive "c'e' ac97.drv per la tua
-          scheda audio: audio -i" e, per una scheda che nessuno conosce,
-          cosa manca. Pro: niente sorprese. Contro: chi non legge resta
-          senza audio.
-       3. Tutti e due: da soli l'audio e la rete (si provano subito, e
-          -remove torna indietro), istruzioni per il video (serve un
-          riavvio, e una scheda nera e' peggio di una VESA).
-       Consiglio: 3.
+D28. LA LIBC CAMBIA struct stat E I BINARI DEGLI STRUMENTI NON LO SANNO
+    (trovato il 4/12/2026: tools/toolchain.sh guardava una cross_build vuota
+    nel progetto, e il controllo dell'ABI di `make iso` diceva sempre la
+    stessa cosa senza guardare davvero; adesso guarda in ~/ex_os).
+    IL PROBLEMA, con un esempio: il 18/11 (nano) struct stat ha avuto in fondo
+    st_atim, st_mtim, st_ctim: a 32 bit e' passata da 64 a 100 byte. gcc, cc1
+    e nasm degli strumenti sono stati compilati prima, con gli header vecchi,
+    e collegati alla libc condivisa: quando chiamano stat() riservano 64 byte
+    e la libc ne scrive 100. I 36 byte in piu' finiscono su cio' che sta
+    accanto nella pila: oggi sembra non rompere niente, ma e' un guasto che
+    aspetta il suo momento (lo stesso vale a 64 bit, nasm del 16/11).
+    1. RICOSTRUIRE i binari del bersaglio (tools/ricostruisci-bersaglio.sh a
+       32 bit, cross64.sh a 64): ore di costruzione, di notte.
+       PRO: binari e header di nuovo uguali, niente codice nuovo.
+       CONTRO: alla prossima struttura che cresce si rifa' da capo, e ogni
+       programma di terzi gia' compilato (Python, Qt, LibreOffice...) ha lo
+       stesso problema finche' non si ricostruisce.
+    2. LA LIBC TIENE LE DUE MISURE, come fa glibc: stat, fstat, lstat,
+       fstatat restano con la struttura di 64 byte per chi e' stato compilato
+       prima; gli header nuovi chiamano un nome nuovo (stat con la struttura
+       di 100 byte) senza che il programma se ne accorga.
+       PRO: nessun binario vecchio da ricostruire, e il metodo vale per ogni
+       struttura futura. CONTRO: piu' lavoro nella libc e nel caricatore
+       (due nomi per funzione), e i programmi ricompilati da oggi chiamano il
+       nome nuovo.
+    Consiglio: 2 (la piattaforma si adatta da sola, come chiede la regola di
+    non adattare le applicazioni), poi la ricostruzione con calma.
     Risposta:
 
 ---------------------------------------------------------------------------

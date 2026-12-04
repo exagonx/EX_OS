@@ -77,7 +77,7 @@
 
 /* +0.001 a ogni modifica: `automount -version` la stampa. Vedi
  * EX_VERSIONE in libc.h. */
-EX_VERSIONE("automount", "0.005");
+EX_VERSIONE("automount", "0.006");
 
 #define TIPO_PART     3
 #define TIPO_RING3    5
@@ -95,6 +95,7 @@ typedef struct {
     int  numero;                              /* il suo posto: USB<n> */
     int  n_punti;
     int  tentativi;                           /* riletture gia' fatte */
+    int  altrui;                              /* already mounted by someone else */
     char punto[MAX_MONTAGGI][32];
 } Seguito;
 
@@ -143,7 +144,7 @@ static int numero_libero(void)
     for (n = 0; n < MAX_SEGUITI; n++) {
         int preso = 0;
         for (i = 0; i < MAX_SEGUITI; i++)
-            if (g_seg[i].usato && g_seg[i].numero == n) preso = 1;
+            if (g_seg[i].usato && !g_seg[i].altrui && g_seg[i].numero == n) preso = 1;
         if (!preso) return n;
     }
     return 0;
@@ -194,6 +195,17 @@ static void monta(Seguito *s, const char *dev, const char *punto)
     if (r == -EINVAL) {
         if (g_verboso)
             printf("automount: %s: filesystem che non so leggere, salto\n", dev);
+        return;
+    }
+
+    /* ! ALREADY MOUNTED BY SOMEONE ELSE IS NOT OURS (4 December 2026): on the
+     * live CD ramdisk.drv -tmp serves tmp0 and mounts it on /tmp itself; it
+     * looks like a key to us, and the log got five red "gia' montato" lines
+     * at every boot. Left alone, quietly, and never tried again. */
+    if (r == -EBUSY) {
+        s->altrui = 1;
+        if (g_verboso)
+            printf("automount: %s e' gia' montato da qualcun altro, lo lascio stare\n", dev);
         return;
     }
 
@@ -297,7 +309,7 @@ static void arrivato(const char *nome)
      * primo giro e poi riprovare vorrebbe dire annunciare una resa e poi
      * continuare a lavorare: lo dice riprova(), quando i tentativi sono
      * finiti davvero. */
-    if (s->n_punti == 0) s->tentativi = 1;
+    if (s->n_punti == 0 && !s->altrui) s->tentativi = 1;
 }
 
 /* La seconda occasione, e le tre dopo. Stessa strada di arrivato(), ma senza
@@ -432,7 +444,7 @@ static void giro(void)
     /* Chi c'e' ancora ma non e' montato: un altro tentativo, in silenzio. */
     for (i = 0; i < MAX_SEGUITI; i++)
         if (g_seg[i].usato && g_seg[i].visto &&
-            g_seg[i].n_punti == 0 && g_seg[i].tentativi > 0 &&
+            g_seg[i].n_punti == 0 && g_seg[i].tentativi > 0 && !g_seg[i].altrui &&
             g_seg[i].tentativi < TENTATIVI_MAX)
             riprova(&g_seg[i]);
 }

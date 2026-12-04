@@ -87,6 +87,7 @@ typedef struct {
     uint32_t ident;
 
     uint8_t  is_dir;
+    uint8_t  collegamento;      /* (0.382) a symbolic link: d_type DT_LNK */
 } VfsDirEntry;
 
 typedef struct {
@@ -178,6 +179,16 @@ int vfs_stat_utente(const char *abs, VfsStat *st);
 /* 0 if the current process may do voluto (4 r, 2 w, 1 x) on abs, path
  * included; -EACCES if not */
 int vfs_puo(const char *abs, uint32_t voluto);
+
+/* SYMBOLIC AND HARD LINKS (kernel 0.382): every vfs_* above that takes a
+ * path follows the links in it (see segui_nl in vfs.c); these do not
+ * follow the last name. lstat; readlink -> the target's length, no NUL
+ * counted; symlink (only ext2/ext4: EPERM elsewhere); link (the same
+ * volume, EXDEV otherwise; not a folder). */
+int vfs_lstat_utente(const char *abs, VfsStat *st);
+int vfs_readlink(const char *abs, char *buf, uint32_t max);
+int vfs_symlink(const char *dest, const char *abs);
+int vfs_link(const char *esistente, const char *nuovo);
 
 typedef struct {
     uint8_t usato;

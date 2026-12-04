@@ -57,7 +57,7 @@
 #include "libc.h"
 
 /* +0.001 a ogni modifica: `rm -version` la stampa. Vedi EX_VERSIONE in libc.h. */
-EX_VERSIONE("rm", "0.001");
+EX_VERSIONE("rm", "0.002");
 
 /* Quanto puo' essere profondo un albero che `rm -r` scende.
  *
@@ -189,7 +189,10 @@ static int togli(const char *percorso, int profondita)
 {
     struct stat st;
 
-    if (stat(percorso, &st) != 0) {
+    /* ! lstat, NOT stat (kernel 0.382, symbolic links): a link to a folder
+     * is removed as a link. With stat `rm -r` went INTO the target through
+     * the link and emptied it - and a dangling link was "non trovo". */
+    if (lstat(percorso, &st) != 0) {
         /* Non esiste: con -f e' normale, senza e' un errore. In nessuno dei
          * due casi c'e' altro da fare. */
         lamenta("non trovo", percorso);

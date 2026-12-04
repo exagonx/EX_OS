@@ -6,6 +6,12 @@
 
 **Indice**
 
+- [I socket unix con un nome, un kernel oltre i 512 KB, l'immagine d'installazione da 2,88 MB (kernel 0.382, voce 144) — testato in QEMU](#i-socket-unix-con-un-nome-un-kernel-oltre-i-512-kb-limmagine-dinstallazione-da-288-mb-kernel-0382-voce-144--testato-in-qemu)
+- [La VMSVGA di VirtualBox e la SVGA II di VMware col loro motore 2D: vmsvga.drv (wserver 0.027, voce 155) — testato in QEMU](#la-vmsvga-di-virtualbox-e-la-svga-ii-di-vmware-col-loro-motore-2d-vmsvgadrv-wserver-0027-voce-155--testato-in-qemu)
+- [netupdate installa i driver audio e di rete che servono alle schede, e dice come accendere quello video (netupdate 0.061, voce 157) — testato in QEMU](#netupdate-installa-i-driver-audio-e-di-rete-che-servono-alle-schede-e-dice-come-accendere-quello-video-netupdate-0061-voce-157--testato-in-qemu)
+- [Lo schermo di QEMU e di VirtualBox a qualunque misura senza riavviare: bga.drv (kernel 0.381, voce 155) — testato in QEMU](#lo-schermo-di-qemu-e-di-virtualbox-a-qualunque-misura-senza-riavviare-bgadrv-kernel-0381-voce-155--testato-in-qemu)
+- [Lo spegnimento con i metodi del BIOS: ACPICA esegue _PTS e _S5 (kernel 0.381, acpi.mod 0.001, netupdate 0.060, voce 149) — testato in QEMU](#lo-spegnimento-con-i-metodi-del-bios-acpica-esegue-_pts-e-_s5-kernel-0381-acpimod-0001-netupdate-0060-voce-149--testato-in-qemu)
+- [Il PC di prova con la GeForce non si blocca piu' dopo un aggiornamento; il kernel di prima; la chiavetta USB a misura piena; niente lampi bianchi all'accesso (kernel 0.380, netupdate 0.059, accesso 0.003, exwin.so 0.042) — testato in QEMU e sul PC di prova](#il-pc-di-prova-con-la-geforce-non-si-blocca-piu-dopo-un-aggiornamento-il-kernel-di-prima-la-chiavetta-usb-a-misura-piena-niente-lampi-bianchi-allaccesso-kernel-0380-netupdate-0059-accesso-0003-exwinso-0042--testato-in-qemu-e-sul-pc-di-prova)
 - [Il file manager mostra lo spazio libero e totale dei dischi scelti (filemgr 0.020, kernel 0.379, voce 156) — testato in QEMU](#il-file-manager-mostra-lo-spazio-libero-e-totale-dei-dischi-scelti-filemgr-0020-kernel-0379-voce-156--testato-in-qemu)
 - [L'avvio mostra il logo di EX-OS con una barra che cresce, poi l'accesso grafico (kernel 0.378, login 0.009, accesso 0.001, wserver 0.025, netupdate 0.058, voce 150) — testato in QEMU](#lavvio-mostra-il-logo-di-ex-os-con-una-barra-che-cresce-poi-laccesso-grafico-kernel-0378-login-0009-accesso-0001-wserver-0025-netupdate-0058-voce-150--testato-in-qemu)
 - [Programmi del menu Avvio che girano da root: ExPackage chiede la password e puo' salvare (pm 0.036, exwin.so 0.040, kernel 0.378, voce 152) — testato in QEMU](#programmi-del-menu-avvio-che-girano-da-root-expackage-chiede-la-password-e-puo-salvare-pm-0036-exwinso-0040-kernel-0378-voce-152--testato-in-qemu)
@@ -301,6 +307,128 @@
 Le voci sono marcate **testato** quando il lavoro è stato verificato girando
 dentro EX-OS, **da testare** quando il codice c'è ma la prova che conta —
 quella sull'hardware o sul caso reale — non è ancora stata fatta.
+
+### I socket unix con un nome, un kernel oltre i 512 KB, l'immagine d'installazione da 2,88 MB (kernel 0.382, voce 144) — testato in QEMU
+
+- **Prima**: `socket(AF_UNIX, ...)` rispondeva «non supportato»: c'erano solo le coppie di
+  `socketpair`. LibreOffice, che trova la sua copia gia' aperta con un socket col nome in /tmp,
+  si fermava li'; anche il server locale di Qt e il socket di MariaDB non avevano niente. Lo
+  Stage 2 leggeva il kernel sotto i 640 KB, quindi un kernel non poteva superare i 512 KB, e
+  quello a 64 bit era arrivato a 530 KB. Il dischetto d'installazione (`make installa`) e la
+  chiavetta USB a 32 bit copiavano una `/lib/libc.so` che non c'e' piu': dal 19 novembre
+  nessun programma partiva da li' («interprete '/lib/ld-exos.so' non trovato»).
+- **Adesso**: socket unix con il nome: `socket`, `bind`, `listen`, `accept`, `accept4`,
+  `connect`, `getsockname`, `getpeername`, `shutdown`, `poll`, i nomi astratti di Linux; ogni
+  connessione e' una coppia come quelle di `socketpair`, quindi fork, dup, exec e `SCM_RIGHTS`
+  funzionano come prima. Lo Stage 2 copia il kernel sopra 1 MB un pezzo alla volta mentre lo
+  legge: fino a 9 MB. L'immagine d'installazione e' da 2,88 MB (il kernel da solo fa 504 KB:
+  1,44 MB non bastavano nemmeno compressi), la stessa forma della chiavetta USB, con
+  `/lib/ld-exos.so` e `/dev/ext4.mod`, cosi' `install` puo' scrivere sul disco nuovo. Ci sono
+  `/dev/zero`, `/dev/random` e `/dev/urandom` (LibreOffice si fermava su «cannot read random
+  device»). automount 0.006 non prova piu' a montare in /USB il /tmp in RAM del CD live (cinque
+  righe rosse a ogni avvio).
+- **Testato in QEMU**: tools/prova_unixnome.sh 21 su 21 a 32 e 64 bit e tools/prova_devcaso.sh 11 su 11 (bind, il secondo bind
+  rifiutato, accept con e senza attesa, poll, shutdown dalle due parti, il nome rifiutato e
+  quello sparito, il nome astratto, quello che fa la pipe di LibreOffice); avvio dal CD, dal
+  disco installato, dal dischetto, dalla chiavetta USB a 32 e 64 bit e dall'immagine
+  d'installazione, con lo Stage 2 nuovo. Manca: il PC di prova.
+
+### La VMSVGA di VirtualBox e la SVGA II di VMware col loro motore 2D: vmsvga.drv (wserver 0.027, voce 155) — testato in QEMU
+
+- **Prima**: su una macchina VirtualBox con la scheda VMSVGA (quella che VirtualBox propone
+  per Linux), o sotto VMware, EX-OS aveva solo il modo VESA del BIOS, senza accelerazione.
+- **Adesso**: `/dev/vmsvga.drv` guida la scheda SVGA II (15ad:0405) a qualunque misura a 32 bit,
+  fino al massimo della scheda, senza riavviare: `vmsvga.drv -modo 1280x800` subito,
+  `vmsvga.drv -install 1280x800` a ogni avvio, `-remove` per toglierlo. Questa scheda mostra
+  solo i rettangoli che le si annunciano, e un piccolo servizio resta acceso accanto a lei. Con
+  la scrivania wserver 0.027 gli manda i rettangoli appena disegnati. Senza scrivania (console
+  di testo, avvio) rinfresca tutto lo schermo 20 volte al secondo. Lo stesso servizio e' il
+  motore 2D della scrivania (riempimenti e copie fatti dalla scheda), come sulle SiS e sulle
+  NVIDIA. `vmsvga.drv -stato` dice la scheda, il modo e cosa ha fatto il servizio; `-2dprova`
+  prova il motore. netupdate dice a una macchina con la VMSVGA come accenderla.
+- **Testato in QEMU** con `-vga vmware`: tools/prova_vmsvga.sh, il modo a 1280x800, la scheda
+  ha letto ogni comando, riempimento e copia senza un pixel sbagliato, la scrivania che manda i
+  rettangoli, Alt+F1 che rende lo schermo al servizio. Manca: la prova in VirtualBox.
+
+### netupdate installa i driver audio e di rete che servono alle schede, e dice come accendere quello video (netupdate 0.061, voce 157) — testato in QEMU
+
+- **Prima**: `netupdate -check` aggiornava i file ma non guardava mai l'hardware. Una macchina
+  gia' installata non riceveva mai un driver per la sua scheda: sul PC di prova .102 la scheda
+  audio AC'97 e' rimasta muta per mesi con ac97.drv sul CD, perche' nessuno aveva dato
+  `audio -i`.
+- **Adesso**: a ogni `-check`, dopo i file, netupdate guarda le schede PCI.
+  - **Audio**: se kernel.cfg non ha `audio =` e un driver conosce la scheda, il driver si
+    scarica se manca, poi `audio -i -muto` lo prova e lo scrive.
+  - **Rete**: un driver scritto dopo l'installazione si scarica e si accende al prossimo avvio.
+    Non si mette mai accanto a una scheda che va gia' (per ora una scheda per volta): netupdate
+    dice invece come passare all'altra.
+  - **Video**: solo le istruzioni, perche' cambiare modo vuole un riavvio. Per esempio
+    `bga.drv -install 1280x800` su QEMU e VirtualBox.
+  - Una scheda che nessun driver conosce si segnala con i suoi numeri.
+  Ogni cosa si dice una volta. `netupdate -schede` ripete tutto senza la rete.
+- **Anche**: hwconfig leggeva al massimo 32 driver dal CD, che ne ha 35. wifisim, wserver e
+  xhci non venivano mai sondati ne' installati (xhci.drv e' quello delle tastiere USB 3): adesso non c'e' un tetto.
+  `nv50.drv -i` risponde solo per una G80 o successiva (diceva si' anche alle GeForce 6/7).
+- **Testato in QEMU**: tools/prova_schede.sh a 32 e 64 bit. Un disco installato senza scheda
+  audio, avviato con un'AC'97 e la VGA standard: ac97.drv scaricato, provato e scritto in
+  kernel.cfg; il video dice bga.drv e come accenderlo; un secondo `-check` non dice niente.
+
+### Lo schermo di QEMU e di VirtualBox a qualunque misura senza riavviare: bga.drv (kernel 0.381, voce 155) — testato in QEMU
+
+- **Prima**: in QEMU e in VirtualBox (VirtualBox VGA) lo schermo poteva usare solo i modi
+  dell'elenco del BIOS scelti con svga.drv, e per cambiarlo bisognava riavviare.
+- **Adesso**: `/dev/bga.drv` pilota l'interfaccia Bochs che hanno tutte e due. Qualunque
+  larghezza e altezza a 32 bit (la larghezza multipla di 8) fino al massimo della scheda,
+  subito: `bga.drv -modo 1280x800`. `bga.drv -install 1280x800` la mette a ogni avvio, `-modi`
+  da' degli esempi e `-stato` mostra la scheda, il massimo e la memoria video. Non con la
+  scrivania accesa. BGA non ha motore 2D: l'accelerazione di VirtualBox (VMSVGA) e' il passo
+  dopo. Il kernel 0.381 permette l'accesso a 16 bit su una porta dispari, che serve alla porta
+  dati dell'interfaccia.
+- **Testato in QEMU**: tools/prova_bga.sh a 32 e 64 bit (lo schermo di QEMU a 1280x800 e
+  1368x768, 1366 rifiutato, un modo troppo grande per la memoria video rifiutato). Manca
+  VirtualBox, sulla .102.
+
+### Lo spegnimento con i metodi del BIOS: ACPICA esegue _PTS e _S5 (kernel 0.381, acpi.mod 0.001, netupdate 0.060, voce 149) — testato in QEMU
+
+- **Prima**: il kernel spegneva trovando il pacchetto `_S5_` nella DSDT con una ricerca di
+  byte e scrivendo da solo i registri. L'AML del BIOS non lo eseguiva mai: una macchina il cui
+  BIOS vuole `_PTS` prima di togliere la corrente (una ventola, una luce, un bit del chipset)
+  non lo riceveva. I bit dei chipset nVidia erano scritti a mano.
+- **Adesso**: ACPICA, l'interprete AML di Linux e dei BSD (open-acpica, versione 20260930,
+  archivio controllato col digest di GitHub), e' un modulo del kernel, `/dev/acpi.mod` (230 KB,
+  sui CD e sui dischi, non sul dischetto). All'avvio un compito del kernel legge le tabelle,
+  costruisce il namespace ed esegue `_INI`, senza ritardare l'avvio. Allo spegnimento ACPICA
+  esegue `_PTS(5)` e scrive i valori di `_S5`. Se dopo 3 secondi la macchina e' ancora accesa,
+  lo schermo dice cosa c'era nei registri e si passa alla vecchia strada. Fino allo
+  spegnimento la macchina resta nel modo scelto dal BIOS: gli eventi (tasto di accensione,
+  coperchio, temperature) sono un passo successivo. `acpi = 1` in `[kernel]` di
+  `/boot/kernel.cfg` e' il valore di serie e netupdate 0.060 lo scrive; `acpi = 0` tiene solo la
+  vecchia strada. `dmesg | grep ACPI` elenca le tabelle e dice "namespace pronto" con i valori
+  di `_S5`.
+- **Testato in QEMU**: tools/prova_acpi.sh a 32 e 64 bit, sulle macchine i440fx e q35. Le
+  tabelle di QEMU non hanno `_PTS`, quindi la prova ne aggiunge uno (tools/prove/acpi-pts.asl
+  come SSDT): allo spegnimento dorme, aspetta, legge la memoria e scrive "PTS5" sulla porta di
+  debug di QEMU, e la porta l'ha ricevuto. tools/prova_spegnimento.sh 8 su 8 (spegnimento,
+  riavvio e arresto con piu' processori). Manca la prova sui PC.
+
+### Il PC di prova con la GeForce non si blocca piu' dopo un aggiornamento; il kernel di prima; la chiavetta USB a misura piena; niente lampi bianchi all'accesso (kernel 0.380, netupdate 0.059, accesso 0.003, exwin.so 0.042) — testato in QEMU e sul PC di prova
+
+- **Prima**: dopo un aggiornamento il PC di prova (nForce MCP73, GeForce GT218) si bloccava
+  all'avvio. netupdate aveva perso la risoluzione scelta dall'elenco della scheda, quindi la
+  macchina partiva in testo. Poi nv50.drv passava alla grafica, e a 64 bit il kernel disegnava
+  su un indirizzo che la memoria del driver non aveva: triple fault. In piu' non c'era modo di
+  tornare al kernel di prima da fuori, e nella chiavetta USB il kernel a 64 bit non ci stava.
+- **Adesso**: il kernel 0.380 da' a ogni processo il framebuffer che arriva dopo l'avvio, come
+  gia' faceva il 32 bit. netupdate 0.059 porta la risoluzione nel caricatore nuovo, e
+  `netupdate -kernel-precedente [PUNTO]` scambia kernel.bin e kernel.bin.old e riscrive la mappa
+  di avvio (dalla chiavetta: `netupdate -kernel-precedente /disk`). La chiavetta USB usa tutti i
+  2,88 MB, porta le librerie condivise che servono ai suoi comandi e puo' scrivere il disco ext2.
+  La finestra dell'accesso non lampeggia piu' di bianco quando si ridisegna: accesso 0.003
+  disegna tutto in una volta (exwin.so 0.042, `ex_draw_children`).
+- **Testato**: il blocco riprodotto in QEMU con un driver di prova e sparito col 0.380; la
+  chiavetta usata sul PC di prova per rimetterlo in piedi, `-kernel-precedente` provato in QEMU
+  (anche dalla chiavetta);
+  tools/prova_logo.sh 17 su 17 a 32 e 64 bit con la finestra dell'accesso nuova.
 
 ### Il file manager mostra lo spazio libero e totale dei dischi scelti (filemgr 0.020, kernel 0.379, voce 156) — testato in QEMU
 

@@ -6,6 +6,12 @@
 
 **Contents**
 
+- [Unix sockets with a name, a kernel past 512 KB, the install image at 2.88 MB (kernel 0.382, voce 144) — tested in QEMU](#unix-sockets-with-a-name-a-kernel-past-512-kb-the-install-image-at-288-mb-kernel-0382-voce-144--tested-in-qemu)
+- [VirtualBox's VMSVGA and VMware's SVGA II with their 2D engine: vmsvga.drv (wserver 0.027, voce 155) — tested in QEMU](#virtualboxs-vmsvga-and-vmwares-svga-ii-with-their-2d-engine-vmsvgadrv-wserver-0027-voce-155--tested-in-qemu)
+- [netupdate installs the sound and network drivers a card needs, and says how to turn on the video one (netupdate 0.061, voce 157) — tested in QEMU](#netupdate-installs-the-sound-and-network-drivers-a-card-needs-and-says-how-to-turn-on-the-video-one-netupdate-0061-voce-157--tested-in-qemu)
+- [QEMU and VirtualBox screens at any size without a reboot: bga.drv (kernel 0.381, voce 155) — tested in QEMU](#qemu-and-virtualbox-screens-at-any-size-without-a-reboot-bgadrv-kernel-0381-voce-155--tested-in-qemu)
+- [Power off through the firmware's own methods: ACPICA runs _PTS and _S5 (kernel 0.381, acpi.mod 0.001, netupdate 0.060, voce 149) — tested in QEMU](#power-off-through-the-firmwares-own-methods-acpica-runs-_pts-and-_s5-kernel-0381-acpimod-0001-netupdate-0060-voce-149--tested-in-qemu)
+- [The test PC with a GeForce no longer freezes after an update; back to the previous kernel; a full-size USB key; no white flashes at the login (kernel 0.380, netupdate 0.059, accesso 0.003, exwin.so 0.042) — tested in QEMU and on the test PC](#the-test-pc-with-a-geforce-no-longer-freezes-after-an-update-back-to-the-previous-kernel-a-full-size-usb-key-no-white-flashes-at-the-login-kernel-0380-netupdate-0059-accesso-0003-exwinso-0042--tested-in-qemu-and-on-the-test-pc)
 - [The file manager shows the free and total space of the disks you choose (filemgr 0.020, kernel 0.379, voce 156) — tested in QEMU](#the-file-manager-shows-the-free-and-total-space-of-the-disks-you-choose-filemgr-0020-kernel-0379-voce-156--tested-in-qemu)
 - [The boot shows the EX-OS logo with a progress bar, then a graphical login (kernel 0.378, login 0.009, accesso 0.001, wserver 0.025, netupdate 0.058, voce 150) — tested in QEMU](#the-boot-shows-the-ex-os-logo-with-a-progress-bar-then-a-graphical-login-kernel-0378-login-0009-accesso-0001-wserver-0025-netupdate-0058-voce-150--tested-in-qemu)
 - [Start menu programs that run as root: ExPackage asks for the password and can save (pm 0.036, exwin.so 0.040, kernel 0.378, voce 152) — tested in QEMU](#start-menu-programs-that-run-as-root-expackage-asks-for-the-password-and-can-save-pm-0036-exwinso-0040-kernel-0378-voce-152--tested-in-qemu)
@@ -301,6 +307,125 @@
 Entries are marked **tested** when the work has been verified running inside
 EX-OS, **to be tested** when the code is there but the proof that counts —
 the one on real hardware or on the real case — has not been done yet.
+
+### Unix sockets with a name, a kernel past 512 KB, the install image at 2.88 MB (kernel 0.382, voce 144) — tested in QEMU
+
+- **Before**: `socket(AF_UNIX, ...)` answered "not supported": only the pairs of
+  `socketpair` existed. LibreOffice, which finds its other running copy through a named
+  socket in /tmp, stopped there; Qt's local server and MariaDB's socket had nothing either.
+  Stage 2 read the kernel below the 640 KB line, so a kernel could not pass 512 KB, and the
+  64-bit one had reached 530 KB. The install floppy (`make installa`) and the 32-bit USB key
+  copied a `/lib/libc.so` that no longer exists: since 19 November no program started from
+  them ("interprete '/lib/ld-exos.so' non trovato").
+- **Now**: named unix sockets: `socket`, `bind`, `listen`, `accept`, `accept4`, `connect`,
+  `getsockname`, `getpeername`, `shutdown`, `poll`, Linux's abstract names; each connection
+  is a pair as in `socketpair`, so fork, dup, exec and `SCM_RIGHTS` work on it as before.
+  Stage 2 copies the kernel above 1 MB piece by piece as it reads it: up to 9 MB. The install
+  image is 2.88 MB (the kernel alone is 504 KB: 1.44 MB were not enough even compressed), the
+  same layout as the USB key, with `/lib/ld-exos.so` and `/dev/ext4.mod`, so `install` can write
+  the new disk. `/dev/zero`, `/dev/random` and `/dev/urandom` exist (LibreOffice stopped at
+  "cannot read random device"). automount 0.006 no longer tries to mount in /USB the /tmp in RAM
+  of the live CD (five red lines at every boot).
+- **Tested in QEMU**: tools/prova_unixnome.sh 21 of 21 at 32 and 64 bit and tools/prova_devcaso.sh 11 of 11 (bind, a second bind
+  refused, accept with and without waiting, poll, shutdown on both sides, the refused and the
+  missing name, the abstract name, what LibreOffice's pipe does); boot from the CD, from an
+  installed disk, from the floppy, from the USB key at 32 and 64 bit and from the install
+  image, with the new Stage 2. Still to do: the test PC.
+
+### VirtualBox's VMSVGA and VMware's SVGA II with their 2D engine: vmsvga.drv (wserver 0.027, voce 155) — tested in QEMU
+
+- **Before**: on a VirtualBox machine set to the VMSVGA card (VirtualBox's default for
+  Linux guests), or under VMware, EX-OS had only the VESA mode of the BIOS, without
+  acceleration.
+- **Now**: `/dev/vmsvga.drv` drives the SVGA II card (15ad:0405) at any size at 32 bit, up to
+  the card's maximum, without a reboot: `vmsvga.drv -modo 1280x800` now,
+  `vmsvga.drv -install 1280x800` at every boot, `-remove` to take it away. This card shows only
+  the rectangles it is told about, so a small service stays running beside it. While the desktop
+  holds the screen, wserver 0.027 sends it the rectangles it has just drawn. Without the desktop
+  (text console, boot) the whole screen is refreshed 20 times a second. The same service is the
+  desktop's 2D engine (filling and copying done by the card), as on the SiS and NVIDIA cards.
+  `vmsvga.drv -stato` shows the card, the mode and what the service has done; `-2dprova` checks
+  the engine. netupdate tells a VMSVGA machine how to turn it on.
+- **Tested in QEMU** with `-vga vmware`: tools/prova_vmsvga.sh, the mode at 1280x800, the
+  card has read every command, filling and copying with no wrong pixel, the desktop sending its
+  rectangles, Alt+F1 giving the screen back to the service. Still to do: the test in
+  VirtualBox.
+
+### netupdate installs the sound and network drivers a card needs, and says how to turn on the video one (netupdate 0.061, voce 157) — tested in QEMU
+
+- **Before**: `netupdate -check` updated the files but never looked at the hardware. A machine
+  already installed never got a driver for its card: on the test PC .102 the AC'97 sound card
+  stayed mute for months with ac97.drv on the CD, because nobody had run `audio -i`.
+- **Now**: at every `-check`, after the files, netupdate looks at the PCI cards.
+  - **Sound**: when kernel.cfg has no `audio =` and a driver knows the card, the driver is
+    fetched if missing, then `audio -i -muto` tests it and writes it.
+  - **Network**: a driver written after the install is fetched and turned on at the next boot.
+    It is never put beside a card that already works (one card at a time for now): netupdate
+    says how to switch instead.
+  - **Video**: only instructions, because a mode change wants a reboot. For example
+    `bga.drv -install 1280x800` on QEMU and VirtualBox.
+  - A card no driver knows is reported with its numbers.
+  Each thing is said once. `netupdate -schede` repeats everything without the network.
+- **Also**: hwconfig read at most 32 drivers from the CD, which has 35. wifisim, wserver and
+  xhci were never probed nor installed (xhci.drv is the USB 3 keyboard's): now there is no cap.
+  `nv50.drv -i` answers only for a G80 or later (it said yes to the GeForce 6/7 too).
+- **Tested in QEMU**: tools/prova_schede.sh at 32 and 64 bit. A disk installed without a sound
+  card, booted with an AC'97 and the standard VGA: ac97.drv fetched, tested and written into
+  kernel.cfg; the video says bga.drv and how to turn it on; a second `-check` says nothing.
+
+### QEMU and VirtualBox screens at any size without a reboot: bga.drv (kernel 0.381, voce 155) — tested in QEMU
+
+- **Before**: in QEMU and in VirtualBox (VirtualBox VGA) the screen could only use the modes of
+  the BIOS list chosen with svga.drv, and changing one meant a reboot.
+- **Now**: `/dev/bga.drv` drives the Bochs display interface that both have. Any width and height
+  at 32 bit (width a multiple of 8) up to the card's maximum, at once: `bga.drv -modo 1280x800`.
+  `bga.drv -install 1280x800` sets it at every boot, `-modi` lists examples and `-stato` shows the
+  card, the maximum and the video memory. Not while the desktop holds the screen. BGA has no 2D
+  engine: the acceleration of VirtualBox (VMSVGA) is the next step. Kernel 0.381 allows 16-bit
+  access on an odd I/O port, which the interface's data register needs.
+- **Tested in QEMU**: tools/prova_bga.sh at 32 and 64 bit (QEMU's screen at 1280x800 and
+  1368x768, 1366 refused, a mode too big for the video memory refused). Still to do: VirtualBox,
+  on the .102.
+
+### Power off through the firmware's own methods: ACPICA runs _PTS and _S5 (kernel 0.381, acpi.mod 0.001, netupdate 0.060, voce 149) — tested in QEMU
+
+- **Before**: the kernel powered off by finding the `_S5_` package in the DSDT with a byte
+  pattern and writing the sleep registers itself. It never ran the firmware's AML, so a
+  machine whose BIOS wants `_PTS` before the power goes (a fan, a light or a chipset bit to
+  set) did not get it. The bits for nVidia chipsets were written by hand.
+- **Now**: ACPICA, the AML interpreter that Linux and the BSDs use (open-acpica, release
+  20260930, archive checked against GitHub's digest), is a kernel module, `/dev/acpi.mod`
+  (230 KB, on the CDs and disks, not on the floppy). At boot a kernel task reads the tables,
+  builds the namespace and runs `_INI`, without delaying the boot. At power off ACPICA runs
+  `_PTS(5)` and writes the `_S5` values. If the machine is still on after 3 seconds, the screen
+  shows what the registers said and the old way follows. The machine stays in the mode the
+  firmware chose until power off: events (power button, lid, temperatures) are a later step.
+  `acpi = 1` in `[kernel]` of `/boot/kernel.cfg` is the default, and netupdate 0.060 writes it;
+  `acpi = 0` keeps the old way only. `dmesg | grep ACPI` lists the tables and says "namespace
+  pronto" with the `_S5` values.
+- **Tested in QEMU**: tools/prova_acpi.sh at 32 and 64 bit, on the i440fx and q35 machines.
+  QEMU's own tables have no `_PTS`, so the test adds one (tools/prove/acpi-pts.asl as an SSDT):
+  at power off it sleeps, stalls, reads memory and writes "PTS5" on QEMU's debug port, and the
+  port received it. tools/prova_spegnimento.sh 8 of 8 (power off, reboot and halt with several
+  processors). Still to do: the test on the PCs.
+
+### The test PC with a GeForce no longer freezes after an update; back to the previous kernel; a full-size USB key; no white flashes at the login (kernel 0.380, netupdate 0.059, accesso 0.003, exwin.so 0.042) — tested in QEMU and on the test PC
+
+- **Before**: after an update the test PC (nForce MCP73, GeForce GT218) froze at boot.
+  netupdate had lost the screen resolution chosen from the card's list, so the machine booted
+  in text. Then nv50.drv switched to graphics, and at 64 bit the kernel drew on an address the
+  driver's memory did not have: triple fault. There was also no way back to the previous kernel
+  from outside the machine, and the USB key did not fit the 64-bit kernel.
+- **Now**: kernel 0.380 gives every process the framebuffer that arrives after boot, as the
+  32-bit kernel already did. netupdate 0.059 carries the resolution over to the new loader, and
+  `netupdate -kernel-precedente [POINT]` swaps kernel.bin and kernel.bin.old and rewrites the
+  boot map (from the USB key: `netupdate -kernel-precedente /disk`). The USB key uses the whole
+  2.88 MB layout, carries the shared libraries its commands need and can write the ext2 disk.
+  The login window no longer flashes white when it repaints: accesso 0.003 draws everything in
+  one go (exwin.so 0.042, `ex_draw_children`).
+- **Tested**: the freeze reproduced in QEMU with a test driver and gone with 0.380; the USB key
+  used on the test PC to bring it back, `-kernel-precedente` tried in QEMU (from the key too); tools/prova_logo.sh 17 of 17 at
+  32 and 64 bit with the new login window.
 
 ### The file manager shows the free and total space of the disks you choose (filemgr 0.020, kernel 0.379, voce 156) — tested in QEMU
 

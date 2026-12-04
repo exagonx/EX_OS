@@ -30,6 +30,11 @@
 #include "paging.h"
 #include "pmm.h"
 #include "acpi.h"
+#include "sched.h"
+#include "modulo.h"
+#include "kmalloc.h"
+#include "tsc.h"
+#include "crono.h"
 
 static struct {
     int      trovata;            /* a FADT was found                         */
@@ -47,6 +52,8 @@ static struct {
     uint64_t reset_ind;
     uint8_t  reset_val;
 } g_acpi;
+
+static paddr_t g_rsdp;           /* for /dev/acpi.mod (voce 149)          */
 
 /* --- physical memory ------------------------------------------------------------ */
 static void fis_copia(paddr_t fis, void *dove, uint32_t n)
@@ -184,6 +191,7 @@ void acpi_init(void)
 
     g_acpi.trovata = 0;
     rsdp = cerca_rsdp();
+    g_rsdp = rsdp;
     if (rsdp == 0) { klog(LOG_INFO, "ACPI: nessuna tabella RSDP: spegnimento e riavvio senza ACPI"); return; }
     fis_copia(rsdp, r, 36);
     sdt = (paddr_t)le32(r + 16);
@@ -264,11 +272,14 @@ static void pm1_scrivi_en(uint32_t porta)
     port_outw((uint16_t)porta, (uint16_t)(port_inw((uint16_t)porta) | (1u << 13)));
 }
 
+static void acpi_spegni_modulo(void);
+
 void acpi_spegni(void)
 {
     uint32_t i;
     uint16_t prima;
 
+    acpi_spegni_modulo();       /* ACPICA first, when it is there and ready */
     if (!g_acpi.trovata || !g_acpi.s5) return;
 
     /* SCI_EN (bit 0 of PM1 control) off = the chipset is still in legacy
@@ -325,4 +336,231 @@ void acpi_riavvia(void)
         port_outb((uint16_t)(0xCFC + (reg & 3u)), g_acpi.reset_val);
     }
     for (i = 0; i < 3000000u; i++) __asm__ volatile ("pause");
+}
+
+/* =============================================================================
+ * /dev/acpi.mod: ACPICA (voce 149, kernel 0.381). See acpi.h.
+ *
+ * ! THE MAPPINGS LIVE IN THE KERNEL'S ADDRESS SPACE ONLY: a window of 256 MB
+ * that no process space has (32 bit: from 1 GB, where the kernel's own
+ * directory has no program; 64 bit: PML4 slot 4, never copied). ACPICA keeps
+ * pointers into the mapped DSDT for every method, so whoever runs AML must
+ * run there: the "acpi" task (a kernel task, the kernel's directory) and
+ * acpi_spegni, which loads the kernel's directory before calling it - the
+ * scheduler is stopped by then, and the kernel and its stacks are in every
+ * space alike.
+ * ============================================================================= */
+#if defined(__x86_64__)
+#define FIN_BASE        ((vaddr_t)4u << 39)
+#else
+#define FIN_BASE        ((vaddr_t)0x40000000u)
+#endif
+#define FIN_PAGINE      65536u              /* 256 MB */
+
+static uint8_t           *g_fin_uso;        /* one bit per window page */
+static const AcpiModulo  *g_mod;
+static volatile int       g_mod_pronto;     /* the task finished avvio() well */
+static volatile int       g_mod_in_corso;   /* the task is inside avvio() */
+
+static int fin_libera(uint32_t i) { return !(g_fin_uso[i >> 3] & (1u << (i & 7))); }
+static void fin_segna(uint32_t i, int uso)
+{
+    if (uso) g_fin_uso[i >> 3] = (uint8_t)(g_fin_uso[i >> 3] | (1u << (i & 7)));
+    else     g_fin_uso[i >> 3] = (uint8_t)(g_fin_uso[i >> 3] & ~(1u << (i & 7)));
+}
+
+static void *if_mappa(uint64_t fis, uint32_t byte)
+{
+    PDE      *kd = paging_get_kernel_directory();
+    uint64_t  base = fis & ~(uint64_t)(PAGE_SIZE - 1);
+    uint32_t  n, i, j, k;
+
+#if !defined(__x86_64__)
+    if (fis + byte > 0x100000000ull) return NULL;   /* PAE is not there */
+#endif
+    if (byte == 0) byte = 1;
+    n = (uint32_t)((fis + byte - base + PAGE_SIZE - 1) / PAGE_SIZE);
+    if (g_fin_uso == NULL) {
+        g_fin_uso = (uint8_t *)kmalloc(FIN_PAGINE / 8u);
+        if (g_fin_uso == NULL) return NULL;
+        for (i = 0; i < FIN_PAGINE / 8u; i++) g_fin_uso[i] = 0;
+    }
+    for (i = 0; i + n <= FIN_PAGINE; i++) {
+        for (j = 0; j < n && fin_libera(i + j); j++) { }
+        if (j < n) { i += j; continue; }
+        /* ! never over something already mapped there (a framebuffer the
+         * firmware put this low, at 32 bit): skip it */
+        for (j = 0; j < n; j++)
+            if (paging_get_physical(kd, FIN_BASE + (vaddr_t)(i + j) * PAGE_SIZE) != 0) break;
+        if (j < n) { fin_segna(i + j, 1); i += j; continue; }
+        for (j = 0; j < n; j++) {
+            if (paging_map_page(kd, FIN_BASE + (vaddr_t)(i + j) * PAGE_SIZE,
+                                (paddr_t)(base + (uint64_t)j * PAGE_SIZE),
+                                PG_PRESENT | PG_WRITABLE | PG_CACHE_DIS) != 0) {
+                for (k = 0; k < j; k++) {
+                    paging_unmap_page(kd, FIN_BASE + (vaddr_t)(i + k) * PAGE_SIZE);
+                    fin_segna(i + k, 0);
+                }
+                return NULL;
+            }
+            fin_segna(i + j, 1);
+        }
+        return (void *)(uintptr_t)(FIN_BASE + (vaddr_t)i * PAGE_SIZE + (vaddr_t)(fis - base));
+    }
+    klog(LOG_ERROR, "ACPI: la finestra di %u MB e' piena (%u pagine chieste)",
+         FIN_PAGINE / 256u, n);
+    return NULL;
+}
+
+static void if_smappa(void *v, uint32_t byte)
+{
+    PDE      *kd = paging_get_kernel_directory();
+    vaddr_t   a = (vaddr_t)(uintptr_t)v, base = a & ~(vaddr_t)(PAGE_SIZE - 1);
+    uint32_t  n, i, prima;
+
+    if (v == NULL || g_fin_uso == NULL || a < FIN_BASE ||
+        a >= FIN_BASE + (vaddr_t)FIN_PAGINE * PAGE_SIZE) return;
+    if (byte == 0) byte = 1;
+    n = (uint32_t)((a + byte - base + PAGE_SIZE - 1) / PAGE_SIZE);
+    prima = (uint32_t)((base - FIN_BASE) / PAGE_SIZE);
+    for (i = 0; i < n && prima + i < FIN_PAGINE; i++) {
+        paging_unmap_page(kd, base + (vaddr_t)i * PAGE_SIZE);
+        fin_segna(prima + i, 0);
+    }
+}
+
+static uint64_t if_rsdp(void) { return (uint64_t)g_rsdp; }
+
+static int if_attese_vere(void)
+{
+    uintptr_t fl;
+
+    __asm__ volatile ("pushf; pop %0" : "=r" (fl));
+    return (fl & 0x200u) && !sched_fermo();
+}
+
+static void if_attendi_us(uint32_t us)
+{
+    if (tsc_c_e()) {
+        uint64_t via = tsc_leggi(), cicli = (uint64_t)(tsc_hz() / 1000000u) * us;
+
+        while (tsc_leggi() - via < cicli) __asm__ volatile ("pause");
+    } else {
+        uint32_t i;
+
+        for (i = 0; i < us; i++) (void)port_inb(0x80);    /* about 1 us each */
+    }
+}
+
+static void if_dormi_ms(uint32_t ms)
+{
+    if (if_attese_vere()) { sched_sleep(ms); return; }
+    while (ms--) if_attendi_us(1000);
+}
+
+static void if_cedi(void) { if (if_attese_vere()) sched_yield(); }
+
+/* ! NO 64-BIT DIVISION (a 32-bit kernel has no __udivdi3): the cycles go
+ * into an accumulator in 32-bit steps, the remainder kept for the next call */
+static uint64_t if_tempo_100ns(void)
+{
+    static uint64_t acc, ult;
+    uint32_t        per;
+    uint64_t        ora, d;
+
+    if (!tsc_c_e() || tsc_hz() < 10000000u) return (uint64_t)g_ticks * 100000u;
+    per = tsc_hz() / 10000000u;             /* cycles in 100 ns */
+    ora = tsc_leggi();
+    if (ult == 0) ult = ora;
+    d = ora - ult;
+    while (d >> 31) { acc += 0x80000000u / per; d -= 0x80000000u - 0x80000000u % per; }
+    acc += (uint32_t)d / per;
+    ult = ora - (uint32_t)d % per;
+    return acc;
+}
+
+static uint32_t if_filo(void)
+{
+    Process *p = proc_get_current();
+
+    return p ? p->pid : 0;
+}
+
+static int if_registra(const AcpiModulo *m)
+{
+    if (m == NULL || m->abi != ACPI_IF_ABI || m->dim < sizeof(AcpiModulo) ||
+        m->avvio == NULL || m->spegni == NULL) return -1;
+    g_mod = m;
+    return 0;
+}
+
+static const AcpiInterfaccia g_if = {
+    ACPI_IF_ABI,
+    sizeof(AcpiInterfaccia),
+    if_mappa,
+    if_smappa,
+    if_rsdp,
+    if_dormi_ms,
+    if_attendi_us,
+    if_cedi,
+    if_tempo_100ns,
+    if_filo,
+    if_registra,
+};
+
+const AcpiInterfaccia *acpi_interfaccia(void) { return &g_if; }
+
+static void compito_acpi(void)
+{
+    int r;
+
+    g_mod_in_corso = 1;
+    r = g_mod->avvio();
+    g_mod_in_corso = 0;
+    if (r == 0) {
+        g_mod_pronto = 1;
+        klog(LOG_INFO, "ACPI: acpi.mod %s pronto: lo spegnimento passa da _PTS e _S5",
+             g_mod->versione ? g_mod->versione : "?");
+    } else {
+        klog(LOG_WARN, "ACPI: acpi.mod non e' partito (%d): spegnimento alla vecchia "
+                       "maniera (FADT e _S5_ cercato nella DSDT)", r);
+    }
+    proc_exit(0);
+}
+
+void acpi_modulo_avvio(int acceso)
+{
+    Process *t;
+    int      r;
+
+    if (!acceso) { klog(LOG_INFO, "ACPI: acpi = 0 in kernel.cfg: niente acpi.mod"); return; }
+    if (g_rsdp == 0) return;
+    r = modulo_carica("/dev/acpi.mod", 0);
+    if (r == -2) {
+        klog(LOG_WARN, "ACPI: /dev/acpi.mod manca: lo spegnimento non esegue _PTS. "
+                       "netupdate -check -yes lo porta");
+        return;
+    }
+    if (r != 0 || g_mod == NULL) {
+        klog(LOG_WARN, "ACPI: /dev/acpi.mod non caricato (%d): spegnimento alla vecchia "
+                       "maniera", r);
+        return;
+    }
+    t = proc_create("acpi", IN_NUMERO(compito_acpi), PRIO_NORMAL, 1);
+    if (t == NULL) klog(LOG_ERROR, "ACPI: il compito \"acpi\" non si crea");
+}
+
+static void acpi_spegni_modulo(void)
+{
+    if (g_mod == NULL) return;
+    if (!g_mod_pronto) {
+        if (g_mod_in_corso)
+            kprintf("  ACPI: acpi.mod ancora in avvio: spegnimento senza _PTS\n");
+        return;
+    }
+    /* the kernel's space, where the tables are mapped (see above) */
+    kprintf("  ACPI: spengo con acpi.mod (_PTS, _S5)\n");
+    paging_switch(paging_get_kernel_directory());
+    g_mod->spegni();
+    kprintf("  ACPI: S5 da acpi.mod non riuscito: provo la vecchia strada\n");
 }

@@ -37,7 +37,7 @@
 #include "exuser.h"
 
 /* +0.001 a ogni modifica: `accesso -version` la stampa. */
-#define VERSIONE_APP "0.002"   /* 0.002: no white flash at a repaint (the .253) */
+#define VERSIONE_APP "0.003"   /* 0.003: the card and its controls drawn again (0.002 left them out); 0.002: no white flash at a repaint (the .253) */
 EX_VERSIONE("accesso", VERSIONE_APP);
 
 #define FONDO        0x00060A18     /* the night blue of the logo */
@@ -57,8 +57,6 @@ EX_VERSIONE("accesso", VERSIONE_APP);
 #define FATTO_TESTO   4
 
 static ExWindow      g_f, g_nome, g_pass;
-static ExWindow      g_ctl[6];      /* the controls, redrawn by the paint */
-static int           g_n_ctl;
 static unsigned int  g_sw, g_sh;
 static unsigned int *g_logo = 0;        /* scaled, g_lw x g_lh */
 static int           g_lw, g_lh;
@@ -223,22 +221,22 @@ static long proc(ExWindow f, unsigned int msg, unsigned int wp, long lp)
     case EXM_PAINT: {
         int sw = (int)g_sw, sh = (int)g_sh;
 
-        int i;
-
         /* ! NOT ex_default_proc (0.002, the user on the .253: "lampi bianchi
          * che appaiono sporadicamente"): it paints the whole window in the
          * theme's light background and SENDS it (ex_update) before the night
          * blue goes on - this window is the whole screen, so every repaint
          * the server asked for was a white flash. The night blue first, the
-         * controls into the same buffer, one ex_update at the end. */
+         * card in the theme's colour, the controls into the same buffer
+         * (ex_draw_children, exwin.so 0.042), one ex_update at the end. */
         ex_fill_rect(f, 0, 0, sw, sh, FONDO);
+        ex_fill_rect(f, g_cx, g_cy, CARTA_W, CARTA_H, ex_tema_colore(EX_TC_FONDO));
         if (g_logo) ex_pixmap(f, (sw - g_lw) / 2, g_cy - g_lh - 20, g_lw, g_lh, g_logo, (unsigned int)g_lw);
         ex_draw_raised(f, g_cx, g_cy, CARTA_W, CARTA_H);
         ex_draw_text(f, g_cx + 20, g_cy + 20, "Utente", ex_tema_colore(EX_TC_TESTO));
         ex_draw_text(f, g_cx + 20, g_cy + 56, "Password", ex_tema_colore(EX_TC_TESTO));
         if (g_stato[0]) ex_draw_text(f, g_cx + 20, g_cy + 96, g_stato, 0x00B02020);
         ex_draw_text(f, 16, sh - 24, "EX-OS - Extensible Operating System", TESTO_DEBOLE);
-        for (i = 0; i < g_n_ctl; i++) ex_redraw(g_ctl[i]);
+        ex_draw_children(f);
         ex_update(f);
         return 0;
     }
@@ -266,13 +264,10 @@ static int schermata(void)
     g_nome = ex_create("textbox", "", EX_CHILD, g_cx + 110, g_cy + 16, 250, 24, g_f, ID_NOME, 0);
     g_pass = ex_create("textbox", "", EX_CHILD | EX_PASSWORD, g_cx + 110, g_cy + 52, 250, 24,
                        g_f, ID_PASS, 0);
-    g_n_ctl = 0;
-    g_ctl[g_n_ctl++] = g_nome;
-    g_ctl[g_n_ctl++] = g_pass;
-    g_ctl[g_n_ctl++] = ex_create("button", "Accedi", EX_CHILD, g_cx + CARTA_W - 120, g_cy + 90, 100, 26, g_f, ID_ACCEDI, 0);
-    g_ctl[g_n_ctl++] = ex_create("button", "Riga di comando", EX_CHILD, g_cx + 20, g_cy + 136, 136, 26, g_f, ID_TESTO, 0);
-    g_ctl[g_n_ctl++] = ex_create("button", "Riavvia", EX_CHILD, g_cx + 166, g_cy + 136, 92, 26, g_f, ID_RIAVVIA, 0);
-    g_ctl[g_n_ctl++] = ex_create("button", "Spegni", EX_CHILD, g_cx + 268, g_cy + 136, 92, 26, g_f, ID_SPEGNI, 0);
+    ex_create("button", "Accedi", EX_CHILD, g_cx + CARTA_W - 120, g_cy + 90, 100, 26, g_f, ID_ACCEDI, 0);
+    ex_create("button", "Riga di comando", EX_CHILD, g_cx + 20, g_cy + 136, 136, 26, g_f, ID_TESTO, 0);
+    ex_create("button", "Riavvia", EX_CHILD, g_cx + 166, g_cy + 136, 92, 26, g_f, ID_RIAVVIA, 0);
+    ex_create("button", "Spegni", EX_CHILD, g_cx + 268, g_cy + 136, 92, 26, g_f, ID_SPEGNI, 0);
     ex_set_focus(g_nome);
     proc(g_f, EXM_PAINT, 0, 0);
 

@@ -29,6 +29,7 @@
 
 #include "kernel.h"
 #include "modulo.h"
+#include "acpi.h"
 #include "kmalloc.h"
 #include "sha256.h"
 #include "vfs.h"
@@ -130,6 +131,12 @@ static const void *interfaccia(const char *nome, uint32_t abi)
     if (nome[0] == 'e' && nome[1] == 'x' && nome[2] == 't' && nome[3] == '2' &&
         nome[4] == '\0') {
         const Ext2Interfaccia *i = ext2_interfaccia();
+        return (i->abi == abi) ? i : NULL;
+    }
+    /* /dev/acpi.mod (voce 149): ACPICA's mappings, waits and clock */
+    if (nome[0] == 'a' && nome[1] == 'c' && nome[2] == 'p' && nome[3] == 'i' &&
+        nome[4] == '\0') {
+        const AcpiInterfaccia *i = acpi_interfaccia();
         return (i->abi == abi) ? i : NULL;
     }
     return NULL;

@@ -122,6 +122,14 @@ int32_t pipe_disponibili(int h);
 int32_t pipe_stato_locked(int h, uint32_t *quanti, uint32_t *spazio,
                           uint32_t *lettori, uint32_t *scrittori);
 
+/* shutdown() of a unix end (0.382). scrittura = 1: no more writes into h
+ * (what is in it is still read, then the end of data; a write is EPIPE).
+ * scrittura = 0: no more reads from h (a read is the end of data at once,
+ * what is in it is dropped, a write into it is EPIPE). For everyone who
+ * holds the pipe, as shutdown is of the socket and not of the descriptor.
+ * pipe_stato_locked then says 0 writers or 0 readers. */
+int32_t pipe_spegni(int h, int scrittura);
+
 /* Si mette in coda come chi aspetta, SENZA bloccarsi. `per_lettura` sceglie
  * quale dei due slot.
  *

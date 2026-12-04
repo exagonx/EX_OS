@@ -27,6 +27,10 @@ int  entropia_preleva(uint8_t *dst, uint32_t n);
 
 void entropia_stato(uint32_t *bit, uint32_t *eventi, int *rdrand);
 
+/* Bytes written to /dev/random or /dev/urandom (0.382): stirred into the
+ * pool, credited with no bits - whoever writes may know them. */
+void entropia_mescola(const uint8_t *src, uint32_t n);
+
 /* Raccoglie entropia dal jitter del contatore di cicli, per le macchine che
  * non hanno RDRAND. Rende i bit che ha stimato — uno ogni otto campioni, ed e'
  * una stima avara apposta: vedi entropia.c. */

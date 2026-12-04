@@ -16,13 +16,13 @@
 ; Layout memoria usato:
 ;   0x7E00          root dir   (caricata da Stage1)
 ;   0xA000          FAT1       (caricata da Stage1)
-;   0x10000         kernel.bin caricato qui via INT 13h (segmento 0x1000),
-;                   al piu' fino a 0x90000: 512 KB (vedi RDSEG)
-;   0x90000         il rimbalzo del sistema di base, 32 KB al piu'
+;   0x90000         il rimbalzo: ogni tratto del kernel (e poi del sistema di
+;                   base) si legge qui e si copia subito in alto, 32 KB al piu'
 ;   0xC000          BootInfo struct
 ;   0x0A00          GDT (3 descrittori: null, data flat, code flat)
-;   0x100000        destinazione finale del kernel (copiata in Real Mode
-;                    con il trucco A20 ES=0xFFFF/DI=0x10)
+;   0x100000        il kernel, copiato qui tratto per tratto dal rimbalzo
+;                   (modo reale grande, come rdboot): nessun tetto di 512 KB
+;                   dal 4 dicembre 2026 (kernel 0.382)
 ; =============================================================================
 [BITS 16]
 [ORG 0x0500]
@@ -72,7 +72,14 @@
 ; with nothing on the serial line. Now the kernel can be up to 512 KB
 ; (0x10000-0x90000); the bounce (64 sectors, 32 KB) ends at 0x98000, under the
 ; stack (0x9F000) and the EBDA. The Makefile refuses a bigger kernel.
-%define RDSEG   0x9000      ; il rimbalzo, a 576 KB: sotto c'e' il kernel
+; ! AND SINCE 4 DECEMBER 2026 THE KERNEL GOES THROUGH THE BOUNCE TOO (kernel
+; 0.382, the user's choice: "Caricarlo sopra 1 MB"): the 64-bit kernel had
+; reached 530 KB, past the 512 KB between 0x10000 and here. Each piece read
+; for it lands here and is copied at once to KDEST and on (kcopia, the same
+; big real mode rdboot uses); pm32_entry no longer copies anything. The only
+; limit left is RBDEST, 9 MB above it.
+%define RDSEG   0x9000      ; il rimbalzo, a 576 KB
+%define KDEST   0x00100000  ; il kernel, a 1 MB
 ; La misura del dischetto, come in bootloader/stage1/boot.asm (-DDISCHETTO=288
 ; per il 2,88 MB: 36 settori per traccia, l'area dei dati piu' avanti). Di
 ; serie e' 1,44 MB e niente cambia.
@@ -173,6 +180,15 @@ _start:
     call geometria
 %endif
 
+    ; ---- A20 and the GDT of the big real mode, before the kernel ----------
+    ; (0.382) the kernel is copied above 1 MB while it is read: kcopia
+    in   al, 0x92
+    or   al, 2
+    and  al, 0xFE
+    out  0x92, al
+    call gdt_prepara
+    mov  dword [kdst], KDEST
+
     ; =====================================================================
     ; AVVIO DA DISCO? — il bivio fra le due strade
     ;
@@ -209,7 +225,6 @@ _start:
 
     mov  eax, [0x7C00 + 0x1A0 + 10]   ; dimensione esatta del kernel
     mov  [ksiz], eax
-    mov  word [dseg], 0x1000          ; destinazione: 0x10000, come da floppy
 
     ; --- La mappa del kernel e' una LISTA di intervalli ------------------
     ; Su ext2 il blocco di puntatori sta in mezzo ai dati, quindi un
@@ -238,8 +253,7 @@ _start:
     jz   .dnext                       ; intervallo finito: al prossimo
 
     mov  [dap_lba], eax
-    mov  bx, [dseg]
-    mov  [dap_seg], bx
+    mov  word [dap_seg], RDSEG        ; (0.382) into the bounce...
 
     push cx
     push eax
@@ -250,12 +264,12 @@ _start:
     pop  eax
     pop  cx
     jc   .halt
+    push ax
+    mov  ax, 1
+    call kcopia                       ; ...and at once above 1 MB
+    pop  ax
 
     inc  eax
-    ; 512 byte = 0x20 paragrafi. Si avanza il SEGMENTO e si tiene l'offset
-    ; a zero: cosi' non esiste il caso di overflow dell'offset a 16 bit,
-    ; che sul ramo floppy e' gia' costato un bug (vedi il FIX piu' sotto).
-    add  word [dseg], 0x20
     dec  cx
     jmp  .dload
 
@@ -301,7 +315,7 @@ _start:
     mov  eax, [di+28]      ; dimensione file (32-bit)
     mov  [ksiz], eax
     mov  ax, [di+26]       ; primo cluster
-    mov  word [kseg], 0x1000
+    mov  word [kseg], RDSEG     ; (0.382) every piece into the bounce...
     mov  word [koff], 0
 %if F_SHC
     mov  word [kofc], 0
@@ -443,13 +457,11 @@ _start:
     jc   .halt
 .kletto:
 
-    ; ---- avanza destinazione e catena ----------------------------------
+    ; ---- ...and at once above 1 MB (0.382) -------------------------------
+    ; ! THE BOUNCE HOLDS ONE READ: a track is at most G_SPT sectors, 63 on a
+    ; BIOS geometry = 31.5 KB, under its 32 KB. kseg:koff stay RDSEG:0.
     mov  ax, [kcnt]
-    shl  ax, 9                  ; byte letti = settori * 512
-    add  [koff], ax
-    jnc  .nw2
-    add  word [kseg], 0x1000
-.nw2:
+    call kcopia
     ; ! SI AVANZA DI QUANTI SE NE SONO LETTI, NON FINO ALL'ULTIMO DEL TRATTO.
     ;
     ; Il tratto contato e' quello dei cluster CONSECUTIVI; quanti se ne leggono
@@ -955,13 +967,9 @@ _start:
     and  al, 0xFE
     out  0x92, al
 
-    ; NOTA: la copia kernel 0x10000 -> 0x100000 e' stata SPOSTATA in
-    ; pm32_entry sotto, dove si dispone di registri a 32 bit.
-    ; Il vecchio metodo (rep movsw con DI=0x0010 in real mode) era
-    ; limitato a ~57.8 KB per il wrapping a 16 bit di DI — superata
-    ; quella soglia il kernel veniva troncato silenziosamente (schermo
-    ; nero). In PM32 usiamo ESI/EDI/ECX a 32 bit e copiamo ksiz byte
-    ; esatti: il limite e' la zona fra 0x10000 e il rimbalzo (RDSEG), 512 KB.
+    ; NOTA: il kernel e' gia' a 0x100000, copiato tratto per tratto mentre
+    ; si leggeva (kcopia, 0.382). Prima si leggeva a 0x10000 e si copiava in
+    ; pm32_entry, con il tetto di 512 KB fino al rimbalzo.
 
     ; ---- GDT a GDTB: null / data flat (0x08) / code flat (0x10) -------
     cli
@@ -2113,6 +2121,29 @@ unreal_es:
     pop  ax
     ret
 
+; kcopia (0.382) - AX sectors just read into the bounce RDSEG:0 go to [kdst],
+; which moves on. Every register, DS and ES are kept (ES's limit stays 4 GB,
+; which hurts nobody: real mode addresses never pass 64 KB by themselves).
+kcopia:
+    pushad
+    push es
+    push ds
+    movzx ecx, ax
+    shl  ecx, 9                 ; bytes
+    mov  edi, [kdst]
+    add  [kdst], ecx
+    shr  ecx, 2                 ; dwords
+    call unreal_es              ; ES = 4 GB, base 0
+    mov  ax, RDSEG
+    mov  ds, ax
+    xor  esi, esi
+    cld
+    a32 rep movsd
+    pop  ds
+    pop  es
+    popad
+    ret
+
 ; -----------------------------------------------------------------------------
 ; La modalita' grafica voluta, e la firma con cui /dev/svga.drv la trova.
 ;
@@ -2430,6 +2461,7 @@ msg_geo4 db ' testine', 13, 10, 0
 %endif
 e8cnt dw 0
 ksiz  dd 0
+kdst  dd KDEST            ; where the next piece of the kernel goes (kcopia)
 kseg  dw 0x1000
 koff  dw 0
 ; --- Disk Address Packet per l'avvio da disco (INT 13h/42h) ---
@@ -2473,20 +2505,11 @@ pm32_entry:
     mov  ss, ax
     mov  esp, 0x9F000
 
-    ; ---- Copia kernel 0x10000 -> 0x100000 in PM32 (32-bit, nessun limite 64KB)
-    ; In PM32 i segmenti sono flat (base=0, limit=4GB): gli indirizzi fisici
-    ; corrispondono direttamente agli indirizzi virtuali. Copiamo esattamente
-    ; ksiz byte (dimensione reale del file KERNEL.BIN dalla directory FAT),
-    ; arrotondati per eccesso a multiplo di 4 per usare movsd.
-    mov  esi, 0x10000       ; sorgente: dove stage2 ha caricato il kernel
-    mov  edi, 0x100000      ; destinazione: 1 MB fisico (inizio kernel)
-    mov  ecx, [ksiz]        ; dimensione esatta del kernel (byte)
-    add  ecx, 3
-    shr  ecx, 2             ; arrotonda a dword: ecx = (ksiz+3)/4
-    cld
-    rep  movsd              ; copia ECX dword (ECX*4 byte)
+    ; ! NOTHING TO COPY ANY MORE (0.382): the kernel is already at 1 MB,
+    ; put there piece by piece while it was read (kcopia). Until 0.381 it was
+    ; read to 0x10000 and copied here, and could not pass 512 KB.
 
-    ; 'J' = in PM32, segmenti flat ok, kernel copiato, sto per saltare
+    ; 'J' = in PM32, segmenti flat ok, kernel a 1 MB, sto per saltare
     mov  edx, 0x3FD
 .wj: in   al, dx
     test al, 0x20

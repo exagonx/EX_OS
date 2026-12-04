@@ -388,6 +388,13 @@ typedef enum {
      * `inode` is the handle of kernel/fs/inotify.c, counted per descriptor
      * like FD_SHM: inherited by fork and spawn, dup'ed, passed along. */
     FD_INOTIFY  = 14,
+
+    /* ! A UNIX SOCKET NOT CONNECTED (0.382): socket(AF_UNIX, SOCK_STREAM),
+     * then bind and listen, or connect. `inode` is the handle of
+     * kernel/ipc/unixnome.c, counted per descriptor like FD_INOTIFY. A
+     * connect turns this descriptor into an FD_UNIX end; accept on a
+     * listening one gives new FD_UNIX ends. */
+    FD_UNIX_PRESA = 15,
 } FDType;
 
 typedef struct {
@@ -900,6 +907,9 @@ typedef struct Process {
     uint32_t        ipc_rifiuti;            /* refused sends, logged the first 3 */
     uint32_t        sc_ultima;              /* the last syscall (0x10000 = a page fault), for the
                                              * long holds of the kernel's lock (0.360) */
+    uint8_t         traccia;                /* SYS_TRACCIA (0.382): 1 = the failed syscalls
+                                             * on the serial line, 2 = all; children and
+                                             * threads born later inherit it */
     /* I nomi dei servizi non stanno qui ma in una tabella sola del kernel
      * (kernel/ipc/ipc.c, g_nomi): un processo ne puo' tenere piu' d'uno. */
 
@@ -1060,6 +1070,7 @@ int      sched_puo_su(const Process *p, uint32_t cpu);  /* /proc: may p run ther
 /* Inizializzazione */
 void     sched_init(void);
 void     sched_start(void);   /* sblocca IRQ0, non ritorna — chiamare a fine boot */
+int      sched_fermo(void);   /* 1 after sched_stop (acpi.c: wait on the clock) */
 void     sched_stop(void);    /* congela i context switch; g_ticks continua ad avanzare */
 
 /* Piu' processori (tappa 3 dell'SMP, sched.c). */

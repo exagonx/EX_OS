@@ -28,6 +28,7 @@
 #include "pty.h"
 #include "shmfd.h"     /* FD_SHM (0.358) */
 #include "inotify.h"   /* FD_INOTIFY (0.373) */
+#include "unixnome.h"  /* FD_UNIX_PRESA (0.382) */
 #include "isr.h"
 
 /* Forward: funzioni VGA per sys_write su fd=1/2 */
@@ -212,7 +213,7 @@ static void kstrcpy(char *dst, const char *src, uint32_t max)
 /* Riscrive `p` — che deve essere assoluto — in forma canonica: via le barre
  * ripetute, via le componenti ".", e ogni ".." cancella quella prima. Un
  * ".." di troppo si ferma alla radice, come su Unix, invece di uscirne. */
-static void path_normalizza(char *p)
+void path_normalizza(char *p)
 {
     const char *in  = p + 1;    /* la barra iniziale resta dov'è */
     char       *out = p + 1;
@@ -339,14 +340,53 @@ int32_t sys_exit(InterruptFrame *frame)
  *
  * Ritorna: byte letti, o errore negativo
  * ============================================================================= */
-/* "/dev/null" after resolve_path: the null device (FD_NULL, sched.h) */
-static int e_dev_null(const char *p)
+/* The devices with no driver behind them, after resolve_path: an FD_NULL
+ * whose inode says which (0.382). Until 0.381 only /dev/null existed, and
+ * LibreOffice died at its first random number: "rtl_random_getBytes():
+ * cannot read random device" - it opens /dev/urandom by name, as half of
+ * the ported world does (getentropy was there, the file was not). */
+#define DEVN_NULL   0u      /* end of file to read, a bin to write */
+#define DEVN_ZERO   1u      /* zeros to read, a bin to write */
+#define DEVN_CASO   2u      /* /dev/random and /dev/urandom: entropia.c */
+
+static int nome_e(const char *p, const char *n)
 {
-    static const char n[] = "/dev/null";
     int i;
 
     for (i = 0; n[i]; i++) if (p[i] != n[i]) return 0;
     return p[i] == '\0';
+}
+
+/* -1, or the DEVN_ of the path */
+static int dev_speciale(const char *p)
+{
+    if (nome_e(p, "/dev/null"))    return (int)DEVN_NULL;
+    if (nome_e(p, "/dev/zero"))    return (int)DEVN_ZERO;
+    if (nome_e(p, "/dev/urandom") || nome_e(p, "/dev/random")) return (int)DEVN_CASO;
+    return -1;
+}
+
+/* ! ONE RANDOM DEVICE, TWO NAMES, as Linux since 5.6: both wait only until
+ * the generator has been seeded once (entropia_preleva tries the TSC jitter
+ * itself first), then never. A signal cuts the wait; O_NONBLOCK gets EAGAIN
+ * at once. Pieces of 4 KB, as SYS_RANDOM. */
+static int32_t dev_caso_leggi(uint8_t *buf, uint32_t count, int nonblocca)
+{
+    uint32_t fatti = 0;
+
+    while (fatti < count) {
+        uint32_t chiedo = count - fatti;
+        int      n;
+
+        if (chiedo > 4096u) chiedo = 4096u;
+        n = entropia_preleva(buf + fatti, chiedo);
+        if (n > 0) { fatti += (uint32_t)n; continue; }
+        if (fatti > 0) break;
+        if (nonblocca) return ERR(EAGAIN);
+        if (proc_da_interrompere()) return ERR(EINTR);
+        sched_sleep(20);
+    }
+    return (int32_t)fatti;
 }
 
 /* (0.366) "/proc/self/fd/N" or "/proc/<own pid>/fd/N" -> N, anything else -1.
@@ -469,7 +509,17 @@ int32_t sys_read(InterruptFrame *frame)
     if (fd < 0 || fd >= FD_N(proc))                     return ERR(EBADF);
     if (!syscall_verify_ptr(buf, count))                 return ERR(EFAULT);
     if (FDV(proc, fd).type == FD_UNUSED)                return ERR(EBADF);
-    if (FDV(proc, fd).type == FD_NULL)                  return 0;   /* end of file */
+    if (FDV(proc, fd).type == FD_NULL) {
+        if (FDV(proc, fd).inode == DEVN_ZERO) {
+            uint32_t i;
+
+            for (i = 0; i < count; i++) buf[i] = 0;
+            return (int32_t)count;
+        }
+        if (FDV(proc, fd).inode == DEVN_CASO)
+            return dev_caso_leggi((uint8_t *)buf, count, (FDV(proc, fd).flags & O_NONBLOCK) != 0);
+        return 0;                                       /* end of file */
+    }
     /* a socket/epoll/shm number: the libc serves it, never the kernel */
     if (FDV(proc, fd).type == FD_SERVIZIO)              return ERR(EBADF);
 
@@ -530,6 +580,7 @@ int32_t sys_read(InterruptFrame *frame)
         return pipe_leggi((int)FDV(proc, fd).inode, buf, count,
                           (FDV(proc, fd).flags & O_NONBLOCK) != 0);
     }
+    if (FDV(proc, fd).type == FD_UNIX_PRESA) return ERR(ENOTCONN);   /* 0.382 */
     if (FDV(proc, fd).type == FD_INOTIFY)       /* 0.373: whole events */
         return inotify_leggi((int)FDV(proc, fd).inode, buf, count,
                              (FDV(proc, fd).flags & O_NONBLOCK) != 0);
@@ -748,7 +799,12 @@ int32_t sys_write(InterruptFrame *frame)
     if (fd < 0 || fd >= FD_N(proc))          return ERR(EBADF);
     if (!syscall_verify_ptr(buf, count))      return ERR(EFAULT);
     if (FDV(proc, fd).type == FD_UNUSED)     return ERR(EBADF);
-    if (FDV(proc, fd).type == FD_NULL)       return (int32_t)count;   /* taken, kept nowhere */
+    if (FDV(proc, fd).type == FD_NULL) {
+        /* what is written to the random device is stirred into the pool,
+         * credited with nothing (as Linux); the others keep nothing */
+        if (FDV(proc, fd).inode == DEVN_CASO) entropia_mescola((const uint8_t *)buf, count);
+        return (int32_t)count;
+    }
     if (FDV(proc, fd).type == FD_SERVIZIO)   return ERR(EBADF);   /* the libc's, see sys_read */
 
     /* stdout / stderr: scrivi sulla console DEL PROCESSO, non su quella
@@ -769,6 +825,7 @@ int32_t sys_write(InterruptFrame *frame)
      * scrittura puo' essere PARZIALE: il chiamante deve guardare il
      * valore di ritorno e richiamare. Vedi kernel/ipc/pipe.c. */
     /* ... and writes the other one, the one the other end reads (0.358) */
+    if (FDV(proc, fd).type == FD_UNIX_PRESA) return ERR(ENOTCONN);   /* 0.382 */
     if (FDV(proc, fd).type == FD_UNIX) {
         return pipe_scrivi((int)FDV(proc, fd).inode2, buf, count,
                            (FDV(proc, fd).flags & O_NONBLOCK) != 0);
@@ -889,11 +946,11 @@ int32_t sys_open(InterruptFrame *frame)
             fd_rilasciato(proc, free_fd);
             return ERR(EINVAL);
         }
-        if (e_dev_null(abs)) {
+        if (dev_speciale(abs) >= 0) {
             FDV(proc, free_fd).type   = FD_NULL;
             FDV(proc, free_fd).flags  = flags;
             FDV(proc, free_fd).offset = 0;
-            FDV(proc, free_fd).inode  = 0;
+            FDV(proc, free_fd).inode  = (uint32_t)dev_speciale(abs);
             return free_fd;
         }
         /* ! /proc/self/fd/N OF A MEMORY DESCRIPTOR IS THAT MEMORY AGAIN
@@ -1058,6 +1115,7 @@ static int32_t fd_riferimento(const FileDescriptor *d)
     case FD_UNIX:   unix_conta(d);                             return 0;
     case FD_SHM:    shmfd_apri((int)d->inode);                 return 0;
     case FD_INOTIFY: inotify_apri((int)d->inode);              return 0;
+    case FD_UNIX_PRESA: unixn_apri((int)d->inode);             return 0;
     case FD_PTY_M:  pty_apri_riferimento((int)d->inode, 1);    return 0;
     case FD_PTY_S:  pty_apri_riferimento((int)d->inode, 0);    return 0;
     case FD_NULL: case FD_STDIN: case FD_STDOUT: case FD_STDERR: return 0;
@@ -1076,6 +1134,7 @@ static void fd_riferimento_via(const FileDescriptor *d)
                     pipe_chiudi_scrittore((int)d->inode2);     break;
     case FD_SHM:    shmfd_chiudi((int)d->inode);               break;
     case FD_INOTIFY: inotify_chiudi((int)d->inode);            break;
+    case FD_UNIX_PRESA: unixn_chiudi((int)d->inode);           break;
     case FD_PTY_M:  pty_chiudi((int)d->inode, 1);              break;
     case FD_PTY_S:  pty_chiudi((int)d->inode, 0);              break;
     default:        break;
@@ -1118,6 +1177,7 @@ static void fd_lascia(Process *p, int fd)
         break;
     case FD_SHM:    shmfd_chiudi((int)FDV(p, fd).inode);          break;
     case FD_INOTIFY: inotify_chiudi((int)FDV(p, fd).inode);       break;
+    case FD_UNIX_PRESA: unixn_chiudi((int)FDV(p, fd).inode);      break;
     case FD_FILE:   vfs_close_di((int)FDV(p, fd).inode, p->fdt);  break;
     case FD_PIPE_R: pipe_chiudi_lettore((int)FDV(p, fd).inode);   break;
     case FD_PIPE_W: pipe_chiudi_scrittore((int)FDV(p, fd).inode); break;
@@ -1220,6 +1280,7 @@ static int32_t fd_duplica(Process *proc, int vecchio, int nuovo)
     if (FDV(proc, vecchio).type == FD_UNIX) unix_conta(&FDV(proc, vecchio));
     if (FDV(proc, vecchio).type == FD_SHM)  shmfd_apri((int)FDV(proc, vecchio).inode);
     if (FDV(proc, vecchio).type == FD_INOTIFY) inotify_apri((int)FDV(proc, vecchio).inode);
+    if (FDV(proc, vecchio).type == FD_UNIX_PRESA) unixn_apri((int)FDV(proc, vecchio).inode);
     /* and a pty counts its descriptors too (it was missing until 0.283) */
     if (FDV(proc, vecchio).type == FD_PTY_M)
         pty_apri_riferimento((int)FDV(proc, vecchio).inode, 1);
@@ -1358,6 +1419,169 @@ senza_posto:
     pipe_chiudi_lettore(ba);
     pipe_chiudi_scrittore(ba);
     return ERR(EMFILE);
+}
+
+/* =============================================================================
+ * SYS_UNIX_PRESA (294) - unix sockets with a name (0.382): see syscall.h and
+ * kernel/include/unixnome.h
+ * ============================================================================= */
+
+/* the sockaddr_un's path made into the key: an absolute path (relative to the
+ * cwd, as Linux), or the abstract name with its leading zero as it is */
+static int32_t unixp_chiave(const char *nome, uint32_t l, char *chiave, uint32_t *lchiave)
+{
+    char     p[PERCORSO_MAX];
+    uint32_t i;
+
+    if (l == 0 || l > 108u) return ERR(EINVAL);
+    if (!syscall_verify_ptr(nome, l)) return ERR(EFAULT);
+    if (nome[0] == '\0') {
+        for (i = 0; i < l; i++) chiave[i] = nome[i];
+        *lchiave = l;
+        return 0;
+    }
+    for (i = 0; i < l && nome[i]; i++) p[i] = nome[i];
+    p[i] = '\0';
+    if (i == 0) return ERR(EINVAL);
+    if (resolve_path(p, chiave, PERCORSO_MAX) != 0) return ERR(EINVAL);
+    for (i = 0; chiave[i]; i++) ;
+    *lchiave = i;
+    return 0;
+}
+
+int32_t sys_unix_presa(InterruptFrame *frame)
+{
+    Process *proc = proc_get_current();
+    uint32_t op   = FR_A1(frame);
+    int32_t  fd   = (int32_t)FR_A2(frame);
+    char     chiave[PERCORSO_MAX];
+    uint32_t lchiave = 0;
+    int32_t  r;
+    int      leggi, scrivi;
+
+    if (op == UNIXP_CREA) {
+        uint32_t fl = FR_A2(frame);
+        int      h, nfd;
+
+        if (fl & ~(uint32_t)(O_NONBLOCK | O_CLOEXEC)) return ERR(EINVAL);
+        if ((h = unixn_crea()) < 0) return (int32_t)h;
+        nfd = find_free_fd(proc);
+        if (nfd < 0) { unixn_chiudi(h); return ERR(EMFILE); }
+        FDV(proc, nfd).type        = FD_UNIX_PRESA;
+        FDV(proc, nfd).flags       = O_RDWR | fl;
+        FDV(proc, nfd).offset      = 0;
+        FDV(proc, nfd).inode       = (uint32_t)h;
+        FDV(proc, nfd).inode2      = 0;
+        FDV(proc, nfd).driver_data = NULL;
+        return nfd;
+    }
+
+    if (fd < 0 || fd >= FD_N(proc) || FDV(proc, fd).type == FD_UNUSED) return ERR(EBADF);
+
+    if (op == UNIXP_SPEGNI) {
+        uint32_t come = FR_A3(frame);
+
+        if (FDV(proc, fd).type == FD_UNIX_PRESA) return ERR(ENOTCONN);
+        if (FDV(proc, fd).type != FD_UNIX) return ERR(ENOTSOCK);
+        if (come > 2) return ERR(EINVAL);
+        if (come == 0 || come == 2) pipe_spegni((int)FDV(proc, fd).inode, 0);
+        if (come == 1 || come == 2) pipe_spegni((int)FDV(proc, fd).inode2, 1);
+        return 0;
+    }
+    if (op == UNIXP_PARI) {
+        if (FDV(proc, fd).type == FD_UNIX) return 0;
+        return FDV(proc, fd).type == FD_UNIX_PRESA ? ERR(ENOTCONN) : ERR(ENOTSOCK);
+    }
+    if (op == UNIXP_ASCOLTA_E) {
+        if (FDV(proc, fd).type == FD_UNIX) return 0;
+        if (FDV(proc, fd).type != FD_UNIX_PRESA) return ERR(ENOTSOCK);
+        interrupts_disable();
+        r = unixn_ascolta_locked((int)FDV(proc, fd).inode);
+        interrupts_enable();
+        return r;
+    }
+    if (op == UNIXP_NOME) {
+        char    *buf  = (char *)FR_A3(frame);
+        uint32_t room = FR_A4(frame);
+
+        if (FDV(proc, fd).type == FD_UNIX) return 0;    /* an end: unnamed */
+        if (FDV(proc, fd).type != FD_UNIX_PRESA) return ERR(ENOTSOCK);
+        if (room > 108u) room = 108u;
+        if (room && !syscall_verify_ptr(buf, room)) return ERR(EFAULT);
+        r = (int32_t)unixn_nome((int)FDV(proc, fd).inode, chiave, room);
+        { int32_t i; for (i = 0; i < r; i++) buf[i] = chiave[i]; }
+        return r;
+    }
+
+    if (FDV(proc, fd).type == FD_UNIX)
+        return (op == UNIXP_CONNETTI) ? ERR(EISCONN) : ERR(EINVAL);
+    if (FDV(proc, fd).type != FD_UNIX_PRESA) return ERR(ENOTSOCK);
+
+    switch (op) {
+    case UNIXP_LEGA:
+        r = unixp_chiave((const char *)FR_A3(frame), FR_A4(frame), chiave, &lchiave);
+        if (r < 0) return r;
+        {
+            const char *dato = (const char *)FR_A3(frame);
+            uint32_t    ldato = 0, l = FR_A4(frame);
+
+            /* the name as given, for getsockname: up to its terminator */
+            if (dato[0] == '\0') ldato = l;
+            else while (ldato < l && dato[ldato]) ldato++;
+            return unixn_lega((int)FDV(proc, fd).inode, chiave, lchiave, dato, ldato);
+        }
+
+    case UNIXP_ASCOLTA:
+        return unixn_ascolta((int)FDV(proc, fd).inode, (int32_t)FR_A3(frame));
+
+    case UNIXP_CONNETTI:
+        r = unixp_chiave((const char *)FR_A3(frame), FR_A4(frame), chiave, &lchiave);
+        if (r < 0) return r;
+        interrupts_disable();
+        r = unixn_ascolta_locked((int)FDV(proc, fd).inode);
+        interrupts_enable();
+        if (r) return ERR(EINVAL);                      /* a listener does not connect */
+        r = unixn_connetti(chiave, lchiave, &leggi, &scrivi);
+        if (r < 0) return r;
+        /* the descriptor (still ours: a thread may have closed it meanwhile)
+         * becomes the connected end */
+        if (fd >= FD_N(proc) || FDV(proc, fd).type != FD_UNIX_PRESA) {
+            pipe_chiudi_lettore(leggi);
+            pipe_chiudi_scrittore(scrivi);
+            return ERR(EBADF);
+        }
+        unixn_chiudi((int)FDV(proc, fd).inode);
+        FDV(proc, fd).type   = FD_UNIX;
+        FDV(proc, fd).inode  = (uint32_t)leggi;
+        FDV(proc, fd).inode2 = (uint32_t)scrivi;
+        return 0;
+
+    case UNIXP_ACCETTA: {
+        uint32_t fl = FR_A3(frame);
+        int      nfd;
+
+        if (fl & ~(uint32_t)(O_NONBLOCK | O_CLOEXEC)) return ERR(EINVAL);
+        r = unixn_accetta((int)FDV(proc, fd).inode,
+                          (FDV(proc, fd).flags & O_NONBLOCK) != 0, &leggi, &scrivi);
+        if (r < 0) return r;
+        nfd = find_free_fd(proc);
+        if (nfd < 0) {
+            pipe_chiudi_lettore(leggi);
+            pipe_chiudi_scrittore(scrivi);
+            return ERR(EMFILE);
+        }
+        FDV(proc, nfd).type        = FD_UNIX;
+        FDV(proc, nfd).flags       = O_RDWR | fl;
+        FDV(proc, nfd).offset      = 0;
+        FDV(proc, nfd).inode       = (uint32_t)leggi;
+        FDV(proc, nfd).inode2      = (uint32_t)scrivi;
+        FDV(proc, nfd).driver_data = NULL;
+        return nfd;
+    }
+
+    default:
+        return ERR(EINVAL);
+    }
 }
 
 /* SYS_SHMFD_CREA (279): an empty FD_SHM, see syscall.h and shmfd.h */
@@ -2014,6 +2238,7 @@ int32_t sys_fork(InterruptFrame *frame)
     /* --- who it is ------------------------------------------------------ */
     figlio->ppid       = capo->pid;
     figlio->uid        = capo->uid;
+    figlio->traccia    = io->traccia;               /* SYS_TRACCIA (0.382) */
     figlio->gid        = capo->gid;
     figlio->console    = io->console;
     figlio->sottofondo = io->sottofondo;
@@ -2072,6 +2297,7 @@ int32_t sys_fork(InterruptFrame *frame)
         if (d.type == FD_UNIX)   unix_conta(&d);
         if (d.type == FD_SHM)    shmfd_apri((int)d.inode);
         if (d.type == FD_INOTIFY) inotify_apri((int)d.inode);
+        if (d.type == FD_UNIX_PRESA) unixn_apri((int)d.inode);
         if (d.type == FD_PTY_M)  pty_apri_riferimento((int)d.inode, 1);
         if (d.type == FD_PTY_S)  pty_apri_riferimento((int)d.inode, 0);
         d.posizione_di = 0;
@@ -3917,6 +4143,7 @@ return ERR(ENOMEM); }
      * l'accesso successivo. Vedi lib/include/spawn_abi.h. */
     child->uid = parent->uid;
     child->gid = parent->gid;
+    child->traccia = parent->traccia;               /* SYS_TRACCIA (0.382) */
 
     if (ha_extra && (kex.flag & SPAWN_F_UTENTE) != 0) {
         child->uid = kex.uid;
@@ -3959,6 +4186,7 @@ return ERR(ENOMEM); }
             case FD_UNIX:   unix_conta(&FDV(parent, sfd));                    break;
             case FD_SHM:    shmfd_apri((int)FDV(parent, sfd).inode);          break;
             case FD_INOTIFY: inotify_apri((int)FDV(parent, sfd).inode);       break;
+            case FD_UNIX_PRESA: unixn_apri((int)FDV(parent, sfd).inode);      break;
             case FD_PTY_M:  pty_apri_riferimento((int)FDV(parent, sfd).inode, 1); break;
             case FD_PTY_S:  pty_apri_riferimento((int)FDV(parent, sfd).inode, 0); break;
 
@@ -4270,6 +4498,8 @@ uint32_t usp       = res.user_stack_top;
                     shmfd_apri((int)FDV(parent, pf).inode);
                 } else if (FDV(parent, pf).type == FD_INOTIFY) {
                     inotify_apri((int)FDV(parent, pf).inode);
+                } else if (FDV(parent, pf).type == FD_UNIX_PRESA) {
+                    unixn_apri((int)FDV(parent, pf).inode);
                 } else if (FDV(parent, pf).type == FD_PTY_M) {
                     pty_apri_riferimento((int)FDV(parent, pf).inode, 1);
                 } else if (FDV(parent, pf).type == FD_PTY_S) {
@@ -4300,12 +4530,12 @@ uint32_t usp       = res.user_stack_top;
                 goto spawn_fail;
             }
 
-            if (e_dev_null(abs)) {          /* `cmd > /dev/null` */
+            if (dev_speciale(abs) >= 0) {   /* `cmd > /dev/null`, `< /dev/zero` */
                 fd_lascia(child, (int)az->fd);
                 FDV(child, az->fd).type        = FD_NULL;
                 FDV(child, az->fd).flags       = az->flags;
                 FDV(child, az->fd).offset      = 0;
-                FDV(child, az->fd).inode       = 0;
+                FDV(child, az->fd).inode       = (uint32_t)dev_speciale(abs);
                 FDV(child, az->fd).driver_data = NULL;
                 continue;
             }
@@ -4723,7 +4953,11 @@ int32_t sys_stat(InterruptFrame *frame)
     {
         int32_t n = dev_pty_nome(abs);
 
-        if (e_dev_null(abs)) { stat_dispositivo(st, 0); return 0; }
+        if (dev_speciale(abs) >= 0) {
+            stat_dispositivo(st, dev_speciale(abs) ? 0x10u + (uint32_t)dev_speciale(abs) : 0u);
+            st->st_mode = STAT_S_IFCHR | 0666u;
+            return 0;
+        }
         if (n == -1) { stat_dispositivo(st, 1); return 0; }
         if (n >= 0) {
             uint32_t u, g, m;
@@ -4832,7 +5066,11 @@ int32_t sys_fstat(InterruptFrame *frame)
         }
         return 0;
     }
-    if (FDV(proc, fd).type == FD_NULL) { stat_dispositivo(st, 0); return 0; }
+    if (FDV(proc, fd).type == FD_NULL) {
+        stat_dispositivo(st, FDV(proc, fd).inode ? 0x10u + FDV(proc, fd).inode : 0u);
+        st->st_mode = STAT_S_IFCHR | 0666u;
+        return 0;
+    }
     /* (0.358) a pipe is S_IFIFO, an end of a unix pair S_IFSOCK: until 0.357
      * ENOSYS, and a program that checks what it was handed (Gecko's IPC
      * does, for its channel) took it for broken */
@@ -4842,6 +5080,10 @@ int32_t sys_fstat(InterruptFrame *frame)
     }
     if (FDV(proc, fd).type == FD_UNIX) {
         stat_flusso(st, 0x400000u + FDV(proc, fd).inode, STAT_S_IFSOCK | 0777u);
+        return 0;
+    }
+    if (FDV(proc, fd).type == FD_UNIX_PRESA) {          /* 0.382 */
+        stat_flusso(st, 0x500000u + FDV(proc, fd).inode, STAT_S_IFSOCK | 0777u);
         return 0;
     }
     if (FDV(proc, fd).type == FD_SHM) {         /* a regular file of memory */
@@ -5065,6 +5307,8 @@ int32_t sys_readdir(InterruptFrame *frame)
          * lo zero che c'era prima. */
         de.ident  = ventries[i].ident;
         de.is_dir = ventries[i].is_dir;
+        de.tipo   = ventries[i].collegamento ? DIRENT_TIPO_LINK :
+                    ventries[i].is_dir ? DIRENT_TIPO_DIR : DIRENT_TIPO_FILE;
         user_buf[i] = de;
     }
 
@@ -7579,11 +7823,20 @@ int32_t sys_ioport_out(InterruptFrame *frame)
  * si fa quindi su base e ultimo byte, e siccome il range e' contiguo,
  * questi due bastano a coprire anche quelli in mezzo.
  *
- * ! ALLINEAMENTO OBBLIGATORIO. Un accesso a 32 bit su una porta non
+ * ! (UNTIL 0.380) ALLINEAMENTO OBBLIGATORIO - see "NOT ANY MORE" below. Un accesso a 32 bit su una porta non
  * multipla di 4 viene spezzato dal chipset in due cicli, e sul bus PCI
  * il secondo non e' piu' un ciclo di configurazione: il risultato e'
  * silenziosamente sbagliato. Meglio -EINVAL subito che un dispositivo
  * enumerato con dati inventati.
+ *
+ * ! NOT ANY MORE (kernel 0.381, voce 155): unaligned ports are real devices.
+ * The Bochs display interface of QEMU and VirtualBox has its 16-bit data
+ * register at 0x1CF (Linux's bochs driver does outw there), and VMware's SVGA
+ * II - VirtualBox's VMSVGA - its 32-bit value register at BAR0 + 1 (outl in
+ * vmwgfx; QEMU declares the region "unaligned"). Refusing them with EINVAL
+ * made bga.drv read -22 as the interface's id. PCI configuration is
+ * pci.drv's: it accesses 0xCFC aligned, and nobody else can bind those
+ * ports. The range check above still covers every byte touched.
  * ============================================================================= */
 
 /* Vero se TUTTI i byte da 'port' a 'port+ampiezza-1' sono nel range del
@@ -7595,13 +7848,11 @@ static int ioport_allowed_range(Process *p, uint32_t port, uint32_t ampiezza)
            ioport_allowed(p, (uint16_t)(port + ampiezza - 1));
 }
 
-/* Parte comune ai quattro: controlla allineamento e permessi, e registra
+/* Parte comune ai quattro: controlla i permessi, e registra
  * il rifiuto una volta sola invece che in quattro punti diversi. */
 static int32_t ioport_prepara(uint32_t port, uint32_t ampiezza, const char *chi)
 {
     Process *self = proc_get_current();
-
-    if (port & (ampiezza - 1)) return ERR(EINVAL);
 
     if (!ioport_allowed_range(self, port, ampiezza)) {
         klog(LOG_WARN, "SYSCALL %s: PID %u negato accesso a 0x%x (%u byte)",
@@ -8521,6 +8772,14 @@ static int poll_guarda(Process *self, struct pollfd *v)
             if (inotify_pronto_locked((int)d->inode)) pronto |= POLLIN;
             break;
 
+        /* (0.382) a listening unix socket: a connection waits for accept.
+         * Not listening and not connected: POLLHUP, as Linux says for an
+         * unconnected stream socket. */
+        case FD_UNIX_PRESA:
+            if (!unixn_ascolta_locked((int)d->inode)) pronto |= POLLOUT | POLLHUP;
+            else if (unixn_pronto_locked((int)d->inode)) pronto |= POLLIN;
+            break;
+
         case FD_PTY_S:
             if (pty_pronto_slave((int)d->inode)) pronto |= POLLIN;
             pronto |= POLLOUT;
@@ -8600,6 +8859,9 @@ static int poll_registra(Process *self, struct pollfd *v, uint32_t n)
         } else if (d->type == FD_INOTIFY && (v[i].events & POLLIN)) {
             if (!inotify_attesa_registra_locked((int)d->inode, self->pid))
                 tutte = 0;
+        } else if (d->type == FD_UNIX_PRESA && (v[i].events & POLLIN)) {
+            if (!unixn_attesa_registra_locked((int)d->inode, self->pid))
+                tutte = 0;
         } else if (d->type == FD_UNIX) {
             /* ! ALWAYS ON THE INCOMING PIPE, even for POLLOUT alone: that is
              * where the other end closing is heard (its writer goes) */
@@ -8631,6 +8893,7 @@ static void poll_disregistra(Process *self, struct pollfd *v, uint32_t n)
         else if (d->type == FD_PTY_M)  pty_attesa_togli_locked((int)d->inode, 1, self->pid);
         else if (d->type == FD_PTY_S)  pty_attesa_togli_locked((int)d->inode, 0, self->pid);
         else if (d->type == FD_INOTIFY) inotify_attesa_togli_locked((int)d->inode, self->pid);
+        else if (d->type == FD_UNIX_PRESA) unixn_attesa_togli_locked((int)d->inode, self->pid);
         else if (d->type == FD_UNIX) {
             pipe_attesa_togli_locked((int)d->inode,  1, self->pid);
             pipe_attesa_togli_locked((int)d->inode2, 0, self->pid);
@@ -9307,4 +9570,92 @@ int32_t sys_logo(InterruptFrame *frame)
     if (op == LOGO_AVANZA) { vga_logo_avanza((uint32_t)FR_A2(frame)); return 0; }
     if (op == LOGO_FINE)   { vga_logo_fine(1); return 0; }
     return ERR(EINVAL);
+}
+
+/* =============================================================================
+ * SYS_TRACCIA (295, 0.382) - see kernel/include/syscall.h. The lines are
+ * written by syscall_handler (kernel/syscall/syscall.c), on the way out.
+ * ============================================================================= */
+int32_t sys_traccia(InterruptFrame *frame)
+{
+    Process *p = proc_get_current();
+    uint32_t l = FR_A1(frame);
+    int32_t  prima;
+
+    if (p == NULL) return ERR(ESRCH);
+    if (l > 2) return ERR(EINVAL);
+    prima = p->traccia;
+    p->traccia = (uint8_t)l;
+    return prima;
+}
+
+/* =============================================================================
+ * SYS_COLLEGAMENTO (296, 0.382) - see kernel/include/syscall.h. The paths
+ * are made absolute here as everywhere (resolve_path); following the links
+ * is the VFS's (segui_nl in kernel/fs/vfs.c).
+ * ============================================================================= */
+int32_t sys_collegamento(InterruptFrame *frame)
+{
+    uint32_t    op = FR_A1(frame);
+    const char *p1 = (const char *)FR_A2(frame);
+    char        a1[PERCORSO_MAX], a2[PERCORSO_MAX];
+    int32_t     r;
+
+    if (!syscall_verify_str(p1, PERCORSO_MAX)) return ERR(EFAULT);
+
+    switch (op) {
+    case COLL_READLINK: {
+        char    *buf = (char *)FR_A3(frame);
+        uint32_t n   = FR_A4(frame);
+        char     t[PERCORSO_MAX];
+        uint32_t k;
+
+        if (n == 0) return ERR(EINVAL);
+        if (!syscall_verify_ptr(buf, n)) return ERR(EFAULT);
+        if (resolve_path(p1, a1, sizeof(a1)) != 0) return ERR(ENAMETOOLONG);
+        r = vfs_readlink(a1, t, sizeof(t));
+        if (r < 0) return r;
+        if ((uint32_t)r > n) r = (int32_t)n;          /* POSIX: cut, no NUL */
+        for (k = 0; k < (uint32_t)r; k++) buf[k] = t[k];
+        return r;
+    }
+    case COLL_SYMLINK: {
+        const char *p2 = (const char *)FR_A3(frame);
+        uint32_t    k;
+
+        if (!syscall_verify_str(p2, PERCORSO_MAX)) return ERR(EFAULT);
+        /* the target is TEXT, kept as written: relative stays relative */
+        for (k = 0; p1[k]; k++) { if (k >= PERCORSO_MAX - 1) return ERR(ENAMETOOLONG); a1[k] = p1[k]; }
+        a1[k] = '\0';
+        if (resolve_path(p2, a2, sizeof(a2)) != 0) return ERR(ENAMETOOLONG);
+        return vfs_symlink(a1, a2);
+    }
+    case COLL_LINK: {
+        const char *p2 = (const char *)FR_A3(frame);
+
+        if (!syscall_verify_str(p2, PERCORSO_MAX)) return ERR(EFAULT);
+        if (resolve_path(p1, a1, sizeof(a1)) != 0) return ERR(ENAMETOOLONG);
+        if (resolve_path(p2, a2, sizeof(a2)) != 0) return ERR(ENAMETOOLONG);
+        return vfs_link(a1, a2);
+    }
+    case COLL_LSTAT: {
+        Stat   *st = (Stat *)FR_A3(frame);
+        VfsStat vs;
+
+        if (!syscall_verify_ptr(st, sizeof(Stat))) return ERR(EFAULT);
+        if (resolve_path(p1, a1, sizeof(a1)) != 0) return ERR(ENAMETOOLONG);
+        /* the devices and the ptys have no links: stat says it all */
+        if (dev_speciale(a1) >= 0 || dev_pty_nome(a1) != -2) {
+            FR_A1(frame) = (uint32_t)(uintptr_t)p1;
+            FR_A2(frame) = (uint32_t)(uintptr_t)st;
+            return sys_stat(frame);
+        }
+        r = vfs_lstat_utente(a1, &vs);
+        if (r != 0) return r;
+        stat_da_vfs(&vs, st);
+        return 0;
+    }
+    default:
+        return ERR(EINVAL);
+    }
 }

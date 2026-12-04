@@ -157,6 +157,8 @@ if [ "$QUALE" = "intero" ]; then
     # il modulo che scrive ext2/3/4 (kernel 0.263): in /dev, dove il kernel
     # lo cerca all'avvio e da dove `install` lo copia insieme al kernel
     [ -f ${EXOS_FUORI}/build-64/moduli/ext4.mod ] && cp ${EXOS_FUORI}/build-64/moduli/ext4.mod "$RADICE/dev/"
+    # ACPICA (voce 149): power off through _PTS and _S5
+    [ -f ${EXOS_FUORI}/build-64/moduli/acpi.mod ] && cp ${EXOS_FUORI}/build-64/moduli/acpi.mod "$RADICE/dev/"
     # il primo programma a 64 bit resta, col suo nome: e' una prova che non
     # dipende dalla libc. Se la shell non c'e' ancora, fa lui da /bin/sh.
     if [ -f ${EXOS_FUORI}/build-64/prove/primo ]; then

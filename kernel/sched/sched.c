@@ -22,6 +22,7 @@
 #include "pty.h"
 #include "shmfd.h"     /* FD_SHM at exit (0.358) */
 #include "inotify.h"   /* FD_INOTIFY at exit (0.373) */
+#include "unixnome.h"  /* FD_UNIX_PRESA at exit (0.382) */
 #include "paging.h"
 #include "kmalloc.h"
 #include "gdt.h"
@@ -797,6 +798,9 @@ static void proc_chiudi_fd(Process *p)
                 break;
             case FD_INOTIFY:        /* 0.373 */
                 inotify_chiudi_locked((int)FDV(p, fd).inode);
+                break;
+            case FD_UNIX_PRESA:     /* 0.382 */
+                unixn_chiudi_locked((int)FDV(p, fd).inode);
                 break;
             case FD_UNIX:           /* its two pipes (0.358) */
                 pipe_chiudi_lettore_locked((int)FDV(p, fd).inode);
@@ -2606,6 +2610,7 @@ int proc_thread_crea(uint32_t entry, uint32_t arg)
     filo->console        = capo->console;
     filo->sottofondo     = capo->sottofondo;
     filo->uid            = capo->uid;
+    filo->traccia        = capo->traccia;          /* SYS_TRACCIA (0.382) */
     filo->gid            = capo->gid;
     filo->heap_start     = capo->heap_start;
     filo->heap_end       = capo->heap_end;
@@ -3861,6 +3866,8 @@ void sched_stop(void)
     g_sched_stopped = 1;
     klog(LOG_INFO, "SCHED: scheduling fermato (tick ancora attivo)");
 }
+
+int sched_fermo(void) { return g_sched_stopped; }
 
 void sched_start(void)
 {

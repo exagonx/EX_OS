@@ -24,6 +24,11 @@ BUILD="${EXOS_FUORI}/cross_build/$MACCHINA/rustc-build"
 # the gcc with threads (tools/exilla/gcc-fili.sh), else the shared one
 TCF="${EXOS_FUORI}/cross_build/$MACCHINA/exos-cross64"
 [ -x "$TCF/bin/x86_64-exos-g++" ] || TCF="${EXOS_FUORI}/cross_build/exos-cross64"
+# ! x.py's own cargo keeps its cache in CARGO_HOME, ~/.cargo by default: on
+# nasi5deb that is a link to the old cross_build inside the project, gone
+# since the trees moved to ex_os ("failed to create directory ~/.cargo")
+export CARGO_HOME="${CARGO_HOME:-${EXOS_FUORI}/cross_build/$MACCHINA/rust-macchina/cargo}"
+export RUSTUP_HOME="${RUSTUP_HOME:-${EXOS_FUORI}/cross_build/$MACCHINA/rust-macchina/rustup}"
 tools/rust-exos/rustc-nativo/prepara-sorgenti.sh || { echo FALLITO; exit 1; }
 sed -e "s|@BUILD@|$BUILD|" -e "s|@TCF@|$TCF|g" \
     tools/rust-exos/rustc-nativo/bootstrap-exos.toml > "$T/bootstrap.toml"

@@ -37,6 +37,13 @@ for f in "$CD" "$I/program/soffice.bin" "$Q/lib/libQt5Core.so.5"; do
 done
 
 cp -a "$I" "$S/lo"
+# ! FONTCONFIG'S OWN FILES (4 December 2026): the package puts them in
+# /exwin/lib/fontconfig, the live CD has none - "Fontconfig error: Cannot load
+# default config file" and soffice left without a PDF. The fonts are the
+# CD's, /exwin/font, which fonts.conf names.
+FC=$TC/costruzione-fontconfig/exos$BIT/inst/exwin/lib/fontconfig
+[ -f "$FC/fonts.conf" ] || { echo "manca $FC/fonts.conf (tools/fontconfig-exos)" >&2; exit 1; }
+cp -aL "$FC" "$S/fontconfig"     # conf.d is links: EX-OS follows none
 cp -a "$Q" "$S/qt5"
 rm -rf "$S/qt5/include" "$S/qt5/mkspecs" "$S/qt5/bin" "$S/qt5/doc" "$S/qt5/lib/cmake" "$S/qt5/lib/pkgconfig"
 printf 'Prova di LibreOffice su EX-OS.\nSeconda riga, con una parola accentata: citta.\n' > "$S/casa/prova.txt"
@@ -82,12 +89,16 @@ export EXOS_ISTANZA=lo$BIT EXOS_NO_FLOPPY=1 EXOS_CDROM="$CD" EXOS_RAM="${EXOS_RA
 export EXOS_QEMU_EXTRA="$KVM $CPU -drive file=$IMG,format=raw,if=ide"
 SER=/tmp/exos/seriallo$BIT.txt; rm -f "$SER"
 LO=/disk/lo/program/soffice.bin
+# ! TWICE: the first start makes the profile and exits with 81
+# (EXITHELPER_NORMAL_RESTART, include/desktop/exithelper.h) - the soffice
+# script or oosplash start it again; here the test does
 timeout 3600 python3 tools/qemu_drive.py "mount hd0 /disk@5" \
     "export HOME=/disk/casa@1" "export TMPDIR=/disk/tmp@1" "export LANG=C.UTF-8@1" \
     "export LD_LIBRARY_PATH=/disk/lib:/disk/lo/program:/disk/qt5/lib@1" \
-    "export QT_PLUGIN_PATH=/disk/qt5/plugins@1" "export SAL_USE_VCLPLUGIN=svp@1" \
+    "export QT_PLUGIN_PATH=/disk/qt5/plugins@1" "export FONTCONFIG_PATH=/disk/fontconfig@1" "export SAL_USE_VCLPLUGIN=svp@1" \
     "$LO --version@~600" "echo LO-VERSIONE-FATTA@2" \
-    "$LO --headless --norestore --convert-to pdf --outdir /disk/out /disk/casa/prova.txt@~1800" \
+    "$LO --headless --norestore --convert-to pdf --outdir /disk/out /disk/casa/prova.txt@~1800" "echo LO-CODICE \$?@2" \
+    "traccia -t $LO --headless --norestore --convert-to pdf --outdir /disk/out /disk/casa/prova.txt@~1800" "echo LO-CODICE \$?@2" \
     "ls -l /disk/out@3" "echo FINE-LO@2" > "$D/qemu.log" 2>&1
 tr -d '\r' < "$SER" | sed 's/\x1b\[[0-9;]*m//g' > "$D/seriale.txt"
 

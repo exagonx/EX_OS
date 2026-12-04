@@ -1741,6 +1741,116 @@ int ext2_create(int mnt, const char *percorso, uint32_t uid, uint32_t gid)
 }
 
 /* =============================================================================
+ * SYMBOLIC LINKS (0.012, kernel 0.382). As Linux writes them, so e2fsck and
+ * Linux read ours: a target under 60 bytes is a FAST link, the text in
+ * i_block, no block, no extent flag (ext2_link_veloce in ext2_interno.h);
+ * a longer one has one data block, written by ext2_write while the inode
+ * is still a file and turned into a link after. The entry says 7 (link)
+ * from the start. Mode 0777: a link's own bits are not looked at.
+ * ============================================================================= */
+int ext2_symlink(int mnt, const char *percorso, const char *dest, uint32_t uid, uint32_t gid)
+{
+    Ext2Mount *m = prendi_scrivibile(mnt);
+    char       padre[EXT2_PERCORSO_MAX];
+    const char *nome;
+    uint8_t    pino[128], nino[128];
+    uint32_t   len, pnum, num, dlen = 0, i;
+    int        r, veloce;
+
+    if (m == NULL || dest == NULL) return -1;
+    while (dest[dlen]) dlen++;
+    if (dlen == 0 || dlen >= m->dim_blocco) return -1;
+    veloce = dlen < 60u;
+
+    r = prepara(m, mnt, percorso, padre, &nome, &len, &pnum, pino);
+    if (r != 0) return r;
+
+    num = alloca_inode(m, (pnum - 1u) / m->inode_per_gruppo, 0);
+    if (num == 0) return -1;
+
+    if (veloce) {
+        inode_nuovo(nino, MODE_LINK | 0777u, 1, dlen, 0, uid, gid);
+        for (i = 0; i < dlen; i++) nino[40u + i] = (uint8_t)dest[i];
+    } else {
+        inode_nuovo(nino, MODE_FILE | 0777u, 1, 0, 0, uid, gid);
+        if (vol_di(m)->estesi) est_radice_vuota(nino);
+    }
+    if (scrivi_inode_nuovo(m, num, nino) != 0) { libera_inode(m, num, 0); return -1; }
+    if (dir_aggiungi(m, mnt, pnum, pino, nome, len, num, DIRTIPO_LINK) != 0) {
+        libera_inode(m, num, 0);
+        return -1;
+    }
+    if (scrivi_inode(m, pnum, pino) != 0) return -1;
+
+    if (!veloce) {
+        uint32_t n2;
+
+        r = ext2_write(mnt, percorso, dest, dlen, 0);
+        prenotazione_chiudi();          /* no close() will come for this one */
+        n2 = risolvi(m, mnt, percorso, nino);
+        if (r != (int)dlen || n2 != num) {
+            if (n2 == num) ext2_unlink(mnt, percorso);
+            return -1;
+        }
+        p16(nino + 0, MODE_LINK | 0777u);
+        if (scrivi_inode(m, num, nino) != 0) return -1;
+    }
+    return super_aggiorna(m);
+}
+
+/* What the directory entry says of a file, from its i_mode (FILETYPE). */
+static uint32_t dirtipo_di(uint32_t modo)
+{
+    switch (modo & MODE_TIPO) {
+    case MODE_FILE: return DIRTIPO_FILE;
+    case MODE_DIR:  return DIRTIPO_DIR;
+    case MODE_LINK: return DIRTIPO_LINK;
+    case 0x2000u:   return 3u;          /* character device */
+    case 0x6000u:   return 4u;          /* block device */
+    case 0x1000u:   return 5u;          /* fifo */
+    case 0xC000u:   return 6u;          /* socket */
+    default:        return 0u;
+    }
+}
+
+/* A HARD LINK (0.012): a second entry for the same inode, its count + 1.
+ * ! THE COUNT GOES UP BEFORE THE ENTRY IS WRITTEN: cut in between, the disk
+ * has one count too many (a lost inode e2fsck gives back), never an entry
+ * the count does not cover (blocks freed under a living name). */
+int ext2_link(int mnt, const char *esistente, const char *nuovo)
+{
+    Ext2Mount *m = prendi_scrivibile(mnt);
+    char       padre[EXT2_PERCORSO_MAX];
+    const char *nome;
+    uint8_t    eino[128], pino[128];
+    uint32_t   len, pnum, enumero, link, adesso;
+    int        r;
+
+    if (m == NULL) return -1;
+    enumero = risolvi(m, mnt, esistente, eino);
+    if (enumero == 0) return -1;
+    if ((le16(eino) & MODE_TIPO) == MODE_DIR) return -1;
+    link = le16(eino + 26);
+    if (link >= 65000u) return -3;
+
+    r = prepara(m, mnt, nuovo, padre, &nome, &len, &pnum, pino);
+    if (r != 0) return r;
+
+    adesso = unix_ora_corrente();
+    p16(eino + 26, link + 1u);
+    if (adesso != 0) p32(eino + 12, adesso);            /* i_ctime */
+    if (scrivi_inode(m, enumero, eino) != 0) return -1;
+
+    if (dir_aggiungi(m, mnt, pnum, pino, nome, len, enumero, dirtipo_di(le16(eino))) != 0) {
+        p16(eino + 26, link);
+        scrivi_inode(m, enumero, eino);
+        return -1;
+    }
+    if (scrivi_inode(m, pnum, pino) != 0) return -1;
+    return super_aggiorna(m);
+}
+
+/* =============================================================================
  * dir_nlink (ext4): a directory's link count is "." + its name + one ".."
  * per subdirectory, and at 65000 it would overflow. Linux then writes 1 -
  * "more than it can count" - and never touches it again; here the same.

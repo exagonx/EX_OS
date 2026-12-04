@@ -202,6 +202,27 @@ done
 # seconda, e li' non ci sta. Vedi il commento accanto a SONDA_OUT nel Makefile.
 SONDA_DRV="${EXOS_FUORI}/build/drivers-cd/sonda.drv"
 
+# ! INSTALLA IS 2.88 MB SINCE 4 DECEMBER 2026 (the user's choice): the kernel
+# alone is 504 KB, and with the network and USB drivers, exhttp.so and
+# /lib/ld-exos.so (the shared libc every program asks for since 19 November)
+# 1.44 MB were not enough even compressed - the floppy booted to "interprete
+# '/lib/ld-exos.so' non trovato" and no shell. The same standard 2.88 layout
+# as the USB key (tools/mkchiave.sh, bootloader/stage1/boot.asm DISCHETTO=288),
+# with its own loaders assembled here.
+MFORMAT="-f 1440"
+if [ "$INSTALLA" = "1" ]; then
+    FLOPPY_SECTORS=5760
+    MFORMAT="-T 5760 -h 2 -s 36 -c 2 -r 15 -L 9 -m 0xf0"
+    T288=$(mktemp -d)
+    trap 'rm -rf "$T288"' EXIT
+    nasm -f bin -DDISCHETTO=288 -DGEOMETRIA_BIOS bootloader/stage1/boot.asm -o "$T288/stage1.bin" ||
+        log_err "stage1 da 2,88 MB non si assembla"
+    nasm -f bin -DSVGAMODO=0 -DRAMDISCO=1 -DDISCHETTO=288 -DGEOMETRIA_BIOS \
+        bootloader/stage2/loader.asm -o "$T288/stage2.bin" || log_err "stage2 da 2,88 MB non si assembla"
+    BOOT_SECTOR="$T288/stage1.bin"
+    LOADER="$T288/stage2.bin"
+fi
+
 for f in "$BOOT_SECTOR" "$LOADER" "$KERNEL" "$SONDA_DRV" ${EXOS_FUORI}/build/bin/sh; do
     [ -f "$f" ] || log_err "manca '$f' — compila prima con 'make'"
 done
@@ -210,9 +231,9 @@ done
 
 mkdir -p dist
 
-log_info "Immagine vuota da 1.44 MB..."
+log_info "Immagine vuota da $((FLOPPY_SECTORS / 2)) KB..."
 dd if=/dev/zero of="$IMG" bs=512 count=$FLOPPY_SECTORS status=none
-mformat -f 1440 -v "EXOSSONDA" -i "$IMG" ::
+mformat $MFORMAT -v "EXOSSONDA" -i "$IMG" ::
 dd if="$BOOT_SECTOR" of="$IMG" bs=512 count=1 conv=notrunc status=none
 
 SIG=$(dd if="$IMG" bs=2 skip=255 count=1 status=none | od -A n -t x2 | tr -d " \n")
@@ -511,11 +532,14 @@ done
 # rispondeva «non trovo la libreria condivisa /lib/libc.so» e usciva con 1.
 # La sonda no — nei .drv la libc e' dentro — ma un dischetto su cui non si
 # riesce a fare `ls` e' un dischetto su cui non si vede il referto.
-if [ -f ${EXOS_FUORI}/build/lib/libc.so ]; then
-    mcopy -i "$IMG" ${EXOS_FUORI}/build/lib/libc.so ::/lib/libc.so
-    log_ok "  /lib/libc.so"
+# ! FROM 19 NOVEMBER 2026 IT IS /lib/ld-exos.so (voce 105), and libc.so is
+# no more: this script still looked for it and stopped halfway.
+if [ -f ${EXOS_FUORI}/build/lib/ld-exos.so ]; then
+    mcopy -i "$IMG" ${EXOS_FUORI}/build/lib/ld-exos.so ::/lib/ld-exos.so ||
+        log_err "/lib/ld-exos.so non ci sta nell'immagine"
+    log_ok "  /lib/ld-exos.so"
 else
-    log_err "manca ${EXOS_FUORI}/build/lib/libc.so — senza, /bin non funziona"
+    log_err "manca ${EXOS_FUORI}/build/lib/ld-exos.so — senza, /bin non funziona"
 fi
 
 # netupdate parla HTTP con exhttp.so, che cerca in /exwin/lib.
@@ -526,6 +550,12 @@ if [ "$INSTALLA" = "1" ]; then
     # «il punto di montaggio esiste gia'» e l'installazione si ferma li'.
     mcopy -i "$IMG" ${EXOS_FUORI}/build/exwin/lib/exhttp.so ::/exwin/lib/exhttp.so
     log_ok "  /exwin/lib/exhttp.so"
+    # ! THE MODULE THAT WRITES EXT2 (4 December 2026, as the 64-bit key since
+    # the 3rd): without it the kernel mounts the new ext2 partition read-only
+    # and `install -t /disk` cannot write a byte.
+    [ -f ${EXOS_FUORI}/build/moduli/ext4.mod ] || log_err "manca ${EXOS_FUORI}/build/moduli/ext4.mod — senza, install non scrive sul disco"
+    mcopy -i "$IMG" ${EXOS_FUORI}/build/moduli/ext4.mod ::/dev/ext4.mod
+    log_ok "  /dev/ext4.mod"
 fi
 
 for d in $DRIVER_CD; do

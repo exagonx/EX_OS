@@ -20,6 +20,11 @@ MACCHINA="${MACCHINA:-$(hostname | tr 'A-Z' 'a-z')}"
 T="${EXOS_FUORI}/cross_build/terze-parti/rust-src/rustc-nightly-src"
 BUILD="${EXOS_FUORI}/cross_build/$MACCHINA/rustc-build"
 TC64="${EXOS_FUORI}/cross_build/exos-cross64"
+# ! x.py's own cargo keeps its cache in CARGO_HOME, ~/.cargo by default: on
+# nasi5deb that is a link to the old cross_build inside the project, gone
+# since the trees moved to ex_os ("failed to create directory ~/.cargo")
+export CARGO_HOME="${CARGO_HOME:-${EXOS_FUORI}/cross_build/$MACCHINA/rust-macchina/cargo}"
+export RUSTUP_HOME="${RUSTUP_HOME:-${EXOS_FUORI}/cross_build/$MACCHINA/rust-macchina/rustup}"
 tools/rust-exos/rustc-nativo/prepara-sorgenti.sh || { echo FALLITO; exit 1; }
 sed -e "s|@BUILD@|$BUILD|" -e "s|@TC64@|$TC64|g" \
     tools/rust-exos/rustc-nativo/bootstrap-stage1.toml > "$T/bootstrap.toml"

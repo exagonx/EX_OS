@@ -74,7 +74,7 @@
 #include "libc.h"
 
 /* +0.001 a ogni modifica: `ls -version` la stampa. Vedi EX_VERSIONE in libc.h. */
-EX_VERSIONE("ls", "0.004");
+EX_VERSIONE("ls", "0.005");
 
 /* Il blocco per chiamata e' LISTDIR_MAX_BATCH e non un numero scelto qui:
  * il kernel non ne consegna di piu' comunque, e chiederne 32 per poi
@@ -344,6 +344,23 @@ static void stampa_lungo(const char *dir, const DirEntry *e)
     if (g_interrotto) return;
 
     componi(percorso, sizeof(percorso), dir, e->name);
+
+    /* (0.005, kernel 0.382) a symbolic link: its own date and size (the
+     * target's length), "lrwxrwxrwx" and "nome -> bersaglio", as Unix */
+    if (e->tipo == 0x87u) {
+        char    dest[320];
+        ssize_t l;
+
+        if (lstat(percorso, &st) != 0) { memset(&st, 0, sizeof(st)); st.st_size = (off_t)e->size; }
+        data_ora(quando, sizeof(quando), st.st_mtime);
+        l = readlink(percorso, dest, sizeof(dest) - 1);
+        dest[l > 0 ? l : 0] = '\0';
+        chi(ut, sizeof(ut), (unsigned int)st.st_uid);
+        chi(gr, sizeof(gr), (unsigned int)st.st_gid);
+        printf("lrwxrwxrwx %-8s %-8s %10ld  %s  %s -> %s\n", ut, gr, (long)st.st_size, quando,
+               e->name, dest);
+        return;
+    }
 
     if (stat(percorso, &st) != 0) {
         memset(&st, 0, sizeof(st));

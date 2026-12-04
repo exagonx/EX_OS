@@ -312,6 +312,17 @@ resta in grafica a 100x37 caratteri; per il testo vero: svga.drv testo).
 Se lo schermo resta in testo con logo = 1, /boot/stage2.bin e' di prima
 del logo: netupdate -check -yes e riavvio.
 
+[xhci tastiera usb 3 driver mancante installazione wserver hwconfig]
+Dopo l'installazione manca un driver che sul CD c'e' (xhci.drv)
+
+hwconfig fino alla 0.010 leggeva al massimo 32 driver dal catalogo del CD,
+che dal novembre 2026 ne ha di piu' (35 il 4/12/2026): gli ultimi in ordine
+alfabetico - wifisim, wserver, xhci - non venivano mai sondati ne' copiati
+sul disco (wserver.drv non serve: il server a finestre e' /exwin/bin/wserver).
+Una macchina con la sola tastiera USB 3 restava senza tastiera.
+Rimedio, con il CD nel lettore: cp /cdrom/drivers/xhci.drv /dev/ e poi
+xhci.drv -install. Dal CD con hwconfig 0.011 non succede piu'.
+
 [nv50 nv40 bloccato video_cambia risoluzione persa stage2 testo]
 Dopo un aggiornamento parte in testo, e con nv50.drv in avvio.sh si blocca
 
@@ -346,6 +357,12 @@ Type", nel menu Power Management), EX-OS chiude i dischi e ferma tutto, ma
 la corrente resta: ventole e luci accese, il ping a volte risponde ancora
 per qualche secondo. Rimedio: accendere l'ACPI nel BIOS. Visto il 3/12/2026
 sul PC di prova con nForce MCP73: con l'ACPI acceso nel BIOS si spegne.
+
+Dal kernel 0.381 lo spegnimento passa da /dev/acpi.mod (ACPICA): esegue
+_PTS(5) del BIOS e poi i registri di _S5. dmesg | grep ACPI dice se il
+modulo e' "pronto". Se dopo "spengo con acpi.mod" la macchina resta accesa,
+lo schermo dice cosa ha letto nei registri e il kernel prova la vecchia
+strada; acpi = 0 in [kernel] di /boot/kernel.cfg la usa sola.
 
 [sudo su troppi tentativi password]
 sudo: "troppi tentativi sbagliati: riprova fra qualche minuto"
@@ -463,6 +480,24 @@ client finiva in "timed out during banner exchange". Dalla 0.004 sshd vede
 che l'altro ha chiuso e torna ad ascoltare. Su una macchina vecchia:
 telnet, poi "kill" del PID di sshd e di nuovo "sshd -s"; meglio ancora,
 netupdate.
+
+[netupdate schede driver audio rete video manca driver]
+I driver delle schede di questa macchina, con gli aggiornamenti
+
+A ogni `netupdate -check` si guardano le schede sul bus PCI:
+  audio   se kernel.cfg non ha audio = e un driver conosce la scheda, il
+          driver si scarica (se manca) e `audio -i -muto` lo prova e lo
+          scrive; se la prova non va lo dice una volta, poi `audio -i` a mano
+  rete    un driver scritto dopo l'installazione si scarica; netdetect -c o
+          `<driver> -install` lo accende al prossimo avvio. Accanto a una
+          scheda che va gia' non si mette (oggi una scheda per volta): dice
+          come passare all'altra
+  video   solo le istruzioni (cambiare modo vuole un riavvio): il driver
+          dedicato si scarica e si dice come accenderlo, per esempio
+          bga.drv -install 1280x800 su QEMU e VirtualBox
+Ogni cosa si dice una volta sola (/boot/netupdate.schede).
+  netupdate -schede         tutto di nuovo, senza rete
+  netupdate -check:guarda   anche cosa farebbe con le schede
 
 [netupdate expackage pacchetti]
 Installare e togliere le applicazioni del repository
@@ -786,6 +821,39 @@ Sulle schede con l'uscita VGA (la GeForce 210 / N210, GT218):
   nv50.drv -install 1024x768     modo e motore 2D a ogni avvio
 Il modo va sul DAC che il BIOS ha acceso. Sulla N210 a 1024x768 il
 processore scrive lo schermo a 2,9 GB/s e il motore lo riempie a 1,1.
+
+[bga.drv bga bochs virtualbox vga qemu risoluzione 80ee:beef]
+lo schermo di QEMU e di VirtualBox (VirtualBox VGA) a qualunque misura
+
+  bga.drv -stato        la scheda, il massimo, il modo di adesso
+  bga.drv -modi         i modi possibili (qualunque LxA fino al massimo)
+  bga.drv -modo 1280x800   il modo adesso, la console ci passa
+  bga.drv -install 1280x800   lo stesso a ogni avvio (/boot/avvio.sh)
+  bga.drv -remove       toglie il blocco
+
+La larghezza va in multipli di 8 (per 1366x768 si usa 1368x768). Con la
+scrivania accesa il modo non cambia: chiudila, o -install e riavvia.
+Non ha motore 2D: l'accelerazione di VirtualBox e' VMSVGA (vmsvga.drv).
+Su un'altra scheda -avvio esce zitto e resta il modo di svga.drv.
+
+[vmsvga.drv vmsvga vmware svga ii virtualbox qemu -vga vmware 15ad:0405]
+la VMSVGA di VirtualBox e la SVGA II di VMware (QEMU: -vga vmware),
+a qualunque misura e col motore 2D
+
+  vmsvga.drv -stato        la scheda, le capacita', il modo, la FIFO
+  vmsvga.drv -modi         i modi possibili (qualunque LxA fino al massimo)
+  vmsvga.drv -modo 1280x800   il modo adesso; il servizio parte da solo
+  vmsvga.drv -install 1280x800   lo stesso a ogni avvio (/boot/avvio.sh)
+  vmsvga.drv -remove       toglie il blocco
+  vmsvga.drv -2dprova      riempie e copia col motore, e rilegge
+
+Questa scheda mostra solo i rettangoli che le si annunciano. Il servizio
+(vmsvga.drv -servizio, partito da -modo) li annuncia: con la scrivania
+quelli che wserver ridisegna, senza tutto lo schermo 20 volte al secondo.
+Se lo schermo resta fermo mentre il testo scorre, il servizio non c'e':
+vmsvga.drv -stato lo dice, vmsvga.drv -modo lo fa ripartire.
+Il servizio e' anche il motore 2D della scrivania (accel2d).
+In VirtualBox: Schermo, Scheda grafica VMSVGA.
 
 [nv40.drv nv40 geforce 7100 c73 mcp73 nforce 630i]
 le NVIDIA NV4x: GeForce 6 e 7, e le integrate C51, C61, C73
@@ -1153,6 +1221,15 @@ sistema: `system -unload`, `chkdsk -r`, `system -load` - oppure
 l'avvio, prima di montarla.
 
 [problemi guasti]
+IL DISCHETTO D'INSTALLAZIONE E LA CHIAVETTA A 32 BIT NON ARRIVANO ALLA
+  SHELL: nel registro "interprete '/lib/ld-exos.so' non trovato". Dal 19
+  novembre 2026 i programmi usano la libc condivisa e quelle immagini
+  copiavano ancora /lib/libc.so; sull'1,44 MB poi ld-exos.so non ci stava
+  (il kernel da solo fa 504 KB). Dal 4 dicembre 2026 (kernel 0.382)
+  dist/installa.img e' da 2,88 MB come la chiavetta, con /lib/ld-exos.so e
+  /dev/ext4.mod (senza, install non scriveva sul disco nuovo). Rimedio:
+  rifare l'immagine con make installa o make usb. Chi ha solo il lettore
+  di dischetti da 1,44 MB installa dal CD o dalla chiavetta.
 L'AVVIO SI FERMA SUL MONTAGGIO DEL CD (/cdrom = cd0 in [mount] di
   /boot/kernel.cfg) quando il lettore e' vuoto o non risponde: visto in
   VirtualBox col sistema installato e senza ISO inserita. Prima del kernel
@@ -2384,6 +2461,20 @@ scrittura). Servono a Redis (BGSAVE), al prefork di Apache, a QProcess.
     una libreria non parte piu': ricostruirlo, o riprenderlo con netupdate;
   - accept e connect interrotti da un segnale dicono EINTR (ip.drv 0.027,
     voce 105): accept riparte con SA_RESTART, connect mai;
+  - socket unix col nome (kernel 0.382, voce 144): socket(AF_UNIX,
+    SOCK_STREAM), bind su un percorso (crea un file vuoto: un secondo bind
+    dice EADDRINUSE), listen, accept, accept4, connect, getsockname,
+    getpeername, shutdown, poll; un nome che comincia con lo zero e' un
+    nome astratto, senza file. connect a un file lasciato da un server
+    chiuso dice ECONNREFUSED, a un file tolto ENOENT. Ogni connessione e'
+    una coppia come socketpair. Prima del 0.382 socket(AF_UNIX) diceva
+    EAFNOSUPPORT;
+  - /dev/zero, /dev/random e /dev/urandom (kernel 0.382): zeri, e i byte
+    del generatore del kernel (lo stesso di getrandom), che si aspetta
+    solo finche' non e' seminato la prima volta; scritto, mescola nel
+    serbatoio senza contare entropia. Non stanno in `ls /dev`: sono nomi
+    del kernel, come /dev/null. Prima del 0.382 LibreOffice si fermava con
+    "cannot read random device";
   - FD_CLOEXEC (kernel 0.349): exec chiude i descrittori segnati con
     O_CLOEXEC, pipe2(O_CLOEXEC), F_SETFD, F_DUPFD_CLOEXEC, dup3. Prima
     l'exec li teneva tutti e un figlio teneva aperti i tubi del padre;

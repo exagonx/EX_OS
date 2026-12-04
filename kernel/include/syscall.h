@@ -271,7 +271,7 @@ typedef struct {
  * cioe' sopra qualunque cosa il compilatore avesse messo dopo. Il sintomo era
  * «video_info non risponde», che non somiglia per niente a una scrittura fuori
  * limite. Chi aggiunge una syscall aggiorna anche questo. */
-#define SYSCALL_COUNT   294     /* la piu' alta e' SYS_LOGO = 293 */
+#define SYSCALL_COUNT   297     /* la piu' alta e' SYS_COLLEGAMENTO = 296 */
 
 /* =============================================================================
  * Codici errno
@@ -294,6 +294,10 @@ typedef struct {
 #define ENOTSOCK    88      /* not a socket (0.358, unix pairs) */
 #define EOPNOTSUPP  95
 #define ETOOMANYREFS 109        /* SCM_RIGHTS past the limit (0.367, UNIX001) */
+#define EADDRINUSE  98      /* unix sockets with a name (0.382) */
+#define EISCONN     106
+#define ENOTCONN    107
+#define ECONNREFUSED 111
 #define ENOSYS      38
 #define ESRCH       3       /* processo destinatario non esiste */
 #define ENOTDIR     20      /* atteso una directory, trovato altro */
@@ -318,6 +322,10 @@ typedef struct {
 /* Ci si aspetterebbe la propria risposta: vedi kernel/include/blkr3.h. Valore
  * allineato a lib/include/libc.h. */
 #define EDEADLK     35
+#define ENAMETOOLONG 36     /* a path past VFS_PATH_MAX, a link target too long (0.382) */
+#define ELOOP       40      /* more than 40 symbolic links in one path, O_NOFOLLOW on a link (0.382) */
+#define EXDEV       18      /* a hard link across two volumes (0.382) */
+#define EMLINK      31      /* a file with too many hard links (0.382) */
 
 /* Syscall IPC — comunicazione kernel-mediata tra task ring3 */
 /* =============================================================================
@@ -512,6 +520,52 @@ typedef struct {
 #define LOGO_STATO         0
 #define LOGO_AVANZA        1
 #define LOGO_FINE          2
+/* (0.382) UNIX SOCKETS WITH A NAME (kernel/include/unixnome.h): ebx = what,
+ *   UNIXP_CREA      ecx = O_NONBLOCK|O_CLOEXEC -> a new FD_UNIX_PRESA
+ *   UNIXP_LEGA      ecx = fd, edx = name, esi = its length (sun_path, no
+ *                   terminator needed; a leading 0 = abstract) -> bind
+ *   UNIXP_ASCOLTA   ecx = fd, edx = backlog -> listen
+ *   UNIXP_ACCETTA   ecx = fd, edx = O_NONBLOCK|O_CLOEXEC for the new one
+ *                   -> the new FD_UNIX end (accept4)
+ *   UNIXP_CONNETTI  ecx = fd, edx = name, esi = length -> the descriptor
+ *                   becomes an FD_UNIX end connected to the listener
+ *   UNIXP_NOME      ecx = fd, edx = buffer, esi = room -> bytes of the name
+ *                   given to bind (getsockname; 0 = unnamed)
+ *   UNIXP_SPEGNI    ecx = fd (FD_UNIX), edx = SHUT_RD 0 / WR 1 / RDWR 2
+ *   UNIXP_ASCOLTA_E ecx = fd -> 1 if it is a listening socket (SO_ACCEPTCONN)
+ *   UNIXP_PARI      ecx = fd -> 0 if connected (getpeername: unnamed peer)
+ * -ENOTSOCK on a descriptor that is not one of these: the libc then tries
+ * its own sockets (ip.drv). */
+#define SYS_UNIX_PRESA     294
+/* SYS_TRACCIA (0.382, voce 144: why LibreOffice "could not load" a file):
+ * ebx = 0 off, 1 = every syscall of this process that fails, 2 = every one,
+ * written on the serial line only ("TRACCIA pid nome num(a1,a2,a3) -> r",
+ * with the path for the calls that take one). Children (fork, spawn) and
+ * threads made after inherit it; exec keeps it. Anyone, for himself.
+ * Returns the previous level. /bin/traccia uses it. */
+#define SYS_TRACCIA        295
+/* SYS_COLLEGAMENTO (0.382, voce 144, the user's choice: real links): ebx = op
+ *   COLL_READLINK  ecx = path, edx = buf, esi = size -> length (no NUL)
+ *   COLL_SYMLINK   ecx = target (any text), edx = path of the new link
+ *   COLL_LINK      ecx = existing file, edx = new name (same volume)
+ *   COLL_LSTAT     ecx = path, edx = Stat* - the link itself
+ * Every other call that takes a path follows the links in it; O_NOFOLLOW
+ * (0x20000) on open answers ELOOP on a link. Links live on ext2/ext4 only:
+ * symlink and link elsewhere are EPERM. */
+#define SYS_COLLEGAMENTO   296
+#define COLL_READLINK   0
+#define COLL_SYMLINK    1
+#define COLL_LINK       2
+#define COLL_LSTAT      3
+#define UNIXP_CREA         0
+#define UNIXP_LEGA         1
+#define UNIXP_ASCOLTA      2
+#define UNIXP_ACCETTA      3
+#define UNIXP_CONNETTI     4
+#define UNIXP_NOME         5
+#define UNIXP_SPEGNI       6
+#define UNIXP_ASCOLTA_E    7
+#define UNIXP_PARI         8   /* ecx = fd -> 0 connected (the peer is unnamed), -ENOTCONN */
 #define CONSOLE_NESSUNO    0xFFFFFFFFu
 #define STAT_ATTR_SHM      0x80
 typedef struct {
@@ -1540,6 +1594,7 @@ typedef struct {
 #define O_RDWR      0x0002
 #define O_CREAT     0x0040
 #define O_EXCL      0x0080   /* with O_CREAT: EEXIST if it is there (0.330, analisi voce 47) */
+#define O_NOFOLLOW  0x20000  /* (0.382) ELOOP if the last name is a symbolic link */
 #define O_TRUNC     0x0200
 #define O_APPEND    0x0400
 #define O_NONBLOCK  0x0800
@@ -1678,7 +1733,14 @@ typedef struct {
     uint32_t size;
     uint32_t ident;
     uint8_t  is_dir;
+    /* (0.382) in what was padding: 0x80 | the kind, DIRENT_TIPO_LINK for a
+     * symbolic link. A libc older than 0.382 never looks; a newer one with
+     * an older kernel sees no 0x80 | ... it knows and keeps is_dir. */
+    uint8_t  tipo;
 } DirEntry;
+#define DIRENT_TIPO_FILE 0x81u
+#define DIRENT_TIPO_DIR  0x82u
+#define DIRENT_TIPO_LINK 0x87u
 
 /* =============================================================================
  * Stato della memoria fisica, per fascia (per sys_meminfo)
@@ -2162,6 +2224,9 @@ int32_t sys_inotify_guarda(InterruptFrame *f);         /* 0.373 */
 int32_t sys_inotify_togli(InterruptFrame *f);          /* 0.373 */
 int32_t sys_priorita(InterruptFrame *f);               /* 0.377 */
 int32_t sys_logo(InterruptFrame *f);                   /* 0.378 */
+int32_t sys_unix_presa(InterruptFrame *f);             /* 0.382 */
+int32_t sys_traccia(InterruptFrame *f);                /* 0.382 */
+int32_t sys_collegamento(InterruptFrame *f);           /* 0.382 */
 int32_t sys_console_ctrlc(InterruptFrame *f);
 int32_t sys_ipc_register(InterruptFrame *f);
 int32_t sys_ipc_lookup(InterruptFrame *f);

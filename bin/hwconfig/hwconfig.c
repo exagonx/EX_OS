@@ -67,7 +67,7 @@
 #include "rete.h"
 
 /* +0.001 a ogni modifica: `hwconfig -version` la stampa. Vedi EX_VERSIONE in libc.h. */
-EX_VERSIONE("hwconfig", "0.010");
+EX_VERSIONE("hwconfig", "0.011");   /* 0.011: the catalogue without a cap (35 drivers, 32 were read) */
 
 #define PERC_MAX    256
 #define RIGHE_MAX   64
@@ -1400,7 +1400,6 @@ static void componi_autoexec(char *out, unsigned int max)
  * driver va DOPO l'esame della macchina, non prima.
  * ============================================================================= */
 
-#define DRV_MAX       32
 #define DRV_NOME_MAX  64
 #define CATALOGO_PRED "/cdrom/drivers"
 
@@ -1422,9 +1421,12 @@ static void componi_autoexec(char *out, unsigned int max)
 static const char *g_catalogo_pred[] = { CATALOGO_PRED, "/drivers", "/dev", NULL };
 
 static char g_catalogo[PERC_MAX] = "";
-static char g_drv[DRV_MAX][DRV_NOME_MAX];
-static int  g_drv_serve[DRV_MAX];
-static int  g_n_drv = 0;
+/* ! (0.011, voce 157) NO CAP: there were 32 places, and on 4/12/2026 the CD
+ * had 35 drivers - the three readdir gave last were never probed nor
+ * installed, without a word. The list grows with the catalogue. */
+static char (*g_drv)[DRV_NOME_MAX];
+static int  *g_drv_serve;
+static int  g_n_drv = 0, g_max_drv = 0;
 
 /* ! SENZA DISTINZIONE FRA MAIUSCOLE E MINUSCOLE. I nomi arrivano dal
  * filesystem: da un CD ISO 9660 con Joliet sono minuscoli, da una FAT sono
@@ -1504,8 +1506,18 @@ static int cerca_driver(void)
         return 0;
     }
 
-    while ((e = readdir(d)) != NULL && g_n_drv < DRV_MAX) {
+    while ((e = readdir(d)) != NULL) {
         if (!finisce_in_drv(e->d_name)) continue;
+        if (g_n_drv == g_max_drv) {
+            int   nm = g_max_drv ? g_max_drv * 2 : 64;
+            void *a = realloc(g_drv, (size_t)nm * sizeof(*g_drv));
+            void *b = a ? realloc(g_drv_serve, (size_t)nm * sizeof(*g_drv_serve)) : NULL;
+
+            if (a) g_drv = a;
+            if (!b) { printf("  memoria finita dopo %d driver\n", g_n_drv); break; }
+            g_drv_serve = b;
+            g_max_drv = nm;
+        }
         strncpy(g_drv[g_n_drv], e->d_name, DRV_NOME_MAX - 1);
         g_drv[g_n_drv][DRV_NOME_MAX - 1] = '\0';
         g_drv_serve[g_n_drv] = 0;

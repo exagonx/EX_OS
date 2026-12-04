@@ -10641,6 +10641,38 @@ tools/netinst/velocita tolto da netinst.
       17/11, DOPO IL RIAVVIO NELLA 0.343: il telnetd 0.015 dell'avvio, porta
       23, telnet_piu_prova.py 6 su 6.
 
+  159. RUST A 32 BIT NEL NETINST (l'utente, 4/12/2026: "nel blocco netinst
+      32 e 64 manca rust riesci ad aggiungerlo ?"; scelta: "Solo 64 bit per
+      ora"). A 64 bit il pacchetto [rust] c'era gia' ma vuoto: su nasi5deb
+      rustc per EX-OS non era mai stato costruito, e prepara-sorgenti.sh
+      cercava cargo in ~/.cargo (qui sta in ex_os/cross_build/nasi5deb/
+      rust-macchina/cargo): corretto, costruzione lanciata il 4/12
+      (~/ex_os/rustc-exos64.log), poi make tools64 e netinst64.
+      IN CODA, il 32 bit: rustc dentro EX-OS non c'e' mai stato (@RUST-4).
+      Serve: i686-unknown-exos come bersaglio interno di rustc
+      (applica.py, come x86_64_unknown_exos.rs); panic=unwind con la
+      libunwind di LLVM (il libgcc a 32 bit e' SJLJ); LLVM per Pentium MMX
+      senza SSE; rustc di 100-150 MB, lento sulle macchine vecchie e che
+      vuole molta RAM.
+
+  158. TRE DISCHETTI PER L'IMMAGINE DA 2,88 MB (l'utente, 4/12/2026: "e'
+      possibile creare un set di 3 floppy che caricano l immagine di 2.88
+      disposta nei 3 floppy ?"). Dal 4/12 installa.img e' da 2,88 MB (il
+      kernel da solo 504 KB, con driver, exhttp.so e ld-exos.so l'1,44 non
+      bastava, scelta dell'utente "Solo 2,88"): chi ha solo il lettore da
+      1,44 MB non puo' piu' installare dalla rete.
+      IDEA: il primo dischetto porta settore di avvio e Stage 2; i 5760
+      settori dell'immagine stanno sui tre (2880 per dischetto, meno
+      l'avvio: tre bastano), ognuno con un settore di testa (firma, numero
+      del set, quale dei tre, da quale settore dell'immagine). Stage 2 li
+      legge uno dopo l'altro in RDDEST chiedendo "inserisci il dischetto 2
+      e premi un tasto", controlla la testa (dischetto sbagliato o dello
+      set sbagliato: lo dice e richiede), poi legge KERNEL.BIN dalla FAT
+      DELL'IMMAGINE IN RAM invece che dal lettore. Il kernel parte come
+      dalla chiavetta (volume in RAM, rd_addr). make installa-dischetti ->
+      dist/installa-1.img, -2, -3. Da provare in QEMU (change floppy0 dal
+      monitor) e poi su un lettore vero.
+
   157. I DRIVER CON GLI AGGIORNAMENTI, O LE ISTRUZIONI (l'utente, 3/12/2026:
       "sui pc virtualbox dove sono stati sviluppati i driver audio e video
       bisogna fare in modo che il driver venga installato con gli
@@ -10657,7 +10689,26 @@ tools/netinst/velocita tolto da netinst.
       kernel.cfg si installa col suo -install (audio -i per l'audio), una
       scheda che nessun driver conosce si scrive con le istruzioni (help
       problemi, quale voce la segue).
-      STATO: in coda, aspetta la risposta D27.
+      SCELTA DELL'UTENTE (D27, 4/12/2026): audio e rete si installano da
+      soli col loro -install a ogni netupdate -check (si provano subito e
+      -remove torna indietro); per il video solo le istruzioni (serve un
+      riavvio, uno schermo nero e' peggio della VESA); una scheda che
+      nessun driver conosce si scrive con cosa manca.
+      FATTO (4/12/2026): netupdate 0.061 - a ogni -check (dopo i file) le
+      schede PCI: audio senza audio = in kernel.cfg -> il driver si scarica
+      se manca e `audio -i -muto` lo prova e lo scrive (una prova fallita
+      non si ripete); rete con il driver mancante -> si scarica, poi
+      netdetect -c o `<driver> -install` (mai accanto a una scheda che va
+      gia': una per volta, voce 101); video -> solo le istruzioni (il driver
+      si scarica, si dice come accenderlo); sconosciute -> i numeri. Si dice
+      una volta (/boot/netupdate.schede); netupdate -schede ripete tutto senza
+      rete; -check:guarda dice cosa farebbe. lib/schede_video.c (la tabella
+      video accanto a rete.c e audio.c); nv50.drv 0.014 -i solo per G80 e
+      dopo (diceva si' anche alle NV4x). hwconfig 0.011: il catalogo senza
+      tetto (32 posti, 35 driver sul CD: wifisim, wserver, xhci mai sondati).
+      tools/prova_schede.sh (AC'97 e VGA standard in QEMU, il repository
+      servito come in prova_verifiche).
+      STATO: fatto e provato in QEMU; da vedere sulla .102 col netinst nuovo.
 
   156. LO SPAZIO DEI DISCHI NELLA BARRA DEL FILE MANAGER (l'utente,
       3/12/2026: "sulla barra in basso deve mostrare le directory scelte in
@@ -10729,7 +10780,11 @@ tools/netinst/velocita tolto da netinst.
       a 1024x768). L'utente: lampi bianchi sporadici su tutto lo schermo
       nell'accesso grafico -> accesso 0.002 (ex_default_proc mandava il
       fondo chiaro prima del blu); da portare con netupdate.
-      STATO: rimedi fatti in QEMU; .253 a posto col 0.379, da aggiornare.
+      STATO: rimedi fatti in QEMU; .253 a posto col 0.379, da aggiornare
+      (netinst_64 nuovo: kernel 0.381, netupdate 0.060, accesso 0.003,
+      exwin.so 0.042, acpi.mod). accesso 0.002 del commit 32ee67c9 era
+      rotto (niente caselle ne' pulsanti): corretto in 0.003, prova_logo 17
+      su 17 a 32 e 64 bit.
 
   155. IL VIDEO DI VIRTUALBOX: UN DRIVER DEDICATO (l'utente, 3/12/2026, sul
       PC .102: "mancano i driver della scheda grafica e della scheda audio").
@@ -10746,7 +10801,27 @@ tools/netinst/velocita tolto da netinst.
       Bochs/BGA di VirtualBox VGA (anche la scheda standard di QEMU: si
       prova in QEMU), o per VMSVGA (SVGA II, con accelerazione 2D, da
       scegliere nelle impostazioni della macchina virtuale).
-      STATO: audio e telnet fatti; il video aspetta la scelta.
+      SCELTA DELL'UTENTE (D26, 4/12/2026): prima il driver Bochs/BGA
+      (qualunque risoluzione senza riavvio, anche la scheda standard di
+      QEMU), poi VMSVGA (SVGA II) con l'accelerazione 2D.
+      FATTO BGA (4/12/2026 notte): drivers/bga/bga.c, /dev/bga.drv 0.001
+      (solo CD a 32 bit, tutti i driver a 64): -stato, -modi, -modo LxA,
+      -install LxA / -remove (blocco in avvio.sh), -avvio LxA, -i per
+      hwconfig; QEMU 1234:1111 e VirtualBox VGA 80ee:beef; qualunque LxA a
+      32 bit con L multiplo di 8 fino al massimo della scheda, la memoria
+      video dall'interfaccia (QEMU) o dal VBE. Kernel 0.381: un accesso a 16
+      bit su una porta dispari e' permesso (la porta dati 0x1CF; il kernel
+      dava EINVAL). Niente motore 2D (BGA non ne ha). tools/prova_bga.sh.
+      VMSVGA, SCELTA DELL'UTENTE (4/12/2026): lo schermo si aggiorna solo
+      con UPDATE; IBRIDO - wserver manda al driver i rettangoli che copia
+      sullo schermo (mostra), senza scrivania il driver rinfresca tutto 20
+      volte al secondo.
+      STATO: BGA (bga.drv) e VMSVGA (vmsvga.drv 0.001, wserver 0.027,
+      ibrido come scelto; RECT_FILL e RECT_COPY nel servizio accel2d)
+      fatti e provati in QEMU (prova_bga.sh, prova_vmsvga.sh a 32 e 64
+      bit). Da provare sulla .102 con l'utente: bga.drv con "VirtualBox
+      VGA", vmsvga.drv dopo aver scelto VMSVGA nelle impostazioni della
+      macchina.
 
   154. IL PUNTATORE SPARISCE COL SALVASCHERMO (l'utente, 3/12/2026: "il
       puntatore del mouse dovrebbe diventare invisibile quando parte lo
@@ -10893,19 +10968,41 @@ tools/netinst/velocita tolto da netinst.
       va nella libreria (fdisk, mkfs e install come funzioni chiamabili),
       cosi' `install` a riga di comando e l'installatore grafico fanno la
       stessa cosa e non divergono.
-      DA CHIEDERE prima di cominciare: il nome del programma; se i pacchetti
-      grandi (LibreOffice, Exilla) si installano dal CD strumenti o dalla
-      rete; se serve installare accanto a Windows (ridimensionare NTFS e un
-      menu di avvio per scegliere) o solo su un disco intero/partizioni
-      libere; UEFI oltre al BIOS.
-      STATO: in coda, dopo (o insieme a) la voce 150.
+      SCELTE DELL'UTENTE (4/12/2026): solo disco intero o spazio libero
+      (niente ridimensionamento di NTFS accanto a Windows); i pacchetti
+      grandi dalla rete con netupdate -install; solo BIOS per ora (UEFI in
+      una voce a parte). IL NOME (D25a, 4/12/2026): "Installa EX-OS" nel
+      menu e sull'icona, il file /exwin/bin/installa.
+      STATO: in coda, scelte fatte.
 
   149. UN INTERPRETE AML PER _PTS E LO SPEGNIMENTO ACPI DI TUTTE LE MACCHINE
       (l'utente, 3/12/2026, D15: "metti in coda il 2 ma da procedere il prima
       possibile"). Come Linux (ACPICA): eseguire _PTS(5) e _S5 del DSDT prima
       di SLP_TYP|SLP_EN, cosi' ogni chipset fa quello che il suo BIOS vuole,
       senza i bit scritti a mano per nVidia della voce 102.
-      STATO: in coda, da fare il prima possibile.
+      SCELTA DELL'UTENTE (4/12/2026): portare ACPICA.
+      FASE 1 (4/12/2026 notte): ACPICA 20260930 (open-acpica/acpica,
+      archivio verificato col digest di GitHub, clone acpica/ ramo
+      exos-20260930, tools/acpica-exos/exos-20260930.patch: acenv.h sceglie
+      kernel/moduli/acpi/acexos.h con -D_EXOS) nel modulo /dev/acpi.mod
+      (230 KB, non sul floppy): osexos.c (le AcpiOs*: mappe nella finestra
+      del kernel, porte, PCI 0xCF8, attese, lucchetti, semafori, global lock
+      del FACS) e ingresso.c; kernel 0.381: interfaccia "acpi" (acpi.h,
+      acpi.c: finestra di 256 MB nello spazio del kernel - 1 GB a 32 bit,
+      PML4 4 a 64 - il compito "acpi" che costruisce il namespace ed esegue
+      _INI, acpi_spegni che passa allo spazio del kernel e chiama ACPICA:
+      _PTS(5), _SST, i registri con i valori di _S5, 3 s e poi la vecchia
+      strada se la macchina resta accesa), kernel.cfg acpi = 1 (netupdate
+      0.060 la aggiunge), tools/prova_acpi.sh.
+      FASE 2 (dopo): la SCI e gli eventi (tasto di accensione, coperchio,
+      zone termiche, batteria), l'Embedded Controller; il riavvio col
+      registro di reset da ACPICA.
+      PROVATO (4/12/2026 notte): tools/prova_acpi.sh tutto a posto a 32 e
+      64 bit, anche q35 a 64 (le DSDT di QEMU non hanno _PTS: la SSDT
+      tools/prove/acpi-pts.asl ne da' uno che scrive PTS5J sulla porta di
+      debug, e l'ha scritto); prova_spegnimento 8 su 8 a 32 e 64 bit.
+      STATO: fase 1 fatta in QEMU; da provare sul .253 e sul .102 (dmesg |
+      grep ACPI, poi shutdown) con l'utente.
 
   148. TK PER EXWIN, PER tkinter DI PYTHON (l'utente, 3/12/2026, D18: Python
       senza tkinter per adesso, il backend di Tk per ExWin in coda). Tk vuole
@@ -11167,6 +11264,18 @@ tools/netinst/velocita tolto da netinst.
       ciascuno, su cosa aspetta) - serve uno strumento (DA CHIEDERE
       all'utente: un "ps -t <pid>" col punto e la chiamata di ogni filo dal
       kernel, oppure ricostruire LO con --enable-sal-log); poi la finestra Qt.
+      4/12/2026 (l'utente: "implementa le syscall mancanti"): kernel 0.382
+      con i socket unix col nome (SYS_UNIX_PRESA 294, kernel/ipc/unixnome.c,
+      la libc li smista da socket/bind/listen/accept/connect...), la pipe
+      osl di sal all'avvio li vuole; tools/prova_unixnome.sh 21 su 21 a 32 e
+      64 bit (anche cio' che fa pipe.cxx). Il kernel a 64 bit (530 KB) ha
+      chiesto lo Stage 2 che lo carica sopra 1 MB (scelta dell'utente).
+      DA FARE: rifar girare tools/libreoffice-exos/prova.sh (64) col kernel
+      0.382 e, se resta fermo, guardare /proc/PID/task/*/syscall e wchan;
+      poi le altre chiamate che LibreOffice usa davvero (symlink, link,
+      mkfifo). pthread_kill verso un altro filo e pthread_sigmask ci sono
+      gia' in ld-exos.so: il ramo EXOS_LIBC_SO di libc.c che li negava e'
+      della vecchia libc.so e non si compila piu' (nessuno lo definisce).
       DOPO: LibreOffice a 32; pacchetti [python] [nss] e [libreoffice] (ICU,
       libharfbuzz-icu, fontconfig, libffi), verifiche di netupdate, icona e
       voce di menu.

@@ -76,7 +76,7 @@
 
 /* +0.001 a ogni modifica: `wserver -version` la stampa. Vedi
  * EX_VERSIONE in libc.h. */
-EX_VERSIONE("wserver", "0.026");   /* 0.026: WIN_PUNT_NESSUNO, no pointer over a window that asks (the screensaver); 0.025: -resta, the screen stays in graphics when the server ends: the graphical login starts the next one (voce 150); 0.024: the pointer at 48 px on large screens or by choice (WIN_MSG_PUNTATORE_MISURA, voce 139 D14); 0.023: resize from the four sides and corners, a 4 px band outside the frame, the crystal arrow of that side (voce 142); */ /* 0.022: crystal pointers, the shape chosen by the window (WIN_MSG_PUNTATORE, voce 139) */
+EX_VERSIONE("wserver", "0.027");   /* 0.027: the rectangles shown go to a card that shows only what it is told (ACC_MSG_MOSTRA, SCHERMO: vmsvga.drv, voce 155); 0.026: WIN_PUNT_NESSUNO, no pointer over a window that asks (the screensaver); 0.025: -resta, the screen stays in graphics when the server ends: the graphical login starts the next one (voce 150); 0.024: the pointer at 48 px on large screens or by choice (WIN_MSG_PUNTATORE_MISURA, voce 139 D14); 0.023: resize from the four sides and corners, a 4 px band outside the frame, the crystal arrow of that side (voce 142); */ /* 0.022: crystal pointers, the shape chosen by the window (WIN_MSG_PUNTATORE, voce 139) */
 
 /* ! NO FIXED NUMBER OF WINDOWS (wserver 0.013, the user's rule: only the
  * configuration and the hardware set limits). Up to 0.012 there were 16
@@ -779,6 +779,56 @@ static int acc_riempi(unsigned int x, unsigned int y, unsigned int w,
     if (ipc_scegli(acc_esito_mio, &chi, &meta, &e, sizeof(e), 200) < 0) return 0;
 
     return (e.esito == 0);
+}
+
+/* =============================================================================
+ * acc_mostra / acc_schermo (0.027, voce 155) - a card that shows only what it
+ * is told (VMware SVGA II, VirtualBox VMSVGA): the service asked for them in
+ * AccInfo.vuole. ONE message per composed frame, the union of its
+ * rectangles, and NO WAIT: it is a notice, not a request. ! A FULL MAILBOX
+ * LOSES NOTHING: what did not go is kept and goes with the next frame.
+ * ============================================================================= */
+static int  g_acc_mostra = 0;
+static Rett g_mostra_resto;
+static int  g_mostra_resta = 0;
+
+static void acc_mostra(const Rett *r)
+{
+    AccMostra m;
+    Rett      u = *r;
+
+    if (!g_acc_mostra) return;
+    if (g_mostra_resta) {
+        if (g_mostra_resto.x0 < u.x0) u.x0 = g_mostra_resto.x0;
+        if (g_mostra_resto.y0 < u.y0) u.y0 = g_mostra_resto.y0;
+        if (g_mostra_resto.x1 > u.x1) u.x1 = g_mostra_resto.x1;
+        if (g_mostra_resto.y1 > u.y1) u.y1 = g_mostra_resto.y1;
+    }
+    if (u.x0 < 0) u.x0 = 0;
+    if (u.y0 < 0) u.y0 = 0;
+    if (u.x1 > (int)g_fb_w) u.x1 = (int)g_fb_w;
+    if (u.y1 > (int)g_fb_h) u.y1 = (int)g_fb_h;
+    if (u.x1 <= u.x0 || u.y1 <= u.y0) return;
+    m.x = (unsigned int)u.x0; m.y = (unsigned int)u.y0;
+    m.w = (unsigned int)(u.x1 - u.x0); m.h = (unsigned int)(u.y1 - u.y0);
+    g_mostra_resta = ipc_send((unsigned int)g_acc, ACC_MSG_MOSTRA, &m, sizeof(m)) < 0;
+    g_mostra_resto = u;
+}
+
+static void acc_schermo(unsigned int mio)
+{
+    AccSchermo s;
+
+    if (!g_acc_mostra) return;
+    s.mio = mio;
+    (void)ipc_send((unsigned int)g_acc, ACC_MSG_SCHERMO, &s, sizeof(s));
+}
+
+static int acc_info_mio(const IpcMessage *meta, void *dato)
+{
+    if (meta->tipo == ACC_MSG_INFO_R &&
+        meta->sender_pid == *(unsigned int *)dato) return IPC_MIO;
+    return IPC_ALTRUI;
 }
 
 /* ! LA STRADA VELOCE A 32 BIT NON E' UN LUSSO: riempire lo sfondo di
@@ -1624,11 +1674,22 @@ static void componi(void)
         r.x0 = 0; r.y0 = 0; r.x1 = (int)g_fb_w; r.y1 = (int)g_fb_h;
         componi_rett(&r);
         mostra(&r);
+        acc_mostra(&r);
     } else {
+        Rett u = { 0, 0, 0, 0 };
+
         for (i = 0; i < g_n_sp; i++) {
             componi_rett(&g_sp[i]);
             mostra(&g_sp[i]);
+            if (i == 0) u = g_sp[i];
+            else {
+                if (g_sp[i].x0 < u.x0) u.x0 = g_sp[i].x0;
+                if (g_sp[i].y0 < u.y0) u.y0 = g_sp[i].y0;
+                if (g_sp[i].x1 > u.x1) u.x1 = g_sp[i].x1;
+                if (g_sp[i].y1 > u.y1) u.y1 = g_sp[i].y1;
+            }
         }
+        if (g_n_sp) acc_mostra(&u);
     }
 
     /* ! IL RITAGLIO SI RIMETTE A «TUTTO» SUBITO DOPO, e non e' una
@@ -2256,6 +2317,7 @@ static void kbd_giro(void)
          * com'era — cioe' il prompt della shell sopra le finestre — finche'
          * qualcosa non cambia per conto suo. */
         if (ora && !g_visibile) sporca_tutto();
+        if (ora != g_visibile) acc_schermo(ora);
         g_visibile = ora;
     }
 
@@ -4390,6 +4452,24 @@ int main(int argc, char **argv)
                  "wserver: motore 2D '%s' (PID %d): i riempimenti grandi"
                  " vanno alla scheda", ACC_SERVIZIO, g_acc);
         log_seriale(r);
+        /* (0.027, voce 155) does the card want to be told what changed? An
+         * older service answers a shorter AccInfo: vuole stays 0 */
+        {
+            AccInfo      inf;
+            IpcMessage   meta;
+            unsigned int chi = (unsigned int)g_acc;
+
+            memset(&inf, 0, sizeof(inf));
+            if (ipc_send(chi, ACC_MSG_INFO, &chi, sizeof(chi)) == 0 &&
+                ipc_scegli(acc_info_mio, &chi, &meta, &inf, sizeof(inf), 500) >= 0 &&
+                meta.len >= sizeof(inf) && (inf.vuole & ACC_VUOLE_MOSTRA)) {
+                g_acc_mostra = 1;
+                snprintf(r, sizeof(r), "wserver: la scheda '%s' mostra solo cio' che le si"
+                         " dice: le mando i rettangoli", inf.nome);
+                log_seriale(r);
+                acc_schermo(1);
+            }
+        }
     } else {
         g_acc = 0;
         log_seriale(g_mmx

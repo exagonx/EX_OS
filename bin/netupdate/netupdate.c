@@ -71,7 +71,7 @@
 int fsync(int fd);   /* lib/libc.c; its prototype is in unistd.h, not libc.h */
 
 /* +0.001 a ogni modifica: `netupdate -version` la stampa. Vedi EX_VERSIONE. */
-EX_VERSIONE("netupdate", "0.059");   /* 0.059: the width and height of a resolution from the card's list go to the new Stage 2 too; -kernel-precedente [PUNTO] swaps kernel.bin and kernel.bin.old and rewrites the boot map (the .253 frozen with 0.379); 0.058: <root=1> of the system menu into the user's (ExPackage, voce 152) */
+EX_VERSIONE("netupdate", "0.061");   /* 0.061: -check looks at the cards - sound and network drivers installed, video instructions; -schede (voce 157); 0.060: the new kernel.cfg key acpi = 1 (voce 149, /dev/acpi.mod); 0.059: the width and height of a resolution from the card's list go to the new Stage 2 too; -kernel-precedente [PUNTO] swaps kernel.bin and kernel.bin.old and rewrites the boot map (the .253 frozen with 0.379); 0.058: <root=1> of the system menu into the user's (ExPackage, voce 152) */
 
 /* =============================================================================
  * DUE ARCHITETTURE, DUE REPOSITORY (10 ottobre 2026)
@@ -4516,6 +4516,7 @@ static int comando_repo(const char *indirizzo)
  *                          reboot (see verifiche_esegui)
  *     NETUPDATE_ARCH       i386 or x86_64
  *     NETUPDATE_SERVER     the address it updates from
+ *     NETUPDATE_SCHEDE     1 (0.061): this netupdate looks at the cards
  * The exit status:  0 all is well,  1 something to do BY HAND (the script
  * said what),  2 it fixed something itself,  other: the check went wrong.
  * ! A CHECK NEVER ASKS: it runs under -yes, from telnet, at night. It says,
@@ -4611,8 +4612,8 @@ static int verifiche_esegui(const Config *c, const char *ver,
              * root, and a PATH or LD_* left by whoever launched netupdate
              * would choose what they execute. The shell adds the
              * directories of /boot/percorsi.txt by itself. */
-            static char e[10][PERC_MAX];
-            char *envp[11];
+            static char e[11][PERC_MAX];
+            char *envp[12];
             const char *t = getenv("TERM"), *l = getenv("LANG");
             int k = 0;
 
@@ -4624,6 +4625,7 @@ static int verifiche_esegui(const Config *c, const char *ver,
             snprintf(e[k], PERC_MAX, "NETUPDATE_RIAVVIO=%s", riavvio ? "1" : "0"); envp[k] = e[k]; k++;
             snprintf(e[k], PERC_MAX, "NETUPDATE_ARCH=%s", arch);       envp[k] = e[k]; k++;
             snprintf(e[k], PERC_MAX, "NETUPDATE_SERVER=%s", c->url);   envp[k] = e[k]; k++;
+            snprintf(e[k], PERC_MAX, "NETUPDATE_SCHEDE=1");            envp[k] = e[k]; k++;
             if (t) { snprintf(e[k], PERC_MAX, "TERM=%s", t); envp[k] = e[k]; k++; }
             if (l) { snprintf(e[k], PERC_MAX, "LANG=%s", l); envp[k] = e[k]; k++; }
             envp[k] = 0;
@@ -4654,6 +4656,417 @@ static int verifiche_esegui(const Config *c, const char *ver,
                            a_mano, a_mano == 1 ? "a" : "he", a_mano == 1 ? "e" : "ono");
     }
     return guaste ? -1 : (a_mano ? 1 : 0);
+}
+
+/* =============================================================================
+ * schede_guarda - THE MACHINE'S CARDS AND THEIR DRIVERS (0.061, voce 157)
+ *
+ * The user, 3/12/2026: "sui pc virtualbox dove sono stati sviluppati i driver
+ * audio e video bisogna fare in modo che il driver venga installato con gli
+ * aggiornamenti o dare le istruzioni quando viene rilevato che l'hardware non
+ * e' tutto supportato". The .102 had a sound card ac97.drv knew for months,
+ * and nobody had ever run `audio -i`: -check brought new files and never
+ * looked at the hardware. The user's choice (D27, 4/12/2026):
+ *
+ *   SOUND    no audio in [modules] of kernel.cfg and a card a driver knows:
+ *            the driver is fetched if missing and `audio -i -muto` tests it
+ *            and writes the key (tried once per card: a card that failed its
+ *            test is not tested at every -check)
+ *   NETWORK  a card whose driver is missing from /dev (written after the
+ *            install: hwconfig copies every network driver it knows): fetched;
+ *            then netdetect -c finds it, or `<driver> -install` writes it in
+ *            avvio.sh when there is no network block at all. ! NEVER A SECOND
+ *            CARD'S DRIVER BESIDE A WORKING ONE: every card registers "rete0"
+ *            today (voce 101), the second could win the race at boot, and the
+ *            machine that just updated itself would lose the network that
+ *            updates it. That one gets instructions.
+ *   VIDEO    only instructions: a mode change wants a reboot, and a black
+ *            screen is worse than VESA. The driver file is fetched so that the
+ *            instruction can be followed (it starts nothing by itself).
+ *   UNKNOWN  a card no driver knows is written down with its numbers.
+ *
+ * What was said is kept in /boot/netupdate.schede, so that -check says it
+ * once; `netupdate -schede` says everything again, without the network.
+ * ============================================================================= */
+#include "rete.h"
+#include "audio.h"
+#include "schede_video.h"
+#include "pci_proto.h"
+
+#define SCHEDE_FILE "/boot/netupdate.schede"
+#define SCHEDE_AGISCI  0      /* -check: fetch and install */
+#define SCHEDE_GUARDA  1      /* -check:guarda: what -check would do */
+#define SCHEDE_ELENCO  2      /* -schede: everything, nothing done */
+
+typedef struct { unsigned short v, d; unsigned char cl, sc; } SchedaPci;
+
+static char *g_schede_stato;        /* SCHEDE_FILE as read, NULL = empty */
+static int   g_schede_dette;        /* lines printed under the heading */
+static long  g_schede_scaricati;
+
+/* every PCI function, from the PCI service (no cap: the array grows) */
+static int schede_pci(SchedaPci **out)
+{
+    int        pid = ipc_lookup(PCI_SERVIZIO), n = 0, max = 0;
+    unsigned   ord;
+    SchedaPci *v = NULL;
+
+    *out = NULL;
+    if (pid <= 0) return -1;
+    for (ord = 0; ; ord++) {
+        PciRichiesta   r;
+        PciDispositivo d;
+        IpcMessage     meta;
+        unsigned char  buf[IPC_MSG_MAX_DATA];
+        int            t, preso = 0;
+
+        memset(&r, 0, sizeof(r));
+        r.ordinale = ord;
+        r.classe = r.sottoclasse = r.venditore = r.dispositivo = PCI_QUALUNQUE;
+        if (ipc_send((unsigned int)pid, PCI_MSG_CERCA, &r, sizeof(r)) < 0) break;
+        for (t = 0; t < 8; t++) {
+            if (ipc_recv_timeout(&meta, buf, sizeof(buf), 2000) < 0) { t = 8; break; }
+            if ((int)meta.sender_pid != pid) continue;
+            if (meta.tipo == PCI_MSG_DISPOSITIVO && meta.len >= sizeof(d)) {
+                memcpy(&d, buf, sizeof(d));
+                preso = 1;
+            }
+            break;
+        }
+        if (!preso) break;
+        if (n == max) {
+            SchedaPci *nv = realloc(v, (size_t)(max ? max * 2 : 16) * sizeof(*v));
+
+            if (!nv) break;
+            v = nv;
+            max = max ? max * 2 : 16;
+        }
+        v[n].v = d.venditore; v[n].d = d.dispositivo;
+        v[n].cl = d.classe;   v[n].sc = d.sottoclasse;
+        n++;
+    }
+    *out = v;
+    return n;
+}
+
+static void schede_stato_leggi(void)
+{
+    FILE *f = fopen(SCHEDE_FILE, "r");
+    long  n;
+
+    g_schede_stato = NULL;
+    if (!f) return;
+    fseek(f, 0, SEEK_END);
+    n = ftell(f);
+    fseek(f, 0, SEEK_SET);
+    if (n > 0 && (g_schede_stato = malloc((size_t)n + 2)) != NULL) {
+        g_schede_stato[0] = '\n';
+        n = (long)fread(g_schede_stato + 1, 1, (size_t)n, f);
+        g_schede_stato[n + 1] = '\0';
+    }
+    fclose(f);
+}
+
+/* 1 if the line "chiave" is in the file */
+static int schede_detto(const char *chiave)
+{
+    char cerca[160];
+
+    if (!g_schede_stato) return 0;
+    snprintf(cerca, sizeof(cerca), "\n%s\n", chiave);
+    return strstr(g_schede_stato, cerca) != NULL;
+}
+
+static void schede_segna(const char *chiave)
+{
+    FILE *f;
+
+    if (schede_detto(chiave)) return;
+    f = fopen(SCHEDE_FILE, "a");
+    if (f) { fprintf(f, "%s\n", chiave); fclose(f); }
+}
+
+/* a message about a card: printed when new (or always with -schede) and
+ * remembered after -check */
+static void schede_dici(int modo, const char *chiave, const char *fmt, ...)
+{
+    __builtin_va_list ap;
+
+    /* an empty key: a line of the moment, never remembered */
+    if (modo != SCHEDE_ELENCO && chiave[0] && schede_detto(chiave)) return;
+    if (g_schede_dette++ == 0) printf("\nLe schede di questa macchina\n");
+    printf("  ");
+    __builtin_va_start(ap, fmt);
+    vprintf(fmt, ap);
+    __builtin_va_end(ap);
+    if (modo == SCHEDE_AGISCI && chiave[0]) schede_segna(chiave);
+}
+
+static const char *schede_base(const char *p)
+{
+    const char *b = strrchr(p, '/');
+    return b ? b + 1 : p;
+}
+
+/* 1 if avvio.sh starts a line with the driver (bare or with /dev/) */
+static int schede_in_avvio(const char *driver)
+{
+    return avvio_ha_riga(driver) || avvio_ha_riga(schede_base(driver));
+}
+
+/* the server's line for rel ("dev/x.drv") in the list ele */
+static int schede_sul_server(const char *ele, const char *rel, long *byte, char *impronta)
+{
+    FILE *f;
+    char  riga[RIGA_MAX];
+    int   trovato = 0;
+
+    if (!ele || !(f = fopen(ele, "r"))) return 0;
+    while (!trovato && fgets(riga, sizeof(riga), f) != NULL) {
+        char *p, *imp, *pac;
+        long  b;
+
+        if (!riga_elenco(riga, &p, &b, &imp, &pac) || strcmp(p, rel) != 0) continue;
+        *byte = b;
+        copia_str(impronta, imp, 65);
+        trovato = 1;
+    }
+    fclose(f);
+    return trovato;
+}
+
+/* The driver on the disk: 1 there (or fetched now), 0 missing; with modo
+ * GUARDA, 2 = it would be fetched. */
+static int schede_driver_qui(Config *c, const char *ele, const char *driver, int modo)
+{
+    char impronta[72];
+    long byte;
+    int  k = 0, s = 0;
+
+    if (esiste(driver, NULL)) return 1;
+    if (!schede_sul_server(ele, driver + 1, &byte, impronta)) return 0;
+    if (modo != SCHEDE_AGISCI || !c) return modo == SCHEDE_GUARDA ? 2 : 0;
+    if (scarica_e_metti(c, driver + 1, byte, impronta, &k, &s) != 0) return 0;
+    g_schede_scaricati++;
+    return 1;
+}
+
+static int schede_esegui(const char *a0, const char *a1, const char *a2)
+{
+    char *av[4];
+    int   pid, stato = -1;
+
+    av[0] = (char *)a0; av[1] = (char *)a1; av[2] = (char *)a2; av[3] = NULL;
+    pid = spawn(a0, av);
+    if (pid < 0) return -1;
+    if (waitpid(pid, &stato, 0) < 0) return -1;
+    return WEXITSTATUS(stato);
+}
+
+/* the value of chiave in [sez] of kernel.cfg, "" when missing */
+static void schede_cfg(const char *sez, const char *chiave, char *out, int max)
+{
+    FILE *f = fopen("/boot/kernel.cfg", "r");
+    char  riga[RIGA_MAX];
+    int   dentro = 0;
+
+    out[0] = '\0';
+    if (!f) return;
+    while (fgets(riga, sizeof(riga), f) != NULL) {
+        char *r = ripulisci(riga), *val;
+
+        if (r[0] == '[') {
+            char *e = strchr(r, ']');
+
+            if (e) *e = '\0';
+            dentro = strcmp(r + 1, sez) == 0;
+            continue;
+        }
+        if (dentro && r[0] != '#' && (val = valore_se(r, chiave)) != NULL) {
+            copia_str(out, val, max);
+            break;
+        }
+    }
+    fclose(f);
+}
+
+static void schede_rete(Config *c, const char *ele, const SchedaPci *s, int modo)
+{
+    const ReteScheda *t = rete_riconosci(s->v, s->d);
+    char  ch[96];
+    const char *nome;
+    int   i, n, q;
+
+    if (!t) {
+        snprintf(ch, sizeof(ch), "%04x:%04x rete sconosciuta", s->v, s->d);
+        schede_dici(modo, ch, "rete %04x:%04x: nessun driver la conosce (netdetect -t: la tabella)\n", s->v, s->d);
+        return;
+    }
+    if (!t->driver) {
+        snprintf(ch, sizeof(ch), "%04x:%04x rete da-scrivere", s->v, s->d);
+        schede_dici(modo, ch, "rete %04x:%04x %s: il driver e' ancora da scrivere\n", s->v, s->d, t->modello);
+        return;
+    }
+    nome = schede_base(t->driver);
+    if (schede_in_avvio(t->driver)) {
+        if (modo == SCHEDE_ELENCO) schede_dici(modo, "", "rete %s: %s, acceso da /boot/avvio.sh\n", t->modello, nome);
+        return;
+    }
+    q = schede_driver_qui(c, ele, t->driver, modo);
+    if (q == 0) {
+        snprintf(ch, sizeof(ch), "%04x:%04x rete manca %s", s->v, s->d, nome);
+        schede_dici(modo, ele ? ch : "", ele ? "rete %s: manca %s, e il server non ce l'ha\n"
+                                         : "rete %s: manca %s su questo disco (netupdate -check lo prende)\n",
+                    t->modello, nome);
+        return;
+    }
+    if (avvio_ha_riga("netdetect")) {
+        snprintf(ch, sizeof(ch), "%04x:%04x rete netdetect %s", s->v, s->d, nome);
+        schede_dici(modo, ch, "rete %s: %s %s; netdetect -c in /boot/avvio.sh lo trova all'avvio\n",
+                    t->modello, nome, q == 2 ? "si scarica" : "c'e'");
+        return;
+    }
+    /* another card's driver already in avvio.sh: instructions only */
+    n = rete_schede_note();
+    for (i = 0; i < n; i++) {
+        const ReteScheda *a = rete_scheda(i);
+
+        if (!a || !a->driver || strcmp(schede_base(a->driver), nome) == 0) continue;
+        if (schede_in_avvio(a->driver)) {
+            snprintf(ch, sizeof(ch), "%04x:%04x rete seconda %s", s->v, s->d, nome);
+            schede_dici(modo, ch,
+                "rete %s: %s %s, ma la rete va gia' con %s e oggi si usa una\n"
+                "    scheda per volta (voce 101). Per passare a questa:\n"
+                "    %s -remove, poi %s -install, e riavvia\n",
+                t->modello, nome, q == 2 ? "si scarica" : "c'e'", schede_base(a->driver),
+                schede_base(a->driver), nome);
+            return;
+        }
+    }
+    snprintf(ch, sizeof(ch), "%04x:%04x rete installa %s", s->v, s->d, nome);
+    if (modo != SCHEDE_AGISCI) {
+        schede_dici(modo, ch, "rete %s: %s -install la scriverebbe in /boot/avvio.sh\n", t->modello, nome);
+        return;
+    }
+    schede_dici(modo, ch, "rete %s: %s -install\n", t->modello, nome);
+    if (schede_esegui(t->driver, "-install", NULL) != 0)
+        printf("    ! %s -install non e' riuscito: vedi sopra\n", nome);
+}
+
+static void schede_audio(Config *c, const char *ele, const SchedaPci *s, int modo)
+{
+    const AudioScheda *t = audio_riconosci(s->v, s->d);
+    char  ch[96], v[128];
+    const char *nome;
+    int   q, r;
+
+    if (!t) t = audio_per_classe(s->cl, s->sc);
+    if (!t) return;                               /* not AC'97 nor HD Audio */
+    if (!t->driver) {
+        snprintf(ch, sizeof(ch), "%04x:%04x audio da-scrivere", s->v, s->d);
+        schede_dici(modo, ch, "audio %04x:%04x %s: il driver e' ancora da scrivere\n", s->v, s->d, t->modello);
+        return;
+    }
+    nome = schede_base(t->driver);
+    schede_cfg("modules", "audio", v, sizeof(v));
+    if (v[0]) {
+        if (modo == SCHEDE_ELENCO) schede_dici(modo, "", "audio %s: in kernel.cfg (audio = %s)\n", t->modello, v);
+        return;
+    }
+    snprintf(ch, sizeof(ch), "%04x:%04x audio provato %s", s->v, s->d, nome);
+    if (schede_detto(ch)) {
+        if (modo == SCHEDE_ELENCO)
+            schede_dici(modo, "", "audio %s: `audio -i` l'ha gia' provata e non e' andata;\n"
+                        "    riprova a mano con  audio -i\n", t->modello);
+        return;
+    }
+    q = schede_driver_qui(c, ele, t->driver, modo);
+    if (q == 0) {
+        snprintf(ch, sizeof(ch), "%04x:%04x audio manca %s", s->v, s->d, nome);
+        schede_dici(modo, ele ? ch : "", ele ? "audio %s: manca %s, e il server non ce l'ha\n"
+                                         : "audio %s: manca %s su questo disco (netupdate -check lo prende\n"
+                                           "    e la prova)\n", t->modello, nome);
+        return;
+    }
+    if (modo != SCHEDE_AGISCI) {
+        schede_dici(modo, "", "audio %s: %s; `audio -i -muto` la proverebbe e la scriverebbe\n"
+                    "    in kernel.cfg\n", t->modello, q == 2 ? "si scaricherebbe " : nome);
+        return;
+    }
+    schede_dici(modo, "", "audio %s: la provo con audio -i -muto\n", t->modello);
+    r = schede_esegui("/bin/audio", "-i", "-muto");
+    schede_cfg("modules", "audio", v, sizeof(v));
+    if (r == 0 && v[0]) {
+        printf("    il suono e' installato (audio = %s): parte dal prossimo avvio;\n"
+               "    `audio -i` lo rifa', `%s -remove` lo toglie\n", v, nome);
+    } else {
+        schede_segna(ch);                         /* not again at every -check */
+        printf("    ! la prova non e' andata (uscita %d): resta muta. Riprova a mano\n"
+               "      con  audio -i  e guarda cosa dice\n", r);
+    }
+}
+
+static void schede_video(Config *c, const char *ele, const SchedaPci *s, int modo)
+{
+    const VideoNota *t;
+    char ch[96];
+    int  k, visto = 0;
+
+    for (k = 0; (t = video_riconosci(s->v, s->d, k)) != NULL; k++) {
+        const char *nome;
+        int         q;
+
+        visto = 1;
+        if (!t->driver) {
+            snprintf(ch, sizeof(ch), "%04x:%04x video da-scrivere", s->v, s->d);
+            schede_dici(modo, ch, "video %s: %s\n", t->modello, t->uso);
+            return;
+        }
+        nome = schede_base(t->driver);
+        if (schede_in_avvio(t->driver)) {
+            if (modo == SCHEDE_ELENCO) schede_dici(modo, "", "video %s: %s, acceso da /boot/avvio.sh\n", t->modello, nome);
+            return;
+        }
+        q = schede_driver_qui(c, ele, t->driver, modo);
+        if (q == 0) continue;
+        if (q == 1 && schede_esegui(t->driver, "-i", NULL) != 0) continue;
+        snprintf(ch, sizeof(ch), "%04x:%04x video %s", s->v, s->d, nome);
+        schede_dici(modo, ch, "video %s: c'e' un driver suo, %s, ma non e' acceso\n"
+                    "    (lo schermo va con la VESA di svga.drv). Per accenderlo:\n"
+                    "    %s\n", t->modello, nome, t->uso);
+        return;
+    }
+    if (visto) return;     /* rows, none of them for this chip */
+    snprintf(ch, sizeof(ch), "%04x:%04x video vesa", s->v, s->d);
+    schede_dici(modo, ch, "video %04x:%04x: nessun driver dedicato, resta la VESA di svga.drv\n", s->v, s->d);
+}
+
+/* Rende quanti file ha scaricato. */
+static long schede_guarda(Config *c, const char *ele, int modo)
+{
+    SchedaPci *v;
+    int        n, i;
+
+    g_schede_dette = 0;
+    g_schede_scaricati = 0;
+    if (getuid() != 0 && modo == SCHEDE_AGISCI) return 0;
+    n = schede_pci(&v);
+    if (n < 0) {
+        printf("\n(Le schede non le guardo: il servizio PCI non c'e'. /dev/pci.drv &)\n");
+        return 0;
+    }
+    schede_stato_leggi();
+    for (i = 0; i < n; i++) {
+        if (v[i].cl == 0x02)                                     schede_rete(c, ele, &v[i], modo);
+        else if (v[i].cl == 0x04 && (v[i].sc == 1 || v[i].sc == 3)) schede_audio(c, ele, &v[i], modo);
+        else if (v[i].cl == 0x03)                                schede_video(c, ele, &v[i], modo);
+    }
+    if (modo == SCHEDE_ELENCO && g_schede_dette == 0)
+        printf("Nessuna scheda di rete, audio o video sul bus PCI.\n");
+    free(v);
+    free(g_schede_stato);
+    g_schede_stato = NULL;
+    return g_schede_scaricati;
 }
 
 static int comando_check(int senza_chiedere)
@@ -4711,6 +5124,7 @@ static int comando_check(int senza_chiedere)
         menu_converti();
         menu_allinea(cat);
         serie_segna();
+        if (schede_guarda(&c, ele, SCHEDE_AGISCI) > 0) comando_registro_crea(TMPDIR);
         verifiche_esegui(&c, ver, NULL, 0, 0);
         return 0;
     }
@@ -4741,6 +5155,7 @@ static int comando_check(int senza_chiedere)
     }
     if (!fai_cambiati && !fai_nuovi) {
         printf("\nNon ho toccato niente.\n");
+        if (schede_guarda(&c, ele, SCHEDE_AGISCI) > 0) comando_registro_crea(TMPDIR);
         verifiche_esegui(&c, ver, NULL, 0, 0);
         return 0;
     }
@@ -4891,6 +5306,10 @@ static int comando_check(int senza_chiedere)
     }
     if (avvio_guasto) avvio_sospeso_segna();
 
+    /* --- 6b. the machine's cards (0.061, voce 157): their drivers come
+     * after the files, so that a driver fetched here is the new one --- */
+    fatti += schede_guarda(&c, ele, SCHEDE_AGISCI);
+
     /* --- 7. il registro dice la verita' di adesso ------------------------- */
     printf("\n%ld file aggiornati", fatti);
     if (falliti) printf(", %ld non riusciti", falliti);
@@ -4971,6 +5390,7 @@ static int comando_check_guarda(void)
     char   versione[16], data[40];
 
     if (guarda(&c, ver, cat, ele, versione, data, &k) != 0) return 1;
+    schede_guarda(&c, ele, SCHEDE_GUARDA);
 
     printf("\n");
     if (k.cambiati + k.verif + k.scon + k.nuovi == 0)
@@ -6243,6 +6663,9 @@ static void uso(void)
     printf("     netupdate -check -yesall           lo stesso, e installa anche le\n");
     printf("                                        dipendenze nuove di chi c'e'\n");
     printf("     netupdate -check:guarda            lo stesso, senza toccare niente\n");
+    printf("     netupdate -schede                  le schede di rete, audio e video\n");
+    printf("                                        e i loro driver (-check installa\n");
+    printf("                                        audio e rete, del video dice come)\n");
     printf("     netupdate -auto                    l'occhiata dell'avvio: zitta,\n");
     printf("                                        e solo se automatico = si\n");
     printf("     netupdate -avvio                   riscrive solo l'avvio (settore,\n");
@@ -6312,6 +6735,9 @@ static const struct { const char *sez, *chiave, *valore, *spiega; } g_cfg_nuove[
     { "kernel", "logo", "1",
       "# 1 = all'avvio il logo con la barra e l'accesso grafico (predefinito);\n"
       "# 0 = i messaggi dell'avvio e l'accesso in testo, come prima\n" },
+    { "kernel", "acpi", "1",                                        /* 0.060, voce 149 */
+      "# 1 = /dev/acpi.mod (ACPICA): lo spegnimento esegue _PTS e _S5 come vuole il\n"
+      "# BIOS (predefinito); 0 = niente modulo, lo spegnimento come prima\n" },
 };
 
 static void cfg_chiavi_nuove(void)
@@ -6520,6 +6946,8 @@ int main(int argc, char **argv)
     /* ! «guarda» E' UNA PAROLA RISERVATA DOPO I DUE PUNTI, come «crea» per
      * -registro e «list» per -install. */
     if (strcmp(argv[1], "-check:guarda") == 0) return comando_check_guarda();
+    /* (0.061, voce 157) the cards and their drivers, everything, no network */
+    if (strcmp(argv[1], "-schede") == 0) { schede_guarda(NULL, NULL, SCHEDE_ELENCO); return 0; }
 
     if (strcmp(argv[1], "-auto") == 0) return comando_auto();
 

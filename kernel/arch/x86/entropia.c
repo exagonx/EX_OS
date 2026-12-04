@@ -437,6 +437,24 @@ int entropia_preleva(uint8_t *dst, uint32_t n)
     return (int)n;
 }
 
+/* (0.382) a write to /dev/urandom: into the pool, no bits counted. The
+ * bytes are the program's memory, read here with interrupts as they are;
+ * each word goes into the pool with them off, as the IRQs write it too. */
+void entropia_mescola(const uint8_t *src, uint32_t n)
+{
+    uint32_t i = 0;
+
+    while (i < n) {
+        uint32_t v = 0, k, fl;
+
+        for (k = 0; k < 4 && i < n; k++, i++) v |= (uint32_t)src[i] << (8 * k);
+        fl = read_eflags();
+        interrupts_disable();
+        assorbi(v);
+        if (fl & 0x200u) interrupts_enable();
+    }
+}
+
 void entropia_stato(uint32_t *bit, uint32_t *eventi, int *rdrand)
 {
     if (bit)    *bit    = g_bit;

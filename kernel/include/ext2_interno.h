@@ -28,9 +28,10 @@
 #include "kernel.h"
 #include "ext2.h"
 
-#define EXT2_IF_ABI         6u          /* 4: the journal hooks (kernel 0.265); 5: the mounts
+#define EXT2_IF_ABI         7u          /* 4: the journal hooks (kernel 0.265); 5: the mounts
                                            grow, the module's state hangs off each (0.343);
-                                           6: tempi, the dates of a file (0.373) */
+                                           6: tempi, the dates of a file (0.373);
+                                           7: symlink and link (0.382) */
 #define EXT2_BLOCCO_MAX     4096u   /* the largest block this driver accepts */
 
 /* --- the on-disk format, as both halves need it ----------------------------- */
@@ -87,10 +88,32 @@
 #define MODE_TIPO           0xF000u
 #define MODE_DIR            0x4000u
 #define MODE_FILE           0x8000u
+#define MODE_LINK           0xA000u     /* a symbolic link (0.382) */
 
 /* file_type nelle voci di directory, quando FILETYPE e' attiva */
 #define DIRTIPO_FILE        1u
 #define DIRTIPO_DIR         2u
+#define DIRTIPO_LINK        7u
+
+/* A FAST LINK keeps its target in i_block (60 bytes) and has no data block:
+ * i_block is text there, never block numbers - whoever frees or maps the
+ * blocks of an inode asks this first (0.382). i_blocks counts the extended
+ * attributes' block too (i_file_acl), so that one is taken away. */
+static inline int ext2_link_veloce(const uint8_t *inode, uint32_t dim_blocco)
+{
+    uint32_t modo = (uint32_t)inode[0] | ((uint32_t)inode[1] << 8);
+    uint32_t b512 = (uint32_t)inode[28] | ((uint32_t)inode[29] << 8) |
+                    ((uint32_t)inode[30] << 16) | ((uint32_t)inode[31] << 24);
+    uint32_t acl  = (uint32_t)inode[104] | ((uint32_t)inode[105] << 8) |
+                    ((uint32_t)inode[106] << 16) | ((uint32_t)inode[107] << 24);
+    uint32_t flag = (uint32_t)inode[32] | ((uint32_t)inode[33] << 8) |
+                    ((uint32_t)inode[34] << 16) | ((uint32_t)inode[35] << 24);
+
+    if ((modo & MODE_TIPO) != MODE_LINK) return 0;
+    if (flag & 0x10000000u) return 1;                   /* EXT4_INLINE_DATA_FL */
+    if (acl != 0) b512 = b512 > dim_blocco / 512u ? b512 - dim_blocco / 512u : 0;
+    return b512 == 0;
+}
 
 /* ! I DATI DI UN FILE A CORSE (0.235, @EXILLA-DISCO): up to this many
  * consecutive blocks in one disk command, read or written. */
@@ -233,6 +256,11 @@ typedef struct {
      * EXT2_TEMPI_A sets i_atime, EXT2_TEMPI_M i_mtime; i_ctime becomes now. */
     int  (*tempi)  (int mnt, const char *p, uint32_t atime, uint32_t mtime,
                     uint32_t quali);
+    /* (ABI 7, kernel 0.382) a symbolic link p -> dest, owned by uid/gid; and
+     * a second name `nuovo` for the file `esistente` (a hard link, the same
+     * volume). 0, -2 the name is taken, -3 too many links, -1 otherwise. */
+    int  (*symlink)(int mnt, const char *p, const char *dest, uint32_t uid, uint32_t gid);
+    int  (*link)   (int mnt, const char *esistente, const char *nuovo);
 } Ext2Ops;
 #define EXT2_TEMPI_A 1u
 #define EXT2_TEMPI_M 2u

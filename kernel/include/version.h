@@ -1233,7 +1233,22 @@
  * PML4 entry to every process space, as 32 bit does since 0.272: the kernel
  * drew the console on an alias the driver's space did not have, fault on
  * fault, triple fault - the .253 froze at nv50.drv -avvio (paging64.c). */
-#define EXOS_VERSION    "0.380"
+/* 0.380 -> 0.381 (voce 149, the user's choice: ACPICA): /dev/acpi.mod, the
+ * AML interpreter as a kernel module. kernel.cfg acpi = 1 (the default)
+ * loads it in PASSO 15 and the task "acpi" builds the namespace and runs
+ * _INI; power off then goes through _PTS(5) and the _S5 values, in the
+ * kernel's address space where the module's mappings are (acpi.c), and back
+ * to the old way when the machine stays on. sched_fermo(). Also (voce 155):
+ * 16- and 32-bit port access on unaligned ports allowed (the Bochs display's
+ * data register 0x1CF, the SVGA II value register at BAR0 + 1). */
+/* 0.381 -> 0.382 (voce 144, the user: "implementa le syscall mancanti"):
+ * unix sockets with a name - socket(AF_UNIX, SOCK_STREAM), bind, listen,
+ * accept, connect, getsockname, shutdown (SYS_UNIX_PRESA 294,
+ * FD_UNIX_PRESA, kernel/ipc/unixnome.c). A connection is a socketpair of
+ * 0.358. LibreOffice's osl pipe (one office per user) wants them; so do Qt's
+ * QLocalServer and MariaDB's socket. shutdown() of a unix end for real
+ * (pipe_spegni): until 0.381 the libc said ENOTSOCK. */
+#define EXOS_VERSION    "0.382"
 
 /* Autore e contatto */
 #define EXOS_AUTHOR     "Graziano Falcone"

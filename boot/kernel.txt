@@ -113,6 +113,24 @@ ex_os_logo con la scritta EX-OS: il kernel non legge i PNG, e questo e' un
 formato suo (tavolozza e un blocco compresso come rdboot.lz4). Se manca,
 la barra da sola.
 
+-------------------------------------------------------------------------------
+acpi = 1
+-------------------------------------------------------------------------------
+
+1 (predefinito, anche se la voce manca) carica all'avvio /dev/acpi.mod,
+l'interprete AML (ACPICA): il compito "acpi" legge le tabelle del BIOS,
+costruisce il namespace ed esegue i metodi _INI. Allo spegnimento esegue
+_PTS(5), il metodo che il BIOS vuole prima di togliere la corrente, e scrive
+i registri con i valori di _S5: ogni chipset fa quello che il suo BIOS
+chiede. Se la macchina resta accesa, dopo 3 secondi si prova la vecchia
+strada. 0 non carica il modulo: lo spegnimento come prima (la FADT e _S5
+cercato nella DSDT senza interpretarla). Dal kernel 0.381.
+
+Il modulo vale solo per il kernel con cui e' stato costruito: netupdate li
+porta insieme. Se manca o non corrisponde, dmesg lo dice e lo spegnimento va
+alla vecchia maniera. dmesg | grep ACPI mostra le tabelle trovate e
+"namespace pronto" con i valori di _S5.
+
 LA RIGA LA SCRIVE netupdate nei sistemi aggiornati che non ce l'hanno, col
 valore 1; se c'e' - anche a 0, anche commentata - non la tocca.
 

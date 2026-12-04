@@ -47,13 +47,16 @@ python3 tools/rust-exos/std/aggiungi-exos.py "$T"
 MACCHINA="${MACCHINA:-$(hostname | tr 'A-Z' 'a-z')}"
 export RUSTUP_HOME="${RUSTUP_HOME:-${EXOS_FUORI}/cross_build/$MACCHINA/rust-macchina/rustup}"
 export CARGO_HOME="${CARGO_HOME:-${EXOS_FUORI}/cross_build/$MACCHINA/rust-macchina/cargo}"
-(cd "$T/library" && RUSTC_BOOTSTRAP=1 "$HOME/.cargo/bin/cargo" +nightly update -p "libc@$VER" --offline \
+# ! cargo is rustup's in CARGO_HOME (ex_os/.../rust-macchina), not in
+# ~/.cargo: on nasi5deb there is no ~/.cargo and the update "failed" at once
+CARGO="$CARGO_HOME/bin/cargo"; [ -x "$CARGO" ] || CARGO="$HOME/.cargo/bin/cargo"
+(cd "$T/library" && RUSTC_BOOTSTRAP=1 "$CARGO" +nightly update -p "libc@$VER" --offline \
     --config 'source.crates-io.replace-with="vendored-sources"' \
     --config 'source.vendored-sources.directory="../vendor"' > /dev/null 2>&1) ||
     { echo "prepara-sorgenti: library/Cargo.lock could not be updated" >&2; exit 1; }
 python3 tools/rust-exos/rustc-nativo/applica.py "$T"
 # the same for the compiler's workspace, whose crates now use <tree>/libc
-(cd "$T" && RUSTC_BOOTSTRAP=1 "$HOME/.cargo/bin/cargo" +nightly update -p "libc@$VER" --offline \
+(cd "$T" && RUSTC_BOOTSTRAP=1 "$CARGO" +nightly update -p "libc@$VER" --offline \
     --config 'source.crates-io.replace-with="vendored-sources"' \
     --config 'source.vendored-sources.directory="vendor"' > /dev/null 2>&1) ||
     { echo "prepara-sorgenti: Cargo.lock could not be updated" >&2; exit 1; }

@@ -271,6 +271,12 @@ static void cfg_apply_key(KernelConfig *cfg, const char *section,
             if (value[0] >= '0' && value[0] <= '9' && cfg_atoi(value) == 0) cfg->logo = 0;
             return;
         }
+        if (cfg_strcmp(key, "acpi") == 0) {
+            /* as logo: only "0" turns it off (voce 149) */
+            cfg->acpi = 1;
+            if (value[0] >= '0' && value[0] <= '9' && cfg_atoi(value) == 0) cfg->acpi = 0;
+            return;
+        }
     }
 
     /* --- [boot] --- */
@@ -420,6 +426,7 @@ KernelConfig *cfg_load(void)
     g_config.timer_hz     = 100;
     g_config.verbose_boot = 0;   /* default: avvio silenzioso. Vedi cfg.h */
     g_config.logo = 1;           /* default: the boot logo (voce 150) */
+    g_config.acpi = 1;           /* default: /dev/acpi.mod (voce 149) */
     g_config.ata_dma      = 1;   /* default: il DMA si usa. Vedi cfg.h */
     g_config.smp          = 2;   /* default: every processor works (voce 92) */
     g_config.ahci         = 0;   /* default: i dischi restano dove sono. Vedi cfg.h */
@@ -652,6 +659,9 @@ const char *cfg_get_option(const char *key)
     }
     if (cfg_strcmp(key, "logo") == 0) {
         return cfg->logo ? "1" : "0";
+    }
+    if (cfg_strcmp(key, "acpi") == 0) {
+        return cfg->acpi ? "1" : "0";
     }
     if (cfg_strcmp(key, "shell") == 0) {
         return cfg->shell_path;

@@ -717,6 +717,77 @@ static int instrada(const char *abs, char *interno, uint32_t max)
     return migliore;
 }
 
+/* =============================================================================
+ * FOLLOWING SYMBOLIC LINKS (kernel 0.382, voce 144 - the user's choice).
+ *
+ * ! HERE AND NOT IN ext2: a link may lead to another volume (/disk/x ->
+ * /cdrom/y), and only the VFS knows the mounts. ext2_link_primo says where
+ * the first link of a path is and what it holds; the target replaces the
+ * path up to it, the rest is glued after, and the new path is routed again
+ * from the start - another mount, another link, up to 40 (ELOOP, as Linux).
+ *
+ * ! THE PUBLIC ENTRIES FOLLOW, THE _nl FUNCTIONS NEVER: vfs_open, vfs_stat,
+ * vfs_chmod... call segui() first and work on what it gives; unlink, rmdir,
+ * rename, mkdir and lstat do not follow the last component (the link itself
+ * is what they mean), the middle ones always. FAT, ISO and /proc have no
+ * links: their paths come back as they went.
+ * ============================================================================= */
+#define VFS_LINK_SALTI 40u
+
+void path_normalizza(char *p);          /* kernel/syscall/syscall_impl.c */
+
+static int segui_nl(const char *abs, char *out, int ultimo)
+{
+    char     interno[VFS_PATH_MAX], dest[VFS_PATH_MAX];
+    uint32_t salti, fine, l, ls, pos, base, n, k;
+    int      im, r;
+
+    if (abs == NULL || abs[0] != '/') return ERR(EINVAL);
+    if (v_len(abs) >= VFS_PATH_MAX) return ERR(ENAMETOOLONG);
+    v_copia(out, abs, VFS_PATH_MAX);
+
+    for (salti = 0; ; salti++) {
+        im = instrada(out, interno, sizeof(interno));
+        if (im < 0 || g_posto[im]->m.tipo != VFS_FS_EXT2) return 0;
+        r = ext2_link_primo(g_posto[im]->m.mnt, interno, ultimo, &fine, dest, sizeof(dest));
+        if (r <= 0) return r;
+        if (salti >= VFS_LINK_SALTI) return ERR(ELOOP);
+
+        /* interno = sotto + (out + l): where the link ends in out */
+        l  = lunghezza_prefisso(&g_posto[im]->m);
+        ls = g_posto[im]->sotto[0] ? v_len(g_posto[im]->sotto) : 0;
+        if (fine <= ls) return 0;               /* inside a subtree's own root */
+        pos = l + (fine - ls);
+        base = pos;                             /* the link's folder, its '/' included */
+        while (base > 0 && out[base - 1] != '/') base--;
+
+        n = 0;
+        if (dest[0] != '/') for (k = 0; k < base; k++) interno[n++] = out[k];
+        for (k = 0; dest[k]; k++) {
+            if (n >= VFS_PATH_MAX - 1) return ERR(ENAMETOOLONG);
+            interno[n++] = dest[k];
+        }
+        for (k = pos; out[k]; k++) {
+            if (n >= VFS_PATH_MAX - 1) return ERR(ENAMETOOLONG);
+            interno[n++] = out[k];
+        }
+        interno[n] = '\0';
+        path_normalizza(interno);
+        v_copia(out, interno, VFS_PATH_MAX);
+    }
+}
+
+/* The same with the lock: for the public entries, before their own. */
+static int segui(const char *abs, char *out, int ultimo)
+{
+    int r;
+
+    fs_prendi_n("segui");
+    r = segui_nl(abs, out, ultimo);
+    fs_rilascia();
+    return r;
+}
+
 /* Un punto di montaggio e' figlio DIRETTO della directory `dir` se sta
  * dentro `dir` e non contiene altri '/' dopo di essa. Serve a vfs_readdir
  * per far comparire /disk nell'elenco della root. */
@@ -2400,6 +2471,7 @@ static int vfs_readdir_nl(const char *abs, VfsDirEntry *out, uint32_t max,
                     out[scritti].dimensione = tmp[j].dimensione;
                     out[scritti].ident      = VFS_IDENT(im, tmp[j].inode + 1u);
                     out[scritti].is_dir     = tmp[j].is_dir;
+                    out[scritti].collegamento = (tmp[j].modo & 0xF000u) == 0xA000u;
                     scritti++;
                 }
                 s_fs += (uint32_t)n;
@@ -2579,9 +2651,23 @@ static int modifica(const char *abs, int quale)
 
 /* Le tre passano tutte da `modifica`, quindi il lucchetto sta qui e non
  * dentro: un solo punto da guardare per sapere che sono serializzate. */
-int vfs_mkdir (const char *abs) { int r; fs_prendi_n("mkdir"); r = modifica(abs, 0); fs_rilascia(); if (r == 0) inotify_avvisa(abs, IN_CREATE | IN_ISDIR); return r; }
-int vfs_rmdir (const char *abs) { int r; fs_prendi_n("rmdir"); r = modifica(abs, 1); fs_rilascia(); if (r == 0) inotify_avvisa(abs, IN_DELETE | IN_ISDIR); return r; }
-int vfs_unlink(const char *abs) { int r; fs_prendi_n("unlink"); r = modifica(abs, 2); fs_rilascia(); if (r == 0) inotify_avvisa(abs, IN_DELETE); return r; }
+/* (0.382) the folders on the way are followed, the last name is the link
+ * itself: unlink of a link removes the link, not what it points to. */
+static int modifica_segui(const char *abs, int quale, const char *chi, uint32_t ev)
+{
+    char vero[VFS_PATH_MAX];
+    int  r;
+
+    fs_prendi_n(chi);
+    r = segui_nl(abs, vero, 0);
+    if (r == 0) r = modifica(vero, quale);
+    fs_rilascia();
+    if (r == 0) inotify_avvisa(vero, ev);
+    return r;
+}
+int vfs_mkdir (const char *abs) { return modifica_segui(abs, 0, "mkdir", IN_CREATE | IN_ISDIR); }
+int vfs_rmdir (const char *abs) { return modifica_segui(abs, 1, "rmdir", IN_DELETE | IN_ISDIR); }
+int vfs_unlink(const char *abs) { return modifica_segui(abs, 2, "unlink", IN_DELETE); }
 
 /* =============================================================================
  * vfs_rename — cambia il NOME di un file senza spostarne i dati
@@ -2727,11 +2813,14 @@ static int vfs_rename_nl(const char *da, const char *a)
     return 0;
 }
 
-int vfs_rename(const char *da, const char *a)
+int vfs_rename(const char *da0, const char *a0)
 {
+    char da[VFS_PATH_MAX], a[VFS_PATH_MAX];
     int r;
     fs_prendi_n("rename");
-    r = vfs_rename_nl(da, a);
+    r = segui_nl(da0, da, 0);
+    if (r == 0) r = segui_nl(a0, a, 0);
+    if (r == 0) r = vfs_rename_nl(da, a);
     fs_rilascia();
     if (r == 0 && inotify_attivo()) {
         VfsStat st;
@@ -3003,13 +3092,13 @@ int vfs_punto_di_handle(int h, char *punto, uint32_t max)
     return r;
 }
 
-int vfs_punto_di_percorso(const char *abs, char *punto, uint32_t max)
+int vfs_punto_di_percorso(const char *abs0, char *punto, uint32_t max)
 {
-    char interno[VFS_PATH_MAX];
+    char interno[VFS_PATH_MAX], abs[VFS_PATH_MAX];
     int  im;
 
     fs_prendi_n("punto");
-    im = instrada(abs, interno, sizeof(interno));
+    im = segui_nl(abs0, abs, 1) == 0 ? instrada(abs, interno, sizeof(interno)) : -1;
     if (im >= 0) v_copia(punto, g_posto[im]->m.punto, max);
     fs_rilascia();
     return im >= 0 ? 0 : -1;
@@ -3081,9 +3170,12 @@ static int vfs_chown_corpo(const char *abs, uint32_t uid, uint32_t gid)
     return (r == 0) ? 0 : ERR(EIO);
 }
 
-int vfs_chown(const char *abs, uint32_t uid, uint32_t gid)
+int vfs_chown(const char *abs0, uint32_t uid, uint32_t gid)
 {
-    int r = vfs_chown_corpo(abs, uid, gid);
+    char abs[VFS_PATH_MAX];
+    int r = segui(abs0, abs, 1);
+
+    if (r == 0) r = vfs_chown_corpo(abs, uid, gid);
 
     if (r == 0) avvisa_attributi(abs);
     return r;
@@ -3174,9 +3266,12 @@ static int vfs_chmod_corpo(const char *abs, uint32_t modo)
     return (r == 0) ? 0 : ERR(EIO);
 }
 
-int vfs_chmod(const char *abs, uint32_t modo)
+int vfs_chmod(const char *abs0, uint32_t modo)
 {
-    int r = vfs_chmod_corpo(abs, modo);
+    char abs[VFS_PATH_MAX];
+    int r = segui(abs0, abs, 1);
+
+    if (r == 0) r = vfs_chmod_corpo(abs, modo);
 
     if (r == 0) avvisa_attributi(abs);
     return r;
@@ -3260,9 +3355,28 @@ static char *chiusura_nl(int h, uint32_t *ev)
     return percorso_h_nl(h);
 }
 
+/* (0.382) open follows the link at the end, except with O_NOFOLLOW (ELOOP
+ * on a link, as Linux) and with O_CREAT|O_EXCL (a link there is a name
+ * taken: EEXIST, even a dangling one - POSIX). */
+static int apri_segui(const char *abs, uint32_t flags, int autorita)
+{
+    char    vero[VFS_PATH_MAX];
+    VfsStat st;
+    int     ultimo = !(flags & O_NOFOLLOW) && !((flags & O_CREAT) && (flags & O_EXCL));
+    int     r;
+
+    fs_prendi_n("open");
+    r = segui_nl(abs, vero, ultimo);
+    if (r == 0 && !ultimo && vfs_stat_nl(vero, &st) == 0 && (st.modo & 0xF000u) == 0xA000u)
+        r = (flags & O_NOFOLLOW) ? ERR(ELOOP) : ERR(EEXIST);
+    if (r == 0) r = apri_nl(vero, flags & ~(uint32_t)O_NOFOLLOW, autorita);
+    fs_rilascia();
+    return avvisa_aperto(r, vero);
+}
+
 int vfs_open(const char *abs, uint32_t flags)
 {
-    int r; fs_prendi_n("open"); r = apri_nl(abs, flags, 0); fs_rilascia(); return avvisa_aperto(r, abs);
+    return apri_segui(abs, flags, 0);
 }
 
 /* L'apertura senza controllo dei permessi. La usa `sys_su` e nient'altro; se
@@ -3270,7 +3384,7 @@ int vfs_open(const char *abs, uint32_t flags)
  * attenzione — qui dentro non c'e' piu' niente che protegga il file. */
 int vfs_open_autorita(const char *abs, uint32_t flags)
 {
-    int r; fs_prendi_n("open"); r = apri_nl(abs, flags, 1); fs_rilascia(); return avvisa_aperto(r, abs);
+    return apri_segui(abs, flags, 1);
 }
 
 /* ! A BIG READ IS SEVERAL TURNS OF THE LOCK (kernel 0.360, voce 117). Firefox
@@ -3385,32 +3499,139 @@ int vfs_dup(int h)
     int r; fs_prendi_n("dup"); r = vfs_dup_nl(h); fs_rilascia(); return r;
 }
 
-int vfs_stat(const char *abs, VfsStat *st)
+int vfs_stat(const char *abs0, VfsStat *st)
 {
-    int r; fs_prendi_n("stat"); r = vfs_stat_nl(abs, st); fs_rilascia(); return r;
+    char abs[VFS_PATH_MAX];
+    int r; fs_prendi_n("stat"); r = segui_nl(abs0, abs, 1); if (r == 0) r = vfs_stat_nl(abs, st); fs_rilascia(); return r;
 }
 
 /* stat ASKED BY A PROGRAM: it wants x on every folder of the path (cammino_ok).
- * vfs_stat stays for the kernel's own looks (cfg, modules, umount). */
-int vfs_stat_utente(const char *abs, VfsStat *st)
+ * vfs_stat stays for the kernel's own looks (cfg, modules, umount).
+ * (0.382) segui = 0 is lstat: the link itself. */
+static int stat_utente(const char *abs0, VfsStat *st, int ultimo)
 {
+    char abs[VFS_PATH_MAX];
     int r;
 
     fs_prendi_n("stat");
-    r = cammino_ok(abs) ? vfs_stat_nl(abs, st) : ERR(EACCES);
+    r = segui_nl(abs0, abs, ultimo);
+    if (r == 0) r = cammino_ok(abs) ? vfs_stat_nl(abs, st) : ERR(EACCES);
     fs_rilascia();
     return r;
 }
 
+int vfs_stat_utente(const char *abs, VfsStat *st)  { return stat_utente(abs, st, 1); }
+int vfs_lstat_utente(const char *abs, VfsStat *st) { return stat_utente(abs, st, 0); }
+
 /* May the current process do `voluto` (4 r, 2 w, 1 x) on abs, path included?
  * 0 or -EACCES; a path that does not exist answers 0 (see permesso_su). */
-int vfs_puo(const char *abs, uint32_t voluto)
+int vfs_puo(const char *abs0, uint32_t voluto)
 {
+    char abs[VFS_PATH_MAX];
     int r;
 
     fs_prendi_n("puo");
-    r = permesso_su(abs, voluto) ? 0 : ERR(EACCES);
+    r = segui_nl(abs0, abs, 1);
+    if (r == 0) r = permesso_su(abs, voluto) ? 0 : ERR(EACCES);
     fs_rilascia();
+    return r;
+}
+
+/* =============================================================================
+ * readlink, symlink, link (kernel 0.382)
+ * ============================================================================= */
+int vfs_readlink(const char *abs0, char *buf, uint32_t max)
+{
+    char abs[VFS_PATH_MAX], interno[VFS_PATH_MAX];
+    int  r, im;
+
+    fs_prendi_n("readlink");
+    r = segui_nl(abs0, abs, 0);
+    if (r == 0 && !cammino_ok(abs)) r = ERR(EACCES);
+    if (r == 0) {
+        im = instrada(abs, interno, sizeof(interno));
+        if (im < 0) r = ERR(ENOENT);
+        else if (g_posto[im]->m.tipo != VFS_FS_EXT2) {
+            VfsStat st;
+            r = vfs_stat_nl(abs, &st) == 0 ? ERR(EINVAL) : ERR(ENOENT);
+        } else r = ext2_readlink(g_posto[im]->m.mnt, interno, buf, max);
+    }
+    fs_rilascia();
+    return r;
+}
+
+/* A new name: the checks of modifica(quale 0) - taken, read-only, the
+ * parent writable and a folder. 0 with *im_out and interno, or -errno. */
+static int nuovo_nome_nl(const char *abs, int *im_out, char *interno)
+{
+    char    padre[VFS_PATH_MAX];
+    VfsStat st;
+    int     i, im;
+
+    if (vfs_stat_nl(abs, &st) == 0) return ERR(EEXIST);
+    im = instrada(abs, interno, VFS_PATH_MAX);
+    if (im < 0) return ERR(ENOENT);
+    if (g_posto[im]->m.sola_lettura) return ERR(EROFS);
+    if (e_radice_di(im, interno)) return ERR(EEXIST);
+    for (i = 0; abs[i] && i < VFS_PATH_MAX - 1; i++) padre[i] = abs[i];
+    padre[i] = '\0';
+    while (i > 1 && padre[i - 1] != '/') i--;
+    if (i > 1) i--;
+    if (i == 0) i = 1;
+    padre[i] = '\0';
+    if (vfs_stat_nl(padre, &st) != 0) return ERR(ENOENT);
+    if (!st.is_dir) return ERR(ENOTDIR);
+    if (!permesso_sul_padre(abs, P_SCRIVI | P_ESEGUI)) return ERR(EACCES);
+    *im_out = im;
+    return 0;
+}
+
+int vfs_symlink(const char *dest, const char *abs0)
+{
+    char abs[VFS_PATH_MAX], interno[VFS_PATH_MAX];
+    int  r, im = -1;
+
+    if (dest == NULL || dest[0] == '\0') return ERR(ENOENT);
+    if (v_len(dest) >= VFS_PATH_MAX) return ERR(ENAMETOOLONG);
+    fs_prendi_n("symlink");
+    r = segui_nl(abs0, abs, 0);
+    if (r == 0) r = nuovo_nome_nl(abs, &im, interno);
+    if (r == 0 && g_posto[im]->m.tipo != VFS_FS_EXT2) r = ERR(EPERM);   /* FAT, ISO: no links */
+    if (r == 0) {
+        r = ext2_symlink(g_posto[im]->m.mnt, interno, dest, vfs_uid_corrente(), vfs_gid_corrente());
+        r = r == 0 ? 0 : r == -2 ? ERR(EEXIST) : ERR(EIO);
+    }
+    fs_rilascia();
+    if (r == 0) inotify_avvisa(abs, IN_CREATE);
+    return r;
+}
+
+/* ! THE OLD NAME IS NOT FOLLOWED, as Linux's link(): a hard link to a
+ * symbolic link is a second name for the link. */
+int vfs_link(const char *esistente0, const char *nuovo0)
+{
+    char    es[VFS_PATH_MAX], nu[VFS_PATH_MAX], int_es[VFS_PATH_MAX], int_nu[VFS_PATH_MAX];
+    VfsStat st;
+    int     r, im_es, im_nu = -1;
+
+    fs_prendi_n("link");
+    r = segui_nl(esistente0, es, 0);
+    if (r == 0) r = segui_nl(nuovo0, nu, 0);
+    if (r == 0 && !cammino_ok(es)) r = ERR(EACCES);
+    if (r == 0 && vfs_stat_nl(es, &st) != 0) r = ERR(ENOENT);
+    if (r == 0 && st.is_dir) r = ERR(EPERM);
+    if (r == 0) r = nuovo_nome_nl(nu, &im_nu, int_nu);
+    if (r == 0) {
+        im_es = instrada(es, int_es, sizeof(int_es));
+        if (im_es != im_nu) r = ERR(EXDEV);
+        else if (g_posto[im_nu]->m.tipo != VFS_FS_EXT2) r = ERR(EPERM);
+    }
+    if (r == 0) {
+        r = ext2_link(g_posto[im_nu]->m.mnt, int_es, int_nu);
+        r = r == 0 ? 0 : r == -2 ? ERR(EEXIST) : r == -3 ? ERR(EMLINK) : ERR(EIO);
+    }
+    fs_rilascia();
+    if (r == 0) { inotify_avvisa(nu, IN_CREATE); avvisa_attributi(es); }
     return r;
 }
 
@@ -3439,15 +3660,16 @@ static int spazio_di(int im, VfsSpazio *s)
     return r != 0 ? ERR(EIO) : 0;
 }
 
-int vfs_statfs(const char *abs, VfsSpazio *s)
+int vfs_statfs(const char *abs0, VfsSpazio *s)
 {
-    char interno[VFS_PATH_MAX];
+    char interno[VFS_PATH_MAX], abs[VFS_PATH_MAX];
     VfsStat st;
     int  im, r;
 
-    if (abs == NULL || s == NULL) return ERR(EINVAL);
+    if (abs0 == NULL || s == NULL) return ERR(EINVAL);
     fs_prendi_n("statfs");
-    r = vfs_stat_nl(abs, &st);
+    r = segui_nl(abs0, abs, 1);
+    if (r == 0) r = vfs_stat_nl(abs, &st);
     if (r == 0) {
         im = instrada(abs, interno, sizeof(interno));
         r = (im < 0) ? ERR(ENOENT) : spazio_di(im, s);
@@ -3534,9 +3756,14 @@ static int vfs_tempi_corpo(const char *abs, int h, const VfsTempi *t)
     return r;
 }
 
-int vfs_tempi(const char *abs, int h, const VfsTempi *t)
+int vfs_tempi(const char *abs0, int h, const VfsTempi *t)
 {
-    int r = vfs_tempi_corpo(abs, h, t);
+    char vero[VFS_PATH_MAX];
+    const char *abs = abs0;
+    int r = 0;
+
+    if (abs0 != NULL) { r = segui(abs0, vero, 1); abs = vero; }
+    if (r == 0) r = vfs_tempi_corpo(abs, h, t);
 
     if (r == 0 && t->quali && inotify_attivo()) {
         if (abs) avvisa_attributi(abs);
@@ -3555,22 +3782,30 @@ int vfs_fstat(int h, VfsStat *st)
     int r; fs_prendi_n("fstat"); r = vfs_fstat_nl(h, st); fs_rilascia(); return r;
 }
 
-int vfs_readdir(const char *abs, VfsDirEntry *out, uint32_t max,
+int vfs_readdir(const char *abs0, VfsDirEntry *out, uint32_t max,
                 uint32_t *count, uint32_t start)
 {
+    char abs[VFS_PATH_MAX];
     int r;
 
     fs_prendi_n("readdir");
+    r = segui_nl(abs0, abs, 1);
     /* ! LISTING WANTS r ON THE FOLDER (and x on the path): until 0.354
      * readdir asked nothing, /root/privata 0700 listed for anybody */
-    r = permesso_su(abs, P_LEGGI) ? vfs_readdir_nl(abs, out, max, count, start) : ERR(EACCES);
+    if (r == 0) {
+        uint32_t i;
+
+        for (i = 0; out != NULL && i < max; i++) out[i].collegamento = 0;
+        r = permesso_su(abs, P_LEGGI) ? vfs_readdir_nl(abs, out, max, count, start) : ERR(EACCES);
+    }
     fs_rilascia();
     return r;
 }
 
-int vfs_truncate(const char *abs, uint32_t nuova_dim)
+int vfs_truncate(const char *abs0, uint32_t nuova_dim)
 {
-    int r; fs_prendi_n("truncate"); r = vfs_truncate_nl(abs, nuova_dim); fs_rilascia();
+    char abs[VFS_PATH_MAX];
+    int r; fs_prendi_n("truncate"); r = segui_nl(abs0, abs, 1); if (r == 0) r = vfs_truncate_nl(abs, nuova_dim); fs_rilascia();
     if (r == 0) inotify_avvisa(abs, IN_MODIFY);
     return r;
 }

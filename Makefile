@@ -102,7 +102,7 @@ ifeq ($(filter $(ARCH),i386 x86_64),)
 $(error ARCH=$(ARCH) non la conosco: i386 oppure x86_64)
 endif
 ifeq ($(ARCH),x86_64)
-ifneq ($(filter-out arch-dice kernel64-prova kernel64-sondaggio kernel64 utente64 iso64 usb64 chiave64 tools64 netinst64 netinst-src pulisci64 ambiente-stato psl-tabella,$(or $(MAKECMDGOALS),all)),)
+ifneq ($(filter-out arch-dice kernel64-prova kernel64-sondaggio kernel64 utente64 iso64 usb64 chiave64 tools64 netinst64 netinst-src pulisci64 ambiente-stato psl-tabella acpi-mod64,$(or $(MAKECMDGOALS),all)),)
 $(error ARCH=x86_64: questo bersaglio non e' ancora portato a 64 bit. Quelli che ci sono: iso64 netinst64 tools64 kernel64 kernel64-prova kernel64-sondaggio arch-dice psl-tabella)
 endif
 endif
@@ -427,7 +427,7 @@ PROGRAMMI_FLOPPY := shell id date_prog chmod shutdown ls mem stack ps_prog kill_
 # `make verifica-programmi` — che le due ISO eseguono da sole — confronta
 # le liste con il contenuto di bin/ e si ferma dicendo quali mancano.
 # =============================================================================
-PROGRAMMI_CD := sync_prog guardia polltest modulo wifid extaskbar prova64 sha256sum cattura grep readlink aggiungi dmesg smpprova cpu ahci cdinstall swaptest libctest filiprova hello netdetect nettest ping ipcfg dhcp host tcptest tcpserv crypttest ftp ftpswap soccorso scarica telnet telnetd sshd senderror netspeed xcp winprova exwincmd audio netupdate wifi blkscan automount eject fbprova memprova gfedit zip_prog tar_prog runbas_prog shmtest help_prog kbprova nice_prog renice_prog
+PROGRAMMI_CD := sync_prog guardia polltest modulo wifid extaskbar prova64 sha256sum cattura grep readlink aggiungi dmesg smpprova cpu ahci cdinstall swaptest libctest filiprova hello netdetect nettest ping ipcfg dhcp host tcptest tcpserv crypttest ftp ftpswap soccorso scarica telnet telnetd sshd senderror netspeed xcp winprova exwincmd audio netupdate wifi blkscan automount eject fbprova memprova gfedit zip_prog tar_prog runbas_prog shmtest help_prog kbprova nice_prog renice_prog traccia_prog ln_prog
 # Le applicazioni grafiche non stanno in PROGRAMMI_CD: hanno un albero loro.
 PROGRAMMI_EXWIN := exwin_so exdlg_so exsuono_so exzip_so exdb_so eximg_so exfont_so exhttp_so exhtml_so excss_so exjs_so exdom_so wserver pm filemgr exeditor term fontprova finestreprova orologio accesso exbrowser exide archivi calctor pennello immagini exklondike exspider excell exmajong exgo explayer exvolume exwifi expackage exilla exbird vlcapri scegli salvaschermo
 
@@ -439,10 +439,10 @@ PROGRAMMI_EXWIN := exwin_so exdlg_so exsuono_so exzip_so exdb_so eximg_so exfont
 # solo di rimbalzo, perche' la ricetta di exos.iso lo nominava fra le
 # proprie prerequisite. `make all` non lo faceva, e chi costruiva senza
 # passare dalla ISO si ritrovava un driver in meno senza un messaggio.
-DRIVER_CD := ar5k_drv wifisim_drv fetta_drv ne2k_drv pcnet_drv sis900_drv cardbus_drv e1000_drv nforce_drv nv50_drv nv40_drv cpufreq_drv dpms_drv lpt_drv rtl8169_drv ip_drv sb_drv es1371_drv ac97_drv hdaudio_drv sonda_drv mappa_drv ramdisk_drv ehci_drv ohci_drv floppy_drv sis_drv
+DRIVER_CD := ar5k_drv wifisim_drv fetta_drv ne2k_drv pcnet_drv sis900_drv cardbus_drv e1000_drv nforce_drv nv50_drv nv40_drv bga_drv vmsvga_drv cpufreq_drv dpms_drv lpt_drv rtl8169_drv ip_drv sb_drv es1371_drv ac97_drv hdaudio_drv sonda_drv mappa_drv ramdisk_drv ehci_drv ohci_drv floppy_drv sis_drv
 
 # I driver che sul floppy NON devono comparire. Serve a `make verify`.
-DRIVER_SOLO_CD := ar5k.drv pci.drv ne2k.drv pcnet.drv nforce.drv nv50.drv nv40.drv cpufreq.drv dpms.drv lpt.drv rtl8169.drv ip.drv sb.drv es1371.drv ac97.drv hdaudio.drv sonda.drv ramdisk.drv ehci.drv ohci.drv floppy.drv sis.drv
+DRIVER_SOLO_CD := ar5k.drv pci.drv ne2k.drv pcnet.drv nforce.drv nv50.drv nv40.drv bga.drv vmsvga.drv cpufreq.drv dpms.drv lpt.drv rtl8169.drv ip.drv sb.drv es1371.drv ac97.drv hdaudio.drv sonda.drv ramdisk.drv ehci.drv ohci.drv floppy.drv sis.drv
 
 # Directory di drivers/ che NON producono un .drv, con il perche'. Serve a
 # verifica-programmi, che senza le segnalerebbe come driver dimenticati.
@@ -738,12 +738,14 @@ LIBC_SRC   := lib/libc.c
 # dichiarato. L'impronta ABI di tools/abi-bersaglio.c copre i binari del
 # BERSAGLIO, che make non ricostruisce mai; questa riga copre i nostri, che
 # make ricostruirebbe volentieri se solo sapesse di doverlo fare.
-# ! THE KERNEL MUST FIT BETWEEN 0x10000 AND THE BOUNCE (19 November 2026):
-# Stage 2 reads it there in real mode, and RDSEG (0x90000) is where it reads
-# the base system next. 512 KB; a bigger one would be eaten by that read and
-# die after "J" on the serial line. See RDSEG in bootloader/stage2/loader.asm.
-KERNEL_STA = if [ "$$KSIZE" -gt 524288 ]; then \
-	    echo "[ERRORE] il kernel e' $$KSIZE byte: oltre 512 KB lo stage 2 lo sovrascrive col rimbalzo (RDSEG in bootloader/stage2/loader.asm)"; \
+# ! THE KERNEL MUST FIT BETWEEN 1 MB AND RBDEST (4 December 2026, kernel
+# 0.382): Stage 2 copies it to KDEST (1 MB) piece by piece while it reads it
+# (kcopia), and at RBDEST (10 MB) it puts the base system next. 9 MB. Until
+# 0.381 it was read to 0x10000 and the ceiling was 512 KB (the bounce at
+# RDSEG ate the tail of a bigger one: dead after "J"); the 64-bit kernel had
+# reached 530 KB. See KDEST and RBDEST in bootloader/stage2/loader.asm.
+KERNEL_STA = if [ "$$KSIZE" -gt 9437184 ]; then \
+	    echo "[ERRORE] il kernel e' $$KSIZE byte: oltre 9 MB tocca il sistema di base che lo stage 2 mette a 10 MB (RBDEST in bootloader/stage2/loader.asm)"; \
 	    exit 1; fi
 LIBC_HDR   := $(wildcard lib/include/*.h) $(wildcard lib/include/sys/*.h)
 LIBC_START := lib/start.S
@@ -1333,11 +1335,14 @@ NETUPDATE_CHIAVE := bin/netupdate/chiave_netupdate.h
 # (il salto 0.346 -> 0.351 del PC di prova). Vedi STATICI_OBBLIGATI.
 $(NETUPDATE_BIN): $(NETUPDATE_SRC) $(NETUPDATE_LD) $(EXHTTP_SRC) $(EXHTTP_HTTP) $(EXHTTP_HDR) \
                   $(DNS_SRC) $(RETE_SRC) $(IP_PROTO) $(EXTLS_CLIENT) lib/programma.ld \
+                  $(AUDIO_SRC) $(AUDIO_HDR) lib/schede_video.c lib/include/schede_video.h \
                   $(EXIMG_INFLATE) $(LIBC_HDR) $(LIBC_SRC) $(LIBC_START) $(SEGNO_FLAG) \
                   $(NETUPDATE_FIRMA) $(NETUPDATE_CHIAVE) lib/exwin/appmenu.c lib/exwin/appmenu.h
 	@echo "=== Compilazione /bin/netupdate ==="
 	@mkdir -p $(BUILD_BIN_CD) $(BUILD_OBJ)
-	$(CC) $(CFLAGS_USER) -I lib/include -I lib/exhttp -I lib/eximg -I lib/excrypt -c $(NETUPDATE_SRC) -o $(BUILD_OBJ)/netupdate_main.o
+	$(CC) $(CFLAGS_USER) -I lib/include -I lib/exhttp -I lib/eximg -I lib/excrypt -I drivers/pci -I drivers/net -c $(NETUPDATE_SRC) -o $(BUILD_OBJ)/netupdate_main.o
+	$(CC) $(CFLAGS_USER) -I lib/include -I drivers/audio -c $(AUDIO_SRC) -o $(BUILD_OBJ)/netupdate_audio.o
+	$(CC) $(CFLAGS_USER) -I lib/include -c lib/schede_video.c -o $(BUILD_OBJ)/netupdate_video.o
 	$(CC) $(CFLAGS_USER) -I lib/include -I lib/excrypt -c $(NETUPDATE_FIRMA) -o $(BUILD_OBJ)/netupdate_ed25519.o
 	$(CC) $(CFLAGS_USER) -I lib/include -I lib/eximg -c $(EXIMG_INFLATE) -o $(BUILD_OBJ)/netupdate_inflate.o
 	$(CC) $(CFLAGS_USER) -I lib/include -I lib/exhttp $(EXTLS_INC) -I drivers/net -c $(EXHTTP_SRC) -o $(BUILD_OBJ)/netupdate_http_main.o
@@ -1354,6 +1359,7 @@ $(NETUPDATE_BIN): $(NETUPDATE_SRC) $(NETUPDATE_LD) $(EXHTTP_SRC) $(EXHTTP_HTTP) 
 	    $(BUILD_OBJ)/netupdate_start.o $(BUILD_OBJ)/netupdate_main.o \
 	    $(BUILD_OBJ)/netupdate_http_main.o $(BUILD_OBJ)/netupdate_http_http.o \
 	    $(BUILD_OBJ)/netupdate_dns.o $(BUILD_OBJ)/netupdate_rete.o \
+	    $(BUILD_OBJ)/netupdate_audio.o $(BUILD_OBJ)/netupdate_video.o \
 	    $(foreach f,$(EXTLS_CLIENT),$(BUILD_OBJ)/netupdate_tls_$(basename $(notdir $(f))).o) \
 	    $(BUILD_OBJ)/netupdate_ed25519.o \
 	    $(BUILD_OBJ)/netupdate_inflate.o $(BUILD_OBJ)/netupdate_libc.o -o $@
@@ -4224,6 +4230,40 @@ $(RENICE_BIN): $(RENICE_SRC) $(RENICE_LD) $(LIBC_HDR) $(LIBC_DIN) $(LIBC_START) 
 .PHONY: renice_prog
 renice_prog: dirs $(RENICE_BIN)
 
+# --- /bin/traccia: the syscalls of a command on the serial line (kernel 0.382, voce 144) ---
+TRACCIA_SRC := bin/traccia/traccia.c
+TRACCIA_BIN := $(BUILD_BIN_CD)/traccia
+TRACCIA_LD  := bin/traccia/traccia.ld
+
+$(TRACCIA_BIN): $(TRACCIA_SRC) $(TRACCIA_LD) $(LIBC_HDR) $(LIBC_DIN) $(LIBC_START) $(SEGNO_FLAG)
+	@echo "=== Compilazione /bin/traccia ==="
+	@mkdir -p $(BUILD_BIN_CD) $(BUILD_OBJ)
+	$(CC) $(CFLAGS_USER) -I lib/include -c $(TRACCIA_SRC) -o $(BUILD_OBJ)/traccia_main.o
+	$(CC) -m32 -c $(LIBC_START)                          -o $(BUILD_OBJ)/traccia_start.o
+	$(LD) -m $(CROSS_LD_EMU) -nostdlib --gc-sections $(LD_DIN) \
+	    $(BUILD_OBJ)/traccia_start.o $(BUILD_OBJ)/traccia_main.o $(LIBC_DIN) -o $@
+	@echo "[OK] traccia compilato: $@"
+
+.PHONY: traccia_prog
+traccia_prog: dirs $(TRACCIA_BIN)
+
+# --- /bin/ln: hard and symbolic links (kernel 0.382, voce 144) ---
+LN_SRC := bin/ln/ln.c
+LN_BIN := $(BUILD_BIN_CD)/ln
+LN_LD  := bin/ln/ln.ld
+
+$(LN_BIN): $(LN_SRC) $(LN_LD) $(LIBC_HDR) $(LIBC_DIN) $(LIBC_START) $(SEGNO_FLAG)
+	@echo "=== Compilazione /bin/ln ==="
+	@mkdir -p $(BUILD_BIN_CD) $(BUILD_OBJ)
+	$(CC) $(CFLAGS_USER) -I lib/include -c $(LN_SRC) -o $(BUILD_OBJ)/ln_main.o
+	$(CC) -m32 -c $(LIBC_START)                          -o $(BUILD_OBJ)/ln_start.o
+	$(LD) -m $(CROSS_LD_EMU) -nostdlib --gc-sections $(LD_DIN) \
+	    $(BUILD_OBJ)/ln_start.o $(BUILD_OBJ)/ln_main.o $(LIBC_DIN) -o $@
+	@echo "[OK] ln compilato: $@"
+
+.PHONY: ln_prog
+ln_prog: dirs $(LN_BIN)
+
 # ! IL BERSAGLIO STA DOPO LE VARIABILI, e ci sono gia' cascato tre volte in
 # questo file: con `:=` make espande quando LEGGE la riga, quindi un
 # `fdprova: dirs $(FDPROVA_BIN)` scritto piu' su avrebbe $(FDPROVA_BIN) VUOTO —
@@ -5632,6 +5672,48 @@ $(NV50_DRV_OUT): $(NV50_DRV_SRC) $(PCI_DRV_PROTO) drivers/accel/accel_proto.h $(
 .PHONY: nv50_drv
 nv50_drv: dirs $(NV50_DRV_OUT)
 
+# --- bga.drv: the Bochs/BGA display of QEMU and VirtualBox VGA (voce 155, CD) --
+BGA_DRV_SRC   := drivers/bga/bga.c
+BGA_DRV_OUT   := $(BUILD_DRIVERS_CD)/bga.drv
+BGA_DRV_LD    := drivers/bga/bga.ld
+
+$(BGA_DRV_OUT): $(BGA_DRV_SRC) $(PCI_DRV_PROTO) $(BGA_DRV_LD) $(LIBC_HDR) $(LIBC_DIN) $(LIBC_START) $(SEGNO_FLAG)
+	@echo "=== Compilazione driver ring3 bga.drv ==="
+	@mkdir -p $(BUILD_DRIVERS_CD)
+	$(CC) $(CFLAGS_USER) -I lib/include -I drivers/pci -c $(BGA_DRV_SRC) -o $(BUILD_DRIVERS_CD)/bga_main.o
+	$(CC) $(CFLAGS_USER) -c $(LIBC_SRC)   -o $(BUILD_DRIVERS_CD)/bga_libc.o
+	$(CC) -m32 -c $(LIBC_START)            -o $(BUILD_DRIVERS_CD)/bga_start.o
+	$(LD) -m $(CROSS_LD_EMU) -nostdlib --gc-sections -T $(BGA_DRV_LD) \
+	    $(BUILD_DRIVERS_CD)/bga_start.o \
+	    $(BUILD_DRIVERS_CD)/bga_main.o  \
+	    $(BUILD_DRIVERS_CD)/bga_libc.o  \
+	    -o $@
+	@echo "[OK] bga.drv compilato: $@"
+
+.PHONY: bga_drv
+bga_drv: dirs $(BGA_DRV_OUT)
+
+# --- vmsvga.drv: VMware SVGA II, VirtualBox VMSVGA (voce 155, CD) -----------
+VMSVGA_DRV_SRC := drivers/vmsvga/vmsvga.c
+VMSVGA_DRV_OUT := $(BUILD_DRIVERS_CD)/vmsvga.drv
+VMSVGA_DRV_LD  := drivers/vmsvga/vmsvga.ld
+
+$(VMSVGA_DRV_OUT): $(VMSVGA_DRV_SRC) $(PCI_DRV_PROTO) drivers/accel/accel_proto.h $(VMSVGA_DRV_LD) $(LIBC_HDR) $(LIBC_DIN) $(LIBC_START) $(SEGNO_FLAG)
+	@echo "=== Compilazione driver ring3 vmsvga.drv ==="
+	@mkdir -p $(BUILD_DRIVERS_CD)
+	$(CC) $(CFLAGS_USER) -I lib/include -I drivers/pci -I drivers/accel -c $(VMSVGA_DRV_SRC) -o $(BUILD_DRIVERS_CD)/vmsvga_main.o
+	$(CC) $(CFLAGS_USER) -c $(LIBC_SRC)   -o $(BUILD_DRIVERS_CD)/vmsvga_libc.o
+	$(CC) -m32 -c $(LIBC_START)            -o $(BUILD_DRIVERS_CD)/vmsvga_start.o
+	$(LD) -m $(CROSS_LD_EMU) -nostdlib --gc-sections -T $(VMSVGA_DRV_LD) \
+	    $(BUILD_DRIVERS_CD)/vmsvga_start.o \
+	    $(BUILD_DRIVERS_CD)/vmsvga_main.o  \
+	    $(BUILD_DRIVERS_CD)/vmsvga_libc.o  \
+	    -o $@
+	@echo "[OK] vmsvga.drv compilato: $@"
+
+.PHONY: vmsvga_drv
+vmsvga_drv: dirs $(VMSVGA_DRV_OUT)
+
 # --- nv40.drv: NVIDIA NV4x, GeForce 6/7 e le integrate C51/C61/C73 (voce 99) -
 # Passo 1 (11 novembre 2026): -stato e -edid leggono. Nato sul .247 (C73).
 # QEMU non ha NVIDIA: solo sul ferro.
@@ -6001,8 +6083,25 @@ $(MOD_EXT4_OUT): $(MOD_EXT4_DEP) $(SEGNO_FLAG)
 	@strip -R .comment $(BUILD_MODULI)/ext4/ext4.so
 	@python3 tools/modulo-coda.py $(BUILD_MODULI)/ext4/ext4.so $@ $(MOD_VERSIONE) i386
 
+# /dev/acpi.mod (voce 149, kernel 0.381): ACPICA, the AML interpreter, so that
+# power off runs _PTS and _S5 as the firmware wants. Built by
+# tools/acpica-exos/costruisci-mod.sh (it clones acpica/ when missing). Not on
+# the floppy (230 KB): on the CDs and the disks; without it the kernel powers
+# off the old way.
+MOD_ACPI_COMP := dispatcher events executer hardware namespace parser resources tables utilities
+MOD_ACPI_DEP  := $(filter-out %/rsdump.c,$(foreach d,$(MOD_ACPI_COMP),$(wildcard acpica/source/components/$(d)/*.c))) \
+                 $(wildcard acpica/source/include/*.h acpica/source/include/platform/*.h) \
+                 $(wildcard kernel/moduli/acpi/*.c kernel/moduli/acpi/*.h) \
+                 kernel/include/acpi.h kernel/include/modulo.h kernel/include/kernel.h \
+                 kernel/include/version.h tools/modulo-coda.py tools/acpica-exos/costruisci-mod.sh
+MOD_ACPI_OUT  := $(BUILD_MODULI)/acpi.mod
+
+$(MOD_ACPI_OUT): $(MOD_ACPI_DEP)
+	@echo "=== Modulo del kernel: acpi.mod (32 bit) ==="
+	@sh tools/acpica-exos/costruisci-mod.sh i386 $(BUILD_MODULI)/acpi $@ $(MOD_VERSIONE)
+
 .PHONY: moduli
-moduli: dirs $(MOD_EXT4_OUT)
+moduli: dirs $(MOD_EXT4_OUT) $(MOD_ACPI_OUT)
 
 # =============================================================================
 # FASE 1b — KERNEL BASE
@@ -6084,6 +6183,7 @@ KERNEL_C_SRC   := $(KERNEL_DIR)/arch/x86/gdt.c \
                   $(KERNEL_DIR)/sched/segnali.c \
                   $(KERNEL_DIR)/ipc/ipc.c \
                   $(KERNEL_DIR)/ipc/pipe.c \
+                  $(KERNEL_DIR)/ipc/unixnome.c \
                   $(KERNEL_DIR)/ipc/pty.c \
                   $(KERNEL_DIR)/syscall/syscall.c \
                   $(KERNEL_DIR)/syscall/syscall_impl.c \
@@ -6186,6 +6286,12 @@ K64I_OBJ   := $(patsubst %,$(K64I_OUT)/arch64/%.o,$(K64I_ASM) $(K64I_ARCH)) \
               $(patsubst $(KERNEL_DIR)/%.c,$(K64I_OUT)/%.o,$(K64I_C)) \
               $(K64I_OUT)/tty.o $(K64I_OUT)/mbr_bin.o $(K64I_OUT)/boothd_bin.o
 
+.PHONY: acpi-mod64
+acpi-mod64: $(K64_OUT)/moduli/acpi.mod
+$(K64_OUT)/moduli/acpi.mod: $(MOD_ACPI_DEP)
+	@echo "=== Modulo del kernel: acpi.mod (64 bit) ==="
+	@sh tools/acpica-exos/costruisci-mod.sh x86_64 $(K64_OUT)/moduli/acpi $@ $(MOD_VERSIONE)
+
 .PHONY: kernel64
 kernel64:
 	@echo "=== EX-OS a 64 bit: il kernel intero ==="
@@ -6218,6 +6324,8 @@ kernel64:
 	ld -m elf_x86_64 $(MOD_LDFLAGS) $(K64_OUT)/moduli/ext4/*.o -o $(K64_OUT)/moduli/ext4/ext4.so
 	@strip -R .comment $(K64_OUT)/moduli/ext4/ext4.so
 	@python3 tools/modulo-coda.py $(K64_OUT)/moduli/ext4/ext4.so $(K64_OUT)/moduli/ext4.mod $(MOD_VERSIONE) x86_64
+	@# ACPICA (voce 149), rebuilt only when its sources or the version change
+	@$(MAKE) --no-print-directory ARCH=x86_64 acpi-mod64
 	@# Il primo programma a 64 bit (tools/prove64/primo.c): senza libc, che a
 	@# 64 bit non c'e' ancora. Sul dischetto di prova fa da /bin/sh.
 	@mkdir -p $(K64_OUT)/prove
@@ -6701,7 +6809,10 @@ test-aa3k-video: test-aa3k
 #
 #     make installa      -> dist/installa.img
 #
-# Per una macchina senza lettore CD: 1,44 MB che si caricano tutti in RAM
+# ! 2,88 MB DAL 4 DICEMBRE 2026 (kernel 0.382, scelta dell'utente): il kernel
+# da solo fa 504 KB e con driver, exhttp.so e /lib/ld-exos.so l'1,44 non
+# bastava nemmeno compresso. Stessa forma della chiavetta (tools/mksonda.sh).
+# Per una macchina senza lettore CD: 2,88 MB che si caricano tutti in RAM
 # (quindi partono anche da una chiavetta o da un lettore USB), con gli attrezzi
 # del disco, la rete e netupdate. Si installa sul disco il sistema piccolo che
 # sta girando, e da li' netupdate scarica il resto. Cosa c'e' dentro e perche'
@@ -8487,7 +8598,7 @@ BINARI_SOLO_CD := $(SYNC_BIN) $(GUARDIA_BIN) $(WIFID_BIN) $(EXTASKBAR_BIN) $(PRO
                   $(AUDIO_BIN) $(NETUPDATE_BIN) $(WIFI_BIN) $(BLKSCAN_BIN) $(BLKPROVA_BIN) $(AUTOMOUNT_BIN) \
                   $(EJECT_BIN) $(FTPSWAP_BIN) $(SOCCORSO_BIN) $(SHMTEST_BIN) \
                   $(FBPROVA_BIN) $(MEMPROVA_BIN) $(GFEDIT_BIN) $(ZIP_BIN) $(TAR_BIN) $(GZIP_BIN) $(GUNZIP_BIN) $(RUNBAS_BIN) \
-                  $(HELP_BIN) $(KBPROVA_BIN) $(NICE_BIN) $(RENICE_BIN)
+                  $(HELP_BIN) $(KBPROVA_BIN) $(NICE_BIN) $(RENICE_BIN) $(TRACCIA_BIN) $(LN_BIN)
 # ! QUESTA LISTA E' LA DIPENDENZA DELL'ISO, E VA TENUTA ALLINEATA A
 # DRIVER_CD. Sono due elenchi della stessa cosa: DRIVER_CD dice COSA
 # COSTRUIRE (nomi di bersagli .PHONY), questo dice DA COSA DIPENDE L'IMMAGINE
@@ -8509,7 +8620,7 @@ BINARI_SOLO_CD := $(SYNC_BIN) $(GUARDIA_BIN) $(WIFID_BIN) $(EXTASKBAR_BIN) $(PRO
 # Il controllo che manca lo fa `verifica-dipendenze-cd` qui sotto.
 DRIVER_SOLO_CD_OUT := $(AR5K_DRV_OUT) $(WIFISIM_OUT) $(FETTA_OUT) $(NE2K_DRV_OUT) $(PCNET_DRV_OUT) \
                       $(SIS900_DRV_OUT) $(CARDBUS_DRV_OUT) \
-                      $(E1000_DRV_OUT) $(NFORCE_DRV_OUT) $(NV50_DRV_OUT) $(NV40_DRV_OUT) $(CPUFREQ_DRV_OUT) $(DPMS_DRV_OUT) $(LPT_DRV_OUT) $(RTL8169_DRV_OUT) \
+                      $(E1000_DRV_OUT) $(NFORCE_DRV_OUT) $(NV50_DRV_OUT) $(NV40_DRV_OUT) $(BGA_DRV_OUT) $(VMSVGA_DRV_OUT) $(CPUFREQ_DRV_OUT) $(DPMS_DRV_OUT) $(LPT_DRV_OUT) $(RTL8169_DRV_OUT) \
                       $(IP_DRV_OUT) \
                       $(SB_DRV_OUT) $(ES1371_DRV_OUT) \
                       $(AC97_DRV_OUT) $(HDAUDIO_DRV_OUT) \
@@ -8566,7 +8677,7 @@ verifica-dipendenze-cd:
 	fi; \
 	echo "[OK] ogni programma del CD e' fra le dipendenze dell'ISO"
 
-$(ISOX_IMG): Makefile $(FLOPPY_IMG) $(RDBOOT_LZ4) $(MOD_EXT4_OUT) boot/autoexec.sh boot/avvio.sh $(DRIVER_SOLO_CD_OUT) \
+$(ISOX_IMG): Makefile $(FLOPPY_IMG) $(RDBOOT_LZ4) $(MOD_EXT4_OUT) $(MOD_ACPI_OUT) boot/autoexec.sh boot/avvio.sh $(DRIVER_SOLO_CD_OUT) \
              $(FONT_TTF) $(FONT_TTF_DIR)/LICENSE $(FONT_TTF_DIR)/LICENSE.DejaVu \
              $(EXWIN_DOC) \
              $(EXWIN_OUT) $(EXWIN_APPLIST) $(EXWIN_TIPI) $(EXWIN_ICONE) $(EXWIN_SUONI) \
@@ -8631,6 +8742,8 @@ $(ISOX_IMG): Makefile $(FLOPPY_IMG) $(RDBOOT_LZ4) $(MOD_EXT4_OUT) boot/autoexec.
 	@# il modulo che scrive ext2/3/4: senza, la radice di un disco installato
 	@# da qui partirebbe in sola lettura (kernel 0.263)
 	@cp $(MOD_EXT4_OUT) $(ISOX_ROOT)/dev/
+	@# ACPICA (voce 149): power off through _PTS and _S5
+	@cp $(MOD_ACPI_OUT) $(ISOX_ROOT)/dev/
 	@# I driver che sul floppy non ci stanno (o non ci servono): il CD è
 	@# la loro unica destinazione, vedi BUILD_DRIVERS_CD in testa.
 	@cp $(BUILD_DRIVERS_CD)/*.drv $(ISOX_ROOT)/dev/ 2>/dev/null || true

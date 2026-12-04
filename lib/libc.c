@@ -293,6 +293,7 @@ typedef char stat_56_byte[sizeof(Stat) == 56 ? 1 : -1];
 #define SYS_FCHOWN         282 /* by descriptor, for now a pty (0.367) */
 #define SYS_FCHMOD         283
 #define SYS_SOCKETPAIR   276 /* two ends of a unix socket (0.358) */
+#define SYS_UNIX_PRESA   294 /* unix sockets with a name (0.382) */
 #define SYS_UNIX_MANDA   277 /* send on an end, with descriptors */
 #define SYS_UNIX_RICEVI  278 /* receive on an end, with descriptors */
 #define SYS_SHMFD_CREA   279 /* memory that is a kernel descriptor (0.358) */
@@ -525,6 +526,7 @@ typedef struct {
     unsigned int   size;
     unsigned int   ident;
     unsigned char  is_dir;
+    unsigned char  tipo;    /* (kernel 0.382) 0x87 a symbolic link: d_type DT_LNK */
 } DirEntry;
 
 /* Nomi degli errori. Stessa convenzione del resto del file: duplicati da
@@ -559,6 +561,7 @@ typedef struct {
 #endif
 #define ENOTEMPTY    39
 #define ENAMETOOLONG 36
+#define ELOOP        40      /* (kernel 0.382) too many symbolic links */
 #define EILSEQ       84
 #define EDOM         33
 #define EOVERFLOW    75
@@ -610,6 +613,7 @@ int spawn_su_console(const char *path, char *const argv[], char *const envp[],
 #define DT_UNKNOWN  0
 #define DT_REG      8
 #define DT_DIR      4
+#define DT_LNK     10       /* (kernel 0.382) */
 
 struct dirent {
     unsigned int  d_ino;
@@ -642,6 +646,10 @@ typedef struct __dir DIR;
 extern char **environ;
 struct stat;
 int         stat(const char *path, struct stat *st);
+int         lstat(const char *path, struct stat *st);           /* (0.382) fstatat */
+struct stat64;
+int         lstat64(const char *path, struct stat64 *st);       /* (0.382) fstatat64 */
+ssize_t     readlink(const char *percorso, char *buf, size_t n);  /* realpath (0.382) */
 int         access(const char *path, int modo);
 int         unlink(const char *path);
 char *strsignal(int sig);
@@ -5102,15 +5110,16 @@ int open(const char *path, int flags, ...)
         (void)__builtin_va_arg(args, int);   /* mode_t, ignorato */
         __builtin_va_end(args);
     }
-    /* O_NOFOLLOW e O_NOCTTY: vedi libc.h. Il kernel non li conosce.
-     * O_CLOEXEC goes through: the kernel keeps it since 0.349 */
+    /* O_NOCTTY: vedi libc.h. Il kernel non lo conosce.
+     * O_CLOEXEC goes through: the kernel keeps it since 0.349;
+     * O_NOFOLLOW too since 0.382 (ELOOP on a link; older kernels ignore it) */
     /* O_DIRECTORY (0x10000) is the libc's: see DIRECTORY DESCRIPTORS */
 #ifdef EXOS_DIRFD
     return dirfd_dopo_open(err_posix(_syscall3(SYS_OPEN, (uintptr_t)path,
-                                     (uint32_t)(flags & ~(0x20000 | 0x100 | 0x10000)), 0)),
+                                     (uint32_t)(flags & ~(0x100 | 0x10000)), 0)),
                            path, flags);
 #else
-    flags &= ~(0x20000 | 0x100 | 0x10000);
+    flags &= ~(0x100 | 0x10000);
     return err_posix(_syscall3(SYS_OPEN, (uintptr_t)path, (uint32_t)flags, 0));
 #endif
 }
@@ -5815,6 +5824,7 @@ char *realpath(const char *path, char *resolved)
     struct stat st;
     size_t      n = 0;
     const char *p;
+    int         salti = 0;
 
     if (path == NULL || path[0] == '\0') { errno = EINVAL; return NULL; }
 
@@ -5837,7 +5847,10 @@ char *realpath(const char *path, char *resolved)
 
     /* 2. Componente per componente. `n` e' la lunghezza di cio' che si e'
      * gia' accettato, e resta SEMPRE senza '/' finale tranne che per la
-     * radice — cosi' il ".." non deve distinguere i due casi. */
+     * radice — cosi' il ".." non deve distinguere i due casi.
+     * (0.382) A component that is a symbolic link is replaced by its target
+     * and the walk goes on through it: absolute from the root, relative from
+     * the link's folder. Up to 40, then ELOOP, as Linux. */
     uscita[0] = '/';
     uscita[1] = '\0';
     n = 1;
@@ -5872,6 +5885,29 @@ char *realpath(const char *path, char *resolved)
             memcpy(uscita + n, p, len);
             n += len;
             uscita[n] = '\0';
+            {
+                char    t[PERCORSO_MAX], nuovo[PERCORSO_MAX];
+                ssize_t l = readlink(uscita, t, sizeof(t) - 1);
+                size_t  k;
+
+                if (l > 0) {
+                    if (++salti > 40) { errno = ELOOP; return NULL; }
+                    t[l] = '\0';
+                    if ((size_t)l + strlen(fine) >= sizeof(nuovo)) { errno = ENAMETOOLONG; return NULL; }
+                    memcpy(nuovo, t, (size_t)l);
+                    strcpy(nuovo + l, fine);
+                    if (t[0] == '/') { n = 1; uscita[1] = '\0'; }
+                    else {                       /* back to the link's folder */
+                        while (n > 1 && uscita[n - 1] != '/') n--;
+                        if (n > 1) n--;
+                        uscita[n] = '\0';
+                    }
+                    for (k = 0; nuovo[k]; k++) assoluto[k] = nuovo[k];
+                    assoluto[k] = '\0';
+                    p = assoluto;
+                    continue;
+                }
+            }
         }
 
         p = fine;
@@ -7532,7 +7568,7 @@ struct dirent *readdir(DIR *d)
          * Che i due combacino non e' un di piu' — confrontare d_ino e
          * st_ino dello stesso file e' una cosa che si fa. */
         d->corrente.d_ino  = v->ident;
-        d->corrente.d_type = v->is_dir ? DT_DIR : DT_REG;
+        d->corrente.d_type = v->tipo == 0x87u ? DT_LNK : v->is_dir ? DT_DIR : DT_REG;
         return &d->corrente;
     }
 }
@@ -9034,7 +9070,7 @@ long sysconf(int nome)
             return (long)((nome == _SC_PHYS_PAGES ? mi.total_kb : mi.free_kb) / 4u);
         }
         case _SC_ARG_MAX:           return 16 * 320;
-        case _SC_SYMLOOP_MAX:       return 8;     /* _POSIX_SYMLOOP_MAX: there are no symlinks */
+        case _SC_SYMLOOP_MAX:       return 40;    /* the kernel stops at 40 links (0.382, segui_nl) */
         case _SC_TTY_NAME_MAX:      return 32;    /* ttyname: /dev/pts/N, /dev/ttyN fit in 24 */
         case _SC_HOST_NAME_MAX:     return 64;    /* HOST_NAME_MAX of <limits.h>, gethostname */
         default:                    errno = EINVAL; return -1;
@@ -12659,6 +12695,12 @@ int avvio_logo(int op, unsigned int val)
     return err_posix(_syscall2(SYS_LOGO, (uint32_t)op, val));
 }
 
+#define SYS_TRACCIA 295
+int traccia_syscall(int livello)
+{
+    return err_posix(_syscall1(SYS_TRACCIA, (uint32_t)livello));
+}
+
 int pty_apri(int fd[2])
 {
     return (int)_syscall1(SYS_PTY_APRI, (uintptr_t)fd);
@@ -13498,15 +13540,27 @@ int stat(const char *path, struct stat *st)
     return 0;
 }
 
-/* lstat differisce da stat solo sui collegamenti simbolici, che EX-OS non
- * ha: nessun filesystem montabile qui ne crea, e S_ISLNK risponde sempre
- * falso (vedi <sys/stat.h>). Quindi non e' un'approssimazione, e' la
- * stessa operazione — c'e' perche' il codice di terzi la chiama per nome
- * quando NON vuole seguire un collegamento, e qui non c'e' niente da
- * seguire. */
+/* SYMBOLIC LINKS (kernel 0.382, voce 144 - the user's choice: real links).
+ * Until 0.381 lstat was stat, because no link existed; now ext2/ext4 have
+ * them and lstat says S_IFLNK for the link itself. A kernel before 0.382
+ * answers ENOSYS: then it is stat again, as it was. */
+#define SYS_COLLEGAMENTO 296
+#define COLL_READLINK    0
+#define COLL_SYMLINK     1
+#define COLL_LINK        2
+#define COLL_LSTAT       3
+
 int lstat(const char *path, struct stat *st)
 {
-    return stat(path, st);
+    Stat    g;
+    int32_t r;
+
+    if (st == NULL) { errno = EFAULT; return -1; }
+    r = _syscall3(SYS_COLLEGAMENTO, COLL_LSTAT, (uintptr_t)path, (uintptr_t)&g);
+    if (r == -38) return stat(path, st);
+    if (r < 0) { errno = -r; return -1; }
+    stat_da_grezzo(&g, st);
+    return 0;
 }
 
 int fstat(int fd, struct stat *st)
@@ -15536,22 +15590,50 @@ ssize_t readlink(const char *percorso, char *buf, size_t n)
         close(fd);
         return r;
     }
-    if (stat(percorso, &st) != 0) return -1;
+    /* (0.382) the symbolic links of ext2/ext4 */
+    if (percorso == NULL) { errno = EFAULT; return -1; }
+    if (n == 0) { errno = EINVAL; return -1; }
+    {
+        int32_t r = _syscall4(SYS_COLLEGAMENTO, COLL_READLINK, (uintptr_t)percorso,
+                              (uintptr_t)buf, (uint32_t)(n > 0x7fffffffu ? 0x7fffffffu : n));
+
+        if (r != -38) return r < 0 ? (errno = -r, -1) : (ssize_t)r;
+    }
+    if (stat(percorso, &st) != 0) return -1;    /* a kernel before 0.382 */
     errno = EINVAL;                             /* esiste, e non e' un link */
     return -1;
 }
 
-int symlink(const char *b, const char *p)                  { (void)b; (void)p; errno = ENOSYS; return -1; }
-int link(const char *a, const char *b)                     { (void)a; (void)b; errno = ENOSYS; return -1; }
+/* (0.382) only ext2/ext4 hold links: EPERM on FAT and on the CD, as Linux
+ * on vfat. The target is text, kept as given (relative stays relative). */
+int symlink(const char *bersaglio, const char *p)
+{
+    if (bersaglio == NULL || p == NULL) { errno = EFAULT; return -1; }
+    return err_posix(_syscall3(SYS_COLLEGAMENTO, COLL_SYMLINK, (uintptr_t)bersaglio, (uintptr_t)p));
+}
+
+/* (0.382) a second name for a file of the same volume (EXDEV otherwise) */
+int link(const char *esistente, const char *nuovo)
+{
+    if (esistente == NULL || nuovo == NULL) { errno = EFAULT; return -1; }
+    return err_posix(_syscall3(SYS_COLLEGAMENTO, COLL_LINK, (uintptr_t)esistente, (uintptr_t)nuovo));
+}
 int linkat(int a, const char *p1, int b, const char *p2, int f)
 {
 #ifdef EXOS_DIRFD
     char *p, *q;
     int   r;
 
-    (void)f;                                  /* AT_SYMLINK_FOLLOW: no links to follow */
+    if (f & ~0x400) { errno = EINVAL; return -1; }
     if (!(p = at_percorso(a, p1))) return -1;
     if (!(q = at_percorso(b, p2))) { free(p); return -1; }
+    if (f & 0x400) {                          /* AT_SYMLINK_FOLLOW: link what it points to */
+        char *v = realpath(p, NULL);
+
+        if (v == NULL) { free(p); free(q); return -1; }
+        free(p);
+        p = v;
+    }
     r = link(p, q);
     free(p);
     free(q);
@@ -16512,7 +16594,7 @@ int __exos_fstatat3(int dirfd, const char *path, struct stat *st, int flag)
     if (r < 0) return -1;
     if (r == 1) return dirfd == -100 ? stat(".", st) : fstat(dirfd, st);
     if (!(p = at_percorso(dirfd, path))) return -1;
-    r = stat(p, st);
+    r = (flag & 0x100 /* AT_SYMLINK_NOFOLLOW */) ? lstat(p, st) : stat(p, st);
     free(p);
     return r;
 }
@@ -16525,7 +16607,7 @@ int __exos_fstatat64_3(int dirfd, const char *path, struct stat64 *st, int flag)
     if (r < 0) return -1;
     if (r == 1) return dirfd == -100 ? stat64(".", st) : fstat64(dirfd, st);
     if (!(p = at_percorso(dirfd, path))) return -1;
-    r = stat64(p, st);
+    r = (flag & 0x100 /* AT_SYMLINK_NOFOLLOW */) ? lstat64(p, st) : stat64(p, st);
     free(p);
     return r;
 }
@@ -18136,12 +18218,78 @@ static int tcp_aspetta_una(Presa *p, unsigned int voluti, unsigned int ms)
 }
 
 /* --- creare e legare ---------------------------------------------------------- */
+/* =============================================================================
+ * UNIX SOCKETS WITH A NAME (kernel 0.382, voce 144: LibreOffice's osl pipe,
+ * Qt's QLocalServer). They are the kernel's, as the pairs: socket(AF_UNIX)
+ * is an FD_UNIX_PRESA, connect and accept give FD_UNIX ends. Each socket
+ * call below looks at the libc's own sockets (ip.drv) first; a descriptor
+ * that is not one goes to unix_k, and the kernel's -ENOTSOCK says it is not
+ * a socket at all. A kernel before 0.382 says -ENOSYS: as before, AF_UNIX is
+ * not supported.
+ * ============================================================================= */
+/* struct sockaddr_un of libc.h, which this file does not include */
+struct sockaddr_un {
+    unsigned short sun_family;
+    char           sun_path[108];
+};
+
+static long unix_k(unsigned int op, int fd, uintptr_t b, uintptr_t c)
+{
+    return (long)_syscall5(SYS_UNIX_PRESA, op, (uintptr_t)fd, b, c, 0);
+}
+
+/* the length of sun_path in a sockaddr of `len` bytes */
+static int unix_nome(const struct sockaddr *a, unsigned int len, const char **nome, unsigned int *l)
+{
+    const struct sockaddr_un *u = (const struct sockaddr_un *)a;
+
+    if (!a || len <= __builtin_offsetof(struct sockaddr_un, sun_path)) return -EINVAL;
+    if (u->sun_family != 1 /* AF_UNIX */) return -E_AFNOSUPPORT;
+    *nome = u->sun_path;
+    *l = len - (unsigned int)__builtin_offsetof(struct sockaddr_un, sun_path);
+    if (*l > sizeof(u->sun_path)) *l = sizeof(u->sun_path);
+    return 0;
+}
+
+/* a name back into a sockaddr_un, cut to *len as POSIX wants; *len says how
+ * long the whole one is */
+static void unix_scrivi(struct sockaddr *a, unsigned int *len, const char *nome, unsigned int l)
+{
+    struct sockaddr_un u;
+    unsigned int       tutto;
+
+    memset(&u, 0, sizeof(u));
+    u.sun_family = 1;
+    if (l > sizeof(u.sun_path)) l = sizeof(u.sun_path);
+    memcpy(u.sun_path, nome, l);
+    tutto = (unsigned int)__builtin_offsetof(struct sockaddr_un, sun_path) + l +
+            (l && nome[0] && l < sizeof(u.sun_path) ? 1u : 0u);
+    if (a && len) memcpy(a, &u, *len < tutto ? *len : tutto);
+    if (len) *len = tutto;
+}
+
+/* the kernel's answer made POSIX; ENOTSOCK on what is no socket at all */
+static int unix_esito(long r, int fd)
+{
+    if (r == -E_NOTSOCK || r == -ENOSYS) return presa_errore(presa_non(fd));
+    if (r < 0) return presa_errore((int)r);
+    return (int)r;
+}
+
 int socket(int dominio, int tipo, int protocollo)
 {
     int base = tipo & ~(S_SOCK_NONBLOCK | 02000000);
     int fd;
 
     (void)protocollo;
+    if (dominio == 1 /* AF_UNIX */) {
+        long r;
+
+        if (base != S_SOCK_STREAM) return presa_errore(E_PROTONOSUPP);
+        r = unix_k(0 /* UNIXP_CREA */, (int)(tipo & (S_SOCK_NONBLOCK | 02000000)), 0, 0);
+        if (r == -ENOSYS) return presa_errore(E_AFNOSUPPORT);   /* a kernel before 0.382 */
+        return r < 0 ? presa_errore((int)r) : (int)r;
+    }
     if (dominio != S_AF_INET) return presa_errore(E_AFNOSUPPORT);
     if (base != S_SOCK_STREAM && base != S_SOCK_DGRAM) return presa_errore(E_PROTONOSUPP);
     fd = presa_nuova(base);
@@ -18246,7 +18394,17 @@ int bind(int fd, const struct sockaddr *a, unsigned int len)
     unsigned int  porta;
     int           r;
 
-    if (!p) return presa_errore(presa_non(fd));
+    if (!p) {
+        const char  *nome;
+        unsigned int l;
+
+        if ((r = unix_nome(a, len, &nome, &l)) < 0) {
+            /* not an AF_UNIX address: a unix socket says EINVAL, anything else ENOTSOCK */
+            if (unix_k(7 /* UNIXP_ASCOLTA_E */, fd, 0, 0) >= 0) return presa_errore(r);
+            return presa_errore(presa_non(fd));
+        }
+        return unix_esito(unix_k(1 /* UNIXP_LEGA */, fd, (uintptr_t)nome, l), fd);
+    }
     r = indirizzo_in(a, len, ip, &porta);
     if (r < 0) return presa_errore(r);
     if (p->porta_loc != 0 || p->udp_aperta) return presa_errore(EINVAL);
@@ -18269,8 +18427,8 @@ int listen(int fd, int coda)
     PTcpAscolta a;
     int         r, giri;
 
+    if (!p) return unix_esito(unix_k(2 /* UNIXP_ASCOLTA */, fd, (uintptr_t)coda, 0), fd) < 0 ? -1 : 0;
     (void)coda;
-    if (!p) return presa_errore(EBADF);
     if (p->tipo != S_SOCK_STREAM) return presa_errore(E_OPNOTSUPP);
     if (p->ascolta) return 0;
     for (giri = 0; giri < 64; giri++) {
@@ -18345,7 +18503,20 @@ static int connect_corpo(int fd, const struct sockaddr *a, unsigned int len)
 
 int connect(int fd, const struct sockaddr *a, unsigned int len)
 {
-    void *pf = punto_entra();           /* a cancellation point (0.349) */
+    void *pf;
+
+    if (!presa_di(fd)) {                /* a unix socket: at once, never a wait */
+        const char  *nome;
+        unsigned int l;
+        int          r = unix_nome(a, len, &nome, &l);
+
+        if (r < 0) {
+            if (unix_k(7 /* UNIXP_ASCOLTA_E */, fd, 0, 0) >= 0) return presa_errore(r);
+            return presa_errore(presa_non(fd));
+        }
+        return unix_esito(unix_k(4 /* UNIXP_CONNETTI */, fd, (uintptr_t)nome, l), fd) < 0 ? -1 : 0;
+    }
+    pf = punto_entra();                 /* a cancellation point (0.349) */
 
     return (int)punto_fine(pf, (long)connect_corpo(fd, a, len));
 }
@@ -18400,7 +18571,20 @@ static int accept4_corpo(int fd, struct sockaddr *a, unsigned int *len, int flag
 
 int accept4(int fd, struct sockaddr *a, unsigned int *len, int flag)
 {
-    void *pf = punto_entra();           /* a cancellation point (0.349) */
+    void *pf;
+
+    if (!presa_di(fd)) {
+        long r;
+
+        if (flag & ~(S_SOCK_NONBLOCK | 02000000)) return presa_errore(EINVAL);
+        pf = punto_entra();             /* the wait is in the kernel, cut by signals */
+        r = unix_k(3 /* UNIXP_ACCETTA */, fd, (uintptr_t)flag, 0);
+        r = punto_fine(pf, r);
+        if (r < 0) return unix_esito(r, fd);
+        unix_scrivi(a, len, "", 0);     /* the client is unnamed */
+        return (int)r;
+    }
+    pf = punto_entra();                 /* a cancellation point (0.349) */
 
     return (int)punto_fine(pf, (long)accept4_corpo(fd, a, len, flag));
 }
@@ -18951,7 +19135,7 @@ int shutdown(int fd, int come)
 {
     Presa *p = presa_di(fd);
 
-    if (!p) return presa_errore(presa_non(fd));
+    if (!p) return unix_esito(unix_k(6 /* UNIXP_SPEGNI */, fd, (uintptr_t)come, 0), fd) < 0 ? -1 : 0;
     if (!p->connesso) return presa_errore(E_NOTCONN);
     if (come == 0 || come == 2) p->chiusa_rd = 1;
     if (come == 1 || come == 2) p->chiusa_wr = 1;
@@ -18989,7 +19173,26 @@ int getsockopt(int fd, int livello, int nome, void *val, unsigned int *len)
     Presa *p = presa_di(fd);
     int    v = 0;
 
-    if (!p) return presa_errore(presa_non(fd));
+    if (!p) {
+        /* a unix socket or end of the kernel: what it is, nothing more to say */
+        long a = unix_k(7 /* UNIXP_ASCOLTA_E */, fd, 0, 0);
+
+        if (a < 0) return unix_esito(a, fd);
+        if (!val || !len) return presa_errore(EFAULT);
+        if (livello != S_SOL_SOCKET) return presa_errore(E_NOPROTOOPT);
+        switch (nome) {
+        case 4:  v = 0;             break;  /* SO_ERROR: connect never leaves one behind */
+        case 3:  v = S_SOCK_STREAM; break;  /* SO_TYPE */
+        case 30: v = (int)a;        break;  /* SO_ACCEPTCONN */
+        case 39: v = 1;             break;  /* SO_DOMAIN: AF_UNIX */
+        case 38: v = 0;             break;  /* SO_PROTOCOL */
+        case 7: case 8: v = 4096;   break;  /* SO_SNDBUF, SO_RCVBUF: the pipe's ring (PIPE_DIM) */
+        default: return presa_errore(E_NOPROTOOPT);
+        }
+        if (*len > sizeof(v)) *len = sizeof(v);
+        memcpy(val, &v, *len);
+        return 0;
+    }
     if (!val || !len) return presa_errore(EFAULT);
     if (livello == S_SOL_SOCKET && (nome == 20 || nome == 21)) {
         struct timeval tv;
@@ -19060,7 +19263,14 @@ int getsockname(int fd, struct sockaddr *a, unsigned int *len)
     Presa        *p = presa_di(fd);
     unsigned char ip[4] = { 0, 0, 0, 0 };
 
-    if (!p) return presa_errore(presa_non(fd));
+    if (!p) {
+        char nome[108];
+        long r = unix_k(5 /* UNIXP_NOME */, fd, (uintptr_t)nome, sizeof(nome));
+
+        if (r < 0) return unix_esito(r, fd);
+        unix_scrivi(a, len, nome, (unsigned int)r);
+        return 0;
+    }
     /* connected: to 127.x the stack used that same address as the source
      * (ip.drv 0.013), elsewhere the machine's; not connected: what bind
      * was given (0.0.0.0, 127.0.0.1...) */
@@ -19075,7 +19285,13 @@ int getpeername(int fd, struct sockaddr *a, unsigned int *len)
 {
     Presa *p = presa_di(fd);
 
-    if (!p) return presa_errore(presa_non(fd));
+    if (!p) {
+        long r = unix_k(8 /* UNIXP_PARI */, fd, 0, 0);
+
+        if (r < 0) return unix_esito(r, fd);
+        unix_scrivi(a, len, "", 0);     /* the peer's name is not kept */
+        return 0;
+    }
     if (!p->connesso) return presa_errore(E_NOTCONN);
     scrivi_in(a, len, p->ip_rem, p->porta_rem);
     return 0;
@@ -21323,7 +21539,10 @@ int stat64(const char *path, struct stat64 *st)
 
 int lstat64(const char *path, struct stat64 *st)
 {
-    return stat64(path, st);
+    struct stat s;
+    if (lstat(path, &s) < 0) return -1;
+    stat_a_64(&s, st);
+    return 0;
 }
 
 int fstat64(int fd, struct stat64 *st)

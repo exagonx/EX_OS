@@ -65,6 +65,12 @@ typedef struct {
      * messages and the text login, as before. */
     uint32_t    logo;
 
+    /* acpi (voce 149, kernel 0.381): 1 = /dev/acpi.mod (ACPICA) at boot,
+     * power off through _PTS and _S5 (DEFAULT, also when the key is not
+     * there); 0 = no module, power off the old way (FADT and the _S5_
+     * package found by pattern). */
+    uint32_t    acpi;
+
     /* atadma: 1 = il DMA del disco si usa (predefinito), 0 = si legge e si
      * scrive in PIO.
      *

@@ -70,7 +70,9 @@ costruisci() {
     lib_condivisa fontconfig 1 "-lfreetype -lexpat -lm"
     mkdir -p "$OUT/disco/exwin/bin" "$OUT/disco/exwin/lib"
     cp -p "$B"/inst/exwin/bin/fc-* "$OUT/disco/exwin/bin/"
-    cp -rp "$B/inst/exwin/lib/fontconfig" "$OUT/disco/exwin/lib/"
+    # ! -L: conf.d is made of links into conf.avail, and EX-OS follows none
+    # (the reads said EPERM: every rule of conf.d lost, 4 December 2026)
+    cp -rpL "$B/inst/exwin/lib/fontconfig" "$OUT/disco/exwin/lib/"
     cp -p "$DEST/lib/libfontconfig.so.1" "$OUT/disco/exwin/lib/"
     mkdir -p "$OUT/disco/exwin/lib/fontconfig/cache"
     # pkg-config for the ports that look for it (LibreOffice's configure)

@@ -87,7 +87,10 @@ for n in $DRIVER; do
     f="$B/drivers/$n.drv"; [ -f "$f" ] || f="$B/drivers-cd/$n.drv"
     if [ -f "$f" ]; then cp "$f" "$A/rdboot/dev/$n.drv"; else mancano="$mancano $n.drv"; fi
 done
-for m in "$B"/moduli/*.mod; do [ -f "$m" ] && cp "$m" "$A/rdboot/dev/"; done
+# ! ONLY ext4.mod (the disk is written thanks to it): acpi.mod (voce 149, 230 KB)
+# is not needed to boot and the floppy has no room for it - /dev of the CDs
+# and of the disks carries it.
+[ -f "$B/moduli/ext4.mod" ] && cp "$B/moduli/ext4.mod" "$A/rdboot/dev/"
 # ! A 64 BIT TOO (19 November 2026): the base programs are on /lib/ld-exos.so,
 # and the kernel looks for the interpreter in /rdboot/lib when /lib is not there.
 for l in "$B"/lib/*.so; do [ -f "$l" ] && cp "$l" "$A/rdboot/lib/"; done

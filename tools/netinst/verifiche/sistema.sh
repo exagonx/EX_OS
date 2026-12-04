@@ -358,6 +358,15 @@ if [ -f /exwin/lib/exwin.so ]; then
                 echo "    screensaver. netupdate -check -yes"
             fi
         fi
+        # wserver 0.027 and vmsvga.drv (voce 155): with a VMSVGA card the
+        # desktop must announce what it draws, or the screen stands still
+        if [ -f /dev/vmsvga.drv ] && [ -f /exwin/bin/wserver ]; then
+            /exwin/bin/wserver -version | grep "0\.02[0-6]" > /dev/null
+            if [ $? = 0 ]; then
+                echo "  - c'e' vmsvga.drv ma wserver e' di prima della 0.027: la scrivania"
+                echo "    sulla VMSVGA non si aggiorna. netupdate -check -yes"
+            fi
+        fi
         if [ -f /exwin/bin/salvaschermo ]; then
             /exwin/bin/salvaschermo -version | grep "0\.001" > /dev/null
             if [ $? = 0 ]; then
@@ -766,6 +775,64 @@ if [ $PROPRIETARI = 1 ]; then
         ls -l /home | grep "^d......r"
         echo "    se non le condividi apposta: chmod 700 /home/<nome>"
     fi
+fi
+# ! THE LOGIN WINDOW WITHOUT FLASHES (accesso 0.003, exwin.so 0.042, 4
+# December 2026): accesso 0.002 drew no card and no controls (ex_redraw does
+# not draw buttons and text boxes): ex_draw_children of exwin.so 0.042.
+if [ -f /exwin/bin/accesso ]; then
+    if [ -f /bin/grep ]; then
+        /exwin/bin/accesso -version | grep "0\.002" > /dev/null
+        if [ $? = 0 ]; then
+            echo "  ! /exwin/bin/accesso 0.002: la finestra dell'accesso esce senza caselle"
+            echo "    ne' pulsanti. netupdate -check -yes"
+            exit 1
+        fi
+    fi
+fi
+# ! ACPICA (voce 149, kernel 0.381, 4 December 2026): /dev/acpi.mod, power
+# off through _PTS and _S5; netupdate 0.060 writes acpi = 1 into kernel.cfg.
+# Without the module the kernel powers off the old way: said, not an error.
+if [ ! -f /dev/acpi.mod ]; then
+    if [ -f /bin/grep ]; then
+        VECCHIO=0
+        uname -a | grep "exos 0\.3[0-7][0-9] " > /dev/null
+        if [ $? = 0 ]; then
+            VECCHIO=1
+        fi
+        uname -a | grep "exos 0\.380 " > /dev/null
+        if [ $? = 0 ]; then
+            VECCHIO=1
+        fi
+        if [ $VECCHIO = 0 ]; then
+            echo "  - Manca /dev/acpi.mod: lo spegnimento non esegue _PTS del BIOS (va alla"
+            echo "    vecchia maniera). netupdate -check -yes"
+        fi
+    fi
+fi
+# ! KERNEL 0.382 (4 December 2026): unix sockets with a name, /dev/zero,
+# /dev/random and /dev/urandom (LibreOffice opens the last by name), Stage 2
+# loading the kernel above 1 MB; automount 0.006 leaves alone a device
+# someone else mounted (/tmp in RAM on the live CD gave five red lines).
+if [ -f /bin/grep ]; then
+    if [ -f /bin/automount ]; then
+        /bin/automount -version | grep "0\.00[0-5]" > /dev/null
+        if [ $? = 0 ]; then
+            echo "  - automount e' di prima della 0.006: prova a montare in /USB anche un"
+            echo "    disco gia' montato da altri (righe rosse all'avvio). netupdate -check -yes"
+        fi
+    fi
+    if [ ! -f /lib/ld-exos.so ]; then
+        echo "  ! Manca /lib/ld-exos.so: i programmi non partono. netupdate -check -yes"
+    fi
+fi
+# ! THE CARDS (voce 157, netupdate 0.061, 4 December 2026): -check fetches
+# and installs the sound and network drivers a card wants, and says how to
+# turn on a dedicated video driver. The netupdate running this check may be
+# the old one (it updates itself among the files, and the old process goes
+# on): then the cards were not looked at. 0.061 says NETUPDATE_SCHEDE=1.
+if [ "$NETUPDATE_SCHEDE" != 1 ]; then
+    echo "  - Questo giro di netupdate non ha guardato le schede (driver audio e"
+    echo "    rete, istruzioni per il video): ridai netupdate -check -yes"
 fi
 if [ "$NETUPDATE_RIAVVIO" = 1 ]; then
     if [ $RIPARATO = 1 ]; then

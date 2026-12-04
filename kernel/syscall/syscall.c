@@ -15,6 +15,7 @@
 #include "extaskbar_abi.h"
 #include "sched.h"
 #include "condivise.h"   /* SYS_SO_MAPPA (0.351) */
+#include "vga.h"   /* vga_solo_seriale: SYS_TRACCIA's lines */
 #include "vfs.h"   /* vfs_sync: chi esce interrotto riversa come chi esce da se' */
 
 static SyscallFn syscall_table[SYSCALL_COUNT];
@@ -43,6 +44,57 @@ int syscall_verify_str(const char *str, uint32_t max_len)
         if (str[i] == '\0') return 1;
     }
     return 0;
+}
+
+/* ---- SYS_TRACCIA's lines (0.382): the serial line only, no console ---- */
+static void tr_s(const char *s) { while (*s) vga_solo_seriale(*s++); }
+
+static void tr_num(uint32_t v, int esa)
+{
+    char     b[12];
+    int      i = 0;
+    uint32_t base = esa ? 16u : 10u;
+
+    if (esa) tr_s("0x");
+    do { b[i++] = "0123456789abcdef"[v % base]; v /= base; } while (v && i < 11);
+    while (i) vga_solo_seriale(b[--i]);
+}
+
+/* the calls whose first argument is a path */
+static int tr_percorso(uint32_t num)
+{
+    return num == SYS_OPEN || num == SYS_STAT || num == SYS_CHDIR || num == SYS_EXEC ||
+           num == SYS_READDIR || num == SYS_MKDIR || num == SYS_RMDIR || num == SYS_UNLINK ||
+           num == SYS_RENAME || num == SYS_TRUNCATE || num == SYS_CHMOD || num == SYS_STATFS;
+}
+
+static void tr_riga(Process *p, uint32_t num, InterruptFrame *frame, int32_t ret)
+{
+    tr_s("TRACCIA ");
+    tr_num(p->pid, 0);
+    tr_s(" ");
+    tr_s(p->name);
+    tr_s(" ");
+    tr_num(num, 0);
+    tr_s("(");
+    if (tr_percorso(num) && syscall_verify_str((const char *)(uintptr_t)FR_A1(frame), 256)) {
+        const char *q = (const char *)(uintptr_t)FR_A1(frame);
+        int         i;
+
+        vga_solo_seriale('"');
+        for (i = 0; q[i] && i < 200; i++) vga_solo_seriale(q[i] >= 32 && q[i] < 127 ? q[i] : '?');
+        vga_solo_seriale('"');
+    } else {
+        tr_num((uint32_t)FR_A1(frame), 1);
+    }
+    tr_s(",");
+    tr_num((uint32_t)FR_A2(frame), 1);
+    tr_s(",");
+    tr_num((uint32_t)FR_A3(frame), 1);
+    tr_s(") -> ");
+    if (ret < 0) { tr_s("-"); tr_num((uint32_t)-ret, 0); }
+    else tr_num((uint32_t)ret, 0);
+    tr_s("\n");
 }
 
 void syscall_handler(InterruptFrame *frame)
@@ -78,6 +130,12 @@ void syscall_handler(InterruptFrame *frame)
         if (punto && proc_get_current() != NULL) proc_get_current()->in_punto = 1;
         ret = syscall_table[num](frame);
         if (proc_get_current() != NULL) proc_get_current()->in_punto = 0;
+    }
+    {
+        Process *p = proc_get_current();
+
+        if (p != NULL && p->traccia && (ret < 0 || p->traccia == 2) && num != SYS_TRACCIA)
+            tr_riga(p, num, frame, ret);
     }
 #if defined(__x86_64__)
     /* @EXOS-64: il ritorno da un segnale ha gia' rimesso TUTTI i registri del
@@ -311,6 +369,9 @@ void syscall_init(void)
     syscall_table[SYS_INOTIFY_TOGLI]  = sys_inotify_togli;
     syscall_table[SYS_PRIORITA]       = sys_priorita;
     syscall_table[SYS_LOGO]           = sys_logo;
+    syscall_table[SYS_UNIX_PRESA]     = sys_unix_presa;     /* 0.382 */
+    syscall_table[SYS_TRACCIA]        = sys_traccia;        /* 0.382 */
+    syscall_table[SYS_COLLEGAMENTO]   = sys_collegamento;   /* 0.382 */
     syscall_table[SYS_CONSOLE_CTRLC]  = sys_console_ctrlc;
     syscall_table[SYS_CONSOLE_PRONTO] = sys_console_pronto;
 
