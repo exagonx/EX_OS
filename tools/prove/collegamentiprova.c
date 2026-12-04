@@ -188,9 +188,9 @@ static int dopo(const char *d)
     esito(28, legge(p, b, sizeof(b)) > 0 && strcmp(b, "non toccare\n") == 0, "rm -r non entra nel link: il bersaglio c'e'");
     snprintf(p, sizeof(p), "%s/rm/x", d);
     esito(29, lstat(p, &st) != 0, "rm -r ha tolto la cartella col link");
-    snprintf(p, sizeof(p), "%s/estratto/mio/corto", d);
-    esito(30, lstat(p, &st) == 0 && S_ISLNK(st.st_mode) && legge_link(p, b, sizeof(b)) == 8 &&
-              strcmp(b, "dati.txt") == 0, "tar: il link esce come link");
+    snprintf(p, sizeof(p), "%s/estratto/mio/lungo", d);       /* "corto" went at 16-17 */
+    esito(30, lstat(p, &st) == 0 && S_ISLNK(st.st_mode) && legge_link(p, b, sizeof(b)) == (int)strlen(LUNGO) &&
+              strcmp(b, LUNGO) == 0, "tar: il link esce come link");
     return g_male;
 }
 

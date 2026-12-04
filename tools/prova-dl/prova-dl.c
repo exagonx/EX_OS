@@ -80,6 +80,20 @@ int main(int argc, char **argv)
         ok("a second dlopen gives the same handle", h2 == h);
         dlclose(h2);
     }
+    {
+        /* one file, one module (ld-exos.so, 4 December 2026): LibreOffice
+         * reached libsfxlo.so as program/../program/ too, and got it twice */
+        char  altro[512];
+        const char *b = strrchr(dove, '/');
+        void *h3;
+
+        snprintf(altro, sizeof altro, "%.*s/../%.*s%s", (int)(b - dove), dove,
+                 (int)(b - dove) - 1, dove + 1, b);
+        h3 = dlopen(altro, RTLD_NOW);
+        ok("the same file by another path gives the same handle", h3 == h);
+        if (h3 != h) printf("        (%s)\n", altro);
+        if (h3) dlclose(h3);
+    }
     dlclose(h);
     ok("dlclose", 1);
     printf("prova-dl: %d NO\n", g_no);

@@ -186,6 +186,9 @@ cancella file, con i nomi e i modi di POSIX
 !! Senza -r una directory e' un errore ANCHE con -f: "non lamentarti se
 non c'e'" e "cancella qualunque cosa" sono due richieste diverse.
 
+Un collegamento simbolico si toglie come collegamento: `rm -r` non entra
+in un link a una cartella e non la svuota (da rm 0.002, kernel 0.382).
+
 Serve perche' i makefile scrivono `rm`, non `delete`, e `rm -f` su un file
 assente deve TACERE - se no ogni ricetta di pulizia ferma la costruzione.
 
@@ -243,7 +246,8 @@ la toglie. Sul CD live non c'e' dove scriverlo: dmesg -salva /tmp/avvio.log.
 [readlink]
 readlink /proc/self/exe
 
-Dove punta un collegamento. Gli unici sono exe, cwd e fd/N di /proc.
+Dove punta un collegamento: i collegamenti simbolici dei dischi ext2/ext4
+(kernel 0.382, vedi help ln) e exe, cwd e fd/N di /proc.
 
 [netupdate frammentato]
 kernel.new frammentato, "NON RIAVVIARE"
@@ -728,6 +732,37 @@ i processi, e chi usa un montaggio
                         directory corrente
 
 Sta nel sistema di base (/rdboot/bin): c'e' anche a disco tolto.
+
+[ln collegamento collegamenti link symlink]
+un altro nome per un file (kernel 0.382)
+
+  ln -s ../lib/libx.so.1 /disk/lib/libx.so    collegamento simbolico
+  ln dati.txt copia-stessa.txt                 collegamento fisico
+  ln -sf nuovo nome                            sostituisce nome
+  ls -l                    lrwxrwxrwx ... nome -> bersaglio
+
+Il simbolico tiene un TESTO: il percorso del bersaglio, relativo alla
+cartella del collegamento. Ogni comando lo segue (anche verso un altro
+disco, fino a 40 salti); rm, mv e rmdir agiscono sul collegamento stesso.
+Il fisico e' un secondo nome degli stessi dati: stesso disco, mai una
+cartella; i dati restano finche' c'e' un nome.
+
+!! Solo su ext2/ext4. FAT e il CD non hanno collegamenti: "operazione
+non permessa". tar li salva e li ricrea (un fisico diventa una copia su
+FAT); i collegamenti simbolici escono per ultimi, cosi' un archivio non
+puo' scrivere fuori dalla cartella passando per uno di loro.
+
+[traccia strace]
+le chiamate al kernel di un comando, sulla seriale (kernel 0.382)
+
+  traccia comando argomenti      quelle FALLITE, del comando e dei suoi figli
+  traccia -t comando argomenti   tutte (molte righe)
+
+Righe "TRACCIA pid nome numero(a1,a2,a3) -> risultato", il percorso fra
+virgolette per le chiamate che ne hanno uno; -N e' l'errore (2 = file
+non trovato, 13 = permesso negato...). Vanno solo sulla porta seriale
+(COM1, o il file di -serial in QEMU): le console restano pulite. Serve a
+capire perche' un programma portato si ferma senza dire perche'.
 
 [nice renice priorita]
 la priorita' di un comando o di un processo che gira

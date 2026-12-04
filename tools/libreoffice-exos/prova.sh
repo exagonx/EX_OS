@@ -59,6 +59,15 @@ sistema = {"ld-exos.so", "libc.so", "libm.so.4", "libresolv.so.2"}
 da_fare = ([disco + "/lo/program/soffice.bin"] + glob.glob(disco + "/lo/program/*.so")
            + glob.glob(disco + "/qt5/plugins/*/*.so"))
 visti, mancano = set(), set()
+# ! NSS LOADS ITS MODULES WITH dlopen, no DT_NEEDED names them: without
+# them NSS_NoDB_Init fails (PR_LOAD_LIBRARY_ERROR) and the PDF export with
+# it - "Error Area:Io Class:Write Code:16" (4 December 2026)
+for n in ("libsoftokn3.so", "libfreeblpriv3.so", "libfreebl3.so", "libnssckbi.so"):
+    p = os.path.join(sysroot, n)
+    if os.path.exists(p):
+        shutil.copy(os.path.realpath(p), os.path.join(disco, "lib", n)); da_fare.append(p)
+    else:
+        mancano.add(n)
 while da_fare:
     f = da_fare.pop()
     d = subprocess.run([readelf, "-d", f], capture_output=True, text=True).stdout
@@ -98,7 +107,9 @@ timeout 3600 python3 tools/qemu_drive.py "mount hd0 /disk@5" \
     "export QT_PLUGIN_PATH=/disk/qt5/plugins@1" "export FONTCONFIG_PATH=/disk/fontconfig@1" "export SAL_USE_VCLPLUGIN=svp@1" \
     "$LO --version@~600" "echo LO-VERSIONE-FATTA@2" \
     "$LO --headless --norestore --convert-to pdf --outdir /disk/out /disk/casa/prova.txt@~1800" "echo LO-CODICE \$?@2" \
-    "traccia -t $LO --headless --norestore --convert-to pdf --outdir /disk/out /disk/casa/prova.txt@~1800" "echo LO-CODICE \$?@2" \
+    "export SAL_LOG=+WARN@1" "$LO --headless --norestore --convert-to pdf --outdir /disk/out /disk/casa/prova.txt@~1800" "echo LO-CODICE \$?@2" \
+    "export SAL_LOG=+WARN+INFO.sfx.doc+INFO.sfx.medium+INFO.filter.pdf+INFO.unotools.ucbhelper@1" \
+    "traccia $LO --headless --norestore --convert-to pdf --outdir /disk/out /disk/casa/prova.txt@~1800" "echo LO-CODICE \$?@2" \
     "ls -l /disk/out@3" "echo FINE-LO@2" > "$D/qemu.log" 2>&1
 tr -d '\r' < "$SER" | sed 's/\x1b\[[0-9;]*m//g' > "$D/seriale.txt"
 
@@ -107,7 +118,10 @@ ok() { echo "  [OK]  $1"; }
 no() { echo "  [NO]  $1"; esito=1; }
 v=$(grep -a -E "^LibreOffice(Dev)? [0-9]" "$D/seriale.txt" | head -1)
 [ -n "$v" ] && ok "--version: $v" || no "--version non risponde (vedi $D/seriale.txt)"
-grep -aq "prova.pdf" "$D/seriale.txt" && ok "prova.txt convertito in PDF" || no "niente PDF"
+# the file in /disk/out on the image, not the name in the log (an error
+# message names prova.pdf too: that was a false OK on 4 December 2026)
+pdf=$(/sbin/debugfs -R "cat /out/prova.pdf" "$IMG" 2>/dev/null | head -c 5)
+[ "$pdf" = "%PDF-" ] && ok "prova.txt convertito in PDF" || no "niente PDF"
 grep -aq "\[FAULT\]" "$D/seriale.txt" && no "un [FAULT] sulla seriale" || ok "nessun [FAULT]"
 grep -a "error\|Error\|not found\|non trovat\|FAULT" "$D/seriale.txt" | head -20
 echo

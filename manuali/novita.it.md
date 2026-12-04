@@ -6,6 +6,9 @@
 
 **Indice**
 
+- [Rust negli aggiornamenti a 64 bit: rustc e la sua std installati da netupdate compilano dentro EX-OS (rustc 1.101, voce 159) — testato in QEMU](#rust-negli-aggiornamenti-a-64-bit-rustc-e-la-sua-std-installati-da-netupdate-compilano-dentro-ex-os-rustc-1101-voce-159--testato-in-qemu)
+- [LibreOffice converte il suo primo documento dentro EX-OS; una libreria si carica una volta sola qualunque sia il percorso che la nomina (ld-exos.so, kernel 0.382, voce 144) — testato in QEMU](#libreoffice-converte-il-suo-primo-documento-dentro-ex-os-una-libreria-si-carica-una-volta-sola-qualunque-sia-il-percorso-che-la-nomina-ld-exosso-kernel-0382-voce-144--testato-in-qemu)
+- [I collegamenti simbolici e fisici sui dischi ext2 ed ext4, ln, e la traccia delle syscall (kernel 0.382, ext4.mod 0.012, voce 144) — testato in QEMU](#i-collegamenti-simbolici-e-fisici-sui-dischi-ext2-ed-ext4-ln-e-la-traccia-delle-syscall-kernel-0382-ext4mod-0012-voce-144--testato-in-qemu)
 - [I socket unix con un nome, un kernel oltre i 512 KB, l'immagine d'installazione da 2,88 MB (kernel 0.382, voce 144) — testato in QEMU](#i-socket-unix-con-un-nome-un-kernel-oltre-i-512-kb-limmagine-dinstallazione-da-288-mb-kernel-0382-voce-144--testato-in-qemu)
 - [La VMSVGA di VirtualBox e la SVGA II di VMware col loro motore 2D: vmsvga.drv (wserver 0.027, voce 155) — testato in QEMU](#la-vmsvga-di-virtualbox-e-la-svga-ii-di-vmware-col-loro-motore-2d-vmsvgadrv-wserver-0027-voce-155--testato-in-qemu)
 - [netupdate installa i driver audio e di rete che servono alle schede, e dice come accendere quello video (netupdate 0.061, voce 157) — testato in QEMU](#netupdate-installa-i-driver-audio-e-di-rete-che-servono-alle-schede-e-dice-come-accendere-quello-video-netupdate-0061-voce-157--testato-in-qemu)
@@ -307,6 +310,63 @@
 Le voci sono marcate **testato** quando il lavoro è stato verificato girando
 dentro EX-OS, **da testare** quando il codice c'è ma la prova che conta —
 quella sull'hardware o sul caso reale — non è ancora stata fatta.
+
+### Rust negli aggiornamenti a 64 bit: rustc e la sua std installati da netupdate compilano dentro EX-OS (rustc 1.101, voce 159) — testato in QEMU
+
+- **Prima**: rustc per EX-OS stava solo sul CD degli strumenti; netupdate non aveva Rust da
+  installare.
+- **Adesso**: il server degli aggiornamenti a 64 bit ha l'applicazione **rust**: `rustc` (1.101,
+  con LLVM 23 dentro) e la std per x86_64-unknown-exos, 53 file. `rustc -O prog.rs -o prog`
+  compila e collega col gcc degli strumenti; fili, panic, processi e macro procedurali
+  funzionano. Rust a 32 bit è in coda (voce 159).
+- **Testato in QEMU**: tools/rust-exos/rustc-nativo/prova-nativo.sh — dentro EX-OS `rustc -vV`
+  risponde, un programma si compila e gira, una macro procedurale si costruisce come .so e si
+  usa, una macro che va in panic finisce in "proc macro panicked" e non in un crash. make
+  tools64 e make ARCH=x86_64 netinst64 mettono l'applicazione [rust] nell'elenco.
+
+### LibreOffice converte il suo primo documento dentro EX-OS; una libreria si carica una volta sola qualunque sia il percorso che la nomina (ld-exos.so, kernel 0.382, voce 144) — testato in QEMU
+
+- **Prima**: `soffice --headless --convert-to pdf` partiva, leggeva il file, lo riconosceva
+  come testo e si arrendeva con "source file could not be loaded". Il caricatore delle librerie
+  condivise (ld-exos.so) distingueva una libreria già caricata da una nuova col testo del
+  percorso: LibreOffice raggiunge le sue librerie sia come `program/libsfxlo.so` sia come
+  `program/../program/libsfxlo.so`, così sei di loro (libsfxlo, libcomphelper, libtklo,
+  libfwklo, liblnglo, libsblo) erano caricate due volte, ogni copia con le sue variabili —
+  Writer metteva il documento in una, il caricatore della finestra lo cercava nell'altra.
+  Un exec lasciava anche al processo il nome del programma di prima (ps, /proc/self/exe).
+- **Adesso**: una libreria si riconosce dal file (dispositivo e inode, come fa glibc): un file,
+  una copia in memoria, qualunque percorso la nomini. exec dà al processo il nome del programma
+  nuovo. Dentro EX-OS, a 64 bit, LibreOffice converte un file di testo in un PDF col carattere
+  incluso, codice d'uscita 0. LibreOffice non è ancora un pacchetto: vengono dopo le voci del
+  menu e la versione a 32 bit.
+- **Testato in QEMU**: tools/libreoffice-exos/prova.sh 64 — `--version` risponde, la
+  conversione si fa due volte (la seconda sotto `traccia`), il PDF si rilegge dall'immagine del
+  disco (una pagina, il testo giusto, Liberation Mono incluso); tools/prova-dl/prova-dl.sh a 32 e
+  64 bit con un controllo nuovo: la stessa libreria per un percorso con `..` dà lo stesso handle.
+
+### I collegamenti simbolici e fisici sui dischi ext2 ed ext4, ln, e la traccia delle syscall (kernel 0.382, ext4.mod 0.012, voce 144) — testato in QEMU
+
+- **Prima**: un collegamento simbolico su un disco non si apriva ("operazione non
+  permessa"): il conf.d di fontconfig, fatto di collegamenti, non leggeva nessuna regola, i nomi
+  `libfoo.so -> libfoo.so.1` delle librerie portate dovevano essere copie, e un archivio coi
+  collegamenti li perdeva. Non c'era `ln`, `lstat` era `stat`, `readlink` conosceva solo /proc.
+  Un programma che si fermava senza dire perché non lasciava traccia delle chiamate al kernel.
+- **Adesso**: il kernel legge i collegamenti fatti da Linux o da EX-OS, veloci (bersaglio
+  dentro l'inode) e lenti (bersaglio in un blocco), e li segue in ogni percorso, anche verso
+  un altro disco, fino a 40 (poi "troppi collegamenti"). `rm`, `mv` e `rmdir` agiscono sul
+  collegamento; `O_NOFOLLOW`, `lstat`, `readlink`, `symlink`, `link`, `realpath` e il tipo nel
+  `readdir` funzionano come su Linux. ext4.mod 0.012 scrive collegamenti simbolici e fisici
+  (`ln -s bersaglio nome`, `ln file nome2`); FAT e il CD non ne hanno. `ls -l` mostra
+  `nome -> bersaglio`. `tar` e Archivi salvano e rimettono i collegamenti, quelli simbolici per
+  ultimi, così un archivio non scrive fuori dalla cartella passando per uno di loro. `rm -r`
+  (0.002) e Cancella della scrivania non entrano più in un collegamento a una cartella
+  svuotando quella vera. `traccia comando` scrive sulla seriale le chiamate al kernel fallite
+  (`-t`: tutte), del comando e dei suoi figli.
+- **Testato in QEMU**: tools/prova_collegamenti.sh 30 su 30 a 32 e 64 bit — collegamenti fatti
+  da Linux (veloci, lenti, a cartella, rotti, in giro, relativi con `..`, verso un altro disco),
+  quelli fatti in EX-OS, collegamenti fisici, `rm -r` sopra un collegamento, `tar` avanti e
+  indietro, poi e2fsck sulla macchina che costruisce: il disco è pulito. tools/prova_logo.sh
+  (CD, disco installato, accesso grafico) a 32 e 64 bit.
 
 ### I socket unix con un nome, un kernel oltre i 512 KB, l'immagine d'installazione da 2,88 MB (kernel 0.382, voce 144) — testato in QEMU
 

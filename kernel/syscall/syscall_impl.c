@@ -3798,6 +3798,15 @@ static int32_t exec_con_argv(const char *kpath, char **uargv, char **uenvp)
         if (rc_elf == ERR(EACCES)) return ERR(EACCES);
         return ERR(ENOEXEC);
     }
+    /* (0.382) the new program's name, as spawn gives it: until now a fork +
+     * exec kept the parent's, so ps, /proc/self/exe and the TRACCIA lines
+     * of `traccia soffice.bin` all said /bin/traccia */
+    {
+        uint32_t k;
+
+        for (k = 0; k + 1 < PROCESS_NAME_LEN && kpath[k]; k++) proc->name[k] = kpath[k];
+        proc->name[k] = '\0';
+    }
     /* ! THE OTHER THREADS OF THE PROGRAM END, AND THE OLD SPACE STAYS UNTIL
      * THEY HAVE (0.321). exec replaces the whole program: its other threads
      * go (as on Linux), but one of them may be running on another processor

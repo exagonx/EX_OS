@@ -6,6 +6,9 @@
 
 **Contents**
 
+- [Rust in the 64-bit updates: rustc and its std installed by netupdate compile inside EX-OS (rustc 1.101, voce 159) — tested in QEMU](#rust-in-the-64-bit-updates-rustc-and-its-std-installed-by-netupdate-compile-inside-ex-os-rustc-1101-voce-159--tested-in-qemu)
+- [LibreOffice converts its first document inside EX-OS; a library is loaded once whatever the path that names it (ld-exos.so, kernel 0.382, voce 144) — tested in QEMU](#libreoffice-converts-its-first-document-inside-ex-os-a-library-is-loaded-once-whatever-the-path-that-names-it-ld-exosso-kernel-0382-voce-144--tested-in-qemu)
+- [Symbolic and hard links on ext2 and ext4 disks, ln, and a syscall trace (kernel 0.382, ext4.mod 0.012, voce 144) — tested in QEMU](#symbolic-and-hard-links-on-ext2-and-ext4-disks-ln-and-a-syscall-trace-kernel-0382-ext4mod-0012-voce-144--tested-in-qemu)
 - [Unix sockets with a name, a kernel past 512 KB, the install image at 2.88 MB (kernel 0.382, voce 144) — tested in QEMU](#unix-sockets-with-a-name-a-kernel-past-512-kb-the-install-image-at-288-mb-kernel-0382-voce-144--tested-in-qemu)
 - [VirtualBox's VMSVGA and VMware's SVGA II with their 2D engine: vmsvga.drv (wserver 0.027, voce 155) — tested in QEMU](#virtualboxs-vmsvga-and-vmwares-svga-ii-with-their-2d-engine-vmsvgadrv-wserver-0027-voce-155--tested-in-qemu)
 - [netupdate installs the sound and network drivers a card needs, and says how to turn on the video one (netupdate 0.061, voce 157) — tested in QEMU](#netupdate-installs-the-sound-and-network-drivers-a-card-needs-and-says-how-to-turn-on-the-video-one-netupdate-0061-voce-157--tested-in-qemu)
@@ -307,6 +310,58 @@
 Entries are marked **tested** when the work has been verified running inside
 EX-OS, **to be tested** when the code is there but the proof that counts —
 the one on real hardware or on the real case — has not been done yet.
+
+### Rust in the 64-bit updates: rustc and its std installed by netupdate compile inside EX-OS (rustc 1.101, voce 159) — tested in QEMU
+
+- **Before**: rustc for EX-OS existed only on the tools CD; netupdate had no Rust to install.
+- **Now**: the 64-bit update server has the **rust** application: `rustc` (1.101, LLVM 23 inside)
+  and the std for x86_64-unknown-exos, 53 files. `rustc -O prog.rs -o prog` compiles and links with
+  the gcc of the tools; threads, panics, processes and procedural macros work. Rust at 32 bit
+  is queued (voce 159).
+- **Tested in QEMU**: tools/rust-exos/rustc-nativo/prova-nativo.sh — inside EX-OS `rustc -vV`
+  answers, a program is compiled and runs, a procedural macro is built as a .so and used, a
+  macro that panics ends in "proc macro panicked" and not in a crash. make tools64 and
+  make ARCH=x86_64 netinst64 put the [rust] application in the list.
+
+### LibreOffice converts its first document inside EX-OS; a library is loaded once whatever the path that names it (ld-exos.so, kernel 0.382, voce 144) — tested in QEMU
+
+- **Before**: `soffice --headless --convert-to pdf` started, read the file, recognised it as text and
+  gave up with "source file could not be loaded". The loader of shared libraries (ld-exos.so)
+  told a library already loaded from a new one by the text of its path: LibreOffice reaches
+  its own libraries both as `program/libsfxlo.so` and as `program/../program/libsfxlo.so`, so six
+  of them (libsfxlo, libcomphelper, libtklo, libfwklo, liblnglo, libsblo) were loaded twice,
+  each copy with its own variables — Writer put its document in one, the window loader looked
+  in the other. An exec also left the process with the old program's name (ps, /proc/self/exe).
+- **Now**: a library is recognised by its file (device and inode, as glibc does): one file,
+  one copy in memory, whatever path names it. exec gives the process the new program's name.
+  Inside EX-OS, at 64 bit, LibreOffice converts a text file to a PDF with the font embedded,
+  exit code 0. LibreOffice is not a package yet: the menu entries and the 32-bit build come next.
+- **Tested in QEMU**: tools/libreoffice-exos/prova.sh 64 — `--version` answers, the conversion
+  is done twice (the second under `traccia`), the PDF is read back from the disk image (one
+  page, the text right, Liberation Mono embedded); tools/prova-dl/prova-dl.sh at 32 and 64 bit
+  with a new check: the same library by a path with `..` gives the same handle.
+
+### Symbolic and hard links on ext2 and ext4 disks, ln, and a syscall trace (kernel 0.382, ext4.mod 0.012, voce 144) — tested in QEMU
+
+- **Before**: a symbolic link on a disk could not be opened ("operation not permitted"):
+  fontconfig's conf.d, made of links, read none of its rules, the `libfoo.so -> libfoo.so.1`
+  names of the ported libraries had to be copies, and an archive with links lost them. There
+  was no `ln`, `lstat` was `stat`, and `readlink` knew only /proc. A program that stopped without
+  saying why left no trace of the system calls it made.
+- **Now**: the kernel reads links made by Linux or by EX-OS, fast (target inside the inode) and
+  slow (target in a block), and follows them in every path, across disks, up to 40 (then
+  "too many links"). `rm`, `mv` and `rmdir` act on the link itself; `O_NOFOLLOW`, `lstat`,
+  `readlink`, `symlink`, `link`, `realpath` and the link type in `readdir` work as on Linux.
+  ext4.mod 0.012 writes symbolic links and hard links (`ln -s target name`, `ln file name2`);
+  FAT and the CD have none. `ls -l` shows `name -> target`. `tar` and Archivi save and restore
+  links, the symbolic ones last, so an archive cannot write outside the folder through one of
+  them. `rm -r` (0.002) and the desktop's Delete no longer go INTO a link to a folder and empty
+  the real one. `traccia command` writes on the serial line the system calls that failed
+  (`-t`: all of them), for the command and its children.
+- **Tested in QEMU**: tools/prova_collegamenti.sh 30 of 30 at 32 and 64 bit — links made by
+  Linux (fast, slow, to a folder, dangling, a loop, relative with `..`, to another disk), the
+  ones made in EX-OS, hard links, `rm -r` over a link, `tar` out and in, then e2fsck on the host:
+  the disk is clean. tools/prova_logo.sh (CD, installed disk, graphical login) at 32 and 64 bit.
 
 ### Unix sockets with a name, a kernel past 512 KB, the install image at 2.88 MB (kernel 0.382, voce 144) — tested in QEMU
 

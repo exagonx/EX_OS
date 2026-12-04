@@ -824,6 +824,18 @@ if [ -f /bin/grep ]; then
     if [ ! -f /lib/ld-exos.so ]; then
         echo "  ! Manca /lib/ld-exos.so: i programmi non partono. netupdate -check -yes"
     fi
+    # SYMBOLIC AND HARD LINKS (kernel 0.382, ext4.mod 0.012): rm before
+    # 0.002 follows a link to a folder and empties its target
+    if [ -f /bin/rm ]; then
+        /bin/rm -version | grep "0\.001" > /dev/null
+        if [ $? = 0 ]; then
+            echo "  ! rm e' di prima della 0.002: con i collegamenti simbolici, rm -r entra in"
+            echo "    un link a una cartella e la svuota. netupdate -check -yes, PRIMA di usare ln"
+        fi
+    fi
+    if [ ! -f /bin/ln ]; then
+        echo "  - Manca /bin/ln (collegamenti, kernel 0.382). netupdate -check -yes"
+    fi
 fi
 # ! THE CARDS (voce 157, netupdate 0.061, 4 December 2026): -check fetches
 # and installs the sound and network drivers a card wants, and says how to

@@ -1247,7 +1247,15 @@
  * FD_UNIX_PRESA, kernel/ipc/unixnome.c). A connection is a socketpair of
  * 0.358. LibreOffice's osl pipe (one office per user) wants them; so do Qt's
  * QLocalServer and MariaDB's socket. shutdown() of a unix end for real
- * (pipe_spegni): until 0.381 the libc said ENOTSOCK. */
+ * (pipe_spegni): until 0.381 the libc said ENOTSOCK.
+ * Also in 0.382: /dev/zero, /dev/random, /dev/urandom; Stage 2 loads the
+ * kernel above 1 MB; SYS_TRACCIA 295 (the syscalls of a process on the
+ * serial line, /bin/traccia); SYMBOLIC AND HARD LINKS (the user's choice:
+ * real links) - ext2/ext4 read them (ext2_link_primo, ext2_readlink), the
+ * VFS follows them in every path (segui_nl: across volumes, 40 at most,
+ * ELOOP), SYS_COLLEGAMENTO 296 (readlink, symlink, link, lstat), O_NOFOLLOW,
+ * DT_LNK in readdir; ext4.mod 0.012 writes them (write module ABI 7).
+ * exec gives the process the new program's name (it kept the parent's). */
 #define EXOS_VERSION    "0.382"
 
 /* Autore e contatto */

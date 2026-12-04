@@ -647,6 +647,7 @@ extern char **environ;
 struct stat;
 int         stat(const char *path, struct stat *st);
 int         lstat(const char *path, struct stat *st);           /* (0.382) fstatat */
+int         fstat(int fd, struct stat *st);                     /* libc_dl.c: a library's identity */
 struct stat64;
 int         lstat64(const char *path, struct stat64 *st);       /* (0.382) fstatat64 */
 ssize_t     readlink(const char *percorso, char *buf, size_t n);  /* realpath (0.382) */

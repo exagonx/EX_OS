@@ -559,6 +559,12 @@ static uint32_t cerca_voce(Ext2Mount *m, int mnt, const uint8_t *inode_dir,
     return 0;
 }
 
+/* (0.382) 1 when the last failed walk stopped on a symbolic link in the
+ * middle of the path: ext2_link_primo walks again only then, and a path
+ * that is simply missing (a library looked for along LD_LIBRARY_PATH)
+ * costs no second walk. */
+static int g_ris_su_link;
+
 /* Risolve un percorso assoluto interno al volume. Ritorna il numero di
  * inode e lascia l'inode in `out` (128 byte). 0 se non esiste. */
 static uint32_t risolvi_dal_disco(Ext2Mount *m, int mnt, const char *percorso,
@@ -566,6 +572,8 @@ static uint32_t risolvi_dal_disco(Ext2Mount *m, int mnt, const char *percorso,
 {
     uint32_t ino = INODE_RADICE;
     uint32_t i = 0;
+
+    g_ris_su_link = 0;
 
     if (leggi_inode(m, ino, out) != 0) return 0;
     if (percorso == NULL || percorso[0] != '/') return 0;
@@ -581,7 +589,10 @@ static uint32_t risolvi_dal_disco(Ext2Mount *m, int mnt, const char *percorso,
             /* Ogni segmento intermedio dev'essere una directory: senza
              * questo controllo "/file/altro" cercherebbe dentro i byte di
              * un file normale interpretandoli come voci di directory. */
-            if ((le16(out) & MODE_TIPO) != MODE_DIR) return 0;
+            if ((le16(out) & MODE_TIPO) != MODE_DIR) {
+                g_ris_su_link = (le16(out) & MODE_TIPO) == MODE_LINK;
+                return 0;
+            }
 
             ino = cerca_voce(m, mnt, out, percorso + inizio, len);
             if (ino == 0) return 0;
@@ -1105,8 +1116,11 @@ int ext2_link_primo(int mnt, const char *percorso, int ultimo, uint32_t *fine,
         return 1;
     }
 
-    /* It does not resolve: missing, or a link on the way. Walk it again and
-     * stop at the first link (the same steps as risolvi_dal_disco). */
+    /* It does not resolve: missing, or a link on the way. Only for the
+     * second, walk it again and stop at the first link (the same steps as
+     * risolvi_dal_disco; a failure is never cached, so the flag is the
+     * walk just done). */
+    if (!g_ris_su_link) return 0;
     if (leggi_inode(m, INODE_RADICE, inode) != 0) return ERR(EIO);
     i = 1;
     while (percorso[i]) {

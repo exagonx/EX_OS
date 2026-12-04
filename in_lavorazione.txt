@@ -10648,6 +10648,13 @@ tools/netinst/velocita tolto da netinst.
       cercava cargo in ~/.cargo (qui sta in ex_os/cross_build/nasi5deb/
       rust-macchina/cargo): corretto, costruzione lanciata il 4/12
       (~/ex_os/rustc-exos64.log), poi make tools64 e netinst64.
+      FATTO A 64 BIT (4/12 sera): costruzione finita (3 h 21 min), make
+      tools64 (rustc, std 52 file), make ARCH=x86_64 netinst64: [rust] con 53
+      file in app.txt. prova-nativo.sh (disco ora misurato sull'albero, i 900
+      MB fissi non bastavano piu'): rustc -vV, ciao.rs compilato e girato,
+      macro procedurale .so usata, macro rotta = "proc macro panicked".
+      DA FARE: provarlo installato da netupdate (serve il server pubblicato:
+      dopo il .253).
       IN CODA, il 32 bit: rustc dentro EX-OS non c'e' mai stato (@RUST-4).
       Serve: i686-unknown-exos come bersaglio interno di rustc
       (applica.py, come x86_64_unknown_exos.rs); panic=unwind con la
@@ -11279,6 +11286,53 @@ tools/netinst/velocita tolto da netinst.
       DOPO: LibreOffice a 32; pacchetti [python] [nss] e [libreoffice] (ICU,
       libharfbuzz-icu, fontconfig, libffi), verifiche di netupdate, icona e
       voce di menu.
+      4/12/2026 sera: non si ferma piu'. /dev/urandom (kernel 0.382),
+      fontconfig senza link (cp -L), poi i COLLEGAMENTI VERI (scelta
+      dell'utente: kernel 0.382, ext4.mod 0.012, ln, tools/prova_collegamenti.sh
+      30 su 30 a 32 e 64 bit, e2fsck pulito). /bin/traccia (SYS_TRACCIA) per
+      vedere le syscall. La conversione esce con "source file could not be
+      loaded": il file si legge (tipo riconosciuto, libswlo caricata), nessuna
+      syscall fallisce. Con SAL_LOG (framework sfx2 desktop unotools ucb
+      filter ricostruiti con ENABLE_SAL_LOG=TRUE) gli avvisi sono
+      "appuno.cxx:455 invalid type for Stream" e "frmload.cxx:401 model is
+      not based on SfxObjectShell": il modello di Writer non si ritrova fra
+      le SfxObjectShell (confronto di Reference, cioe' queryInterface) - DA
+      CAPIRE se e' l'unicita' dei simboli fra librerie in ld-exos.so
+      (dl_globale), la RTTI, o altro; prossimo passo una prova piccola con due
+      librerie e dynamic_cast/statics inline, e SAL_LOG anche su sw.
+      DA FARE (link): filemgr mostra un link a cartella come file (is_dir del
+      link): seguirlo per aprire, toglierlo come link.
+      4/12/2026 sera, 2: TROVATO. ld-exos.so caricava DUE VOLTE libsfxlo,
+      libcomphelper, libtklo, libfwklo, liblnglo, libsblo (program/... e
+      program/../program/...: dl_gia confrontava il testo del percorso);
+      ora dl_da_file riconosce il file da dev e inode (come glibc). Il
+      documento si apre; poi NSS_NoDB_Init falliva perche' la prova non
+      copiava libsoftokn3/libfreeblpriv3/libnssckbi (caricati con dlopen):
+      aggiunti a prova.sh. PROVATO 4/12 19:07: prova.sh 64 TUTTO A POSTO,
+      il PDF (una pagina, testo giusto, Liberation Mono incluso), codice 0.
+      PROSSIMI: LibreOffice a 32 bit; il pacchetto [libreoffice] (con le
+      librerie aperte con dlopen: NSS, e quelle dei DT_NEEDED); il gruppo
+      Ufficio nel menu; una prova con la finestra (Qt/ExWin, non headless).
+      NETINST64 (4/12 sera, con rust): mknetinst avvisa che base ha
+      exos/lib/libharfbuzz-icu.so.0, che vuole [harfbuzz] e libicuuc.so.79
+      (nessun pacchetto ha ICU): va nel pacchetto [libreoffice] o in uno
+      [icu] suo, non in base. E vlc: plugins/gui/libncurses_plugin.so vuole
+      libncurses.so.6, che nessun pacchetto ha - un [ncurses] condiviso o
+      togliere il plugin dal pacchetto vlc.
+      ANCHE: exec non cambiava il nome del processo (ps, /proc/self/exe,
+      traccia dicevano il programma di prima): sistemato in exec_con_argv.
+      Il nome e' di 32 byte (PROCESS_NAME_LEN) e /proc/self/exe lo legge:
+      un tetto fisso da togliere (percorso dell'eseguibile a parte, senza
+      limite) - VOCE NUOVA da mettere in coda.
+      PANIC RARO A 64 BIT (4/12 18:41, una volta, host carico: rust + make
+      a 32): #GP a RIP 0x133a05 (dentro sys_cpu_info, su una mov fra
+      registri: RIP falso), RBX = RBP = 5ac3a55a5ac3a55a (PILA_SEGNO: registri
+      ripresi da una pila mai scritta), RSP 0x10000020f10, RSI
+      0x10000020ff8, subito dopo PASSO 13d all'avvio del CD 64 col disco
+      ext2. 26 avvii uguali dopo (avvii.sh, Esc, 3 GB, KVM, qemu64): nessuno.
+      Mai visto prima nei log. Probabile corsa nel cambio di contesto o
+      nella creazione di un task; serve un modo di riprodurlo (carico
+      sull'host, piu' processori) prima di toccare il codice.
       SCELTE DELL'UTENTE (3/12/2026, domande-per-domani.txt): D17 i fili di un processo e dove dormono
       in /proc/PID (se non gonfia troppo il kernel), non un gdbserver; D23
       __unix__ nel GCC dopo LibreOffice, ma anche prima se serve.

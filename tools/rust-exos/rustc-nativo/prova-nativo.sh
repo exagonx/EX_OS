@@ -48,11 +48,14 @@ echo "albero: $(du -sh "$T" | cut -f1), std: $(ls "$L" | wc -l) file"
 
 IMG="$D/disco.img"
 rm -f "$IMG"
-qemu-img create -f raw "$IMG" 900M > /dev/null
+# ! THE DISK FROM THE TREE (4 December 2026): 900 MB fixed, and the tools
+# tree had grown to 1.7 GB - "Could not allocate block" and no test at all
+MB=$(( $(du -sm "$T" | cut -f1) * 13 / 10 + 128 ))
+qemu-img create -f raw "$IMG" "$((MB + 2))M" > /dev/null
 printf 'label: dos\nunit: sectors\n\nstart=2048, type=83, bootable\n' \
     | "$(command -v sfdisk || echo /sbin/sfdisk)" "$IMG" > /dev/null 2>&1
 "$(command -v mke2fs || echo /sbin/mke2fs)" -q -t ext2 -b 4096 -L rust -d "$T" \
-    -E offset=1048576 "$IMG" 898M
+    -E offset=1048576 "$IMG" "${MB}M"
 
 KVM=""; [ -w /dev/kvm ] && KVM="-enable-kvm"
 export EXOS_QEMU=qemu-system-x86_64 EXOS_ISTANZA=rustn EXOS_NO_FLOPPY=1 EXOS_RAM=2G

@@ -107,6 +107,7 @@ typedef struct DlTab { int n; void *v[]; } DlTab;
 typedef struct DlModulo {
     unsigned int     magia;
     char            *percorso;            /* malloc'd: no length limit */
+    unsigned long    dev, ino;            /* the file's identity (0 0 = unknown) */
     uintptr_t        base;                /* load bias: address = base + p_vaddr */
     void            *mappa;
     size_t           misura;
@@ -721,6 +722,9 @@ static void dl_libera(DlModulo *m)
     free(m);
 }
 
+static int  dl_debug(void);
+static void dl_debug_dici(const char *a, const char *b, const char *c);
+
 static DlModulo *dl_da_file(const char *percorso)
 {
     DlTestaElf    t;
@@ -734,9 +738,34 @@ static DlModulo *dl_da_file(const char *percorso)
     uintptr_t     rel = 0, jmp = 0, ia = 0, initf = 0;
     size_t        reln = 0, jmpn = 0, ian = 0;
     char         *origine;
+    unsigned long id_dev = 0, id_ino = 0;
 
     fd = open(percorso, O_RDONLY);
     if (fd < 0) return 0;
+    /* ! ONE FILE, ONE MODULE, WHATEVER THE PATH (4 December 2026), as glibc
+     * compares dev and inode: LibreOffice reaches its libraries as
+     * program/libsfxlo.so and program/../program/libsfxlo.so, the path text
+     * differed, the library was loaded TWICE with two sets of statics - Writer
+     * registered its document in one SfxApplication and the frame loader
+     * looked in the other ("model is not based on SfxObjectShell") */
+    {
+        struct stat st;
+        DlTab      *tt = dl_tab_leggi(&g_dlm_tab);
+
+        if (fstat(fd, &st) == 0 && st.st_ino != 0) {
+            for (i = 0; tt && i < tt->n; i++) {
+                DlModulo *x = (DlModulo *)tt->v[i];
+                if (x && (x->dev || x->ino) && x->dev == (unsigned long)st.st_dev &&
+                    x->ino == (unsigned long)st.st_ino) {
+                    close(fd);
+                    x->conta++;
+                    if (dl_debug()) dl_debug_dici("  gia' caricato come ", x->percorso, "");
+                    return x;
+                }
+            }
+            id_dev = (unsigned long)st.st_dev; id_ino = (unsigned long)st.st_ino;
+        }
+    }
     if (read(fd, &t, sizeof(t)) != (ssize_t)sizeof(t) || memcmp(t.e_ident, "\177ELF", 4) != 0) {
         close(fd); dl_dici("not an ELF file", percorso); return (DlModulo *)-1;
     }
@@ -765,6 +794,7 @@ static DlModulo *dl_da_file(const char *percorso)
     if (m) m->percorso = strdup(percorso);
     if (!m || !m->percorso) { free(m); free(f); close(fd); dl_dici("out of memory", percorso); return (DlModulo *)-1; }
     m->magia = DL_MOD_MAGIA;
+    m->dev = id_dev; m->ino = id_ino;
     /* ! THE KERNEL MAPS IT, FROM ITS CACHE (0.351): the read-only pages are
      * the same frames in every process, the writable ones our own copy.
      * Up to 0.350 the file was read here into anonymous pages, one copy of

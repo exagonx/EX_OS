@@ -120,14 +120,14 @@ Inside EX-OS the same manuals are in `/doc/manuali` (from the CD:
 
 ## Latest changes
 
+- [Rust in the 64-bit updates, compiling inside EX-OS](manuali/novita.md#rust-in-the-64-bit-updates-rustc-and-its-std-installed-by-netupdate-compile-inside-ex-os-rustc-1101-voce-159--tested-in-qemu) — *tested in QEMU*
+- [LibreOffice converts its first document inside EX-OS (64 bit)](manuali/novita.md#libreoffice-converts-its-first-document-inside-ex-os-a-library-is-loaded-once-whatever-the-path-that-names-it-ld-exosso-kernel-0382-voce-144--tested-in-qemu) — *tested in QEMU*
+- [Symbolic and hard links, ln, and a syscall trace (kernel 0.382)](manuali/novita.md#symbolic-and-hard-links-on-ext2-and-ext4-disks-ln-and-a-syscall-trace-kernel-0382-ext4mod-0012-voce-144--tested-in-qemu) — *tested in QEMU*
 - [Named unix sockets, a kernel past 512 KB, the install image at 2.88 MB](manuali/novita.md#unix-sockets-with-a-name-a-kernel-past-512-kb-the-install-image-at-288-mb-kernel-0382-voce-144--tested-in-qemu) — *tested in QEMU*
 - [VirtualBox VMSVGA with its 2D engine: vmsvga.drv](manuali/novita.md#virtualboxs-vmsvga-and-vmwares-svga-ii-with-their-2d-engine-vmsvgadrv-wserver-0027-voce-155--tested-in-qemu) — *tested in QEMU*
 - [netupdate installs the drivers your cards need](manuali/novita.md#netupdate-installs-the-sound-and-network-drivers-a-card-needs-and-says-how-to-turn-on-the-video-one-netupdate-0061-voce-157--tested-in-qemu) — *tested in QEMU*
 - [QEMU and VirtualBox screens at any size: bga.drv](manuali/novita.md#qemu-and-virtualbox-screens-at-any-size-without-a-reboot-bgadrv-kernel-0381-voce-155--tested-in-qemu) — *tested in QEMU*
 - [Power off through _PTS and _S5 with ACPICA (kernel 0.381)](manuali/novita.md#power-off-through-the-firmwares-own-methods-acpica-runs-_pts-and-_s5-kernel-0381-acpimod-0001-netupdate-0060-voce-149--tested-in-qemu) — *tested in QEMU*
-- [The test PC with a GeForce no longer freezes after an update; kernel.bin.old from the USB key](manuali/novita.md#the-test-pc-with-a-geforce-no-longer-freezes-after-an-update-back-to-the-previous-kernel-a-full-size-usb-key-no-white-flashes-at-the-login-kernel-0380-netupdate-0059-accesso-0003-exwinso-0042--tested-in-qemu-and-on-the-test-pc) — *tested in QEMU and on the test PC*
-- [Free and total space of the chosen disks in the file manager](manuali/novita.md#the-file-manager-shows-the-free-and-total-space-of-the-disks-you-choose-filemgr-0020-kernel-0379-voce-156--tested-in-qemu) — *tested in QEMU*
-- [Boot logo with a progress bar and the graphical login (kernel 0.378)](manuali/novita.md#the-boot-shows-the-ex-os-logo-with-a-progress-bar-then-a-graphical-login-kernel-0378-login-0009-accesso-0001-wserver-0025-netupdate-0058-voce-150--tested-in-qemu) — *tested in QEMU*
 
 All the others, newest first: [What's new](manuali/novita.md).
 
