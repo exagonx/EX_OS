@@ -55,8 +55,14 @@ fatte=""
 # voce 85, but they never reached the CD, and a VLC installed by netupdate
 # said "libQt5Widgets.so.5 ... not found", then libzstd, then libpng16. The
 # VLC tests copied them by hand, so nobody saw it.
+# ! ICU, NSS, NSPR, FONTCONFIG, SQLITE, LIBINTL, PYTHON AND PYTHON'S OWN
+# (libffi, gdbm, mpdecimal, readline, libuuid) - 5 December 2026, ExOffice:
+# built for months, linked by LibreOffice, and on no machine. The tests copied
+# them from the sysroot by hand (tools/libreoffice-exos/prova.sh), the same
+# trap as Qt's libpng above. libharfbuzz-icu went to [base] meanwhile.
 for NOME in zlib bzip2 xz lz4 zstd pcre2 fmt libpng freetype graphite harfbuzz openssl mariadb-connector-c mariadb-connector-cpp mariadb \
-        expat apr apr-util httpd php valkey nano ogg vorbis opus flac libvpx dav1d ffmpeg vlc mesa; do
+        expat apr apr-util httpd php valkey nano ogg vorbis opus flac libvpx dav1d ffmpeg vlc mesa \
+        icu nspr nss sqlite fontconfig libintl libffi gdbm mpdecimal readline libuuid python; do
     N=${EXOS_FUORI}/cross_build/$NOME-exos$BIT/exos
     if [ ! -d "$N/src/$NOME" ]; then
         manca "$NOME a $BIT bit" "tools/$NOME-exos/costruisci.sh $BIT"
@@ -100,10 +106,25 @@ for NOME in zlib bzip2 xz lz4 zstd pcre2 fmt libpng freetype graphite harfbuzz o
             find "$E/$d" -type d -empty -exec sh -c 'echo "EX-OS: this directory must exist (netupdate brings files only)" > "$1/.tieni"' _ {} \;
         fi
     done
+    # ICU's data (one file, the reduced set of tools/icu-exos): exos/share/icu,
+    # found through ICU_DATA (ExOffice's launcher sets it)
+    if [ -d "$N/share/icu" ]; then
+        mkdir -p "$E/share"; rm -rf "$E/share/icu"; cp -rp "$N/share/icu" "$E/share/"
+    fi
     rm -rf "$E/src/$NOME"
     cp -rp "$N/src/$NOME" "$E/src/"
     fatte="$fatte $NOME"
 done
+# fontconfig's configuration: built for /exwin/lib/fontconfig, but the tools
+# publish exos/ only - so exos/fontconfig, named by FONTCONFIG_PATH.
+# ! cp -L: conf.d is made of links, and the repository carries files
+FCI=${EXOS_FUORI}/cross_build/costruzione-fontconfig/exos$BIT/inst/exwin/lib/fontconfig
+if [ -f "$FCI/fonts.conf" ]; then
+    rm -rf "$E/fontconfig"; mkdir -p "$E/fontconfig"
+    cp -rL "$FCI/fonts.conf" "$FCI/conf.d" "$E/fontconfig/"
+else
+    manca "la configurazione di fontconfig a $BIT bit ($FCI)" "tools/fontconfig-exos/costruisci.sh $BIT"
+fi
 # Qt 5: /exos/qt5 (its prefix), the sources in exos/src/qt5
 Q=${EXOS_FUORI}/cross_build/qt5-exos$BIT/exos
 if [ -f "$Q/qt5/lib/libQt5Core.so.5" ] && [ -d "$Q/src/qt5" ]; then

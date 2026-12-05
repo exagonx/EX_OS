@@ -167,10 +167,12 @@ fi
 # grew past the fixed 90 s and the passwords were typed into it (the log
 # showed "mar" and "io" among the copied files); aspetta: of qemu_drive.py
 # waits for the question's text on the serial, as long as the copy takes.
+# mkfs too (5/12/2026): a 6 GB disk took longer than the fixed 180 s and
+# mount and install were typed into it; now its last line is awaited.
 EXOS_QEMU_EXTRA="-drive file=$IMG,format=raw,if=ide" \
     python3 tools/qemu_drive.py \
         "mkfs -t ${EXOS_FS:-ext2} -L exos hd0p1@4" \
-        "si@180" \
+        "si@1" "aspetta:creato su hd0p1@1800" \
         "mount hd0p1 /disk@10" \
         "install -t /disk@10" \
         "$LINGUA@2" \

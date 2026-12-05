@@ -1256,7 +1256,12 @@
  * ELOOP), SYS_COLLEGAMENTO 296 (readlink, symlink, link, lstat), O_NOFOLLOW,
  * DT_LNK in readdir; ext4.mod 0.012 writes them (write module ABI 7).
  * exec gives the process the new program's name (it kept the parent's). */
-#define EXOS_VERSION    "0.382"
+/* 0.382 -> 0.383 (voce 144, ExOffice): under traccia a fault the program
+ * catches with its own handler (SIGSEGV, SIGILL, SIGFPE, SIGTRAP, SIGBUS) is
+ * written on the serial line with its instruction and address - ExOffice's
+ * Writer window turned one into "Unspecified Application Error" and nothing
+ * said where. */
+#define EXOS_VERSION    "0.383"
 
 /* Autore e contatto */
 #define EXOS_AUTHOR     "Graziano Falcone"

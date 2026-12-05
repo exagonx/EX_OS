@@ -65,6 +65,12 @@ anche in mezzo a una parola:
   cp "appunti di ieri.txt" /disco
   gcc -D 'NOME="EX-OS"' prog.c
 
+Un `#` all'inizio di una parola commenta fino in fondo alla riga (dalla
+sh 0.021; prima solo a inizio riga):
+
+  grep x f.txt    # da qui in poi non conta
+  echo "#1" a#b $#          qui il # non e' a inizio parola: resta
+
 I caratteri jolly li espande la shell, prima di lanciare il comando:
 
   rm *.o                    tutti gli oggetti
@@ -694,7 +700,8 @@ esegue uno script in questa shell
   prova.sh                 un nome che finisce in .sh basta da solo
 
 Il file si cerca prima nella cartella in cui si e', poi nel PATH; se non
-c'e', lo dice. Dentro, una riga = un comando: `#` commenta una riga, `@`
+c'e', lo dice. Dentro, una riga = un comando: `#` commenta la riga, o da li' in fondo
+se sta all'inizio di una parola (sh 0.021), `@`
 davanti a un comando lo esegue senza stamparlo, `!silenced` da li' in poi
 nasconde i comandi, non il loro output.
 
@@ -763,6 +770,24 @@ virgolette per le chiamate che ne hanno uno; -N e' l'errore (2 = file
 non trovato, 13 = permesso negato...). Vanno solo sulla porta seriale
 (COM1, o il file di -serial in QEMU): le console restano pulite. Serve a
 capire perche' un programma portato si ferma senza dire perche'.
+Dal kernel 0.383 anche i segnali che il programma raccoglie da se'
+(SIGSEGV, SIGABRT...): "TRACCIA pid nome SEGNALE n codice ip=... indirizzo=...".
+
+[exoffice ufficio libreoffice writer calc impress]
+ExOffice, l'ufficio: LibreOffice per EX-OS (un pacchetto a parte)
+
+  netupdate -install:exoffice -yes   lo installa (circa 1,5 GB con Qt,
+                                     Python e le librerie; 1 GB di memoria)
+  Avvio > Ufficio                    ExOffice, Writer, Calc, Impress, Draw,
+                                     Base, Math
+  /exwin/app/exoffice/writer file.odt   da una console della scrivania
+  netupdate -remove:exoffice -yes    lo toglie, con le voci del menu
+
+La prima volta prepara il profilo in ~/.exoffice/profilo: qualche minuto.
+I messaggi vanno in ~/.exoffice/exoffice.log (quello di prima: .1).
+!! SI FERMA CON "Unspecified Application Error": manca qualcosa che vuole
+(netupdate -verifica:exoffice); il registro dice cosa, e dal 5/12/2026
+abort() scrive chi l'ha chiamata.
 
 [nice renice priorita]
 la priorita' di un comando o di un processo che gira

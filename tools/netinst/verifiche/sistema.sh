@@ -429,6 +429,12 @@ if [ -f /bin/sh ]; then
             echo "  - La shell e' di prima della 0.019: cat stampa solo il primo file."
             echo "    netupdate -check -yes"
         fi
+        # 0.021: '#' at a word start comments to the end of the line
+        /bin/sh -version | grep -e "0\.0[01][0-9]" -e "0\.020" > /dev/null
+        if [ $? = 0 ]; then
+            echo "  - La shell e' di prima della 0.021: un # in fondo a una riga non e'"
+            echo "    un commento, arriva al comando come argomento. netupdate -check -yes"
+        fi
     fi
 fi
 if [ -f /bin/dmesg ]; then
@@ -839,6 +845,19 @@ if [ -f /bin/grep ]; then
     fi
     if [ ! -f /bin/ln ]; then
         echo "  - Manca /bin/ln (collegamenti, kernel 0.382). netupdate -check -yes"
+    fi
+fi
+# ! EXOFFICE (voce 144, netupdate 0.062, 5 December 2026): seven entries in
+# the Ufficio group. A netupdate before 0.062 kept only the last menu line
+# of a package: ExOffice alone, without Writer, Calc and the others.
+if [ -f /exwin/app/exoffice/writer ]; then
+    if [ -f /bin/grep ]; then
+        grep "exwin/app/exoffice/writer" /exwin/lib/applicazioni.cfg > /dev/null
+        if [ $? != 0 ]; then
+            echo "  - ExOffice e' installato ma nel menu Ufficio mancano Writer, Calc..."
+            echo "    (netupdate prima della 0.062): netupdate -check -yes, poi"
+            echo "    netupdate -install:exoffice -yes"
+        fi
     fi
 fi
 # ! THE CARDS (voce 157, netupdate 0.061, 4 December 2026): -check fetches

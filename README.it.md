@@ -4,7 +4,7 @@
 
 **Scarica le ISO:** <http://exagonx.altervista.org/exos>
 
-**Versione:** 0.382
+**Versione:** 0.383
 **Autore:** Graziano Falcone <exagonx@hotmail.com>
 **Licenza:** GNU General Public License v2 (GPL-2.0)
 **Architettura:** x86 a 32 bit (dal Pentium MMX in su) e x86-64, dagli stessi sorgenti
@@ -120,14 +120,14 @@ Dentro EX-OS gli stessi manuali sono in `/doc/manuali` (dal CD:
 
 ## Ultime novità
 
+- [Commenti in fondo alla riga nella shell](manuali/novita.it.md#commenti-in-fondo-alla-riga-nella-shell-sh-0021--testato-in-qemu) — *testato in QEMU*
+- [ExOffice (LibreOffice per EX-OS) nel menu Ufficio, Writer in finestra](manuali/novita.it.md#exoffice-libreoffice-per-ex-os-nel-gruppo-ufficio-del-menu-avvio-writer-si-apre-in-una-finestra-della-scrivania-netupdate-0062-ld-exosso-kernel-0383-voce-144--testato-in-qemu) — *testato in QEMU*
 - [Rust negli aggiornamenti a 64 bit, compila dentro EX-OS](manuali/novita.it.md#rust-negli-aggiornamenti-a-64-bit-rustc-e-la-sua-std-installati-da-netupdate-compilano-dentro-ex-os-rustc-1101-voce-159--testato-in-qemu) — *testato in QEMU*
 - [LibreOffice converte il suo primo documento dentro EX-OS (64 bit)](manuali/novita.it.md#libreoffice-converte-il-suo-primo-documento-dentro-ex-os-una-libreria-si-carica-una-volta-sola-qualunque-sia-il-percorso-che-la-nomina-ld-exosso-kernel-0382-voce-144--testato-in-qemu) — *testato in QEMU*
 - [I collegamenti simbolici e fisici, ln e la traccia delle syscall (kernel 0.382)](manuali/novita.it.md#i-collegamenti-simbolici-e-fisici-sui-dischi-ext2-ed-ext4-ln-e-la-traccia-delle-syscall-kernel-0382-ext4mod-0012-voce-144--testato-in-qemu) — *testato in QEMU*
 - [I socket unix col nome, un kernel oltre 512 KB, l'installazione da 2,88 MB](manuali/novita.it.md#i-socket-unix-con-un-nome-un-kernel-oltre-i-512-kb-limmagine-dinstallazione-da-288-mb-kernel-0382-voce-144--testato-in-qemu) — *testato in QEMU*
 - [La VMSVGA di VirtualBox col motore 2D: vmsvga.drv](manuali/novita.it.md#la-vmsvga-di-virtualbox-e-la-svga-ii-di-vmware-col-loro-motore-2d-vmsvgadrv-wserver-0027-voce-155--testato-in-qemu) — *testato in QEMU*
 - [netupdate installa i driver che servono alle schede](manuali/novita.it.md#netupdate-installa-i-driver-audio-e-di-rete-che-servono-alle-schede-e-dice-come-accendere-quello-video-netupdate-0061-voce-157--testato-in-qemu) — *testato in QEMU*
-- [Lo schermo di QEMU e VirtualBox a qualunque misura: bga.drv](manuali/novita.it.md#lo-schermo-di-qemu-e-di-virtualbox-a-qualunque-misura-senza-riavviare-bgadrv-kernel-0381-voce-155--testato-in-qemu) — *testato in QEMU*
-- [Lo spegnimento con _PTS e _S5 grazie ad ACPICA (kernel 0.381)](manuali/novita.it.md#lo-spegnimento-con-i-metodi-del-bios-acpica-esegue-_pts-e-_s5-kernel-0381-acpimod-0001-netupdate-0060-voce-149--testato-in-qemu) — *testato in QEMU*
 
 Tutte le altre, dalla più recente: [Novità](manuali/novita.it.md).
 

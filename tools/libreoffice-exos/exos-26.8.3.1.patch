@@ -1,0 +1,1021 @@
+# tools/libreoffice-exos/exos-26.8.3.1.patch - LibreOffice 26.8.3.1 for EX-OS
+# (the clone libreoffice/, branch exos-26.8.3.1, on tag libreoffice-26.8.3.1).
+# Made with git diff HEAD plus the new files; apply with git apply at the
+# root of the 26.8.3.1 sources. Text before the first diff is ignored.
+
+diff --git a/Repository.mk b/Repository.mk
+index 3a9b342e6..dbc2d3cee 100644
+--- a/Repository.mk
++++ b/Repository.mk
+@@ -1051,7 +1051,7 @@ $(eval $(call gb_Helper_register_packages_for_install,ooo,\
+ 
+ $(eval $(call gb_Helper_register_packages_for_install,ooo_fonts,\
+ 	extras_fonts \
+-	$(if $(USING_X11)$(DISABLE_GUI)$(filter FONTCONFIG,$(BUILD_TYPE))$(filter ANDROID EMSCRIPTEN,$(OS)), \
++	$(if $(USE_HEADLESS_CODE)$(USING_X11)$(DISABLE_GUI)$(filter FONTCONFIG,$(BUILD_TYPE))$(filter ANDROID EMSCRIPTEN,$(OS)), \
+ 		postprocess_fontconfig) \
+ 	$(call gb_Helper_optional,MORE_FONTS,\
+ 		fonts_alef \
+diff --git a/RepositoryExternal.mk b/RepositoryExternal.mk
+index d417eed67..b0e6a16ff 100644
+--- a/RepositoryExternal.mk
++++ b/RepositoryExternal.mk
+@@ -2823,6 +2823,11 @@ $(call gb_LinkTarget_add_libs,$(1),\
+ 	-L$(gb_UnpackedTarball_workdir)/libtiff/libtiff/.libs -ltiff \
+ )
+ endif
++# EX-OS: the archive is built --enable-zlib (ZIP, PixarLog) and an archive
++# carries no NEEDED: whoever links it needs zlib too
++ifeq ($(OS),EXOS)
++$(call gb_LinkTarget__use_zlib,$(1))
++endif
+ $(call gb_LinkTarget_use_external_project,$(1),libtiff,full)
+ 
+ endef
+diff --git a/bridges/Library_cpp_uno.mk b/bridges/Library_cpp_uno.mk
+index 94f17f014..3005c52d0 100644
+--- a/bridges/Library_cpp_uno.mk
++++ b/bridges/Library_cpp_uno.mk
+@@ -72,7 +72,7 @@ endif
+ 
+ else ifeq ($(CPUNAME),INTEL)
+ 
+-ifneq ($(filter ANDROID DRAGONFLY FREEBSD LINUX NETBSD OPENBSD HAIKU,$(OS)),)
++ifneq ($(filter ANDROID DRAGONFLY EXOS FREEBSD LINUX NETBSD OPENBSD HAIKU,$(OS)),)
+ bridges_SELECTED_BRIDGE := gcc3_linux_intel
+ bridge_asm_objects := call
+ bridge_exception_objects := cpp2uno except uno2cpp
+@@ -178,7 +178,7 @@ bridge_exception_objects := except
+ 
+ else ifeq ($(CPUNAME),X86_64)
+ 
+-ifneq ($(filter ANDROID DRAGONFLY FREEBSD LINUX NETBSD OPENBSD HAIKU,$(OS)),)
++ifneq ($(filter ANDROID DRAGONFLY EXOS FREEBSD LINUX NETBSD OPENBSD HAIKU,$(OS)),)
+ bridges_SELECTED_BRIDGE := gcc3_linux_x86-64
+ bridge_asm_objects := call
+ bridge_noncallexception_noopt_objects := callvirtualmethod
+diff --git a/bridges/inc/vtablefactory.hxx b/bridges/inc/vtablefactory.hxx
+index 9afcb8370..271c938ff 100644
+--- a/bridges/inc/vtablefactory.hxx
++++ b/bridges/inc/vtablefactory.hxx
+@@ -31,7 +31,9 @@
+ /*See: http://people.redhat.com/drepper/selinux-mem.html*/
+ #if defined(LINUX) || defined(OPENBSD) || defined(FREEBSD) \
+     || defined(NETBSD) || defined(DRAGONFLY) || defined (ANDROID) \
+-    || defined(HAIKU)
++    || defined(HAIKU) || defined(EXOS)
++// EXOS: the gcc3_linux_* bridges are written for this variant; the arena of
++// anonymous RWX memory comes first, the double-mapped file only if it fails
+ #define USE_DOUBLE_MMAP
+ #endif
+ 
+diff --git a/config.sub b/config.sub
+index baf1512b3..fddf5aaf0 100644
+--- a/config.sub
++++ b/config.sub
+@@ -1754,7 +1754,7 @@ case $os in
+ 	     | os2* | vos* | palmos* | uclinux* | nucleus* | morphos* \
+ 	     | scout* | superux* | sysv* | rtmk* | tpf* | windiss* \
+ 	     | powermax* | dnix* | nx6 | nx7 | sei* | dragonfly* \
+-	     | skyos* | haiku* | rdos* | toppers* | drops* | es* \
++	     | skyos* | haiku* | exos* | rdos* | toppers* | drops* | es* \
+ 	     | onefs* | tirtos* | phoenix* | fuchsia* | redox* | bme* \
+ 	     | midnightbsd* | amdhsa* | unleashed* | emscripten* | wasi* \
+ 	     | nsk* | powerunix* | genode* | zvmoe* | qnx* | emx* | zephyr* \
+diff --git a/configure.ac b/configure.ac
+index f317d8727..f3d9540bf 100644
+--- a/configure.ac
++++ b/configure.ac
+@@ -1249,6 +1249,20 @@ linux-android*)
+     _os=Android
+     ;;
+ 
++exos*)
++    # EX-OS (exagonx/EX_OS): an ELF Unix with its own kernel and libc, no
++    # X11; the windows are ExWin's, through the Qt 5 port (qpa-exwin)
++    using_freetype_fontconfig=yes
++    using_x11=no
++    test_gtk3=no
++    test_gtk3_kde5=no
++    test_kf5=no
++    test_kf6=no
++    test_qt5=yes
++    test_qt6=no
++    _os=EXOS
++    ;;
++
+ haiku*)
+     using_freetype_fontconfig=yes
+     using_x11=no
+@@ -5559,6 +5573,30 @@ freebsd*)
+     esac
+     ;;
+ 
++exos*)
++    COM=GCC
++    GUIBASE=unx
++    RTL_OS=EXOS
++    OS=EXOS
++    P_SEP=:
++
++    case "$host_cpu" in
++    i*86)
++        CPUNAME=INTEL
++        RTL_ARCH=x86
++        PLATFORMID=exos_x86
++        ;;
++    x86_64)
++        CPUNAME=X86_64
++        RTL_ARCH=X86_64
++        PLATFORMID=exos_x86_64
++        ;;
++    *)
++        AC_MSG_ERROR([Unsupported host_cpu $host_cpu for host_os $host_os])
++        ;;
++    esac
++    ;;
++
+ haiku*)
+     COM=GCC
+     GUIBASE=haiku
+@@ -10190,7 +10228,7 @@ else
+               linux*aout*)
+                 objfmt='a.out'
+               ;;
+-              linux*)
++              linux* | exos*)
+                 case "$host_cpu" in
+                   x86_64)
+                     objfmt='ELF64'
+diff --git a/desktop/Executable_oosplash.mk b/desktop/Executable_oosplash.mk
+index 2808e0113..380a3f85b 100644
+--- a/desktop/Executable_oosplash.mk
++++ b/desktop/Executable_oosplash.mk
+@@ -31,7 +31,8 @@ endif
+ 
+ ifneq ($(DISABLE_GUI),TRUE)
+ 
+-ifneq ($(OS),WNT)
++# EXOS: no X11, splashx.c then draws nothing (USING_X11 is empty)
++ifneq ($(filter-out WNT EXOS,$(OS)),)
+ $(eval $(call gb_Executable_add_libs,oosplash,\
+     -lX11 \
+ ))
+diff --git a/external/boost/UnpackedTarball_boost.mk b/external/boost/UnpackedTarball_boost.mk
+index aa080dcd2..65047527e 100644
+--- a/external/boost/UnpackedTarball_boost.mk
++++ b/external/boost/UnpackedTarball_boost.mk
+@@ -38,6 +38,9 @@ boost_patches += 0001-Allow-fallthrough-of-Android-to-128-bit-float.patch.1
+ 
+ boost_patches += unreachable_code.patch.1
+ 
++# EX-OS: a POSIX system boost does not know, its generic unix branch
++boost_patches += exos.patch.0
++
+ $(eval $(call gb_UnpackedTarball_UnpackedTarball,boost))
+ 
+ $(eval $(call gb_UnpackedTarball_set_tarball,boost,$(BOOST_TARBALL)))
+diff --git a/external/box2d/UnpackedTarball_box2d.mk b/external/box2d/UnpackedTarball_box2d.mk
+index fa23b5b97..5a523b568 100644
+--- a/external/box2d/UnpackedTarball_box2d.mk
++++ b/external/box2d/UnpackedTarball_box2d.mk
+@@ -13,6 +13,7 @@ $(eval $(call gb_UnpackedTarball_set_tarball,box2d,$(BOX2D_TARBALL)))
+ 
+ $(eval $(call gb_UnpackedTarball_add_patches,box2d, \
+ 	external/box2d/wasm.patch \
++	external/box2d/nosse2.patch \
+ ))
+ 
+ # vim: set noet sw=4 ts=4:
+diff --git a/external/cairo/ExternalProject_cairo.mk b/external/cairo/ExternalProject_cairo.mk
+index 681544068..a7fa8d45f 100644
+--- a/external/cairo/ExternalProject_cairo.mk
++++ b/external/cairo/ExternalProject_cairo.mk
+@@ -99,7 +99,7 @@ $(call gb_ExternalProject_get_state_target,cairo,build) :
+ 			$(if $(debug),-Dstrip=false,-Dstrip=true) \
+ 			$(if $(filter -fsanitize=%,$(CC)),-Db_lundef=false) \
+ 			$(if $(filter TRUE,$(DISABLE_DYNLOADING)),-Ddefault_library=static,-Ddefault_library=shared) \
+-			$(if $(filter EMSCRIPTEN ANDROID iOS MACOSX,$(OS)),-Dxlib=disabled -Dxcb=disabled,$(if $(filter TRUE,$(DISABLE_GUI)),-Dxlib=disabled -Dxcb=disabled,-Dxlib=enabled -Dxcb=enabled)) \
++			$(if $(filter EMSCRIPTEN ANDROID iOS MACOSX EXOS,$(OS)),-Dxlib=disabled -Dxcb=disabled,$(if $(filter TRUE,$(DISABLE_GUI)),-Dxlib=disabled -Dxcb=disabled,-Dxlib=enabled -Dxcb=enabled)) \
+ 			$(if $(filter iOS,$(OS)),-Dquartz=enabled) \
+ 			$(if $(filter iOS,$(OS)),-Dfreetype=disabled,-Dfreetype=enabled -Dfontconfig=enabled) \
+ 			-Dgtk_doc=false -Dtests=disabled \
+diff --git a/external/curl/ExternalProject_curl.mk b/external/curl/ExternalProject_curl.mk
+index f31c671bb..808372297 100644
+--- a/external/curl/ExternalProject_curl.mk
++++ b/external/curl/ExternalProject_curl.mk
+@@ -51,7 +51,7 @@ $(call gb_ExternalProject_get_state_target,curl,build):
+ 			--disable-ldap --disable-ldaps --disable-manual --disable-pop3 \
+ 			--disable-rtsp --disable-smb --disable-smtp --disable-telnet  \
+ 			--disable-tftp  \
+-			$(if $(ENABLE_OPENSSL),--with-openssl$(if $(SYSTEM_OPENSSL),,="$(gb_UnpackedTarball_workdir)/openssl")) \
++			$(if $(ENABLE_OPENSSL),--with-openssl$(if $(SYSTEM_OPENSSL),,="$(gb_UnpackedTarball_workdir)/openssl"),--without-ssl) \
+ 			$(if $(filter iOS MACOSX,$(OS)),--with-apple-sectrust) \
+ 			$(if $(filter LINUX,$(OS)),--without-ca-bundle --without-ca-path) \
+ 			$(gb_CONFIGURE_PLATFORMS) \
+diff --git a/external/epoxy/Library_epoxy.mk b/external/epoxy/Library_epoxy.mk
+index 2c89f5ad3..4f25df42e 100644
+--- a/external/epoxy/Library_epoxy.mk
++++ b/external/epoxy/Library_epoxy.mk
+@@ -37,7 +37,7 @@ $(eval $(call gb_Library_add_generated_cobjects,epoxy,\
+ ))
+ else ifneq ($(filter iOS MACOSX,$(OS)),)
+ # nothing
+-else ifeq ($(OS),ANDROID)
++else ifneq ($(filter ANDROID EXOS,$(OS)),)
+ $(eval $(call gb_Library_add_generated_cobjects,epoxy,\
+ 	UnpackedTarball/epoxy/src/dispatch_egl \
+ 	UnpackedTarball/epoxy/src/egl_generated_dispatch \
+diff --git a/external/epoxy/UnpackedTarball_epoxy.mk b/external/epoxy/UnpackedTarball_epoxy.mk
+index 7dd319988..1dcde919f 100644
+--- a/external/epoxy/UnpackedTarball_epoxy.mk
++++ b/external/epoxy/UnpackedTarball_epoxy.mk
+@@ -33,6 +33,7 @@ $(eval $(call gb_UnpackedTarball_add_patches,epoxy, \
+     external/epoxy/epoxy.noegl.by.default.patch \
+     external/epoxy/clang-cl.patch \
+     external/epoxy/Wint-conversion.patch \
++    external/epoxy/epoxy.exos.patch \
+ ))
+ 
+ # vim: set noet sw=4 ts=4:
+diff --git a/external/libtiff/UnpackedTarball_libtiff.mk b/external/libtiff/UnpackedTarball_libtiff.mk
+index d799953be..d0e05a8ac 100644
+--- a/external/libtiff/UnpackedTarball_libtiff.mk
++++ b/external/libtiff/UnpackedTarball_libtiff.mk
+@@ -10,6 +10,7 @@
+ $(eval $(call gb_UnpackedTarball_UnpackedTarball,libtiff))
+ 
+ $(eval $(call gb_UnpackedTarball_set_tarball,libtiff,$(LIBTIFF_TARBALL)))
++$(eval $(call gb_UnpackedTarball_update_autoconf_configs,libtiff,config))
+ 
+ $(eval $(call gb_UnpackedTarball_add_patches,libtiff,\
+     external/libtiff/libtiff.linknolibs.patch \
+diff --git a/external/libwebp/UnpackedTarball_libwebp.mk b/external/libwebp/UnpackedTarball_libwebp.mk
+index 67f797157..23bbab6f9 100644
+--- a/external/libwebp/UnpackedTarball_libwebp.mk
++++ b/external/libwebp/UnpackedTarball_libwebp.mk
+@@ -10,6 +10,7 @@
+ $(eval $(call gb_UnpackedTarball_UnpackedTarball,libwebp))
+ 
+ $(eval $(call gb_UnpackedTarball_set_tarball,libwebp,$(LIBWEBP_TARBALL)))
++$(eval $(call gb_UnpackedTarball_update_autoconf_configs,libwebp))
+ 
+ $(eval $(call gb_UnpackedTarball_set_patchlevel,libwebp,0))
+ 
+diff --git a/external/mariadb-connector-c/StaticLibrary_mariadb-connector-c.mk b/external/mariadb-connector-c/StaticLibrary_mariadb-connector-c.mk
+index 8f1c98303..a750b6812 100644
+--- a/external/mariadb-connector-c/StaticLibrary_mariadb-connector-c.mk
++++ b/external/mariadb-connector-c/StaticLibrary_mariadb-connector-c.mk
+@@ -52,7 +52,7 @@ $(eval $(call gb_StaticLibrary_add_generated_cobjects,mariadb-connector-c,\
+ 	UnpackedTarball/mariadb-connector-c/libmariadb/ma_password \
+ 	UnpackedTarball/mariadb-connector-c/libmariadb/ma_pvio \
+ 	UnpackedTarball/mariadb-connector-c/libmariadb/secure/openssl \
+-	UnpackedTarball/mariadb-connector-c/plugins/auth/auth_gssapi_client \
++	$(if $(WITH_GSSAPI),UnpackedTarball/mariadb-connector-c/plugins/auth/auth_gssapi_client) \
+ 	UnpackedTarball/mariadb-connector-c/libmariadb/ma_stmt_codec \
+ 	UnpackedTarball/mariadb-connector-c/libmariadb/ma_string \
+ 	UnpackedTarball/mariadb-connector-c/libmariadb/ma_time \
+@@ -76,8 +76,8 @@ $(eval $(call gb_StaticLibrary_add_generated_cobjects,mariadb-connector-c,\
+ 		UnpackedTarball/mariadb-connector-c/plugins/auth/sspi_errmsg \
+ 		, \
+ 		UnpackedTarball/mariadb-connector-c/libmariadb/secure/openssl_crypt \
+-		UnpackedTarball/mariadb-connector-c/plugins/auth/gssapi_client \
+-		UnpackedTarball/mariadb-connector-c/plugins/auth/gssapi_errmsg \
++		$(if $(WITH_GSSAPI),UnpackedTarball/mariadb-connector-c/plugins/auth/gssapi_client) \
++		$(if $(WITH_GSSAPI),UnpackedTarball/mariadb-connector-c/plugins/auth/gssapi_errmsg) \
+ 	) \
+ ))
+ 
+diff --git a/external/mariadb-connector-c/UnpackedTarball_mariadb-connector-c.mk b/external/mariadb-connector-c/UnpackedTarball_mariadb-connector-c.mk
+index 7c72bd807..9d238f2e9 100644
+--- a/external/mariadb-connector-c/UnpackedTarball_mariadb-connector-c.mk
++++ b/external/mariadb-connector-c/UnpackedTarball_mariadb-connector-c.mk
+@@ -41,7 +41,7 @@ $(eval $(call gb_UnpackedTarball_set_post_action,mariadb-connector-c, \
+ 			extern struct st_mysql_client_plugin pvio_socket_client_plugin\; \
+ 			extern struct st_mysql_client_plugin caching_sha2_password_client_plugin\; \
+ 			extern struct st_mysql_client_plugin mysql_native_password_client_plugin\; \
+-			extern struct st_mysql_client_plugin_AUTHENTICATION auth_gssapi_client_client_plugin\; \
++			$(if $(WITH_GSSAPI),extern struct st_mysql_client_plugin_AUTHENTICATION auth_gssapi_client_client_plugin\;) \
+ 			$(if $(filter WNT,$(OS)), \
+ 				extern struct st_mysql_client_plugin pvio_shmem_client_plugin\; \
+ 				extern struct st_mysql_client_plugin pvio_npipe_client_plugin\; \
+@@ -51,7 +51,7 @@ $(eval $(call gb_UnpackedTarball_set_post_action,mariadb-connector-c, \
+ 			(struct st_mysql_client_plugin *)\&pvio_socket_client_plugin$(COMMA) \
+ 			(struct st_mysql_client_plugin *)\&caching_sha2_password_client_plugin$(COMMA) \
+ 			(struct st_mysql_client_plugin *)\&mysql_native_password_client_plugin$(COMMA) \
+-			(struct st_mysql_client_plugin *)\&auth_gssapi_client_client_plugin$(COMMA) \
++			$(if $(WITH_GSSAPI),(struct st_mysql_client_plugin *)\&auth_gssapi_client_client_plugin$(COMMA)) \
+ 			$(if $(filter WNT,$(OS)), \
+ 				(struct st_mysql_client_plugin *)\&pvio_shmem_client_plugin$(COMMA) \
+ 				(struct st_mysql_client_plugin *)\&pvio_npipe_client_plugin$(COMMA) \
+diff --git a/external/pdfium/Library_pdfium.mk b/external/pdfium/Library_pdfium.mk
+index 547f050f3..4be4f4e00 100644
+--- a/external/pdfium/Library_pdfium.mk
++++ b/external/pdfium/Library_pdfium.mk
+@@ -735,7 +735,7 @@ $(eval $(call gb_Library_add_generated_exception_objects,pdfium,\
+ ))
+ endif
+ 
+-ifneq (,$(filter LINUX FREEBSD OPENBSD,$(OS)))
++ifneq (,$(filter LINUX FREEBSD OPENBSD EXOS,$(OS)))
+ # fxge
+ $(eval $(call gb_Library_add_generated_exception_objects,pdfium,\
+     UnpackedTarball/pdfium/core/fxge/linux/fx_linux_impl \
+diff --git a/external/pdfium/UnpackedTarball_pdfium.mk b/external/pdfium/UnpackedTarball_pdfium.mk
+index 6870b702d..638d05843 100644
+--- a/external/pdfium/UnpackedTarball_pdfium.mk
++++ b/external/pdfium/UnpackedTarball_pdfium.mk
+@@ -13,6 +13,8 @@ pdfium_patches += build.patch.1
+ pdfium_patches += c++20-comparison.patch
+ 
+ pdfium_patches += freebsd.patch
++# EX-OS: a POSIX system with Linux's font code, as FreeBSD
++pdfium_patches += exos.patch
+ 
+ pdfium_patches += system-abseil.diff
+ # expose this mapping information
+diff --git a/external/postgresql/ExternalProject_postgresql.mk b/external/postgresql/ExternalProject_postgresql.mk
+index fe1c7c0a5..fbcfd540e 100644
+--- a/external/postgresql/ExternalProject_postgresql.mk
++++ b/external/postgresql/ExternalProject_postgresql.mk
+@@ -57,6 +57,8 @@ postgresql_LDFLAGS  += \
+ 
+ endif
+ 
++# EXOS: a cross build wants zic or --with-system-tzdata; only libpq is built
++# below, which never reads the time zone files, so the path is never used
+ # note: as of 13.1, zlib is not needed by libpq
+ # passing MAKELEVEL=0 is required to find internal headers
+ 
+@@ -65,6 +67,7 @@ $(call gb_ExternalProject_get_state_target,postgresql,build) :
+ 	$(call gb_ExternalProject_run,build,\
+ 		$(gb_RUN_CONFIGURE) ./configure \
+ 			--without-readline \
++			$(if $(filter EXOS,$(OS)),--with-template=linux --with-system-tzdata=/usr/share/zoneinfo) \
+ 			--without-zlib \
+ 			--with-ldap \
+ 			$(gb_CONFIGURE_PLATFORMS) \
+diff --git a/external/redland/UnpackedTarball_raptor.mk b/external/redland/UnpackedTarball_raptor.mk
+index 8491e104c..167b18015 100644
+--- a/external/redland/UnpackedTarball_raptor.mk
++++ b/external/redland/UnpackedTarball_raptor.mk
+@@ -23,6 +23,7 @@ $(eval $(call gb_UnpackedTarball_add_patches,raptor,\
+ 	external/redland/raptor/raptor-freebsd.patch.1 \
+ 	external/redland/raptor/raptor-msvc.patch.1 \
+ 	external/redland/raptor/raptor-emscripten.patch.1 \
++	external/redland/raptor/raptor-exos.patch.1 \
+ 	$(if $(filter-out WNT,$(OS)),external/redland/raptor/raptor-bundled-soname.patch.1) \
+ 	$(if $(filter ANDROID,$(OS)),external/redland/raptor/raptor-android.patch.1) \
+ 	external/redland/raptor/ubsan.patch \
+diff --git a/include/LibreOfficeKit/LibreOfficeKitInit.h b/include/LibreOfficeKit/LibreOfficeKitInit.h
+index 2192322c7..f7e7cfb51 100644
+--- a/include/LibreOfficeKit/LibreOfficeKitInit.h
++++ b/include/LibreOfficeKit/LibreOfficeKitInit.h
+@@ -20,7 +20,8 @@
+ 
+ #if defined(__linux__) || defined (__FreeBSD__) ||\
+     defined(_WIN32) || defined(__APPLE__) || defined (__NetBSD__) ||\
+-    defined (__sun) || defined(__OpenBSD__) || defined(__EMSCRIPTEN__)
++    defined (__sun) || defined(__OpenBSD__) || defined(__EMSCRIPTEN__) ||\
++    defined(__exos__)
+ 
+ #include <stdio.h>
+ #include <stdlib.h>
+diff --git a/include/osl/endian.h b/include/osl/endian.h
+index 00ad2352f..fc3ba55da 100644
+--- a/include/osl/endian.h
++++ b/include/osl/endian.h
+@@ -38,7 +38,7 @@ extern "C" {
+             || defined _M_MRX000 || defined _M_PPC || defined _M_ARM64
+ #       define OSL_LITENDIAN
+ #   endif
+-#elif defined ANDROID || defined LINUX || defined HAIKU
++#elif defined ANDROID || defined LINUX || defined HAIKU || defined EXOS
+ #   include <endian.h>
+ #   if __BYTE_ORDER == __LITTLE_ENDIAN
+ #       define OSL_LITENDIAN
+diff --git a/include/sal/alloca.h b/include/sal/alloca.h
+index 87df55c9f..e9899f611 100644
+--- a/include/sal/alloca.h
++++ b/include/sal/alloca.h
+@@ -24,7 +24,7 @@
+ #ifndef INCLUDED_SAL_ALLOCA_H
+ #define INCLUDED_SAL_ALLOCA_H
+ 
+-#if defined(__sun) || defined(LINUX) || defined(ANDROID) || defined(HAIKU) || defined(MACOSX)      \
++#if defined(__sun) || defined(LINUX) || defined(ANDROID) || defined(HAIKU) || defined(EXOS) || defined(MACOSX) \
+     || defined(IOS) || defined(__EMSCRIPTEN__)
+ 
+ #ifndef INCLUDED_ALLOCA_H
+diff --git a/include/sal/config.h b/include/sal/config.h
+index b2b71b262..0d2290fc7 100644
+--- a/include/sal/config.h
++++ b/include/sal/config.h
+@@ -48,7 +48,7 @@
+ #endif /* defined _WIN32 */
+ 
+ #if defined(__sun) || defined(LINUX) || defined(NETBSD) || defined(FREEBSD) || defined(OPENBSD)    \
+-    || defined(DRAGONFLY) || defined(ANDROID) || defined(HAIKU)
++    || defined(DRAGONFLY) || defined(ANDROID) || defined(HAIKU) || defined(EXOS)
+ #define SAL_UNX
+ #define SAL_DLLEXTENSION ".so"
+ #define SAL_EXEEXTENSION ""
+diff --git a/sal/osl/unx/backtraceapi.cxx b/sal/osl/unx/backtraceapi.cxx
+index 1a39af42a..aac8ad813 100644
+--- a/sal/osl/unx/backtraceapi.cxx
++++ b/sal/osl/unx/backtraceapi.cxx
+@@ -43,7 +43,7 @@ std::unique_ptr<sal::BacktraceState> sal::backtrace_get(sal_uInt32 maxDepth)
+     return std::unique_ptr<BacktraceState>(new BacktraceState{ b1, n });
+ }
+ 
+-#if OSL_DEBUG_LEVEL > 0 && (defined LINUX || defined MACOSX || defined FREEBSD || defined NETBSD || defined OPENBSD || defined(DRAGONFLY))
++#if OSL_DEBUG_LEVEL > 0 && (defined LINUX || defined EXOS || defined MACOSX || defined FREEBSD || defined NETBSD || defined OPENBSD || defined(DRAGONFLY))
+ // The backtrace_symbols() function is unreliable, it requires -rdynamic and even then it cannot resolve names
+ // of many functions, such as those with hidden ELF visibility. Libunwind doesn't resolve names for me either,
+ // boost::stacktrace doesn't work properly, the best result I've found is addr2line. Using addr2line is relatively
+diff --git a/sal/osl/unx/file.cxx b/sal/osl/unx/file.cxx
+index eaad16612..d577b47af 100644
+--- a/sal/osl/unx/file.cxx
++++ b/sal/osl/unx/file.cxx
+@@ -68,7 +68,7 @@
+ 
+ #include <vector>
+ 
+-#ifdef LINUX
++#if defined LINUX || defined EXOS
+ #include <sys/vfs.h>
+ // As documented by the kernel
+ constexpr decltype(std::declval<struct statfs>().f_type) SMB_SUPER_MAGIC = 0x517B;
+@@ -774,7 +774,7 @@ static void osl_file_adjustLockFlags(const OString& path, int *flags, sal_uInt32
+             *flags &= ~(O_EXLOCK | O_SHLOCK | O_NONBLOCK);
+         }
+     }
+-#elif defined(LINUX)
++#elif defined(LINUX) || defined(EXOS)
+     (void) flags;
+ 
+     /* get filesystem info */
+diff --git a/sal/osl/unx/file_volume.cxx b/sal/osl/unx/file_volume.cxx
+index a5b98aa58..c230358d1 100644
+--- a/sal/osl/unx/file_volume.cxx
++++ b/sal/osl/unx/file_volume.cxx
+@@ -49,7 +49,7 @@
+ #include <sys/statvfs.h>
+ #define  HAVE_STATFS_H
+ 
+-#elif defined(LINUX)
++#elif defined(LINUX) || defined(EXOS)
+ #include <sys/statfs.h>
+ #define  HAVE_STATFS_H
+ 
+@@ -147,7 +147,7 @@ oslFileError osl_getVolumeInformation( rtl_uString* ustrDirectoryURL, oslVolumeI
+ #   define OSL_detail_STATFS_IS_CASE_PRESERVING_FS(a)    (strcmp((a).f_fstypename, "msdos") != 0)
+ #endif /* NETBSD */
+ 
+-#if defined(LINUX)
++#if defined(LINUX) || defined(EXOS)
+ #   define OSL_detail_NFS_SUPER_MAGIC                 0x6969
+ #   define OSL_detail_SMB_SUPER_MAGIC                 0x517B
+ #   define OSL_detail_MSDOS_SUPER_MAGIC               0x4d44
+diff --git a/sal/osl/unx/mutex.cxx b/sal/osl/unx/mutex.cxx
+index afc35fbb8..96e477647 100644
+--- a/sal/osl/unx/mutex.cxx
++++ b/sal/osl/unx/mutex.cxx
+@@ -17,7 +17,7 @@
+  *   the License at http://www.apache.org/licenses/LICENSE-2.0 .
+  */
+ 
+-#if defined LINUX
++#if defined LINUX || defined EXOS
+ // to define __USE_UNIX98, via _XOPEN_SOURCE, enabling pthread_mutexattr_settype
+ #ifndef _GNU_SOURCE
+ #define _GNU_SOURCE 1
+diff --git a/sal/osl/unx/nlsupport.cxx b/sal/osl/unx/nlsupport.cxx
+index 9964d6e14..b637377d2 100644
+--- a/sal/osl/unx/nlsupport.cxx
++++ b/sal/osl/unx/nlsupport.cxx
+@@ -30,7 +30,7 @@
+ #include "nlsupport.hxx"
+ 
+ // these share a lot, so use one define
+-#if defined(LINUX) || defined(__EMSCRIPTEN__) || defined(__sun) || \
++#if defined(LINUX) || defined(EXOS) || defined(__EMSCRIPTEN__) || defined(__sun) || \
+     defined(FREEBSD) || defined(OPENBSD) || defined(DRAGONFLY) || defined(NETBSD)
+ #define LO_COMMON_NLS_ARCHS 1
+ #else
+@@ -282,7 +282,7 @@ static const Pair nl_language_list[] = {
+ /* XXX MS-874 is an extension to tis620, so this is not
+  * really equivalent */
+ 
+-#elif defined(LINUX) || defined(__EMSCRIPTEN__)
++#elif defined(LINUX) || defined(EXOS) || defined(__EMSCRIPTEN__)
+ 
+ #if !defined(CODESET)
+ #define CODESET _NL_CTYPE_CODESET_NAME
+diff --git a/sal/osl/unx/process.cxx b/sal/osl/unx/process.cxx
+index 7706541a3..20c18488c 100644
+--- a/sal/osl/unx/process.cxx
++++ b/sal/osl/unx/process.cxx
+@@ -796,7 +796,7 @@ void SAL_CALL osl_freeProcessHandle(oslProcess Process)
+     free(Process);
+ }
+ 
+-#if defined(LINUX)
++#if defined(LINUX) || defined(EXOS)
+ namespace {
+ 
+ struct osl_procStat
+@@ -1053,7 +1053,7 @@ oslProcessError SAL_CALL osl_getProcessInfo(oslProcess Process, oslProcessData F
+                 close(fd);
+         }
+ 
+-#elif defined(LINUX)
++#elif defined(LINUX) || defined(EXOS)
+ 
+         if ( (Fields & osl_Process_CPUTIMES) || (Fields & osl_Process_HEAPUSAGE) )
+         {
+diff --git a/sal/osl/unx/sockimpl.hxx b/sal/osl/unx/sockimpl.hxx
+index e455d0ec0..b96562dff 100644
+--- a/sal/osl/unx/sockimpl.hxx
++++ b/sal/osl/unx/sockimpl.hxx
+@@ -25,7 +25,7 @@
+ #include <sys/un.h>
+ #include <mutex>
+ 
+-#if defined(LINUX) || defined(FREEBSD) || defined(NETBSD)
++#if defined(LINUX) || defined(EXOS) || defined(FREEBSD) || defined(NETBSD)
+ #define CLOSESOCKET_DOESNT_WAKE_UP_ACCEPT 1
+ #endif
+ 
+diff --git a/sal/osl/unx/system.hxx b/sal/osl/unx/system.hxx
+index f349170ed..cfa5ad6e2 100644
+--- a/sal/osl/unx/system.hxx
++++ b/sal/osl/unx/system.hxx
+@@ -76,6 +76,23 @@
+ 
+ #endif
+ 
++#ifdef EXOS
++/* EX-OS: its libc follows Linux's interfaces (lib/include of exagonx/EX_OS) */
++#   include <pthread.h>
++#   include <sys/file.h>
++#   include <sys/ioctl.h>
++#   include <sys/uio.h>
++#   include <sys/un.h>
++#   include <netinet/tcp.h>
++#   include <dlfcn.h>
++#   include <endian.h>
++#   include <sys/time.h>
++#   define  IORESOURCE_TRANSFER_BSD
++#   define  IOCHANNEL_TRANSFER_BSD_RENO
++#   define  pthread_testcancel()
++#   define  NO_PTHREAD_PRIORITY
++#endif
++
+ #if defined(ANDROID)
+ #   include <pthread.h>
+ #   include <sys/file.h>
+@@ -231,7 +248,7 @@ int macxp_resolveAlias(char *path, int buflen);
+     !defined(__sun) && !defined(MACOSX) && \
+     !defined(OPENBSD) && !defined(DRAGONFLY) && \
+     !defined(IOS) && !defined(ANDROID) && \
+-    !defined(HAIKU) && !defined(__EMSCRIPTEN__)
++    !defined(HAIKU) && !defined(EXOS) && !defined(__EMSCRIPTEN__)
+ #   error "Target platform not specified!"
+ #endif
+ 
+diff --git a/sal/osl/unx/thread.cxx b/sal/osl/unx/thread.cxx
+index ac3869052..080bc3ac2 100644
+--- a/sal/osl/unx/thread.cxx
++++ b/sal/osl/unx/thread.cxx
+@@ -54,7 +54,7 @@
+ #include <emscripten/console.h>
+ #endif
+ 
+-#if defined LINUX && ! defined __FreeBSD_kernel__
++#if (defined LINUX && ! defined __FreeBSD_kernel__) || defined EXOS
+ #include <sys/syscall.h>
+ #endif
+ 
+@@ -539,7 +539,7 @@ void SAL_CALL osl_yieldThread()
+ void SAL_CALL osl_setThreadName(char const * name)
+ {
+     assert( name );
+-#if defined LINUX && ! defined __FreeBSD_kernel__
++#if (defined LINUX && ! defined __FreeBSD_kernel__) || defined EXOS
+     const int LINUX_THREAD_NAME_MAXLEN = 15;
+     if ( strlen( name ) > LINUX_THREAD_NAME_MAXLEN )
+         SAL_INFO( "sal.osl", "osl_setThreadName truncated thread name to "
+@@ -580,7 +580,7 @@ const auto HashSize = std::ssize(HashTable);
+ 
+ static std::mutex HashLock;
+ 
+-#if ! (defined LINUX && !defined __FreeBSD_kernel__)
++#if ! ((defined LINUX && !defined __FreeBSD_kernel__) || defined EXOS)
+ static oslThreadIdentifier LastIdent = 0;
+ #endif
+ 
+@@ -633,7 +633,7 @@ static oslThreadIdentifier insertThreadId (pthread_t hThread)
+ 
+         pEntry->Handle = hThread;
+ 
+-#if defined LINUX && ! defined __FreeBSD_kernel__
++#if (defined LINUX && ! defined __FreeBSD_kernel__) || defined EXOS
+ #if defined __GLIBC__ && (__GLIBC__ > 2 || (__GLIBC__ == 2 && __GLIBC_MINOR__ >= 30))
+         // gettid returns a pid_t, which POSIX defines to be a signed integer type; assume that all
+         // valid pid_t values on Linux are positive (zero is filtered out in the generic code
+diff --git a/sal/osl/unx/time.cxx b/sal/osl/unx/time.cxx
+index cf5473ff2..7a13c4b75 100644
+--- a/sal/osl/unx/time.cxx
++++ b/sal/osl/unx/time.cxx
+@@ -32,7 +32,7 @@
+ 
+ /* FIXME: detection should be done in configure script */
+ #if defined(MACOSX) || defined(IOS) || defined(FREEBSD) || defined(NETBSD) || \
+-    defined(LINUX) || defined(OPENBSD) || defined(DRAGONFLY)
++    defined(LINUX) || defined(EXOS) || defined(OPENBSD) || defined(DRAGONFLY)
+ #define STRUCT_TM_HAS_GMTOFF 1
+ 
+ #elif defined(__sun)
+diff --git a/solenv/gbuild/UnpackedTarball.mk b/solenv/gbuild/UnpackedTarball.mk
+index cfdb76861..9f594d42f 100644
+--- a/solenv/gbuild/UnpackedTarball.mk
++++ b/solenv/gbuild/UnpackedTarball.mk
+@@ -146,6 +146,9 @@ $(call gb_Helper_abbreviate_dirs,\
+ 		$(foreach confdir,$(UNPACKED_CONFIG_DIRS),\
+ 			cp -f $(SRCDIR)/config.guess $(SRCDIR)/config.sub $(confdir) && \
+ 		) \
++		$(if $(and $(filter EXOS,$(OS)),$(UNPACKED_CONFIG_DIRS)),\
++			$(SHELL) $(SRCDIR)/solenv/bin/libtool-exos.sh $(UNPACKED_CONFIG_DIRS) && \
++		) \
+ 		$(if $(UNPACKED_POST_ACTION),\
+ 			$(UNPACKED_POST_ACTION) && \
+ 		) \
+diff --git a/solenv/gbuild/platform/unxgcc.mk b/solenv/gbuild/platform/unxgcc.mk
+index 16601e83f..050333933 100644
+--- a/solenv/gbuild/platform/unxgcc.mk
++++ b/solenv/gbuild/platform/unxgcc.mk
+@@ -139,6 +139,7 @@ $(if $(call gb_LinkTarget__WantLock,$2), \
+ $(call gb_Helper_abbreviate_dirs,\
+ 	$(if $(call gb_LinkTarget__NeedsCxxLinker),$(or $(T_CXX),$(gb_CXX)) $(gb_CXX_LINKFLAGS),$(or $(T_CC),$(gb_CC))) \
+ 		$(if $(filter Library CppunitTest,$(TARGETTYPE)),$(gb_Library_TARGETTYPEFLAGS)) \
++		$(if $(filter Executable,$(TARGETTYPE)),$(gb_Executable_TARGETTYPEFLAGS)) \
+ 		$(T_LTOFLAGS) \
+ 		$(if $(SOVERSIONSCRIPT),-Wl$(COMMA)--soname=$(notdir $(1)) \
+ 			-Wl$(COMMA)--version-script=$(SOVERSIONSCRIPT)) \
+diff --git a/svl/Library_svl.mk b/svl/Library_svl.mk
+index f8fe1a073..1e07e2c60 100644
+--- a/svl/Library_svl.mk
++++ b/svl/Library_svl.mk
+@@ -21,7 +21,7 @@ $(eval $(call gb_Library_Library,svl))
+ 
+ $(eval $(call gb_Library_use_externals,svl,\
+     boost_headers \
+-    $(if $(filter LINUX MACOSX ANDROID iOS %BSD SOLARIS HAIKU,$(OS)), \
++    $(if $(filter LINUX MACOSX ANDROID iOS %BSD SOLARIS HAIKU EXOS,$(OS)), \
+         curl) \
+     fast_float \
+     icu_headers \
+diff --git a/unotools/Library_utl.mk b/unotools/Library_utl.mk
+index 9764cdc69..0db8b9bb8 100644
+--- a/unotools/Library_utl.mk
++++ b/unotools/Library_utl.mk
+@@ -20,6 +20,13 @@ $(eval $(call gb_Library_use_custom_headers,utl,\
+  officecfg/registry \
+ ))
+ 
++# EX-OS: bindtextdomain (resmgr.cxx) is in libintl, not in the libc as glibc
++ifeq ($(OS),EXOS)
++$(eval $(call gb_Library_add_libs,utl,\
++	-lintl \
++))
++endif
++
+ # in case UNO services are exported: declare location of component file
+ $(eval $(call gb_Library_set_componentfile,utl,unotools/util/utl,services))
+ 
+diff --git a/vcl/inc/qt5/QtInstance.hxx b/vcl/inc/qt5/QtInstance.hxx
+index 53b8112d3..55ae96351 100644
+--- a/vcl/inc/qt5/QtInstance.hxx
++++ b/vcl/inc/qt5/QtInstance.hxx
+@@ -40,6 +40,7 @@
+ 
+ SAL_WNODEPRECATED_DECLARATIONS_PUSH
+ #include <QtCore/QObject>
++#include <QtGui/qtguiglobal.h> // QT_CONFIG(opengl): EX-OS's Qt has none
+ SAL_WNODEPRECATED_DECLARATIONS_POP
+ 
+ #include <concepts>
+@@ -194,7 +195,7 @@ public:
+     CreateColorChooserDialog(weld::Window* pParent, vcl::ColorPickerMode eMode) override;
+ 
+ // so we fall back to the default abort, instead of duplicating it...
+-#ifndef __EMSCRIPTEN__
++#if !defined __EMSCRIPTEN__ && QT_CONFIG(opengl)
+     virtual OpenGLContext* CreateOpenGLContext() override;
+ #endif
+ 
+diff --git a/vcl/qt5/QtFrame.cxx b/vcl/qt5/QtFrame.cxx
+index 2ff3b4201..6671f9ecd 100644
+--- a/vcl/qt5/QtFrame.cxx
++++ b/vcl/qt5/QtFrame.cxx
+@@ -223,6 +223,13 @@ QWindow* QtFrame::windowHandle() const
+             pChild->setAttribute(Qt::WA_NativeWindow);
+             break;
+         case Platform::Other:
++            // EX-OS: Qt's "exwin" platform makes native windows, child ones
++            // too, like xcb; any other unknown platform is still fatal
++            if (QGuiApplication::platformName() == u"exwin")
++            {
++                pChild->setAttribute(Qt::WA_NativeWindow);
++                break;
++            }
+             std::abort();
+             break;
+     }
+diff --git a/vcl/qt5/QtInstance.cxx b/vcl/qt5/QtInstance.cxx
+index 8fec94a11..c0756809f 100644
+--- a/vcl/qt5/QtInstance.cxx
++++ b/vcl/qt5/QtInstance.cxx
+@@ -35,7 +35,9 @@
+ #include <QtInstanceWidget.hxx>
+ #include <QtMenu.hxx>
+ #include <QtObject.hxx>
++#if QT_CONFIG(opengl)
+ #include <QtOpenGLContext.hxx>
++#endif
+ #include <QtSalInstance.hxx>
+ #include <QtSalInstanceBuilderWrapper.hxx>
+ #if USE_HEADLESS_CODE
+@@ -338,9 +340,9 @@ QtInstance::QtInstance()
+             &QtInstance::colorSchemeChanged);
+ #endif
+ 
+-#ifndef __EMSCRIPTEN__
++#if !defined __EMSCRIPTEN__ && QT_CONFIG(opengl)
+     m_bSupportsOpenGL = true;
+-#elif !HAVE_EMSCRIPTEN_JSPI
++#elif defined __EMSCRIPTEN__ && !HAVE_EMSCRIPTEN_JSPI
+     ImplGetSVData()->maAppData.m_bUseSystemLoop = true;
+ #endif
+ }
+@@ -529,7 +531,7 @@ bool QtInstance::AnyInput(VclInputFlags nType)
+ 
+ void QtInstance::AddToRecentDocumentList(const OUString&, const OUString&, const OUString&) {}
+ 
+-#ifndef __EMSCRIPTEN__
++#if !defined __EMSCRIPTEN__ && QT_CONFIG(opengl)
+ OpenGLContext* QtInstance::CreateOpenGLContext() { return new QtOpenGLContext; }
+ #endif
+ 
+@@ -647,6 +649,10 @@ Platform QtInstance::GetPlatform() const
+         return Platform::WASM;
+     if (sPlatformName == u"windows")
+         return Platform::Windows;
++    // EX-OS's desktop: no enum value of its own, which would rebuild all of
++    // vcl's users; QtFrame::windowHandle knows it by name
++    if (sPlatformName == u"exwin")
++        return Platform::Other;
+ 
+     assert(false && "Unsupported qt VCL platform");
+     return Platform::Other;
+diff --git a/vcl/qt5/QtOpenGLContext.cxx b/vcl/qt5/QtOpenGLContext.cxx
+index c87ecf451..c8d027bc9 100644
+--- a/vcl/qt5/QtOpenGLContext.cxx
++++ b/vcl/qt5/QtOpenGLContext.cxx
+@@ -19,6 +19,11 @@
+ 
+ #include <sal/config.h>
+ 
++#include <QtGui/qtguiglobal.h>
++// A Qt without OpenGL (EX-OS's): QtInstance declares no OpenGL support,
++// and nothing of this is built
++#if QT_CONFIG(opengl)
++
+ #include <QtObject.hxx>
+ #include <QtOpenGLContext.hxx>
+ 
+@@ -161,3 +166,5 @@ void QtOpenGLContext::initWindow()
+     m_pWindow
+         = static_cast<QtObject*>(m_pChildWindow->ImplGetWindowImpl()->mpSysObj)->windowHandle();
+ }
++
++#endif // QT_CONFIG(opengl)
+diff --git a/external/boost/exos.patch.0 b/external/boost/exos.patch.0
+new file mode 100644
+index 000000000..395503eeb
+--- /dev/null
++++ b/external/boost/exos.patch.0
+@@ -0,0 +1,10 @@
++--- boost/config/detail/select_platform_config.hpp
+++++ boost/config/detail/select_platform_config.hpp
++@@ -97,6 +97,7 @@
++ 
++ #  if defined(unix) \
++       || defined(__unix) \
+++      || defined(__exos__) \
++       || defined(_XOPEN_SOURCE) \
++       || defined(_POSIX_SOURCE)
++ 
+diff --git a/external/box2d/nosse2.patch b/external/box2d/nosse2.patch
+new file mode 100644
+index 000000000..8a4e721fe
+--- /dev/null
++++ b/external/box2d/nosse2.patch
+@@ -0,0 +1,15 @@
++x86 without SSE2 (a 32-bit build for i586/Pentium MMX, as EX-OS's): the
++SSE2 path's intrinsics do not inline there ("target specific option
++mismatch"), so the scalar path
++
++--- box2d/src/core.h
+++++ box2d/src/core.h
++@@ -62,7 +62,7 @@
++ 	// note: I tried width of 1 and got no performance change
++ 	#define B2_SIMD_WIDTH 4
++ #else
++-	#if defined( B2_CPU_X86_X64 )
+++	#if defined( B2_CPU_X86_X64 ) && ( defined( __SSE2__ ) || defined( _M_X64 ) || ( defined( _M_IX86_FP ) && _M_IX86_FP >= 2 ) )
++ 		#if defined( BOX2D_AVX2 )
++ 			#define B2_SIMD_AVX2
++ 			#define B2_SIMD_WIDTH 8
+diff --git a/external/epoxy/epoxy.exos.patch b/external/epoxy/epoxy.exos.patch
+new file mode 100644
+index 000000000..644f7be26
+--- /dev/null
++++ b/external/epoxy/epoxy.exos.patch
+@@ -0,0 +1,14 @@
++--- src/dispatch_common.h
+++++ src/dispatch_common.h
++@@ -35,6 +35,11 @@
++ #define PLATFORM_HAS_EGL 1
++ #define PLATFORM_HAS_GLX 0
++ #define PLATFORM_HAS_WGL 0
+++#elif defined(__exos__)
+++/* EX-OS: Mesa with EGL and GLES, no X11 */
+++#define PLATFORM_HAS_EGL 1
+++#define PLATFORM_HAS_GLX 0
+++#define PLATFORM_HAS_WGL 0
++ #else
++ #define PLATFORM_HAS_GLX 1
++ #define PLATFORM_HAS_WGL 0
+diff --git a/external/pdfium/exos.patch b/external/pdfium/exos.patch
+new file mode 100644
+index 000000000..4965be5a7
+--- /dev/null
++++ b/external/pdfium/exos.patch
+@@ -0,0 +1,42 @@
++--- build/build_config.h.orig
+++++ build/build_config.h
++@@ -120,6 +120,8 @@
++ #define OS_ASMJS 1
++ #elif defined(__MVS__)
++ #define OS_ZOS 1
+++#elif defined(__exos__)
+++#define OS_EXOS 1
++ #else
++ #error Please add support for your platform in build/build_config.h
++ #endif
++@@ -142,7 +144,7 @@
++     defined(OS_FREEBSD) || defined(OS_IOS) || defined(OS_LINUX) ||   \
++     defined(OS_CHROMEOS) || defined(OS_MAC) || defined(OS_NETBSD) || \
++     defined(OS_OPENBSD) || defined(OS_QNX) || defined(OS_SOLARIS) || \
++-    defined(OS_ZOS)
+++    defined(OS_ZOS) || defined(OS_EXOS)
++ #define OS_POSIX 1
++ #endif
++ 
++--- core/fxge/cfx_fontmapper.cpp.orig
+++++ core/fxge/cfx_fontmapper.cpp
++@@ -41,7 +41,7 @@
++     {"ForteMT", "Forte"},
++ };
++ 
++-#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS) || defined(OS_ASMJS) || defined(OS_FREEBSD) || defined(OS_OPENBSD)
+++#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS) || defined(OS_ASMJS) || defined(OS_FREEBSD) || defined(OS_OPENBSD) || defined(OS_EXOS)
++ const char kNarrowFamily[] = "LiberationSansNarrow";
++ #elif BUILDFLAG(IS_ANDROID)
++ const char kNarrowFamily[] = "RobotoCondensed";
++--- core/fxge/linux/fx_linux_impl.cpp.orig
+++++ core/fxge/linux/fx_linux_impl.cpp
++@@ -18,7 +18,7 @@
++ #include "core/fxge/fx_font.h"
++ #include "core/fxge/systemfontinfo_iface.h"
++ 
++-#if !BUILDFLAG(IS_LINUX) && !BUILDFLAG(IS_CHROMEOS) && !defined(OS_ASMJS) && !defined(OS_FREEBSD) && !defined(OS_OPENBSD)
+++#if !BUILDFLAG(IS_LINUX) && !BUILDFLAG(IS_CHROMEOS) && !defined(OS_ASMJS) && !defined(OS_FREEBSD) && !defined(OS_OPENBSD) && !defined(OS_EXOS)
++ #error "Included on the wrong platform"
++ #endif
++ 
+diff --git a/external/redland/raptor/raptor-exos.patch.1 b/external/redland/raptor/raptor-exos.patch.1
+new file mode 100644
+index 000000000..7c4449474
+--- /dev/null
++++ b/external/redland/raptor/raptor-exos.patch.1
+@@ -0,0 +1,11 @@
++--- a/src/sort_r.h
+++++ b/src/sort_r.h
++@@ -28,7 +28,7 @@
++ #  define _SORT_R_BSD
++ #elif (defined _GNU_SOURCE || defined __gnu_hurd__ || defined __GNU__ || \
++        defined __linux__ || defined __MINGW32__ || defined __GLIBC__ || \
++-       defined __CYGWIN__ || defined __EMSCRIPTEN__)
+++       defined __CYGWIN__ || defined __EMSCRIPTEN__ || defined __exos__)
++ #  define _SORT_R_LINUX
++ #elif (defined _WIN32 || defined _WIN64 || defined __WINDOWS__)
++ #  define _SORT_R_WINDOWS
+diff --git a/solenv/bin/libtool-exos.sh b/solenv/bin/libtool-exos.sh
+new file mode 100755
+index 000000000..17c2e3637
+--- /dev/null
++++ b/solenv/bin/libtool-exos.sh
+@@ -0,0 +1,16 @@
++#!/bin/sh
++# EX-OS: libtool's code inside a generated configure does not know exos and
++# says "dynamic_linker=no" (static archives only). exos* goes where linux*
++# is, as tools/librerie-exos/comune.sh does for EX-OS's own ports.
++# Called by gb_UnpackedTarball_update_autoconf_configs with the config dirs.
++# every configure of the package: coinmp has one per part (Cbc/, Clp/...),
++# some with libtool 1.5 where the case is a bare linux*)
++find . "$@" -name configure -type f 2>/dev/null | sort -u | while read -r f; do
++    grep -q 'linux\* | exos\*' "$f" && continue
++    grep -q 'dynamic_linker' "$f" || continue
++    sed -i -E -e 's/^([ \t]*)linux\* \| (k\*bsd\*-gnu|gnu\*)/\1linux* | exos* | \2/' \
++        -e 's/^([ \t]*)gnu\* \| linux\* \| tpf\*/\1gnu* | linux* | exos* | tpf*/' \
++        -e 's/^([ \t]*)linux\*\)/\1linux* | exos*)/' "$f"
++    grep -q 'linux\* | exos\*' "$f" || { echo "$f: libtool did not learn exos" >&2; exit 1; }
++done || exit 1
++exit 0
+diff --git a/solenv/gbuild/platform/EXOS_INTEL_GCC.mk b/solenv/gbuild/platform/EXOS_INTEL_GCC.mk
+new file mode 100644
+index 000000000..cead0e264
+--- /dev/null
++++ b/solenv/gbuild/platform/EXOS_INTEL_GCC.mk
+@@ -0,0 +1,17 @@
++# -*- Mode: makefile-gmake; tab-width: 4; indent-tabs-mode: t -*-
++#
++# This file is part of the LibreOffice project.
++#
++# This Source Code Form is subject to the terms of the Mozilla Public
++# License, v. 2.0. If a copy of the MPL was not distributed with this
++# file, You can obtain one at http://mozilla.org/MPL/2.0/.
++#
++
++# The base CPU of 32-bit EX-OS is the Pentium MMX (no cmov, no SSE2), as
++# the system's own Makefile (CPU_BASE). Frame pointers: the 32-bit libgcc of
++# EX-OS is SJLJ, and backtrace() follows the chain of ebp (lib/libc_gnu.c).
++gb_COMPILEROPTFLAGS := -O2 -march=pentium-mmx -mtune=generic -fno-omit-frame-pointer
++
++include $(GBUILDDIR)/platform/exos.mk
++
++# vim: set noet sw=4 ts=4:
+diff --git a/solenv/gbuild/platform/EXOS_X86_64_GCC.mk b/solenv/gbuild/platform/EXOS_X86_64_GCC.mk
+new file mode 100644
+index 000000000..402bd9a91
+--- /dev/null
++++ b/solenv/gbuild/platform/EXOS_X86_64_GCC.mk
+@@ -0,0 +1,14 @@
++# -*- Mode: makefile-gmake; tab-width: 4; indent-tabs-mode: t -*-
++#
++# This file is part of the LibreOffice project.
++#
++# This Source Code Form is subject to the terms of the Mozilla Public
++# License, v. 2.0. If a copy of the MPL was not distributed with this
++# file, You can obtain one at http://mozilla.org/MPL/2.0/.
++#
++
++gb_COMPILEROPTFLAGS := -O2 -mtune=generic
++
++include $(GBUILDDIR)/platform/exos.mk
++
++# vim: set noet sw=4 ts=4:
+diff --git a/solenv/gbuild/platform/exos.mk b/solenv/gbuild/platform/exos.mk
+new file mode 100644
+index 000000000..72c0e321d
+--- /dev/null
++++ b/solenv/gbuild/platform/exos.mk
+@@ -0,0 +1,25 @@
++# -*- Mode: makefile-gmake; tab-width: 4; indent-tabs-mode: t -*-
++#
++# This file is part of the LibreOffice project.
++#
++# This Source Code Form is subject to the terms of the Mozilla Public
++# License, v. 2.0. If a copy of the MPL was not distributed with this
++# file, You can obtain one at http://mozilla.org/MPL/2.0/.
++#
++
++# EX-OS: ELF, GNU ld, shared objects loaded by /lib/ld-exos.so. Every symbol
++# of a library must be resolved when it is linked, as on Linux.
++gb_LinkTarget_LDFLAGS += -Wl,-z,defs
++
++include $(GBUILDDIR)/platform/unxgcc.mk
++
++# EX-OS: the start code that calls main is libexos_avvio.a, read at the end of
++# the link, not a crt1.o read first: a main living in a static library
++# (vclmain for gengal, canvasdemo...) was already passed over. Ask for it first.
++gb_Executable_TARGETTYPEFLAGS := -Wl,-u,main
++
++ifneq ($(ATOMIC_LIB),)
++gb_STDLIBS_CXX := $(ATOMIC_LIB)
++endif
++
++# vim: set noet sw=4 ts=4:

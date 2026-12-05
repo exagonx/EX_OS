@@ -69,6 +69,7 @@
 
 #include "kernel.h"
 #include "sched.h"
+#include "vga.h"
 #include "kmalloc.h"
 #include "paging.h"
 #include "syscall.h"
@@ -307,6 +308,36 @@ static int costruisci(Process *p, InterruptFrame *f, int sig,
  * dispatcher). 0: nothing caught it — or it is blocked, which for a fault
  * means it happened inside its own handler — and the caller kills as before.
  * ============================================================================= */
+static void tr_esa(uint64_t v)
+{
+    char b[17];
+    int  i = 0;
+
+    vga_solo_seriale('0'); vga_solo_seriale('x');
+    do { b[i++] = "0123456789abcdef"[v & 15]; v >>= 4; } while (v && i < 16);
+    while (i) vga_solo_seriale(b[--i]);
+}
+
+/* "TRACCIA pid nome SEGNALE sig codice ip=... indirizzo=...", the serial only */
+static void tr_segnale(Process *p, int sig, int32_t codice, uint64_t ip, uint32_t indirizzo)
+{
+    const char *s;
+
+    for (s = "TRACCIA "; *s; s++) vga_solo_seriale(*s);
+    tr_esa(p->pid);
+    vga_solo_seriale(' ');
+    for (s = p->name; *s; s++) vga_solo_seriale(*s);
+    for (s = " SEGNALE "; *s; s++) vga_solo_seriale(*s);
+    tr_esa((uint64_t)sig);
+    vga_solo_seriale(' ');
+    tr_esa((uint64_t)(uint32_t)codice);
+    for (s = " ip="; *s; s++) vga_solo_seriale(*s);
+    tr_esa(ip);
+    for (s = " indirizzo="; *s; s++) vga_solo_seriale(*s);
+    tr_esa(indirizzo);
+    vga_solo_seriale('\n');
+}
+
 int segnali_fault(InterruptFrame *f, int sig, int32_t codice, uint32_t indirizzo)
 {
     Process *p = proc_get_current();
@@ -318,6 +349,11 @@ int segnali_fault(InterruptFrame *f, int sig, int32_t codice, uint32_t indirizzo
 
     klog(LOG_DEBUG, "SEGNALI: PID %u, segnale %d a EIP=0x%08x (0x%08x)",
          p->pid, sig, FR_IP(f), indirizzo);
+    /* ! UNDER traccia, A FAULT THE PROGRAM CATCHES IS SAID TOO (0.383, 5
+     * December 2026): ExOffice's handler turned a SIGSEGV into "Unspecified
+     * Application Error" and abort(), and nothing anywhere said where the
+     * fault was. Only when traced: Firefox and Java take SIGSEGV on purpose. */
+    if (p->traccia) tr_segnale(p, sig, codice, (uint64_t)FR_IP(f), indirizzo);
     return 1;
 }
 

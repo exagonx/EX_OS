@@ -105,6 +105,10 @@ fi
 TIC=$HOSTB/inst/bin/tic
 INFOCMP=$HOSTB/inst/bin/infocmp
 
+# third-party code sees only POSIX names: EX-OS's own (and err() from
+# <stdlib.h>, which clashed with tset.c's static err) stay hidden
+SOLO=-DEXOS_SOLO_POSIX
+
 costruisci() {
     local BIT=$1 T CROSS ALTRO MARCH B OUT
     case $BIT in
@@ -120,7 +124,7 @@ costruisci() {
     ( cd "$B" && PATH="$CROSS/bin:$PATH" "$SRC/configure" \
         --host=$T --build="$("$SRC/config.guess")" --prefix=/exos \
         CC=$T-gcc CXX=$T-g++ AR=$T-ar RANLIB=$T-ranlib STRIP=$T-strip \
-        BUILD_CC=gcc BUILD_CPPFLAGS="-include wchar.h" CFLAGS="-O2 $MARCH" CXXFLAGS="-O2 $MARCH" \
+        BUILD_CC=gcc BUILD_CPPFLAGS="-include wchar.h" CFLAGS="-O2 $MARCH $SOLO" CXXFLAGS="-O2 $MARCH $SOLO" \
         --with-database="$LAVORO/terminfo.src" \
         --with-default-terminfo-dir=/exos/share/terminfo \
         --with-terminfo-dirs=/exos/share/terminfo \

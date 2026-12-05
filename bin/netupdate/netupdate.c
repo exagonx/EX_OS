@@ -71,7 +71,7 @@
 int fsync(int fd);   /* lib/libc.c; its prototype is in unistd.h, not libc.h */
 
 /* +0.001 a ogni modifica: `netupdate -version` la stampa. Vedi EX_VERSIONE. */
-EX_VERSIONE("netupdate", "0.061");   /* 0.061: -check looks at the cards - sound and network drivers installed, video instructions; -schede (voce 157); 0.060: the new kernel.cfg key acpi = 1 (voce 149, /dev/acpi.mod); 0.059: the width and height of a resolution from the card's list go to the new Stage 2 too; -kernel-precedente [PUNTO] swaps kernel.bin and kernel.bin.old and rewrites the boot map (the .253 frozen with 0.379); 0.058: <root=1> of the system menu into the user's (ExPackage, voce 152) */
+EX_VERSIONE("netupdate", "0.062");   /* 0.062: several menu lines per package (ExOffice: one per component in Ufficio), all put in and all taken away; 0.061: -check looks at the cards - sound and network drivers installed, video instructions; -schede (voce 157); 0.060: the new kernel.cfg key acpi = 1 (voce 149, /dev/acpi.mod); 0.059: the width and height of a resolution from the card's list go to the new Stage 2 too; -kernel-precedente [PUNTO] swaps kernel.bin and kernel.bin.old and rewrites the boot map (the .253 frozen with 0.379); 0.058: <root=1> of the system menu into the user's (ExPackage, voce 152) */
 
 /* =============================================================================
  * DUE ARCHITETTURE, DUE REPOSITORY (10 ottobre 2026)
@@ -557,8 +557,13 @@ typedef struct {
     char elenco[ELENCO_MAX];
     char elimpronta[IMPR_MAX];
     /* La voce nel menu di avvio della scrivania, scritta come una riga di
-     * /exwin/lib/applicazioni.txt: «Internet/Exilla | /percorso | /icona». */
-    char menu[MENU_MAX];
+     * /exwin/lib/applicazioni.txt: «Internet/Exilla | /percorso | /icona».
+     * (0.062) n_menu of them: ExOffice puts one per component in Ufficio.
+     * A netupdate before 0.062 keeps the LAST line, so the catalog puts the
+     * main program last. */
+    char (*menu)[MENU_MAX];
+    int  n_menu;
+    int  cap_menu;
     /* (0.055) The address types its program opens, if the user has no
      * program of their own for them: "http: https:". See tipi_scegli. */
     char tipi[MENU_MAX];
@@ -658,7 +663,7 @@ static void blocchi_libera(Pacchetto *v)
     int i;
 
     if (v == NULL) return;
-    for (i = 0; v[i].id[0]; i++) free(v[i].vuole);
+    for (i = 0; v[i].id[0]; i++) { free(v[i].vuole); free(v[i].menu); }
     free(v);
 }
 
@@ -719,7 +724,18 @@ static int blocchi_leggi(const char *percorso, Pacchetto **pv)
         if ((val = valore_se(r, "arcsrotolato")) != NULL) { p->arcsrotolato = atol(val); continue; }
         if ((val = valore_se(r, "elenco"))     != NULL) { copia_str(p->elenco, val, ELENCO_MAX); continue; }
         if ((val = valore_se(r, "elimpronta")) != NULL) { copia_str(p->elimpronta, val, IMPR_MAX); continue; }
-        if ((val = valore_se(r, "menu"))       != NULL) { copia_str(p->menu, val, MENU_MAX); continue; }
+        if ((val = valore_se(r, "menu")) != NULL) {
+            if (p->n_menu >= p->cap_menu) {
+                int   cap = p->cap_menu ? p->cap_menu * 2 : 2;
+                void *nuovo = realloc(p->menu, (size_t)cap * MENU_MAX);
+
+                if (nuovo == NULL) continue;
+                p->menu = (char (*)[MENU_MAX])nuovo;
+                p->cap_menu = cap;
+            }
+            copia_str(p->menu[p->n_menu++], val, MENU_MAX);
+            continue;
+        }
         if ((val = valore_se(r, "tipi"))       != NULL) { copia_str(p->tipi, val, MENU_MAX); continue; }
         if ((val = valore_se(r, "sempre"))   != NULL) {
             p->sempre = (val[0] == 's' || val[0] == 'S' || val[0] == '1');
@@ -1280,7 +1296,8 @@ static int comando_registro_crea(const char *albero)
          * doverlo sapere, e -remove non tocca la rete. */
         if (v[i].sempre)   fprintf(out, "sempre   = si\n");
         /* E `menu` per la stessa ragione: la voce va tolta insieme ai file. */
-        if (v[i].menu[0])  fprintf(out, "menu     = %s\n", v[i].menu);
+        for (k = 0; k < v[i].n_menu; k++)
+            fprintf(out, "menu     = %s\n", v[i].menu[k]);
         for (k = 0; k < v[i].n_vuole; k++)
             fprintf(out, "vuole    = %s\n", v[i].vuole[k]);
 
@@ -3717,7 +3734,8 @@ static void tipi_scegli(const Pacchetto *p)
     char       *buf, *nuovo;
     size_t      cap;
 
-    if (!p->tipi[0] || !menu_percorso(p->menu, prog, sizeof(prog)) || !esiste(prog, NULL)) return;
+    if (!p->tipi[0] || p->n_menu == 0
+        || !menu_percorso(p->menu[p->n_menu - 1], prog, sizeof(prog)) || !esiste(prog, NULL)) return;
     if ((buf = tipi_leggi_cfg()) == NULL) return;
     cap = strlen(buf) + strlen(p->tipi) * (strlen(prog) + 8) + 256;
     if ((nuovo = (char *)malloc(cap)) == NULL) { free(buf); return; }
@@ -3794,9 +3812,12 @@ static int menu_di_pacchetto(const char *path, Pacchetto *v, int n)
     char voce[PERC_MAX];
     int  i;
 
+    int  k;
+
     for (i = 0; i < n; i++)
-        if (v[i].menu[0] && menu_percorso(v[i].menu, voce, sizeof(voce)) && strcmp(voce, path) == 0)
-            return 1;
+        for (k = 0; k < v[i].n_menu; k++)
+            if (menu_percorso(v[i].menu[k], voce, sizeof(voce)) && strcmp(voce, path) == 0)
+                return 1;
     return 0;
 }
 
@@ -3853,12 +3874,13 @@ static void menu_allinea(const char *cat)
 {
     static Pacchetto *v = NULL;
     char   assoluto[PERC_MAX];
-    int    n = blocchi_leggi(cat, &v), i;
+    int    n = blocchi_leggi(cat, &v), i, k;
 
     for (i = 0; i < n; i++) {
-        if (v[i].menu[0] == '\0' || v[i].prova[0] == '\0') continue;
+        if (v[i].n_menu == 0 || v[i].prova[0] == '\0') continue;
         unisci(assoluto, sizeof(assoluto), "/", v[i].prova);
-        if (esiste(assoluto, NULL)) menu_metti(v[i].menu);
+        if (!esiste(assoluto, NULL)) continue;
+        for (k = 0; k < v[i].n_menu; k++) menu_metti(v[i].menu[k]);
     }
 }
 
@@ -6580,7 +6602,7 @@ static int comando_remove(const char *id)
     for (i = 0; i < nvia; i++) {
         Pacchetto *q = cerca(r, nr, via[i]);
 
-        if (q != NULL && q->menu[0]) { menu_togli(q->menu); tipi_togli(q->menu); }
+        for (k = 0; q != NULL && k < q->n_menu; k++) { menu_togli(q->menu[k]); tipi_togli(q->menu[k]); }
     }
 
     if (registro_togli(via, nvia) != 0) {

@@ -13,7 +13,8 @@
  *   - the PT_LOAD segments mapped by the kernel from its cache of shared
  *     objects (SYS_SO_MAPPA, kernel 0.351): the code is one copy for all;
  *   - DT_NEEDED, loaded first, searched in LD_LIBRARY_PATH, DT_RUNPATH /
- *     DT_RPATH (with $ORIGIN), then /lib, /exos/lib, /exwin/lib and the CD's;
+ *     DT_RPATH (with $ORIGIN), the loaders' DT_RPATH when there is no
+ *     DT_RUNPATH (DlCatena), then /lib, /exos/lib, /exwin/lib and the CD's;
  *   - the relocations: RELATIVE, 64/32, PC32, GLOB_DAT, JUMP_SLOT (bound at
  *     load: there is no lazy binding), IRELATIVE, and TLS DTPMOD/DTPOFF;
  *   - DT_INIT and DT_INIT_ARRAY in dependency order, DT_FINI_ARRAY at the
@@ -527,6 +528,74 @@ __attribute__((regparm(1))) void *___tls_get_addr(DlTlsIndice *ti) { return __tl
 /* --- loading ------------------------------------------------------------------------ */
 static DlModulo *dl_carica(const char *nome, const char *runpath, const char *origine);
 
+/* ! DT_RPATH IS INHERITED, DT_RUNPATH IS NOT (5 December 2026), as ld.so
+ * does: a library with RPATH and no RUNPATH that needs another one is also
+ * searched in the RPATHs of whoever loaded it, each with ITS $ORIGIN, up to
+ * the program. LibreOffice's libexslt and libetonyek carry the build
+ * machine's paths in RPATH and find libxml2.so.16 only through soffice.bin's
+ * $ORIGIN: without the chain ExOffice died at once with "libxml2.so.16:
+ * cannot open shared object file". One link per module being loaded, on the
+ * C stack: no cap, and loading is serialized by g_dl_lucchetto. */
+typedef struct DlCatena {
+    const char      *rpath;        /* its DT_RPATH; 0: none, or RUNPATH */
+    int              runpath;      /* it has DT_RUNPATH: no inheritance */
+    const char      *origine;
+    const char      *cerca;        /* its own RUNPATH or RPATH, whichever */
+    const DlDin     *din;          /* its DT_NEEDED, for the siblings below */
+    const char      *str;
+    struct DlCatena *su;           /* who loaded it */
+} DlCatena;
+static DlCatena *g_dl_catena;
+static DlCatena *g_dl_radice;       /* the program's link, kept for dlopen */
+
+/* DT_RPATH only when there is no DT_RUNPATH (which cancels it, as on Linux) */
+static void dl_anello(DlCatena *a, const DlDin *din, const char *str)
+{
+    const DlDin *d;
+
+    a->rpath = 0;
+    a->runpath = 0;
+    a->cerca = 0;
+    a->din = din;
+    a->str = str;
+    for (d = din; str && d->d_tag; d++) {
+        if (d->d_tag == 29) { a->runpath = 1; a->cerca = str + d->d_val; }
+        if (d->d_tag == 15) { a->rpath = str + d->d_val; if (!a->cerca) a->cerca = a->rpath; }
+    }
+    if (a->runpath) { a->rpath = 0; }
+}
+
+/* ! A SIBLING ALREADY THERE, AS ld.so's BREADTH-FIRST ORDER WOULD HAVE IT (5
+ * December 2026). ld.so maps all the DT_NEEDED of a library before going
+ * down into any of them, and then finds a name among the loaded ones whatever
+ * the paths. At 32 bit LibreOffice's libxslt, libexslt, libraptor... have a
+ * DT_RUNPATH of build-machine paths (no inheritance), and on Linux they get
+ * libxml2.so.16 because libxsltfilterlo, which needs both, mapped it through
+ * its $ORIGIN first. ld-exos goes depth-first; so, when a name is found
+ * nowhere, the loaders up the chain that list it among THEIR DT_NEEDED look
+ * for it with their own path - the file ld.so would already have loaded. */
+static DlModulo *dl_lista(const char *lista, const char *nome, const char *origine);
+
+static DlModulo *dl_fratello(const char *nome)
+{
+    DlCatena *c;
+
+    for (c = g_dl_catena ? g_dl_catena->su : 0; c; c = c->su) {
+        const DlDin *d;
+        int          elenca = 0;
+
+        for (d = c->din; c->str && d && d->d_tag && !elenca; d++)
+            if (d->d_tag == 1 && strcmp(c->str + d->d_val, nome) == 0) elenca = 1;
+        if (elenca) {
+            DlModulo *m = dl_lista(getenv("LD_LIBRARY_PATH"), nome, c->origine);
+            if (!m) m = dl_lista(c->cerca, nome, c->origine);
+            if (m) return m;
+        }
+    }
+    return 0;
+}
+
+
 /* ! A DT_NEEDED OF ld-exos.so IN A PROGRAM WITH libc.a (20 November 2026,
  * voce 105): since gcc -shared links -lc as on Linux, every library names the
  * shared libc. A static program has its libc inside and lends it through its
@@ -858,13 +927,26 @@ static DlModulo *dl_da_file(const char *percorso)
     origine = strdup(percorso);
     if (!origine) { dl_libera(m); dl_dici("out of memory", percorso); return (DlModulo *)-1; }
     { char *b = strrchr(origine, '/'); if (b) *b = 0; else strcpy(origine, "."); }
-    for (d = m->din; d->d_tag; d++) {
-        DlModulo *dm;
-        if (d->d_tag != 1) continue;                                               /* DT_NEEDED */
-        if (dl_libc_nominata(m->str + d->d_val)) continue;
-        dm = dl_carica(m->str + d->d_val, runpath, origine);
-        if (!dm) { free(origine); dl_libera(m); return (DlModulo *)-1; }             /* dlerror says it */
-        if (dl_dip_metti(m, dm) != 0) { free(origine); dl_libera(m); dl_dici("out of memory", percorso); return (DlModulo *)-1; }
+    {
+        DlCatena anello;
+
+        dl_anello(&anello, m->din, m->str);
+        anello.origine = origine;
+        anello.su = g_dl_catena;
+        g_dl_catena = &anello;
+        for (d = m->din; d->d_tag; d++) {
+            DlModulo *dm;
+            if (d->d_tag != 1) continue;                                           /* DT_NEEDED */
+            if (dl_libc_nominata(m->str + d->d_val)) continue;
+            dm = dl_carica(m->str + d->d_val, runpath, origine);
+            if (!dm || dl_dip_metti(m, dm) != 0) {
+                g_dl_catena = anello.su;
+                free(origine); dl_libera(m);
+                if (dm) dl_dici("out of memory", percorso);                        /* else dlerror says it */
+                return (DlModulo *)-1;
+            }
+        }
+        g_dl_catena = anello.su;
     }
     free(origine);
 
@@ -1039,7 +1121,13 @@ static DlModulo *dl_carica(const char *nome, const char *runpath, const char *or
     else {
         m = dl_lista(getenv("LD_LIBRARY_PATH"), nome, origine);
         if (!m) m = dl_lista(runpath, nome, origine);
+        if (!m && g_dl_catena && !g_dl_catena->runpath) {
+            DlCatena *c;                 /* the loaders' RPATHs, see DlCatena */
+            for (c = g_dl_catena->su; c && !m; c = c->su)
+                if (c->rpath) m = dl_lista(c->rpath, nome, c->origine);
+        }
         if (!m) m = dl_lista(dove, nome, origine);
+        if (!m) m = dl_fratello(nome);
     }
     if (m == (DlModulo *)-1) {
         if (dl_debug()) dl_debug_dici("non caricato ", nome, g_dl_errore ? ": errore sopra" : "");
@@ -1150,6 +1238,16 @@ void __exos_dl_avvio_programma(const char *argv0)
 #endif
 
     { char *b = strrchr(origine, '/'); if (b) *b = 0; else strcpy(origine, "."); }
+    {
+        /* the program: the root of the chain, kept for dlopen */
+        static DlCatena radice;
+
+        dl_anello(&radice, m->din, m->str);
+        radice.origine = strdup(origine);
+        radice.su = 0;
+        g_dl_catena = &radice;
+        g_dl_radice = &radice;
+    }
     for (d = m->din; d->d_tag; d++) {
         DlModulo *dm;
         if (d->d_tag != 1) continue;             /* DT_NEEDED */
@@ -1158,6 +1256,7 @@ void __exos_dl_avvio_programma(const char *argv0)
         if (!dm) dl_muori(argv0);
         if (dl_dip_metti(m, dm) != 0) { dl_dici("out of memory", argv0); dl_muori(argv0); }
     }
+    g_dl_catena = 0;
     free(origine);
     if (dl_finisci(0, m, (const DlRel *)rel, rel ? reln : 0,
                    (const DlRel *)jmp, jmp ? jmpn : 0) != 0)

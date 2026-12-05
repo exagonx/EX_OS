@@ -4027,8 +4027,60 @@ void quick_exit(int code)
 /* ! DEBOLE (30 settembre 2026): la libc.a e' un oggetto solo, quindi chi
  * ridefinisce abort — mozalloc di Firefox lo fa, per lasciare una traccia prima
  * di cadere — si scontrava con questa. Debole, vince la sua. */
-__attribute__((weak)) void abort(void)
+/* the ports' libc has them (libc_gnu.c); the system's static one may not */
+extern int  backtrace(void **buffer, int size) __attribute__((weak));
+extern void backtrace_symbols_fd(void *const *buffer, int size, int fd) __attribute__((weak));
+ssize_t write(int fd, const void *buf, size_t n);
+int raise(int sig);
+extern int dladdr(const void *indirizzo, void *info) __attribute__((weak));
+
+__attribute__((weak, noinline)) void abort(void)
 {
+    /* ! IT DIED IN SILENCE (5 December 2026): ExOffice's Writer window ended
+     * with 134 and not one word - no message, no handler, nothing to start
+     * from. Now, as POSIX and glibc: who called it, on stderr, with the
+     * stack when the libc has backtrace; then SIGABRT, unblocked, so the
+     * program's own handler runs (LibreOffice and Gecko write their crash
+     * report there); only if the process is still alive, the exit below. */
+    static volatile int dentro;
+    void *pila[24];
+    int   n = 0;
+
+    if (!dentro) {
+        static const char t[] = "abort(): il programma si ferma da solo. Chi l'ha chiamata:\n";
+
+        dentro = 1;
+        write(2, t, sizeof(t) - 1);
+        if (backtrace && backtrace_symbols_fd) n = backtrace(pila, 24);
+        if (n > 0) {
+            backtrace_symbols_fd(pila, n, 2);
+        } else {
+            /* no unwinder: at least the caller, by library and symbol */
+            struct { const char *fname; void *fbase; const char *sname; void *saddr; } d;
+            void *ip = __builtin_return_address(0);
+            char  riga[600];
+            int   l;
+
+            if (dladdr && dladdr(ip, &d) && d.fname) {
+                if (d.sname && d.saddr)
+                    l = snprintf(riga, sizeof(riga), "  %s(%s+0x%lx) [%p]\n", d.fname, d.sname,
+                                 (unsigned long)((char *)ip - (char *)d.saddr), ip);
+                else
+                    l = snprintf(riga, sizeof(riga), "  %s(+0x%lx) [%p]\n", d.fname,
+                                 (unsigned long)((char *)ip - (char *)d.fbase), ip);
+            } else {
+                l = snprintf(riga, sizeof(riga), "  [%p]\n", ip);
+            }
+            if (l > (int)sizeof(riga) - 1) l = (int)sizeof(riga) - 1;
+            write(2, riga, (size_t)(l > 0 ? l : 0));
+        }
+        {
+            sigset_t m = 1u << SIGABRT;
+
+            sigprocmask(SIG_UNBLOCK, &m, NULL);
+            raise(SIGABRT);
+        }
+    }
     /* ! _exit, NOT exit (16 October 2026): abort ends the process at once,
      * without atexit handlers and global destructors (POSIX). With exit(),
      * a program that aborts while holding a lock - Rust aborting in a panic,
@@ -12480,7 +12532,14 @@ void *dlopen(const char *nome, int flag)
     {
         int da = g_dl_n_da_avviare;     /* 0, unless dlopen from a constructor */
 
-        m = dl_carica(nome, 0, 0);
+        /* as ld.so: a name without '/' is also looked for in the program's
+         * RPATH, and the libraries it brings inherit from the program
+         * (DlCatena in libc_dl.c) */
+        DlCatena *r = g_dl_radice, *prima = g_dl_catena;
+
+        g_dl_catena = r;
+        m = dl_carica(nome, r ? r->rpath : 0, r ? r->origine : 0);
+        g_dl_catena = prima;
         if (!m) dl_lascia_coda(da);
         else if (dl_finisci(da, 0, 0, 0, 0, 0) != 0) m = 0;
     }

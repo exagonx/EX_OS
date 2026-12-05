@@ -20,9 +20,17 @@
 # cross_build/terze-parti/libreoffice/external, checked by LibreOffice
 # against the sha256 in download.lst.
 #
-# ! FOR NOW: Java and Python off (Python until tools/python-exos is done),
-# the help and the translations out (steps 6 of voce 144); the windows
+# ! FOR NOW: Java off, the help out (step 6 of voce 144); the windows
 # through the Qt 5 port (qpa-exwin).
+#
+# ! THE MENUS IN ITALIAN (the user, 5 December 2026: "ricostruisci in
+# italiano"): --with-lang=it, en-US always comes too. It wants the
+# translations submodule: from the release's signed archive
+# libreoffice-translations-<version>.tar.xz in $EXT/.. (236 MB; the git
+# submodule is gigabytes, and its shallow fetch died of a timeout on 5/12).
+# A translations/.git of its own, or LibreOffice's make runs `./g -f clone`.
+# EXOS_LO_LINGUE="it de fr" for more. exoffice picks the language from LANG
+# (Italian when it is C).
 #
 # ! PKG-CONFIG SEES ONLY EX-OS (1 December 2026): the first configure took
 # fontconfig and freetype from the host's /usr/include. PKG_CONFIG_LIBDIR is
@@ -107,6 +115,45 @@ unset PKG_CONFIG_PATH PKG_CONFIG_SYSROOT_DIR
 SYSI=$(env -u PKG_CONFIG_LIBDIR pkg-config --variable pc_system_includedirs pkg-config 2>/dev/null); SYSI=${SYSI:-/usr/include}
 SYSL=$(env -u PKG_CONFIG_LIBDIR pkg-config --variable pc_system_libdirs pkg-config 2>/dev/null); SYSL=${SYSL:-/usr/lib:/lib}
 export PKG_CONFIG_SYSTEM_INCLUDE_PATH=$SR/include:$SYSI PKG_CONFIG_SYSTEM_LIBRARY_PATH=$SR/lib:$SYSL
+LINGUE=${EXOS_LO_LINGUE:-it}
+# ! THE TRANSLATIONS WANT msgfmt ON THIS MACHINE (configure: "msgfmt not
+# found"): when the host has no GNU gettext, a native one from the archive
+# libintl-exos already uses (cross_build/terze-parti/gettext), the whole
+# tree (gettext-tools alone wants libtextstyle's headers from the top), in
+# cross_build/gettext-host.
+if ! command -v msgfmt > /dev/null; then
+    GH=$TC/gettext-host
+    if [ ! -x "$GH/inst/bin/msgfmt" ]; then
+        GA=$(ls "$TC"/terze-parti/gettext/gettext-*.tar.xz 2>/dev/null | sort -V | tail -1)
+        [ -n "$GA" ] || { echo "manca msgfmt: apt install gettext, o l'archivio in $TC/terze-parti/gettext"; exit 1; }
+        echo "=== msgfmt nativo da $(basename "$GA") ==="
+        rm -rf "$GH"; mkdir -p "$GH"
+        tar -xJf "$GA" -C "$GH" || exit 1
+        GS=$(ls -d "$GH"/gettext-*/ | head -1)
+        ( unset PKG_CONFIG_LIBDIR PKG_CONFIG_SYSTEM_INCLUDE_PATH PKG_CONFIG_SYSTEM_LIBRARY_PATH
+          cd "$GS" && ./configure --prefix="$GH/inst" --disable-shared --disable-java \
+              --disable-csharp --disable-nls --without-emacs --without-git --disable-libasprintf \
+              > "$GH/configura.log" 2>&1 && make -j"$(nproc)" > "$GH/costruisci.log" 2>&1 \
+              && make install > "$GH/installa.log" 2>&1 ) \
+            || { echo "gettext nativo non costruito: $GH/*.log"; exit 1; }
+    fi
+    # absolute: configure would record a bare "msgfmt" and the make has
+    # another PATH
+    export MSGFMT=$GH/inst/bin/msgfmt MSGUNIQ=$GH/inst/bin/msguniq
+fi
+if [ ! -d "$SRC/translations/source/${LINGUE%% *}" ]; then
+    LOV=$(sed -n 's/^AC_INIT(\[LibreOffice\],\[\([0-9.]*\)\].*/\1/p' "$SRC/configure.ac")
+    TR=$(dirname "$EXT")/libreoffice-translations-$LOV.tar.xz
+    [ -f "$TR" ] || { echo "manca $TR"; echo "    rimedio: wget https://download.documentfoundation.org/libreoffice/src/${LOV%.*}/$(basename "$TR") (e .asc) in $(dirname "$TR")"; exit 1; }
+    if command -v gpg > /dev/null && [ -f "$TR.asc" ]; then
+        gpg --verify "$TR.asc" "$TR" 2>&1 | grep -q "Good signature\|Firma valida" \
+            || echo "! la firma di $(basename "$TR") non si verifica (chiave della Document Foundation non importata?)"
+    fi
+    echo "=== le traduzioni da $(basename "$TR") ==="
+    rm -rf "$SRC/translations"; mkdir -p "$SRC/translations"
+    tar -xJf "$TR" -C "$SRC/translations" --strip-components=2 "libreoffice-$LOV/translations" || exit 1
+    git -C "$SRC/translations" init -q || exit 1
+fi
 cd "$OBJ" || exit 1
 export QT5DIR=$QTB
 "$SRC/autogen.sh" \
@@ -116,6 +163,7 @@ export QT5DIR=$QTB
     --with-external-tar="$EXT" \
     --enable-qt5 --disable-gtk3 --disable-kf5 --disable-qt6 --disable-kf6 \
     --without-java --enable-python=system --without-help --without-myspell-dicts \
+    --with-lang="$LINGUE" \
     --without-doxygen --disable-cups --disable-dbus --disable-gstreamer-1-0 \
     --disable-online-update --disable-skia --disable-odk --without-gssapi \
     --with-parallelism="$(nproc)" \

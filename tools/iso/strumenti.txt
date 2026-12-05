@@ -902,3 +902,215 @@ nota  = o in un processo solo, in primo piano: aggiungere -X (e & per lo sfondo)
 nota  =   /exos/apache2/bin/httpd -k stop -d /exos/apache2 -f conf/httpd-exos.conf
 nota  = conf/httpd-exos.conf: porta 80, htdocs, cgi-bin (mod_cgi, programmi compilati).
 nota  = Le pagine .php le esegue mod_php, dentro httpd (index.php vale come indice).
+
+
+# --- what ExOffice (LibreOffice for EX-OS) links, 5 December 2026 -----------
+# Built by tools/<name>-exos/costruisci.sh for months and on no machine: the
+# tests copied them from the sysroot. Each one is its own package now, so
+# anything else that wants them gets them the same way.
+
+[icu]
+nome  = ICU
+dice  = ICU 79.1: Unicode, lingue, ordinamenti, divisione del testo (e harfbuzz-icu)
+prova = lib/libicuuc.so.79
+mbyte = 28
+vuole = harfbuzz
+solo  = lib/libicuuc.a
+solo  = lib/libicuuc.so
+solo  = lib/libicuuc.so.79
+solo  = lib/libicui18n.a
+solo  = lib/libicui18n.so
+solo  = lib/libicui18n.so.79
+solo  = lib/libharfbuzz-icu.a
+solo  = lib/libharfbuzz-icu.so
+solo  = lib/libharfbuzz-icu.so.0
+file  = hb-icu.h
+solo  = include/unicode
+solo  = share/icu
+solo  = src/icu
+
+nota  = gcc prog.cpp -licuuc -licui18n   (i dati: ICU_DATA=/exos/share/icu)
+
+
+[nspr]
+nome  = NSPR
+dice  = NSPR 4.41: il livello di sistema di NSS
+prova = lib/libnspr4.so
+mbyte = 1
+solo  = lib/libnspr4.so
+solo  = lib/libplc4.so
+solo  = lib/libplds4.so
+solo  = include/nspr
+solo  = bin/nspr-config
+solo  = src/nspr
+
+
+[sqlite]
+nome  = SQLite
+dice  = SQLite 3.54.1: il database in un file (-lsqlite3)
+prova = lib/libsqlite3.so.0
+mbyte = 3
+solo  = lib/libsqlite3.a
+solo  = lib/libsqlite3.so
+solo  = lib/libsqlite3.so.0
+file  = sqlite3.h
+solo  = src/sqlite
+
+nota  = gcc prog.c -lsqlite3
+
+
+[nss]
+nome  = NSS
+dice  = NSS 3.134: certificati, firme e cifratura (certutil, modutil, pk12util)
+prova = lib/libnss3.so
+vuole = nspr
+vuole = sqlite
+mbyte = 7
+solo  = lib/libnss3.so
+solo  = lib/libnssutil3.so
+solo  = lib/libsmime3.so
+solo  = lib/libssl3.so
+solo  = lib/libsoftokn3.so
+solo  = lib/libfreebl3.so
+solo  = lib/libfreeblpriv3.so
+solo  = lib/libnssckbi.so
+solo  = include/nss
+solo  = bin/certutil
+solo  = bin/modutil
+solo  = bin/pk12util
+solo  = src/nss
+
+
+[fontconfig]
+nome  = Fontconfig
+dice  = Fontconfig 2.18.4: trova i caratteri per nome (la configurazione in /exos/fontconfig)
+prova = lib/libfontconfig.so.1
+vuole = freetype
+vuole = expat
+mbyte = 2
+solo  = lib/libfontconfig.a
+solo  = lib/libfontconfig.so
+solo  = lib/libfontconfig.so.1
+solo  = include/fontconfig
+solo  = fontconfig
+solo  = src/fontconfig
+
+nota  = FONTCONFIG_PATH=/exos/fontconfig per i programmi che la usano
+
+
+[libintl]
+nome  = libintl
+dice  = libintl: i messaggi tradotti (gettext)
+prova = lib/libintl.so.8
+mbyte = 1
+solo  = lib/libintl.a
+solo  = lib/libintl.so
+solo  = lib/libintl.so.8
+file  = libintl.h
+solo  = src/libintl
+
+
+[libffi]
+nome  = libffi
+dice  = libffi 3.8.2: chiamare funzioni conosciute solo a run time
+prova = lib/libffi.so.8
+mbyte = 1
+solo  = lib/libffi.a
+solo  = lib/libffi.so
+solo  = lib/libffi.so.8
+file  = ffi.h
+file  = ffitarget.h
+solo  = src/libffi
+
+
+[gdbm]
+nome  = GDBM
+dice  = GDBM 1.26: tabelle chiave-valore su file
+prova = lib/libgdbm.so.6
+mbyte = 1
+solo  = lib/libgdbm.a
+solo  = lib/libgdbm.so
+solo  = lib/libgdbm.so.6
+solo  = lib/libgdbm_compat.a
+solo  = lib/libgdbm_compat.so
+solo  = lib/libgdbm_compat.so.4
+file  = gdbm.h
+file  = dbm.h
+file  = ndbm.h
+solo  = src/gdbm
+
+
+[mpdecimal]
+nome  = mpdecimal
+dice  = mpdecimal 4.0.1: aritmetica decimale esatta
+prova = lib/libmpdec.so.4
+mbyte = 1
+solo  = lib/libmpdec.a
+solo  = lib/libmpdec.so
+solo  = lib/libmpdec.so.4
+file  = mpdecimal.h
+solo  = src/mpdecimal
+
+
+[readline]
+nome  = Readline
+dice  = GNU Readline 8.3: la riga di comando con la storia
+prova = lib/libreadline.so.8
+vuole = curses
+mbyte = 1
+solo  = lib/libreadline.a
+solo  = lib/libreadline.so
+solo  = lib/libreadline.so.8
+solo  = lib/libhistory.a
+solo  = lib/libhistory.so
+solo  = lib/libhistory.so.8
+solo  = include/readline
+solo  = src/readline
+
+
+[libuuid]
+nome  = libuuid
+dice  = libuuid 2.42.4: identificatori unici
+prova = lib/libuuid.so.1
+mbyte = 1
+solo  = lib/libuuid.a
+solo  = lib/libuuid.so
+solo  = lib/libuuid.so.1
+solo  = include/uuid
+solo  = src/libuuid
+
+
+[python]
+nome  = Python
+dice  = Python 3.15.2: l'interprete e la sua libreria (le macro di ExOffice)
+prova = bin/python3.15
+vuole = ssl
+vuole = zlib
+vuole = bzip2
+vuole = xz
+vuole = zstd
+vuole = expat
+vuole = sqlite
+vuole = libffi
+vuole = gdbm
+vuole = mpdecimal
+vuole = readline
+vuole = curses
+vuole = libuuid
+mbyte = 190
+solo  = bin/python3
+solo  = bin/python3.15
+solo  = bin/python3-config
+solo  = bin/python3.15-config
+solo  = bin/idle3
+solo  = bin/idle3.15
+solo  = bin/pydoc3
+solo  = bin/pydoc3.15
+solo  = lib/libpython3.15.so
+solo  = lib/libpython3.15.so.1.0
+solo  = lib/libpython3.so
+solo  = lib/python3.15
+solo  = include/python3.15
+solo  = src/python
+
+nota  = python3 prog.py

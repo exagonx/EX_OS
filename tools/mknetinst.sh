@@ -428,6 +428,61 @@ if [ -f "$EXBIRD_DIST/thunderbird" ] && [ -f "$EXBIRD_LANCIA" ]; then
     EXBIRD_MB=$(mb_di exbird)
 fi
 
+# --- ExOffice: LibreOffice for EX-OS, a package like Exbird (5 December 2026) ---
+#
+# ! NEVER IN THE BASE SYSTEM, AND NOT UNDER ITS OWN NAME: "LibreOffice" and its
+# logos are The Document Foundation's marks, the build is changed by us (the
+# user: "Chiamalo ExOffice"). The tree LibreOffice installs
+# (cross_build/libreoffice-obj<bit>/instdir) goes to exwin/app/exoffice with
+# the name changed in its data - ooName in share/registry/main.xcd, which
+# every %PRODUCTNAME of the interface reads, ProductKey in bootstraprc,
+# UpdateID in versionrc - and our pictures (tools/libreoffice-exos/icone.py:
+# the splash, the About and Start Center logos, the menu icons). No rebuild:
+# the name is data. Its own list (pacchetti/exoffice.txt), files over 16 MB in
+# pieces, every ELF stripped (the copies with symbols stay in cross_build).
+# The launcher (exwin/bin/exoffice) and six copies of it, one per component:
+# the program reads the component from its name.
+EXOFFICE_DIST="${EXOFFICE_DIST:-${EXOS_FUORI}/cross_build/libreoffice-obj32/instdir}"
+EXOFFICE_LANCIA=${EXOS_FUORI}/build/exoffice/exoffice
+if [ "$ARCH" = x86_64 ]; then
+    EXOFFICE_DIST="${EXOFFICE_DIST64:-${EXOS_FUORI}/cross_build/libreoffice-obj64/instdir}"
+    EXOFFICE_LANCIA=${EXOS_FUORI}/build-64/exwin/bin/exoffice
+fi
+EXOFFICE_DOVE=exwin/app/exoffice
+EXOFFICE_CI_E=no
+EXOFFICE_MB=0
+if [ -f "$EXOFFICE_DIST/program/soffice.bin" ] && [ -f "$EXOFFICE_LANCIA" ]; then
+    EXOFFICE_CI_E=si
+    E="$FUORI/file/$EXOFFICE_DOVE"
+    mkdir -p "$E" "$FUORI/pacchetti"
+    # user/ is the profile the tests left in the tree: everyone gets his own
+    ( cd "$EXOFFICE_DIST" && find . -path ./user -prune -o -type f -print0 \
+          | cpio -0 -pdm --quiet "$RADICE/$E" )
+    find "$E" -type f \( -name '*.so' -o -name '*.so.*' -o -name '*.bin' -o -name oosplash \) \
+        -exec strip {} \; 2> /dev/null
+    # the name, in the data
+    sed -i 's|<prop oor:name="ooName"><value>LibreOffice[A-Za-z]*</value>|<prop oor:name="ooName"><value>ExOffice</value>|' \
+        "$E/share/registry/main.xcd"
+    sed -i 's|^ProductKey=LibreOffice[A-Za-z]* |ProductKey=ExOffice |' "$E/program/bootstraprc"
+    sed -i 's|^UpdateID=LibreOffice[A-Za-z]*_|UpdateID=ExOffice_|' "$E/program/versionrc"
+    grep -q '<value>ExOffice</value>' "$E/share/registry/main.xcd" ||
+        { echo "! ExOffice: ooName non trovato in main.xcd"; exit 1; }
+    # the pictures
+    IC=$(mktemp -d)
+    python3 tools/libreoffice-exos/icone.py "$IC" > /dev/null || { echo "! ExOffice: icone.py"; exit 1; }
+    cp "$IC/intro.png" "$IC/intro-highres.png" "$E/program/"
+    cp "$IC"/shell/*.svg "$E/program/shell/"
+    for n in exoffice writer calc impress draw base math; do
+        cp "$IC/${n}_64.ico" "$IC/${n}_128.ico" "$E/"
+    done
+    rm -rf "$IC"
+    # the launcher and its copies
+    for n in exoffice writer calc impress draw base math; do
+        cp "$EXOFFICE_LANCIA" "$E/$n"
+    done
+    elenco_a_parte exoffice "$EXILLA_PEZZO" "$EXOFFICE_DOVE"
+    EXOFFICE_MB=$(mb_di exoffice)
+fi
 # --- i caratteri cinesi, giapponesi e coreani: [font-cjk], voluto da Exilla ---
 #
 # ! NOVANTATRE MEGABYTE DI CARATTERI NON VANNO SU OGNI MACCHINA: come Exilla,
@@ -574,6 +629,29 @@ CAT="$FUORI/catalogo.txt"
         echo "elenco = pacchetti/exbird.txt"
         echo "elimpronta = $(sha256sum "$FUORI/pacchetti/exbird.txt" | cut -d' ' -f1)"
         echo "menu   = Internet/Exbird (posta) | /$EXBIRD_DOVE/exbird | /$EXBIRD_DOVE/exbird_64.ico | ram=1024"
+    fi
+    if [ "$EXOFFICE_CI_E" = si ]; then
+        echo ""
+        echo "# --- ExOffice, l'ufficio: l'elenco dei suoi file sta a parte (vedi mknetinst.sh) ---"
+        echo "[exoffice]"
+        echo "nome   = ExOffice"
+        echo "dice   = L'ufficio di EX-OS (LibreOffice per EX-OS): testi, fogli, presentazioni, disegni; vuole almeno 1 GB di memoria"
+        echo "prova  = $EXOFFICE_DOVE/program/soffice.bin"
+        echo "mbyte  = $EXOFFICE_MB"
+        echo "elenco = pacchetti/exoffice.txt"
+        echo "elimpronta = $(sha256sum "$FUORI/pacchetti/exoffice.txt" | cut -d' ' -f1)"
+        # what its libraries link (DT_NEEDED, tools/libreoffice-exos/prova.sh)
+        for v in qt5 icu nss nspr sqlite fontconfig libintl python harfbuzz graphite freetype \
+                 libpng expat zlib bzip2 zstd ssl; do
+            echo "vuole  = $v"
+        done
+        # ! THE MAIN ONE LAST: a netupdate before 0.062 keeps only the last
+        # menu line, and that one must be the suite
+        for c in "Writer (testi):writer" "Calc (fogli di calcolo):calc" "Impress (presentazioni):impress" \
+                 "Draw (disegni):draw" "Base (database):base" "Math (formule):math" "ExOffice:exoffice"; do
+            echo "menu   = Ufficio/${c%%:*} | /$EXOFFICE_DOVE/${c##*:} | /$EXOFFICE_DOVE/${c##*:}_64.ico | ram=1024"
+        done
+        echo "tipi   = odt ott ods ots odp otp odg otg odb odf doc dot docx xls xlsx ppt pptx rtf csv"
     fi
     if [ "$FONT_CJK_CI_E" = si ]; then
         echo ""
@@ -768,6 +846,14 @@ if [ -s "$TEMP/archivi" ]; then
     while IFS='	' read -r id arcb arch srot; do
         echo "    $(printf '%-12s' "$id") $((arcb / 1024)) KB compresso, $((srot / 1024)) KB aperto"
     done < "$TEMP/archivi"
+fi
+if [ "$EXOFFICE_CI_E" = si ]; then
+    echo ""
+    echo "  ExOffice: $EXOFFICE_MB MB, $(grep -vc '^#' "$FUORI/pacchetti/exoffice.txt") file" \
+         "($(find "$FUORI/file/$EXOFFICE_DOVE" -name '*.p[0-9][0-9][0-9]' | wc -l) pezzi). Si installa con:  netupdate -install:exoffice"
+else
+    echo ""
+    echo "  ! SENZA EXOFFICE: manca $EXOFFICE_DIST/program/soffice.bin o $EXOFFICE_LANCIA (tools/libreoffice-exos)"
 fi
 if [ "$EXBIRD_CI_E" = si ]; then
     echo ""

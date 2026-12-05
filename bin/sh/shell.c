@@ -1151,7 +1151,7 @@ static void verbose_init(void)
  * supera i 256. Un nome che si puo' creare ed elencare ma non digitare e'
  * un nome irraggiungibile per meta'. */
 /* +0.001 a ogni modifica: `sh -version` la stampa. Vedi EX_VERSIONE in libc.h. */
-#define SH_VERSIONE  "0.020"   /* 0.020: from the CD, with the boot logo, the desktop as root after avvio.sh (voce 150); 0.019: cat prints every file it is given; 0.018: HOME = / becomes /root for root, bare cd goes to HOME (voce 132); 0.017: history and editing on a pty */
+#define SH_VERSIONE  "0.021"   /* 0.021: '#' at a word start comments to the end of the line; 0.020: from the CD, with the boot logo, the desktop as root after avvio.sh (voce 150); 0.019: cat prints every file it is given; 0.018: HOME = / becomes /root for root, bare cd goes to HOME (voce 132); 0.017: history and editing on a pty */
 
 
 /* ! LA RIGA DI `sh -c` NON E' UNA RIGA DIGITATA, e non puo' avere lo
@@ -3774,8 +3774,48 @@ static void esegui_lista(char *line)
 /* Esegue UNA riga com'e' stata digitata (o com'e' arrivata da `sh -c`).
  * Ritorna 0 normalmente, -1 se il comando era `exit` — che pero' non torna
  * mai da qui: sh_exit() termina il processo. */
+/* ! A COMMENT AT THE END OF A LINE (0.021): POSIX's '#' starts one at the
+ * beginning of a word, outside quotes, wherever the word is. Before, only a
+ * whole-line comment existed, and `grep x f  # why` handed "#" and "why" to
+ * grep as file names (netupdate's sistema.sh check of exwin.so did just
+ * that and lied about the version). $#, ${#v}, ${v#p}, a#b and "#" are not
+ * at a word start and stay. Inside $( ) it is left alone (no command
+ * substitution yet, but the day it comes a cut there would eat the closing
+ * paren). Returns the new length. */
+static int togli_commento(char *s)
+{
+    char *p = s, virg = 0;
+    int   inizio = 1, prof = 0;
+
+    for (; *p; p++) {
+        char c = *p;
+
+        if (virg) {
+            if (c == virg) virg = 0;
+            else if (c == '\\' && virg == '"' && p[1]) p++;
+            inizio = 0;
+            continue;
+        }
+        if (c == '\\' && p[1]) { p++; inizio = 0; continue; }
+        if (c == '\'' || c == '"') { virg = c; inizio = 0; continue; }
+        if (c == '$' && p[1] == '(') { prof++; p++; inizio = 1; continue; }
+        if (c == ')' && prof > 0) { prof--; inizio = 1; continue; }
+        if (c == '#' && inizio && prof == 0) {
+            while (p > s && (p[-1] == ' ' || p[-1] == '\t')) p--;
+            *p = '\0';
+            break;
+        }
+        inizio = (c == ' ' || c == '\t' || c == ';' || c == '&' || c == '|' ||
+                  c == '(' || c == ')' || c == '<' || c == '>');
+    }
+    while (*p) p++;
+    return (int)(p - s);
+}
+
 static int esegui_riga(char *line, int n)
 {
+    if (n <= 0) return 0;
+    n = togli_commento(line);
     if (n <= 0) return 0;
     esegui_lista(line);
     return 0;

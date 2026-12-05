@@ -11,6 +11,7 @@
 #include "qexwin.h"
 
 #include <QtCore/QSocketNotifier>
+#include <QtCore/QPointer>
 #include <QtCore/QTimer>
 #include <QtGui/QPainter>
 #include <QtGui/QWindow>
@@ -40,6 +41,52 @@ static QExwinIntegration *g_integrazione = nullptr;
 /* QT_EXWIN_DEBUG=1: every message of the server on stderr, and what it was
  * handed to (the way tools/qt5-exos/prova.sh found out what a click did) */
 static bool g_racconta = qEnvironmentVariableIntValue("QT_EXWIN_DEBUG") != 0;
+/* every WIN_EV_FUOCO "got": a "lost" waits to see whether one follows */
+static unsigned int g_attivazioni = 0;
+
+/* ! THE TITLE IN THE SERVER'S CODE PAGE (5 December 2026): wserver draws
+ * titles with font8x16, the PC's code page 437, and this sent UTF-8 - ExOffice's
+ * "Untitled 1 — Writer" came out as "Untitled 1 ΓÇö Writer". Each character
+ * goes to its CP437 byte; dashes and typographic quotes to their ASCII ones
+ * (as Exilla's nsWindow::SetTitle does); anything else '?'. */
+static const unsigned short g_cp437[128] = {
+    0x00C7, 0x00FC, 0x00E9, 0x00E2, 0x00E4, 0x00E0, 0x00E5, 0x00E7, 0x00EA, 0x00EB, 0x00E8, 0x00EF, 0x00EE, 0x00EC, 0x00C4, 0x00C5,
+    0x00C9, 0x00E6, 0x00C6, 0x00F4, 0x00F6, 0x00F2, 0x00FB, 0x00F9, 0x00FF, 0x00D6, 0x00DC, 0x00A2, 0x00A3, 0x00A5, 0x20A7, 0x0192,
+    0x00E1, 0x00ED, 0x00F3, 0x00FA, 0x00F1, 0x00D1, 0x00AA, 0x00BA, 0x00BF, 0x2310, 0x00AC, 0x00BD, 0x00BC, 0x00A1, 0x00AB, 0x00BB,
+    0x2591, 0x2592, 0x2593, 0x2502, 0x2524, 0x2561, 0x2562, 0x2556, 0x2555, 0x2563, 0x2551, 0x2557, 0x255D, 0x255C, 0x255B, 0x2510,
+    0x2514, 0x2534, 0x252C, 0x251C, 0x2500, 0x253C, 0x255E, 0x255F, 0x255A, 0x2554, 0x2569, 0x2566, 0x2560, 0x2550, 0x256C, 0x2567,
+    0x2568, 0x2564, 0x2565, 0x2559, 0x2558, 0x2552, 0x2553, 0x256B, 0x256A, 0x2518, 0x250C, 0x2588, 0x2584, 0x258C, 0x2590, 0x2580,
+    0x03B1, 0x00DF, 0x0393, 0x03C0, 0x03A3, 0x03C3, 0x00B5, 0x03C4, 0x03A6, 0x0398, 0x03A9, 0x03B4, 0x221E, 0x03C6, 0x03B5, 0x2229,
+    0x2261, 0x00B1, 0x2265, 0x2264, 0x2320, 0x2321, 0x00F7, 0x2248, 0x00B0, 0x2219, 0x00B7, 0x221A, 0x207F, 0x00B2, 0x25A0, 0x00A0
+};
+
+static void titolo_cp437(const QString &titolo, char *out, int max)
+{
+    int n = 0;
+
+    for (int i = 0; i < titolo.size() && n + 1 < max; i++) {
+        unsigned short u = titolo.at(i).unicode();
+        char c = '?';
+
+        if (u >= 32 && u < 127) {
+            c = (char)u;
+        } else if (u == 0x2013 || u == 0x2014 || u == 0x2212) {
+            c = '-';
+        } else if (u == 0x2018 || u == 0x2019) {
+            c = '\'';
+        } else if (u == 0x201C || u == 0x201D) {
+            c = '"';
+        } else if (u == 0x2026 && n + 3 < max) {
+            out[n++] = '.'; out[n++] = '.';
+            c = '.';
+        } else {
+            for (int k = 0; k < 128; k++)
+                if (g_cp437[k] == u) { c = (char)(0x80 + k); break; }
+        }
+        out[n++] = c;
+    }
+    out[n] = '\0';
+}
 
 /* every message to the server: with QT_EXWIN_DEBUG, the ones refused or slow
  * (a full mailbox makes ipc_send wait, then give up with -EBUSY) */
@@ -138,6 +185,18 @@ void QExwinIntegration::initialize()
 {
     m_notifica = new QSocketNotifier(FD_IPC, QSocketNotifier::Read, this);
     connect(m_notifica, &QSocketNotifier::activated, this, &QExwinIntegration::posta);
+    /* QT_EXWIN_DEBUG=1: who Qt gives the window and the keys to - the
+     * caret of a toolkit hangs on it, and nothing else says it */
+    if (g_racconta)
+        QTimer::singleShot(0, this, []() {
+            QObject::connect(qGuiApp, &QGuiApplication::focusWindowChanged, [](QWindow *f) {
+                fprintf(stderr, "exwin: finestra attiva %p\n", (void *)f);
+            });
+            QObject::connect(qGuiApp, &QGuiApplication::focusObjectChanged, [](QObject *o) {
+                fprintf(stderr, "exwin: fuoco a %s %p\n", o ? o->metaObject()->className() : "nessuno",
+                        (void *)o);
+            });
+        });
 }
 
 bool QExwinIntegration::hasCapability(QPlatformIntegration::Capability cap) const
@@ -446,9 +505,14 @@ void QExwinWindow::crea()
     c.larghezza = unsigned(qMax(1, g.width()));
     c.altezza = unsigned(qMax(1, g.height()));
     c.stile = WIN_ST_VISIBILE;
+    /* ! A POP-UP NEVER TAKES THE KEYS: Qt drives menus and lists from the
+     * active window (activePopupWidget), and a tooltip that took them left
+     * Calc stuck at "=s" under its own hint. */
     if (comparsa()) {
-        c.stile |= WIN_ST_COMPARSA | WIN_ST_SOPRA;
+        c.stile |= WIN_ST_COMPARSA | WIN_ST_SOPRA | WIN_ST_NO_FUOCO;
     } else {
+        if (window()->flags() & Qt::WindowDoesNotAcceptFocus)
+            c.stile |= WIN_ST_NO_FUOCO;
         c.stile |= WIN_ST_TITOLO | WIN_ST_BORDO | WIN_ST_CHIUDI;
         if (window()->minimumSize() != window()->maximumSize())
             c.stile |= WIN_ST_RIDIM;
@@ -457,8 +521,8 @@ void QExwinWindow::crea()
         if (window()->flags() & Qt::WindowStaysOnTopHint)
             c.stile |= WIN_ST_SOPRA;
     }
-    const QByteArray t = window()->title().toLocal8Bit();
-    strncpy(c.titolo, t.isEmpty() ? "Qt" : t.constData(), WIN_TITOLO_LEN - 1);
+    titolo_cp437(window()->title(), c.titolo, WIN_TITOLO_LEN);
+    if (!c.titolo[0]) strcpy(c.titolo, "Qt");
 
     unsigned int s = i->server();
     if (manda(s, WIN_MSG_CREA, &c, sizeof(c)) < 0)
@@ -486,6 +550,11 @@ void QExwinWindow::crea()
     WinRegione on = { m_id, 1, 0, 0, 0 };
     manda(s, WIN_MSG_TASTI, &on, sizeof(on));
     manda(s, WIN_MSG_PASSAGGIO, &on, sizeof(on));
+    /* who has the keys, from the server that knows (wserver 0.028): without
+     * it a window was active only when made, and after a dialog closed
+     * LibreOffice had the keys but no focus - and no text cursor */
+    if (!comparsa())
+        manda(s, WIN_MSG_FUOCO, &on, sizeof(on));
 
     const QRect nuova(int(r.x), int(r.y), int(r.larghezza), int(r.altezza));
     QPlatformWindow::setGeometry(nuova);
@@ -577,7 +646,7 @@ void QExwinWindow::setWindowTitle(const QString &title)
     WinTitolo t;
     memset(&t, 0, sizeof(t));
     t.id = m_id;
-    strncpy(t.titolo, title.toLocal8Bit().constData(), WIN_TITOLO_LEN - 1);
+    titolo_cp437(title, t.titolo, WIN_TITOLO_LEN);
     manda(i->server(), WIN_MSG_TITOLO, &t, sizeof(t));
 }
 
@@ -753,6 +822,24 @@ void QExwinWindow::evento(const void *p)
     case WIN_EV_CHIUDI:
         QWindowSystemInterface::handleCloseEvent(w);
         break;
+    case WIN_EV_FUOCO:
+        if (e->tasto) {
+            ++g_attivazioni;
+            QWindowSystemInterface::handleWindowActivated(w, Qt::ActiveWindowFocusReason);
+        } else {
+            /* ! NOT AT ONCE: the server says "lost" to one window and "got"
+             * to the next in the same breath; if the next one is ours too,
+             * a null activation in between would close LibreOffice's menus
+             * and drop its caret for nothing. A beat later, only if no
+             * window of ours got it meanwhile. */
+            const unsigned int prima = g_attivazioni;
+            QPointer<QWindow> chi(w);
+            QTimer::singleShot(50, [chi, prima]() {
+                if (g_attivazioni == prima && chi && QGuiApplication::focusWindow() == chi)
+                    QWindowSystemInterface::handleWindowActivated(nullptr, Qt::ActiveWindowFocusReason);
+            });
+        }
+        break;
     case WIN_EV_DISEGNA:
         QWindowSystemInterface::handleExposeEvent(w, QRect(QPoint(), geometry().size()));
         break;
@@ -875,10 +962,13 @@ void QExwinBackingStore::flush(QWindow *window, const QRegion &region, const QPo
     }
     if (g_racconta) {
         const QPoint c(m_immagine.width() / 2, m_immagine.height() / 2);
-        fprintf(stderr, "exwin: flush %d,%d %dx%d (zona %dx%d, immagine %dx%d) centro %08x\n",
-                fatto.x(), fatto.y(), fatto.width(), fatto.height(), z.width(), z.height(),
+        const QPoint q = fatto.center() + offset;
+        fprintf(stderr, "exwin: flush %p %d,%d %dx%d a %d,%d (zona %dx%d, immagine %dx%d) centro %08x qui %08x\n",
+                (void *)window, fatto.x(), fatto.y(), fatto.width(), fatto.height(),
+                window->geometry().x(), window->geometry().y(), z.width(), z.height(),
                 m_immagine.width(), m_immagine.height(),
-                m_immagine.isNull() ? 0u : m_immagine.pixel(c));
+                m_immagine.isNull() ? 0u : m_immagine.pixel(c),
+                m_immagine.isNull() || !m_immagine.rect().contains(q) ? 0u : m_immagine.pixel(q));
     }
     if (!fatto.isEmpty())
         w->aggiorna(fatto);

@@ -246,7 +246,11 @@ void   *memchr(const void *s, int c, size_t n);
 int *__errno_dove(void);
 char *strerror(int err);
 /* <err.h>: "program: message: strerror(errno)" on stderr; err and errx
- * then exit(code). BSD and glibc have them. */
+ * then exit(code). BSD and glibc have them.
+ * ! ONLY <err.h> FOR THIRD-PARTY CODE: glibc's <stdlib.h> never shows them,
+ * and ncurses' tset.c has its own static err() - a clash with ours. */
+#ifndef EXOS_SOLO_POSIX
+#define EXOS_ERR_DICHIARATI
 void    warn(const char *fmt, ...);
 void    warnx(const char *fmt, ...);
 void    err(int code, const char *fmt, ...) __attribute__((noreturn));
@@ -255,6 +259,7 @@ void    vwarn(const char *fmt, __builtin_va_list ap);
 void    vwarnx(const char *fmt, __builtin_va_list ap);
 void    verr(int code, const char *fmt, __builtin_va_list ap) __attribute__((noreturn));
 void    verrx(int code, const char *fmt, __builtin_va_list ap) __attribute__((noreturn));
+#endif
 int     strerror_r(int err, char *buf, size_t n);   /* XSI: 0 o ERANGE */
 void        perror(const char *msg);
 

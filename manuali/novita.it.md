@@ -6,6 +6,8 @@
 
 **Indice**
 
+- [Commenti in fondo alla riga nella shell (sh 0.021) — testato in QEMU](#commenti-in-fondo-alla-riga-nella-shell-sh-0021--testato-in-qemu)
+- [ExOffice, LibreOffice per EX-OS, nel gruppo Ufficio del menu Avvio: Writer si apre in una finestra della scrivania (netupdate 0.062, ld-exos.so, kernel 0.383, voce 144) — testato in QEMU](#exoffice-libreoffice-per-ex-os-nel-gruppo-ufficio-del-menu-avvio-writer-si-apre-in-una-finestra-della-scrivania-netupdate-0062-ld-exosso-kernel-0383-voce-144--testato-in-qemu)
 - [Rust negli aggiornamenti a 64 bit: rustc e la sua std installati da netupdate compilano dentro EX-OS (rustc 1.101, voce 159) — testato in QEMU](#rust-negli-aggiornamenti-a-64-bit-rustc-e-la-sua-std-installati-da-netupdate-compilano-dentro-ex-os-rustc-1101-voce-159--testato-in-qemu)
 - [LibreOffice converte il suo primo documento dentro EX-OS; una libreria si carica una volta sola qualunque sia il percorso che la nomina (ld-exos.so, kernel 0.382, voce 144) — testato in QEMU](#libreoffice-converte-il-suo-primo-documento-dentro-ex-os-una-libreria-si-carica-una-volta-sola-qualunque-sia-il-percorso-che-la-nomina-ld-exosso-kernel-0382-voce-144--testato-in-qemu)
 - [I collegamenti simbolici e fisici sui dischi ext2 ed ext4, ln, e la traccia delle syscall (kernel 0.382, ext4.mod 0.012, voce 144) — testato in QEMU](#i-collegamenti-simbolici-e-fisici-sui-dischi-ext2-ed-ext4-ln-e-la-traccia-delle-syscall-kernel-0382-ext4mod-0012-voce-144--testato-in-qemu)
@@ -310,6 +312,44 @@
 Le voci sono marcate **testato** quando il lavoro è stato verificato girando
 dentro EX-OS, **da testare** quando il codice c'è ma la prova che conta —
 quella sull'hardware o sul caso reale — non è ancora stata fatta.
+
+### Commenti in fondo alla riga nella shell (sh 0.021) — testato in QEMU
+
+- **Prima**: era un commento solo una riga intera che cominciava con `#`. `grep x file  # perché`
+  passava `#` e `perché` a grep come nomi di file (ci era cascata la verifica di exwin.so di netupdate).
+- **Ora**: come dice POSIX, un `#` all'inizio di una parola, fuori dalle virgolette, commenta fino
+  in fondo alla riga - scritto al prompt, in uno script, in `sh -c` e in autoexec.sh. `$#`, `${#v}`,
+  `a#b`, `"#"`, `'#'` e `\#` non sono a inizio parola e restano come sono. `help sh` lo spiega, e la
+  verifica di netupdate dice quando la shell è più vecchia.
+- **Testato in QEMU**: tools/prova_commenti_sh.sh a 32 e 64 bit, 6 su 6 - righe scritte, virgolette
+  e `\#`, una riga di script, `ls /boot # elenco`.
+
+### ExOffice, LibreOffice per EX-OS, nel gruppo Ufficio del menu Avvio: Writer si apre in una finestra della scrivania (netupdate 0.062, ld-exos.so, kernel 0.383, voce 144) — testato in QEMU
+
+- **Prima**: LibreOffice convertiva i documenti dentro EX-OS senza finestra, e solo a 64 bit; non
+  c'era un pacchetto né una voce di menu, e le librerie che usa (ICU, NSS, Python, fontconfig...)
+  non arrivavano su nessuna macchina. In una finestra si fermava subito: il suo plugin Qt non
+  conosceva la piattaforma "exwin" e chiamava abort(), che in EX-OS chiudeva il programma in silenzio.
+- **Ora**: `netupdate -install:exoffice` installa **ExOffice** (LibreOffice 26.8 per EX-OS, circa
+  504 MB a 32 bit, 519 MB a 64, più Qt, ICU, NSS, Python e le altre librerie che vuole) e il
+  gruppo **Ufficio** del menu Avvio: ExOffice, Writer, Calc, Impress, Draw, Base e Math, con le loro icone di cristallo; i
+  documenti da ufficio (.odt, .docx, .xlsx...) si aprono con lui. Il lanciatore prepara il profilo
+  al primo avvio (`~/.exoffice/profilo`, i messaggi in `~/.exoffice/exoffice.log`). Il nome e le
+  immagini sono nostri: "LibreOffice" è un marchio della Document Foundation. `netupdate
+  -remove:exoffice` lo toglie con le sue voci di menu. L'interfaccia è in italiano (menu, finestre,
+  il benvenuto); `EXOFFICE_LINGUA=en_US.UTF-8` la mette in un'altra lingua.
+- **Inoltre**: il caricatore delle librerie segue il DT_RPATH lungo la catena di chi ha caricato
+  una libreria, come Linux, e un nome che non trova da nessuna parte lo cerca dove lo troverebbe
+  una libreria più in alto che lo elenca - quella che Linux ha già caricato, perché carica prima
+  le sorelle (ExOffice trovava `libxml2.so.16` solo così, col DT_RPATH a 64 bit e il DT_RUNPATH a
+  32); abort() dice chi l'ha
+  chiamata; sotto `traccia` il kernel (0.383) scrive anche i segnali che un programma raccoglie da
+  sé; i titoli delle finestre arrivano al server nella sua codifica; netupdate (0.062) scrive più
+  righe di menu per un pacchetto.
+- **Testato in QEMU**: tools/libreoffice-exos/prova-pacchetto.sh a 32 e 64 bit, 6 su 6 — un disco
+  installato dal CD, `netupdate -install:exoffice` da un server locale, i pacchetti nel registro,
+  sette voci Ufficio, i .odt a ExOffice, Writer dal lanciatore riempie lo schermo, Esc chiude il
+  benvenuto, il testo scritto compare nel documento, `-remove` pulisce il menu.
 
 ### Rust negli aggiornamenti a 64 bit: rustc e la sua std installati da netupdate compilano dentro EX-OS (rustc 1.101, voce 159) — testato in QEMU
 

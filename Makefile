@@ -429,7 +429,7 @@ PROGRAMMI_FLOPPY := shell id date_prog chmod shutdown ls mem stack ps_prog kill_
 # =============================================================================
 PROGRAMMI_CD := sync_prog guardia polltest modulo wifid extaskbar prova64 sha256sum cattura grep readlink aggiungi dmesg smpprova cpu ahci cdinstall swaptest libctest filiprova hello netdetect nettest ping ipcfg dhcp host tcptest tcpserv crypttest ftp ftpswap soccorso scarica telnet telnetd sshd senderror netspeed xcp winprova exwincmd audio netupdate wifi blkscan automount eject fbprova memprova gfedit zip_prog tar_prog runbas_prog shmtest help_prog kbprova nice_prog renice_prog traccia_prog ln_prog
 # Le applicazioni grafiche non stanno in PROGRAMMI_CD: hanno un albero loro.
-PROGRAMMI_EXWIN := exwin_so exdlg_so exsuono_so exzip_so exdb_so eximg_so exfont_so exhttp_so exhtml_so excss_so exjs_so exdom_so wserver pm filemgr exeditor term fontprova finestreprova orologio accesso exbrowser exide archivi calctor pennello immagini exklondike exspider excell exmajong exgo explayer exvolume exwifi expackage exilla exbird vlcapri scegli salvaschermo
+PROGRAMMI_EXWIN := exwin_so exdlg_so exsuono_so exzip_so exdb_so eximg_so exfont_so exhttp_so exhtml_so excss_so exjs_so exdom_so wserver pm filemgr exeditor term fontprova finestreprova orologio accesso exbrowser exide archivi calctor pennello immagini exklondike exspider excell exmajong exgo explayer exvolume exwifi expackage exilla exbird exoffice vlcapri scegli salvaschermo
 
 # I driver, con la stessa regola dei programmi. Quelli di base stanno gia'
 # dentro PROGRAMMI_FLOPPY (floppy_drv, kbd_drv): sul floppy servono a
@@ -3076,6 +3076,29 @@ $(EXBIRD_BIN): $(EXBIRD_SRC) $(EXBIRD_LD) $(EXWIN_SO) $(EXLIB_HDR) $(EXWIN_HDR) 
 
 .PHONY: exbird
 exbird: dirs $(EXBIRD_BIN)
+
+# --- exoffice: il lanciatore di ExOffice (LibreOffice per EX-OS) -------------
+# Like exbird: package exoffice (/exwin/app/exoffice), never on the system CD.
+# Also writer, calc, impress, draw, base and math: copies of it, the
+# component taken from the name (the Ufficio entries of the menu).
+EXOFFICE_SRC := exwin/bin/exoffice/exoffice.c
+EXOFFICE_BIN := $(BUILD_DIR)/exoffice/exoffice
+EXOFFICE_LD  := exwin/bin/exoffice/exoffice.ld
+
+$(EXOFFICE_BIN): $(EXOFFICE_SRC) $(EXOFFICE_LD) $(EXWIN_SO) $(EXLIB_HDR) $(EXWIN_HDR) \
+             $(EXDLG_SO) $(EXDLG_HDR) $(WIN_PROTO) $(LIBC_HDR) $(LIBC_DIN) $(LIBC_START) $(SEGNO_FLAG)
+	@echo "=== Compilazione exoffice (lanciatore, per il pacchetto) ==="
+	@mkdir -p $(dir $(EXOFFICE_BIN)) $(BUILD_OBJ)
+	$(CC) $(CFLAGS_USER) -I lib/include -I lib/exwin -I lib/exdlg -I drivers/wserver -I drivers/kbd -c $(EXOFFICE_SRC) -o $(BUILD_OBJ)/exoffice_main.o
+	$(CC) -m32 -c $(LIBC_START)            -o $(BUILD_OBJ)/exoffice_start.o
+	$(LD) -m $(CROSS_LD_EMU) -nostdlib --gc-sections $(LD_DIN) \
+	    $(BUILD_OBJ)/exoffice_start.o $(BUILD_OBJ)/exoffice_main.o \
+	    $(EXWIN_SO) $(EXDLG_SO) \
+	    $(LIBC_DIN) -o $@
+	@echo "[OK] exoffice compilato: $@"
+
+.PHONY: exoffice
+exoffice: dirs $(EXOFFICE_BIN)
 
 # --- vlcapri: VLC dalla scrivania (voce 79) -----------------------------------
 #
@@ -9083,7 +9106,7 @@ sdk-fresco: $(LIBC_DIN)
 	fi
 
 .PHONY: netinst
-netinst: iso-exos sdk-fresco $(EXILLA_BIN)
+netinst: iso-exos sdk-fresco $(EXILLA_BIN) $(EXOFFICE_BIN)
 	@chmod +x $(TOOLS_DIR)/mknetinst.sh
 	@ARCH=$(ARCH) $(TOOLS_DIR)/mknetinst.sh
 

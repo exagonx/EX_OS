@@ -9,7 +9,11 @@
 #      (UNO, configuration, Writer, the PDF export) without a window;
 #   3. no [FAULT] on the serial line.
 #
-#     tools/libreoffice-exos/prova.sh [64|32]      64 by default
+#     tools/libreoffice-exos/prova.sh [64|32] [finestra]      64 by default
+#
+# finestra (5 December 2026, ExOffice): Writer in a window on the ExWin
+# desktop through the qt5 VCL plugin and Qt's exwin platform plugin; a few
+# letters typed, photos in /tmp/exos-prove/libreoffice-<bit>/foto.
 #
 # Wants: the build in $EXOS_FUORI/cross_build/libreoffice-obj<bit>/instdir,
 # Qt 5 in cross_build/qt5-exos<bit>, Python in cross_build/python-exos<bit>,
@@ -19,6 +23,7 @@
 cd "$(dirname "$0")/../.." || exit 1
 M=$(hostname | tr 'A-Z' 'a-z')
 BIT=64; [ "${1:-}" = 32 ] && BIT=32
+MODO=testo; [ "${2:-${1:-}}" = finestra ] && MODO=finestra
 TC=$EXOS_FUORI/cross_build
 D=/tmp/exos-prove/libreoffice-$BIT; S=$D/disco
 rm -rf "$D"; mkdir -p "$S/lib" "$S/casa" "$S/tmp" "$S/out" /tmp/exos
@@ -44,6 +49,12 @@ cp -a "$I" "$S/lo"
 FC=$TC/costruzione-fontconfig/exos$BIT/inst/exwin/lib/fontconfig
 [ -f "$FC/fonts.conf" ] || { echo "manca $FC/fonts.conf (tools/fontconfig-exos)" >&2; exit 1; }
 cp -aL "$FC" "$S/fontconfig"     # conf.d is links: EX-OS follows none
+# ICU's data: without them no collator ("CollatorWrapper: loadDefaultCollator
+# failed") and Writer's window ended in "Unspecified Application Error" (5
+# December 2026); on a system /exos/share/icu, named by ICU_DATA
+ICUD=$TC/icu-exos$BIT/exos/share/icu
+[ -f "$ICUD/icudt79l.dat" ] || { echo "manca $ICUD/icudt79l.dat (tools/icu-exos)" >&2; exit 1; }
+cp -a "$ICUD" "$S/icu"
 cp -a "$Q" "$S/qt5"
 rm -rf "$S/qt5/include" "$S/qt5/mkspecs" "$S/qt5/bin" "$S/qt5/doc" "$S/qt5/lib/cmake" "$S/qt5/lib/pkgconfig"
 printf 'Prova di LibreOffice su EX-OS.\nSeconda riga, con una parola accentata: citta.\n' > "$S/casa/prova.txt"
@@ -98,13 +109,72 @@ export EXOS_ISTANZA=lo$BIT EXOS_NO_FLOPPY=1 EXOS_CDROM="$CD" EXOS_RAM="${EXOS_RA
 export EXOS_QEMU_EXTRA="$KVM $CPU -drive file=$IMG,format=raw,if=ide"
 SER=/tmp/exos/seriallo$BIT.txt; rm -f "$SER"
 LO=/disk/lo/program/soffice.bin
+if [ $MODO = finestra ]; then
+    F=$D/foto; mkdir -p "$F"
+    {
+        echo "mount hd0 /disk@5"
+        echo "export HOME=/disk/casa@1"; echo "export TMPDIR=/disk/tmp@1"; echo "export LANG=C.UTF-8@1"
+        echo "export LD_LIBRARY_PATH=/disk/lib:/disk/lo/program:/disk/qt5/lib@1"
+        echo "export QT_PLUGIN_PATH=/disk/qt5/plugins@1"; echo "export FONTCONFIG_PATH=/disk/fontconfig@1"; echo "export ICU_DATA=/disk/icu@1"
+        echo "export QT_QPA_FONTDIR=/disk/qt5/lib/fonts@1"
+        for v in ${LO_AMBIENTE:-}; do echo "export $v@1"; done
+        # the profile first, without a window: the first start exits 81
+        echo "$LO --headless --norestore --terminate_after_init@~900"; echo "echo LO-PROFILO \$?@2"
+        echo "export SAL_USE_VCLPLUGIN=qt5@1"
+        echo "exwin@14"
+        echo "key:alt-f5@4"; echo "foto:$F/fondo.ppm@2"; echo "key:alt-f1@2"
+        # no redirection: its messages on the console, and so on the serial line
+        echo "${LO_PREFISSO:-}$LO --writer --norestore &@1"   # LO_PREFISSO="traccia " for the syscalls
+        echo "key:alt-f5@${PAUSA_AVVIO:-120}"
+        echo "foto:$F/writer.ppm@2"
+        # the first start's welcome dialog is modal: Esc closes it
+        echo "key:esc@5"
+        echo "foto:$F/documento.ppm@2"
+        echo "key:c,i,a,o,spc,e,x,o,f,f,i,c,e@4"
+        echo "foto:$F/scritto.ppm@2"
+        echo "key:alt-f1@2"; echo "ps@3"; echo "echo FINE-LO@2"
+    } > "$D/passi.txt"
+    mapfile -t A < "$D/passi.txt"
+    timeout 3600 python3 tools/qemu_drive.py "${A[@]}" > "$D/qemu.log" 2>&1
+    tr -d '\r' < "$SER" | sed 's/\x1b\[[0-9;]*m//g' > "$D/seriale.txt"
+    for f in "$F"/*.ppm; do python3 tools/ppm2png.py "$f" "${f%.ppm}.png" > /dev/null 2>&1; done
+    diversi() {
+        python3 - "$@" <<'PY'
+import sys
+def pixel(n):
+    return open(n, 'rb').read().split(maxsplit=4)[4]
+try:
+    a, b = pixel(sys.argv[1]), pixel(sys.argv[2])
+except (OSError, IndexError):
+    print(0); sys.exit()
+n = min(len(a), len(b)) // 3
+cambiati = sum(1 for i in range(0, n, 5) if a[3 * i:3 * i + 3] != b[3 * i:3 * i + 3]) * 5
+print(cambiati if len(sys.argv) > 3 else cambiati * 100 // max(n, 1))
+PY
+    }
+    esito=0
+    c=$(diversi "$F/fondo.ppm" "$F/writer.ppm")
+    [ "${c:-0}" -ge 20 ] && echo "  [OK]  la finestra di Writer: $c% dello schermo ($F/writer.png)" \
+        || { echo "  [NO]  Writer non si vede: ${c:-0}% cambiato ($F/writer.png)"; esito=1; }
+    c=$(diversi "$F/writer.ppm" "$F/documento.ppm")
+    [ "${c:-0}" -ge 5 ] && echo "  [OK]  Esc chiude il benvenuto: $c% cambiato ($F/documento.png)" \
+        || { echo "  [NO]  il benvenuto resta: ${c:-0}% cambiato ($F/documento.png)"; esito=1; }
+    # a line of text is under 1% of the screen: the pixels, not the percentage
+    c=$(diversi "$F/documento.ppm" "$F/scritto.ppm" punti)
+    [ "${c:-0}" -ge 200 ] && echo "  [OK]  la tastiera scrive nel documento ($c punti cambiati)" \
+        || { echo "  [NO]  le lettere non si vedono ($F/scritto.png)"; esito=1; }
+    grep -aq "\[FAULT\]" "$D/seriale.txt" && { echo "  [NO]  un [FAULT] sulla seriale"; esito=1; }
+    grep -a "soffice\|FAULT\|PANIC" "$D/seriale.txt" | grep -v "^\[INFO\]" | head -20
+    [ $esito = 0 ] && echo "=== TUTTO A POSTO ($BIT bit, finestra) ===" || echo "=== QUALCOSA NON VA ($BIT bit, finestra): $D ==="
+    exit $esito
+fi
 # ! TWICE: the first start makes the profile and exits with 81
 # (EXITHELPER_NORMAL_RESTART, include/desktop/exithelper.h) - the soffice
 # script or oosplash start it again; here the test does
 timeout 3600 python3 tools/qemu_drive.py "mount hd0 /disk@5" \
     "export HOME=/disk/casa@1" "export TMPDIR=/disk/tmp@1" "export LANG=C.UTF-8@1" \
     "export LD_LIBRARY_PATH=/disk/lib:/disk/lo/program:/disk/qt5/lib@1" \
-    "export QT_PLUGIN_PATH=/disk/qt5/plugins@1" "export FONTCONFIG_PATH=/disk/fontconfig@1" "export SAL_USE_VCLPLUGIN=svp@1" \
+    "export QT_PLUGIN_PATH=/disk/qt5/plugins@1" "export FONTCONFIG_PATH=/disk/fontconfig@1" "export ICU_DATA=/disk/icu@1" "export SAL_USE_VCLPLUGIN=svp@1" \
     "$LO --version@~600" "echo LO-VERSIONE-FATTA@2" \
     "$LO --headless --norestore --convert-to pdf --outdir /disk/out /disk/casa/prova.txt@~1800" "echo LO-CODICE \$?@2" \
     "export SAL_LOG=+WARN@1" "$LO --headless --norestore --convert-to pdf --outdir /disk/out /disk/casa/prova.txt@~1800" "echo LO-CODICE \$?@2" \

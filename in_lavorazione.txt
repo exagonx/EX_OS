@@ -10658,10 +10658,53 @@ tools/netinst/velocita tolto da netinst.
       4/12 22:30: .253 aggiornato a 0.382 dal server locale, riavvio
       riuscito (Stage 2 nuovo sul ferro), verifiche a posto, collegamenti
       provati sul suo ext4. Repo-update lanciato dopo.
-      DA FARE (sh): i commenti in fondo a una riga (POSIX: '#' all'inizio
-      di una parola). Ora solo a inizio riga: la verifica di exwin.so in
-      sistema.sh passava "#" a grep come file.
+      FATTO (sh 0.021, 5/12, l'utente "sistema i commenti di sh"): '#'
+      a inizio parola commenta fino in fondo (togli_commento in
+      esegui_riga); prova tools/prova_commenti_sh.sh 32/64.
       DA FARE (.253, con l'utente davanti): spegnimento con acpi.mod.
+      5/12 notte, EXOFFICE (scelta utente "Chiamalo ExOffice"): Writer si
+      apre in finestra a 64 bit (prova.sh 64 finestra). Cause trovate:
+      plugin qt5 di LO senza la piattaforma exwin (abort), dati di ICU
+      mancanti, titolo in UTF-8 contro CP437 del server. Fatti: lanciatore
+      exoffice, icone.py, pacchetto [exoffice] in mknetinst, netupdate 0.062
+      piu' righe di menu, librerie (icu nss python...) nei pacchetti.
+      FATTO e provato (prova-pacchetto.sh, 6 su 6 a 32 E a 64 bit):
+      netinst e netinst64, -install:exoffice dal server locale, menu
+      Ufficio, .odt, Writer in finestra, testo scritto, -remove. ld-exos:
+      DT_RPATH ereditato lungo la catena (64) e dl_fratello per il
+      DT_RUNPATH del 32 (le sorelle caricate prima, come ld.so).
+      FATTO e provato (5/12, l'utente "ricostruisci in italiano"): configura.sh
+      --with-lang=it, le traduzioni dall'archivio firmato della release
+      (il fetch git del sottomodulo e' morto di timeout); exoffice
+      sceglie la lingua da LANG (C -> it_IT.UTF-8, EXOFFICE_LINGUA).
+      msgfmt nativo dal gettext-1.0 di terze-parti (configure lo vuole).
+      prova-pacchetto 6 su 6 a 32 e 64: menu, benvenuto, "Senza nome 1"
+      in italiano nelle foto.
+      IN CORSO (5/12 pomeriggio, l'utente: "non si vede il cursore ne statico
+        ne lampeggiante"; "calc ... =somma si blocca a =s mostrando i
+        suggerimenti"; "facendo click su nuovo ... non carica la nuova
+        applicazione"). tools/libreoffice-exos/prova-cursore.sh.
+        - CAUSA di Calc e File > Nuovo: il server non diceva mai chi ha i
+          tasti; Qt attivava una finestra solo alla nascita, e le comparse
+          (il suggerimento di Calc) prendevano il fuoco nascendo. wserver
+          0.028: WIN_MSG_FUOCO / WIN_EV_FUOCO, WIN_ST_NO_FUOCO; plugin Qt
+          li usa. PROVATO a 64 (debugfs sul disco): Calc da File > Nuovo,
+          "=somma(" intero. Da provare a 32.
+        - Il CURSORE manca ancora: il fuoco arriva al QtWidget di Writer
+          (QT_EXWIN_DEBUG), anche con SAL_VCL_QT_USE_QFONT=1 niente cursore:
+          non e' l'inversione di cairo. Diagnosi in vcl (cursor.cxx, solo
+          sulla libreria di prova, il sorgente e' tornato com'era).
+        - QUARTO GUASTO trovato: un /tmp/OSL_PIPE_* rimasto da uno
+          spegnimento e' un file normale; LibreOffice toglie un orfano solo
+          se stat() dice S_IFSOCK, bind EADDRINUSE, ExOffice esce con 1 a
+          ogni avvio. Kernel 0.384 (vfs_mknod, unixn_lega), ABI ext2 8 con
+          mknod, ext4.mod 0.013: scritti, patch in disparte finche'
+          repo-update compila il 64 bit, poi make e prova.
+      FATTO (5/12, l'utente "clona ncurses a 64 bit"): le .so erano nei
+      sysroot dal 20/11 ma ncurses-exos32/64 (da cui CD e netinst) era del
+      18/11, solo .a: costruisci.sh rilanciato (con EXOS_SOLO_POSIX: tset.c
+      ha un err() suo, ora <err.h> solo per i terzi). Verificato: dopo make
+      tools64 + netinst64 le righe ! su libncurses.so.6 non ci sono piu'.
       IN CODA, il 32 bit: rustc dentro EX-OS non c'e' mai stato (@RUST-4).
       Serve: i686-unknown-exos come bersaglio interno di rustc
       (applica.py, come x86_64_unknown_exos.rs); panic=unwind con la
@@ -14045,6 +14088,13 @@ tools/netinst/velocita tolto da netinst.
           non serve). Scritto in help shutdown. La voce 149 (interprete AML
           per _PTS) resta in coda come l'utente ha deciso, per le macchine
           il cui _PTS fa davvero qualcosa.
+      5/12 (kernel 0.383 via netupdate dal server locale, sha256 uguale,
+        riavvio, verifiche a posto, kernel.cfg acpi = 1 scritto): dmesg
+        "ACPI: nessuna tabella RSDP", SMP dalla tabella MP. La memoria ora
+        arriva a 0xbffe0000 con 10 voci E820 (a novembre 0xbffa0000, 12
+        voci, FADT a 0xbffa0200): sonda.drv -acpi 0xbffa0200 "non c'e' una
+        FADT". Il BIOS non pubblica piu' l'ACPI (spento di nuovo, o CMOS
+        azzerata?): CHIESTO ALL'UTENTE prima della prova di spegnimento.
 
   101. PIU' SCHEDE DI RETE INSIEME, OGNUNA COL SUO DRIVER (l'utente, 17/11, alla
       domanda sulla rete nella voce 24: "hwconfig deve rilevare l'hardware

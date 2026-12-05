@@ -6,6 +6,8 @@
 
 **Contents**
 
+- [Comments at the end of a line in the shell (sh 0.021) — tested in QEMU](#comments-at-the-end-of-a-line-in-the-shell-sh-0021--tested-in-qemu)
+- [ExOffice, LibreOffice for EX-OS, in the Office group of the Start menu: Writer opens in a window on the desktop (netupdate 0.062, ld-exos.so, kernel 0.383, voce 144) — tested in QEMU](#exoffice-libreoffice-for-ex-os-in-the-office-group-of-the-start-menu-writer-opens-in-a-window-on-the-desktop-netupdate-0062-ld-exosso-kernel-0383-voce-144--tested-in-qemu)
 - [Rust in the 64-bit updates: rustc and its std installed by netupdate compile inside EX-OS (rustc 1.101, voce 159) — tested in QEMU](#rust-in-the-64-bit-updates-rustc-and-its-std-installed-by-netupdate-compile-inside-ex-os-rustc-1101-voce-159--tested-in-qemu)
 - [LibreOffice converts its first document inside EX-OS; a library is loaded once whatever the path that names it (ld-exos.so, kernel 0.382, voce 144) — tested in QEMU](#libreoffice-converts-its-first-document-inside-ex-os-a-library-is-loaded-once-whatever-the-path-that-names-it-ld-exosso-kernel-0382-voce-144--tested-in-qemu)
 - [Symbolic and hard links on ext2 and ext4 disks, ln, and a syscall trace (kernel 0.382, ext4.mod 0.012, voce 144) — tested in QEMU](#symbolic-and-hard-links-on-ext2-and-ext4-disks-ln-and-a-syscall-trace-kernel-0382-ext4mod-0012-voce-144--tested-in-qemu)
@@ -310,6 +312,42 @@
 Entries are marked **tested** when the work has been verified running inside
 EX-OS, **to be tested** when the code is there but the proof that counts —
 the one on real hardware or on the real case — has not been done yet.
+
+### Comments at the end of a line in the shell (sh 0.021) — tested in QEMU
+
+- **Before**: only a whole line starting with `#` was a comment. `grep x file  # why` handed `#`
+  and `why` to grep as file names (netupdate's own check of exwin.so fell into it).
+- **Now**: as POSIX says, a `#` at the start of a word, outside quotes, comments to the end of the
+  line - typed at the prompt, in a script, in `sh -c` and in autoexec.sh. `$#`, `${#v}`, `a#b`,
+  `"#"`, `'#'` and `\#` are not at a word start and stay as they are. `help sh` explains it, and
+  netupdate's check says when the shell is older.
+- **Tested in QEMU**: tools/prova_commenti_sh.sh at 32 and 64 bit, 6 of 6 - typed lines, quotes
+  and `\#`, a script line, `ls /boot # elenco`.
+
+### ExOffice, LibreOffice for EX-OS, in the Office group of the Start menu: Writer opens in a window on the desktop (netupdate 0.062, ld-exos.so, kernel 0.383, voce 144) — tested in QEMU
+
+- **Before**: LibreOffice converted documents inside EX-OS with no window, and only at 64 bit; there was
+  no package, no menu entry, and the libraries it links (ICU, NSS, Python, fontconfig...) were on no
+  machine. Opened in a window it stopped at once: its Qt plugin knew no "exwin" platform and called
+  abort(), which in EX-OS ended the program in silence.
+- **Now**: `netupdate -install:exoffice` installs **ExOffice** (LibreOffice 26.8 for EX-OS, about
+  504 MB at 32 bit, 519 MB at 64, plus Qt, ICU, NSS, Python and the other libraries it wants) and
+  the **Ufficio** group of the Start menu: ExOffice, Writer, Calc, Impress, Draw, Base and Math, with their own crystal icons;
+  office documents (.odt, .docx, .xlsx...) open with it. The launcher prepares the profile on the
+  first start (`~/.exoffice/profilo`, messages in `~/.exoffice/exoffice.log`). The name and pictures
+  are ours: "LibreOffice" is The Document Foundation's trademark. `netupdate -remove:exoffice`
+  takes it away with its menu entries. The interface is in Italian (menus, dialogs, the
+  welcome window); `EXOFFICE_LINGUA=en_US.UTF-8` gives another language.
+- **Also**: the library loader follows DT_RPATH up the chain of who loaded a library, as Linux
+  does, and when a name is found nowhere it looks where a library higher up that lists it would
+  find it - the one Linux has already loaded, since it maps the siblings first (ExOffice found
+  `libxml2.so.16` only that way, through DT_RPATH at 64 bit and DT_RUNPATH at 32); abort() says who called it; under `traccia`
+  the kernel (0.383) also writes the signals a program catches itself; window titles reach the
+  server in its own code page; netupdate (0.062) writes several menu lines for one package.
+- **Tested in QEMU**: tools/libreoffice-exos/prova-pacchetto.sh at 32 and 64 bit, 6 of 6 — a disk
+  installed from the CD, `netupdate -install:exoffice` from a local server, the packages in the
+  register, seven Ufficio entries, .odt to ExOffice, Writer from the launcher fills the screen,
+  Esc closes the welcome, typed text appears in the document, `-remove` clears the menu.
 
 ### Rust in the 64-bit updates: rustc and its std installed by netupdate compile inside EX-OS (rustc 1.101, voce 159) — tested in QEMU
 
