@@ -10641,6 +10641,64 @@ tools/netinst/velocita tolto da netinst.
       17/11, DOPO IL RIAVVIO NELLA 0.343: il telnetd 0.015 dell'avvio, porta
       23, telnet_piu_prova.py 6 su 6.
 
+  161. JAVA (l'utente, 5/12/2026: "mi servira' anche il porting di JAVA e'
+      possibile ?"). Si': OpenJDK, l'ultima versione pubblicata (da
+      verificare quando si clona). Prima idea: HotSpot vuole un port di
+      sistema operativo (os_exos accanto a os_linux/os_posix): segnali con
+      ucontext per i safepoint e i null check impliciti, pagine di guardia
+      sulle pile dei fili (mprotect), grandi riserve di memoria virtuale
+      con mmap, dlopen, socket. A 64 bit il compilatore JIT x86_64 c'e'
+      gia'. A 32 bit OpenJDK recente non ha piu' il port x86 (tolto negli
+      ultimi rilasci, da verificare): o l'interprete Zero (lento) o una
+      LTS piu' vecchia. Si costruisce incrociato da Linux con un JDK del
+      host. Prima senza grafica (headless); AWT/Swing vogliono un backend
+      per ExWin come il plugin Qt. Serve anche a ExOffice (le parti Java).
+      In coda dopo la voce 160, salvo diversa scelta dell'utente.
+
+  160. GIMP, GTK E GLADE (l'utente, 5/12/2026: "gimp vuole gtk, clona
+      l'ultima versione attualmente pubblicata di gimp e gtk, ho bisogno
+      anche che faccia il clone di glade per GTK3 analizzali tutti e tre e
+      vedi cosa e' necessario implementare per portarli"). Versioni: GIMP
+      3.2.8 (GIMP_3_2_8), GTK 3.24.52 (GIMP 3.2 e Glade sono GTK3; l'ultima
+      GTK in assoluto e' la 4.24.2, a nessuno dei due serve), Glade 3.40.0
+      (GLADE_3_40_0). Clonati alla radice a profondita' 1, ramo exos-<ver>.
+      ANALISI (5/12/2026, dai meson.build e dal sistema di oggi):
+      A. LIBRERIE. Ci sono gia', condivise a 32 e 64: freetype, fontconfig,
+         harfbuzz, libpng, zlib, libffi, libintl, expat, bzip2, xz, pcre2.
+         Solo dentro LibreOffice (da fare di sistema): libxml2, lcms2,
+         pixman, epoxy. Mancano, per GTK3: GLib 2.70+ (gio, gobject,
+         gmodule), gdk-pixbuf (con libjpeg-turbo e libtiff), cairo, pango e
+         fribidi, ATK, shared-mime-info, gli schemi gsettings, i temi di
+         icone (hicolor, adwaita). Per Glade solo GTK3 e libxml2 (gjs,
+         pygobject e webkit si spengono). Per GIMP in piu': babl, GEGL
+         0.4.66, json-glib, libmypaint e mypaint-brushes, exiv2 e gexiv2,
+         libarchive, librsvg (l'ultima e' in Rust: rustc c'e' solo a 64
+         bit), poppler-glib con poppler-data, appstream (obbligatoria),
+         gobject-introspection (OBBLIGATORIA), libwebp, openexr, libheif.
+      B. IL LAVORO VERO: un backend GDK per ExWin (gtk/gdk/exwin/), come il
+         plugin Qt. In GTK3 i backend sono compilati dentro libgdk, non sono
+         plugin. Modello: broadway (8.900 righe, finestre come immagini).
+         Da fare: display, schermo e monitor; finestre di primo livello,
+         popup (WIN_ST_COMPARSA, WIN_ST_NO_FUOCO), transitorie; superfici
+         cairo sulla zona condivisa; tasti (KBD -> keyval e keymap), mouse,
+         rotella, fuoco (WIN_MSG_FUOCO), entrata/uscita (PASSAGGIO);
+         puntatori (WIN_PUNT_*); appunti (WIN_MSG_APPUNTI); trascinamento;
+         frame clock. Le finestre sanno dove stanno (regola ExWin).
+      C. KERNEL E LIBC. Ci sono: pthread, poll, socketpair e socket unix con
+         nome, shm, mmap, dlopen, inotify, posix_spawn, locale, iconv,
+         statvfs, getrlimit, memfd_create. Mancano: eventfd (GLib la usa
+         per svegliare i cicli; GCancellable) e mkostemp. GIMP: i plug-in
+         sono processi a parte su pipe (c'e'), le tessere in memoria
+         condivisa (c'e'), molti fili per GEGL; vuole 1-2 GB.
+      D. IL NODO DELLA COSTRUZIONE: gobject-introspection genera i typelib
+         ESEGUENDO i binari compilati (g-ir-scanner): in costruzione
+         incrociata serve un exe_wrapper che esegua programmi EX-OS sul
+         host. GIMP non si costruisce senza: da decidere con l'utente
+         (eseguire i passi in QEMU, o un'altra via).
+      E. ORDINE PROPOSTO: GLib -> pixman, cairo, fribidi, pango, gdk-pixbuf,
+         ATK, epoxy -> GTK3 col backend exwin, provato con gtk3-demo ->
+         Glade (piccolo: prima conferma) -> babl, GEGL e il resto -> GIMP.
+
   159. RUST A 32 BIT NEL NETINST (l'utente, 4/12/2026: "nel blocco netinst
       32 e 64 manca rust riesci ad aggiungerlo ?"; scelta: "Solo 64 bit per
       ora"). A 64 bit il pacchetto [rust] c'era gia' ma vuoto: su nasi5deb

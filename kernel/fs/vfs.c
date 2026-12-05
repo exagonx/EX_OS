@@ -3606,6 +3606,27 @@ int vfs_symlink(const char *dest, const char *abs0)
     return r;
 }
 
+/* A socket's name or a fifo, with its type (kernel 0.384): ext2/ext4 only,
+ * EPERM elsewhere - the caller decides what then (unixn_lega writes a plain
+ * file, as before 0.384). modo: 0xC000 or 0x1000 | permissions. */
+int vfs_mknod(const char *abs0, uint32_t modo)
+{
+    char abs[VFS_PATH_MAX], interno[VFS_PATH_MAX];
+    int  r, im = -1;
+
+    fs_prendi_n("mknod");
+    r = segui_nl(abs0, abs, 0);
+    if (r == 0) r = nuovo_nome_nl(abs, &im, interno);
+    if (r == 0 && g_posto[im]->m.tipo != VFS_FS_EXT2) r = ERR(EPERM);
+    if (r == 0) {
+        r = ext2_mknod(g_posto[im]->m.mnt, interno, modo, vfs_uid_corrente(), vfs_gid_corrente());
+        r = r == 0 ? 0 : r == -2 ? ERR(EEXIST) : ERR(EIO);
+    }
+    fs_rilascia();
+    if (r == 0) inotify_avvisa(abs, IN_CREATE);
+    return r;
+}
+
 /* ! THE OLD NAME IS NOT FOLLOWED, as Linux's link(): a hard link to a
  * symbolic link is a second name for the link. */
 int vfs_link(const char *esistente0, const char *nuovo0)

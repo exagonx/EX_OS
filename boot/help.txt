@@ -788,6 +788,12 @@ I messaggi vanno in ~/.exoffice/exoffice.log (quello di prima: .1).
 !! SI FERMA CON "Unspecified Application Error": manca qualcosa che vuole
 (netupdate -verifica:exoffice); il registro dice cosa, e dal 5/12/2026
 abort() scrive chi l'ha chiamata.
+!! DOPO UNO SPEGNIMENTO NON RIPARTE PIU' (kernel di prima della 0.384):
+in /tmp e' rimasto OSL_PIPE_... come file normale. rm /tmp/OSL_PIPE_*
+(netupdate -check lo toglie da solo; dalla 0.384 e' un socket e ExOffice
+lo toglie lui).
+!! NIENTE CURSORE, Calc fermo su "=s", File > Nuovo che non apre niente:
+wserver di prima della 0.028. netupdate -check -yes, poi esci e rientra.
 
 [nice renice priorita]
 la priorita' di un comando o di un processo che gira

@@ -169,6 +169,7 @@ int  ext2_tempi   (int mnt, const char *percorso, uint32_t atime, uint32_t mtime
 /* (0.382) a symbolic link and a hard link: see Ext2Ops in ext2_interno.h */
 int  ext2_symlink (int mnt, const char *percorso, const char *dest, uint32_t uid, uint32_t gid);
 int  ext2_link    (int mnt, const char *esistente, const char *nuovo);
+int  ext2_mknod   (int mnt, const char *percorso, uint32_t modo, uint32_t uid, uint32_t gid);
 int  ext2_sync    (int mnt);
 /* fsync (0.285): ext2_sync without the disk flush; returns the block
  * device for the caller to flush outside the VFS lock, -1 if none. */

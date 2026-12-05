@@ -76,7 +76,7 @@
 
 /* +0.001 a ogni modifica: `wserver -version` la stampa. Vedi
  * EX_VERSIONE in libc.h. */
-EX_VERSIONE("wserver", "0.027");   /* 0.027: the rectangles shown go to a card that shows only what it is told (ACC_MSG_MOSTRA, SCHERMO: vmsvga.drv, voce 155); 0.026: WIN_PUNT_NESSUNO, no pointer over a window that asks (the screensaver); 0.025: -resta, the screen stays in graphics when the server ends: the graphical login starts the next one (voce 150); 0.024: the pointer at 48 px on large screens or by choice (WIN_MSG_PUNTATORE_MISURA, voce 139 D14); 0.023: resize from the four sides and corners, a 4 px band outside the frame, the crystal arrow of that side (voce 142); */ /* 0.022: crystal pointers, the shape chosen by the window (WIN_MSG_PUNTATORE, voce 139) */
+EX_VERSIONE("wserver", "0.028");   /* 0.028: WIN_MSG_FUOCO, a window told when it gets and loses the focus (WIN_EV_FUOCO: Qt's caret); 0.027: the rectangles shown go to a card that shows only what it is told (ACC_MSG_MOSTRA, SCHERMO: vmsvga.drv, voce 155); 0.026: WIN_PUNT_NESSUNO, no pointer over a window that asks (the screensaver); 0.025: -resta, the screen stays in graphics when the server ends: the graphical login starts the next one (voce 150); 0.024: the pointer at 48 px on large screens or by choice (WIN_MSG_PUNTATORE_MISURA, voce 139 D14); 0.023: resize from the four sides and corners, a 4 px band outside the frame, the crystal arrow of that side (voce 142); */ /* 0.022: crystal pointers, the shape chosen by the window (WIN_MSG_PUNTATORE, voce 139) */
 
 /* ! NO FIXED NUMBER OF WINDOWS (wserver 0.013, the user's rule: only the
  * configuration and the hardware set limits). Up to 0.012 there were 16
@@ -203,6 +203,7 @@ typedef struct {
     unsigned int ridotta;
     unsigned int passaggio;         /* WIN_MSG_PASSAGGIO: wants movement without buttons */
     unsigned int tasti;             /* WIN_MSG_TASTI: wants presses and releases */
+    unsigned int fuoco_chiesto;     /* WIN_MSG_FUOCO: wants WIN_EV_FUOCO */
     unsigned int chiusa_chiesta;    /* a pop-up already told to close */
     /* A tutto schermo (wserver 0.011): 1 = ingrandita, e dove stava e quanto
      * era grande prima, per tornarci. Vedi massimizza(). */
@@ -1802,7 +1803,7 @@ static int prende_fuoco_da_solo(int idx)
     /* ! NOT A MINIMIZED ONE EITHER: the keys would go to a window nobody
      * can see — the same «editor gone mute» as a focus left on a slot that
      * no longer exists. */
-    return !(g_fin[idx].stile & (WIN_ST_SFONDO | WIN_ST_SOPRA)) &&
+    return !(g_fin[idx].stile & (WIN_ST_SFONDO | WIN_ST_SOPRA | WIN_ST_NO_FUOCO)) &&
            (g_fin[idx].stile & WIN_ST_VISIBILE);
 }
 
@@ -1913,7 +1914,7 @@ static void in_cima(int idx)
     /* ! IL FUOCO SI DA' QUI, PRIMA DEL RIORDINO, e non si legge dall'ordine
      * dopo: e' proprio il riordino a mentire. Chi si porta davanti prende i
      * tasti anche se poi lo schermo lo disegna sotto alla barra. */
-    if (g_fin[idx].usata && !(g_fin[idx].stile & WIN_ST_SFONDO)) g_fuoco = idx;
+    if (g_fin[idx].usata && !(g_fin[idx].stile & (WIN_ST_SFONDO | WIN_ST_NO_FUOCO))) g_fuoco = idx;
 
     /* =====================================================================
      * ! UNA FINESTRA «SOPRA» GIA' IN PILA NON SI RIALZA, E FRA LORO L'ORDINE
@@ -2401,6 +2402,25 @@ static int fuoco_per_tasti(void)
         sporca_barra(&g_fin[g_fuoco]);
     }
     return g_fin[g_fuoco].usata ? g_fuoco : -1;
+}
+
+/* WIN_EV_FUOCO to who asked: once per change, after every round of messages.
+ * ! BY ID, NOT BY INDEX, as in passaggio(): a closed window's slot may
+ * already hold a stranger, who must not be told "you lost it". */
+static unsigned int g_fuoco_detto = 0;
+
+static void fuoco_avvisa(void)
+{
+    int i = fuoco_per_tasti(), prima;
+    unsigned int id = (i >= 0) ? g_fin[i].id : 0;
+
+    if (id == g_fuoco_detto) return;
+    prima = g_fuoco_detto ? trova_id(g_fuoco_detto) : -1;
+    if (prima >= 0 && g_fin[prima].fuoco_chiesto)
+        manda_evento(&g_fin[prima], WIN_EV_FUOCO, g_px, g_py, 0, 0);
+    if (i >= 0 && g_fin[i].fuoco_chiesto)
+        manda_evento(&g_fin[i], WIN_EV_FUOCO, g_px, g_py, 0, 1);
+    g_fuoco_detto = id;
 }
 
 /* To the focus, only if it asked for presses and releases. */
@@ -3124,6 +3144,7 @@ static void crea_figlia(unsigned int pid, const WinCreaFiglia *c)
     g_fin[i].usata     = 1;
     g_fin[i].passaggio = 0;
     g_fin[i].tasti     = 0;
+    g_fin[i].fuoco_chiesto = 0;
     g_fin[i].chiusa_chiesta = 0;
     g_fin[i].n_coda    = 0;
     g_fin[i].da_misurare = g_fin[i].da_postare = 0;
@@ -3199,6 +3220,7 @@ static void crea(unsigned int pid, const WinCrea *c, unsigned int len)
     g_fin[i].usata     = 1;
     g_fin[i].passaggio = 0;         /* the slot may be reused: nothing asked yet */
     g_fin[i].tasti     = 0;
+    g_fin[i].fuoco_chiesto = 0;
     g_fin[i].chiusa_chiesta = 0;
     g_fin[i].n_coda    = 0;
     g_fin[i].da_misurare = g_fin[i].da_postare = 0;
@@ -4187,6 +4209,25 @@ static int servi_messaggio(unsigned int ms)
         break;
     }
 
+    case WIN_MSG_FUOCO: {
+        WinRegione *w = (WinRegione *)buf;
+        int idx;
+        if (meta.len < sizeof(WinRegione)) break;
+        idx = trova_id(w->id);
+        if (idx < 0 || !suo(g_fin[idx].pid, meta.sender_pid)) break;
+        g_fin[idx].fuoco_chiesto = (w->x != 0);
+        /* the answer comes at once, either way: no change may come for ages,
+         * and a toolkit guessing "focused" blinks a caret in a window in
+         * the back (exwin.so 0.043) */
+        if (w->x && idx == fuoco_per_tasti()) {
+            manda_evento(&g_fin[idx], WIN_EV_FUOCO, g_px, g_py, 0, 1);
+            g_fuoco_detto = g_fin[idx].id;
+        } else if (w->x) {
+            manda_evento(&g_fin[idx], WIN_EV_FUOCO, g_px, g_py, 0, 0);
+        }
+        break;
+    }
+
     case WIN_MSG_FOTO:
         if (meta.len >= sizeof(WinFoto)) foto(meta.sender_pid, (const WinFoto *)buf);
         break;
@@ -4620,6 +4661,7 @@ int main(int argc, char **argv)
             for (n = 1; n < 16 && servi_messaggio(IPC_SUBITO); n++) { }
 
         svuota_code();
+        fuoco_avvisa();
 
         ora = uptime_ms();
 

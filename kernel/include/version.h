@@ -1261,7 +1261,13 @@
  * written on the serial line with its instruction and address - ExOffice's
  * Writer window turned one into "Unspecified Application Error" and nothing
  * said where. */
-#define EXOS_VERSION    "0.383"
+/* 0.383 -> 0.384 (ExOffice, 5 December 2026): a bound unix socket's name is
+ * written with the socket type (vfs_mknod, ext2 write module ABI 8 with
+ * mknod, ext4.mod 0.013) - LibreOffice clears an orphan single-instance
+ * socket only when stat() says S_IFSOCK; as a plain file, after a power-off
+ * with ExOffice open, bind() said EADDRINUSE and it ended with 1 at every
+ * start. */
+#define EXOS_VERSION    "0.384"
 
 /* Autore e contatto */
 #define EXOS_AUTHOR     "Graziano Falcone"

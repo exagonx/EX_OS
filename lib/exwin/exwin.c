@@ -76,6 +76,10 @@ typedef struct {
     /* The program asked for releases and modifier keys (ex_track_keys). The
      * toolkit asks the server for the long event anyway, for the euro. */
     unsigned char tasti_prog;
+    /* (0.043) the server said this top level does not have the keyboard
+     * (WIN_EV_FUOCO): no caret in its text boxes. 0 = it has it, or the
+     * server is older than 0.028 and never says. */
+    unsigned char senza_fuoco;
     unsigned int  cursore;      /* posizione del cursore in una casella */
     /* A text box's selection runs from `ancora` to `cursore`, when c_sel is 1;
      * `vista` is its first character shown (the box scrolls with the caret). */
@@ -4164,6 +4168,47 @@ void ex_update_rect(ExWindow f, int x, int y, int w, int h)
  * ex_update(): they may lie over the control.
  * ============================================================================= */
 static void disegna_oggetto(Oggetto *o);
+
+/* =============================================================================
+ * (0.043) THE BLINKING CARET of the text box with the focus. One for the
+ * whole process: only one box has the keys. g_lamp_h is the box drawn last
+ * with the caret; drawing it with another caret position or another text
+ * lights it again (typing never blinks it away). The message loop flips it
+ * every LAMP_MS and redraws that box alone (lampeggia_casella).
+ * ============================================================================= */
+#define LAMP_MS 500
+static ExWindow     g_lamp_h = 0;
+static unsigned int g_lamp_t = 0, g_lamp_cur = 0, g_lamp_n = 0;
+static int          g_lamp_spento = 0;
+
+/* The box redrawn and only its rectangle sent; 0 when that cannot be
+ * promised - a later sibling over it would be painted under - and then the
+ * caret simply stays lit, never a whole window twice a second. */
+static int lampeggia_casella(Oggetto *o)
+{
+    ExWindow h = (ExWindow)(o->maniglia), rh;
+    Oggetto *r;
+    int ox, oy, x0, y0, i;
+
+    if (!o->usato || !(o->stile & EX_VISIBLE) || g_server < 0) return 0;
+    rh = radice_h(h);
+    r  = ogg(rh);
+    if (!r || !r->pix || !r->win_id) return 0;
+    for (i = (int)o->maniglia; i < (int)g_ogg_posti; i++) {
+        const Oggetto *s = &(*OGG(i));
+
+        if (!s->usato || s->padre != o->padre || !(s->stile & EX_VISIBLE)) continue;
+        if (s->x < o->x + o->w && s->x + s->w > o->x && s->y < o->y + o->h && s->y + s->h > o->y)
+            return 0;
+    }
+    origine(o, &ox, &oy);
+    x0 = ox + o->x;
+    y0 = oy + o->y;
+    disegna_oggetto(o);
+    ex_update_rect(rh, x0, y0, o->w, o->h);
+    return 1;
+}
+
 /* The scroll bars of a text area (30 September 2026): see area_barre_disegna. */
 #define AREA_BARRA  14
 static void area_barre_disegna(const Oggetto *o, Area *A, int x, int y);
@@ -5835,9 +5880,26 @@ static void disegna_oggetto_nudo(Oggetto *o)
                 ex_draw_text(o->padre, x + 3 + sx, ty, buf, TC.accento_testo);
             }
         }
-        if (fuoco)
-            ex_fill_rect(o->padre, x + 3 + larg_n(t + o->vista, cur - o->vista), y + 3, 1,
-                      o->h - 6, TC.campo_testo);
+        /* ! (0.043) THE CARET: 2 pixels and off the focus border, blinking.
+         * It was 1 pixel at x + 3, glued to the accent ring at x + 2: in an
+         * empty box - the login window as it appears - the two were one
+         * thick line and nobody saw a cursor until the first letter (the
+         * user, 5 December 2026). Only while the window has the keyboard. */
+        if (fuoco && !(r && r->senza_fuoco)) {
+            int cx = x + 3 + larg_n(t + o->vista, cur - o->vista);
+
+            if ((ExWindow)(o->maniglia) != g_lamp_h || cur != g_lamp_cur || n != g_lamp_n) {
+                g_lamp_h = (ExWindow)(o->maniglia);   /* moved or typed: lit again */
+                g_lamp_cur = cur;
+                g_lamp_n = n;
+                g_lamp_spento = 0;
+                g_lamp_t = uptime_ms();
+            }
+            if (cx < x + 4) cx = x + 4;
+            if (cx > x + o->w - 5) cx = x + o->w - 5;
+            if (!g_lamp_spento)
+                ex_fill_rect(o->padre, cx, y + 4, 2, o->h - 8, TC.campo_testo);
+        }
         break;
     }
 
@@ -7418,6 +7480,9 @@ ExWindow ex_create(const char *classe, const char *titolo, unsigned int stile,
             w.id = r.id;
             w.x  = 1;
             (void)ipc_send((unsigned int)g_server, WIN_MSG_TASTI, &w, sizeof(w));
+            /* (0.043) and told when the keyboard comes and goes, for the
+             * caret: the server answers at once with how it is now */
+            (void)ipc_send((unsigned int)g_server, WIN_MSG_FUOCO, &w, sizeof(w));
         }
     }
 
@@ -9677,6 +9742,21 @@ static int prendi_msg(ExMsg *m, int bloccante)
                     return 1;
                 }
             }
+            /* (0.043) the caret's blink: only the box that still has the
+             * keys in a window that has the keyboard */
+            if (g_lamp_h) {
+                Oggetto *c  = ogg(g_lamp_h);
+                Oggetto *rr = c ? radice(c->padre) : 0;
+
+                if (!c || c->classe != CL_TESTO || !rr || rr->fuoco != g_lamp_h ||
+                    rr->senza_fuoco) {
+                    g_lamp_h = 0;
+                } else if ((int)(ora - g_lamp_t) >= LAMP_MS) {
+                    g_lamp_t = ora;
+                    g_lamp_spento = !g_lamp_spento;
+                    if (!lampeggia_casella(c)) g_lamp_spento = 0;
+                }
+            }
             /* (0.038) dragged rows resting a second on a lit row. The poll
              * below wakes every 200 ms, so it comes within 1.2 s. The sheet
              * goes first: the program will redraw the window under it. */
@@ -9740,7 +9820,17 @@ static int prendi_msg(ExMsg *m, int bloccante)
                     nv++;
                 }
 
-                if (poll(v, (unsigned int)nv, (bloccante && !gia) ? 200 : 0) <= 0
+                /* (0.043) no longer than the caret's next blink: with 200
+                 * ms steps a 500 ms blink came at 400 or 600 */
+                int attesa = (bloccante && !gia) ? 200 : 0;
+
+                if (attesa && g_lamp_h) {
+                    int resta = LAMP_MS - (int)(uptime_ms() - g_lamp_t);
+
+                    if (resta < 1) resta = 1;
+                    if (resta < attesa) attesa = resta;
+                }
+                if (poll(v, (unsigned int)nv, attesa) <= 0
                     && !gia && !term_uscite()) continue;
 
                 /* ! BY DESCRIPTOR, NOT BY POSITION: a function called here may
@@ -9871,6 +9961,25 @@ static int prendi_msg(ExMsg *m, int bloccante)
         m->finestra = f;
         m->wp = 0;
         m->lp = (long)((e.x & 0xFFFF) | ((e.y & 0xFFFF) << 16));
+
+        /* (0.043) the keyboard came or went (wserver 0.028): the caret of
+         * the box with the focus appears or goes. The toolkit's own: the
+         * program never sees it. */
+        if (e.tipo == WIN_EV_FUOCO) {
+            Oggetto      *rf = ogg(f);
+            unsigned char ora_senza = e.tasto ? 0 : 1;
+
+            if (rf && rf->senza_fuoco != ora_senza) {
+                Oggetto *c = ogg(rf->fuoco);
+
+                rf->senza_fuoco = ora_senza;
+                if (c && c->classe == CL_TESTO) {
+                    g_lamp_h = 0;               /* drawn lit when it comes back */
+                    (void)lampeggia_casella(c);
+                }
+            }
+            continue;
+        }
 
         /* =================================================================
          * PRESSES AND RELEASES (exwin.so 0.021, ex_track_keys): the details
@@ -11261,7 +11370,7 @@ void ex_item_rename(ExWindow c, unsigned int i, const char *testo)
  * modifica di lib/exwin. 0.001 = le tendine laterali e questa funzione;
  * 0.002 = ex_enable() ed EX_DISABLED; 0.003 = 192 oggetti, e il ridisegno
  * dell'applicazione quando si apre una tendina. */
-#define EXWIN_VERSIONE "0.042"   /* 0.042: ex_draw_children, i controlli nel buffer senza ex_update (accesso: niente lampo bianco); 0.041: EX_POINTER_NONE (lo salvaschermo senza puntatore); una sola riga accesa in un menu - quella del puntatore, o quella scelta coi tasti; 0.040: <root=1> nelle voci del menu Avvio (ExAppNode.root, in fondo alla struttura; voce 152); EXWIN_SERVER, il server della scrivania anche per un programma avviato da root; 0.039: le etichette restano nel loro rettangolo - una riga: taglio con "...", piu' righe: a capo sulle parole, EX_NOWRAP (voce 119); ex_pointer_size, il puntatore a 32 o 48 pixel (D14); la vista a icone delle liste, ex_list_set_view a 48 o 16 pixel, ex_list_item_at (voce 145); EXM_DROP_HOVER, le righe trascinate ferme un secondo su una riga di arrivo (D12); 0.038: le righe trascinate accendono la riga di arrivo di una lista che le accetta (ex_list_set_drop_target, voce 127); la selezione col rettangolo nelle liste a scelta multipla (voce 129), dal vuoto sotto le righe e da una colonna scelta con ex_list_set_rubber_column; 0.037: ex_terminal_create, un terminale che avvia un programma con i suoi argomenti (il file manager: Esegui nella shell, voce 146); 0.036: ridimensionare dai bordi (voce 142) - le finestre MDI figlie con EX_RESIZABLE si prendono da ogni lato e angolo con la freccia di cristallo, EXM_SIZE al rilascio; il bordo delle colonne della griglia mostra la freccia sinistra-destra; 0.035: l'albero, classe "tree" (ex_tree_*, albero.c, voce 140): voci con figli senza tetto, cartelle che si aprono, icone, tasti, rotella, spostamento trascinando se il programma lo permette; 0.034: la griglia, classe "grid" (ex_grid_*, griglia.c, voce 141): colonne coi tipi, intestazioni e numeri di riga come un foglio di calcolo, modifica nella cella, controllo del programma prima del cambio, Ctrl+C/X/V a righe e colonne, larghezza delle colonne trascinando; 0.033: ex_spawn_big, l'avviso "si sta caricando" e il registro anche per un programma piccolo con librerie grandi (Exilla, Exbird); 0.032: i puntatori di cristallo - le aree di testo dicono al server dove mostrare la I (WIN_MSG_PUNTATORE_ZONE), ex_window_pointer, ex_pointer_busy (voce 139); 0.031: il Terminale sceglie il testo col mouse e lo copia (Ctrl+Shift+C, Ctrl+Ins), doppio clic una parola; 0.030: gli appunti nel server a finestre, senza tetto, gli stessi di Exilla e Thunderbird (ex_clipboard_take); 0.029: il controllo "menuitem" (icona in un pulsante quadrato, nome accanto, triangolino con EX_SUBMENU; voce 122); 0.028: ex_window_frame, schermo intero e senza telaio (voce 121); 0.027: il foglio accanto al puntatore quando si trascinano righe di una lista, tre fogli per piu' righe (voce 114); 0.026: i temi (extema.c, debug/implementazione_TEMA001), il classico rifinito, ex_tema_colore e ex_tema_nome; 0.025: ex_update_rect (debug/bug_EXIDE001), gli appunti di misura sbagliata rifiutati (debug/bug_SHM001); 0.024: ex_open_file apre le cartelle col programma del tipo "/" (il file manager); 0.023: i programmi per tipo scelti in Impostazioni (ex_types, ex_type_set, ex_type_program, /boot/tipi.cfg); 0.022: tabulazioni nelle aree (ex_textarea_set_tab, ex_textarea_get_column), voci di menu spente (ex_menu_enable) */
+#define EXWIN_VERSIONE "0.043"   /* 0.043: il cursore delle caselle di testo largo 2 pixel, staccato dal bordo del fuoco (si vede anche nella casella vuota: l'accesso), lampeggia ogni 500 ms solo nella finestra che ha la tastiera (WIN_MSG_FUOCO, wserver 0.028); 0.042: ex_draw_children, i controlli nel buffer senza ex_update (accesso: niente lampo bianco); 0.041: EX_POINTER_NONE (lo salvaschermo senza puntatore); una sola riga accesa in un menu - quella del puntatore, o quella scelta coi tasti; 0.040: <root=1> nelle voci del menu Avvio (ExAppNode.root, in fondo alla struttura; voce 152); EXWIN_SERVER, il server della scrivania anche per un programma avviato da root; 0.039: le etichette restano nel loro rettangolo - una riga: taglio con "...", piu' righe: a capo sulle parole, EX_NOWRAP (voce 119); ex_pointer_size, il puntatore a 32 o 48 pixel (D14); la vista a icone delle liste, ex_list_set_view a 48 o 16 pixel, ex_list_item_at (voce 145); EXM_DROP_HOVER, le righe trascinate ferme un secondo su una riga di arrivo (D12); 0.038: le righe trascinate accendono la riga di arrivo di una lista che le accetta (ex_list_set_drop_target, voce 127); la selezione col rettangolo nelle liste a scelta multipla (voce 129), dal vuoto sotto le righe e da una colonna scelta con ex_list_set_rubber_column; 0.037: ex_terminal_create, un terminale che avvia un programma con i suoi argomenti (il file manager: Esegui nella shell, voce 146); 0.036: ridimensionare dai bordi (voce 142) - le finestre MDI figlie con EX_RESIZABLE si prendono da ogni lato e angolo con la freccia di cristallo, EXM_SIZE al rilascio; il bordo delle colonne della griglia mostra la freccia sinistra-destra; 0.035: l'albero, classe "tree" (ex_tree_*, albero.c, voce 140): voci con figli senza tetto, cartelle che si aprono, icone, tasti, rotella, spostamento trascinando se il programma lo permette; 0.034: la griglia, classe "grid" (ex_grid_*, griglia.c, voce 141): colonne coi tipi, intestazioni e numeri di riga come un foglio di calcolo, modifica nella cella, controllo del programma prima del cambio, Ctrl+C/X/V a righe e colonne, larghezza delle colonne trascinando; 0.033: ex_spawn_big, l'avviso "si sta caricando" e il registro anche per un programma piccolo con librerie grandi (Exilla, Exbird); 0.032: i puntatori di cristallo - le aree di testo dicono al server dove mostrare la I (WIN_MSG_PUNTATORE_ZONE), ex_window_pointer, ex_pointer_busy (voce 139); 0.031: il Terminale sceglie il testo col mouse e lo copia (Ctrl+Shift+C, Ctrl+Ins), doppio clic una parola; 0.030: gli appunti nel server a finestre, senza tetto, gli stessi di Exilla e Thunderbird (ex_clipboard_take); 0.029: il controllo "menuitem" (icona in un pulsante quadrato, nome accanto, triangolino con EX_SUBMENU; voce 122); 0.028: ex_window_frame, schermo intero e senza telaio (voce 121); 0.027: il foglio accanto al puntatore quando si trascinano righe di una lista, tre fogli per piu' righe (voce 114); 0.026: i temi (extema.c, debug/implementazione_TEMA001), il classico rifinito, ex_tema_colore e ex_tema_nome; 0.025: ex_update_rect (debug/bug_EXIDE001), gli appunti di misura sbagliata rifiutati (debug/bug_SHM001); 0.024: ex_open_file apre le cartelle col programma del tipo "/" (il file manager); 0.023: i programmi per tipo scelti in Impostazioni (ex_types, ex_type_set, ex_type_program, /boot/tipi.cfg); 0.022: tabulazioni nelle aree (ex_textarea_set_tab, ex_textarea_get_column), voci di menu spente (ex_menu_enable) */
 
 const char *ex_version(void) { return EXWIN_VERSIONE; }
 

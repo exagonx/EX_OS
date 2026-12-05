@@ -860,6 +860,44 @@ if [ -f /exwin/app/exoffice/writer ]; then
         fi
     fi
 fi
+# ! THE CARET AND THE FOCUS (wserver 0.028, exwin.so 0.043, kernel 0.384,
+# 5 December 2026). wserver before 0.028 never tells a window it has the
+# keyboard: in ExOffice no text cursor, Calc stuck on its hint under "=s",
+# File > Nuovo not opening the other program. exwin.so before 0.043: a
+# 1-pixel caret glued to the focus ring, unseen in an empty box (the login
+# window), never blinking.
+if [ -f /bin/grep ]; then
+    if [ -f /exwin/bin/wserver ]; then
+        /exwin/bin/wserver -version | grep "0\.02[0-7]" > /dev/null
+        if [ $? = 0 ]; then
+            echo "  - wserver e' di prima della 0.028: in ExOffice non si vede il cursore,"
+            echo "    Calc si ferma sui suggerimenti e File > Nuovo non apre l'altro"
+            echo "    programma. netupdate -check -yes, poi riavvia la scrivania"
+        fi
+    fi
+    if [ -f /exwin/lib/exwin.so ]; then
+        grep "0\.04[3-9]" /exwin/lib/exwin.so > /dev/null
+        if [ $? != 0 ]; then
+            echo "  - /exwin/lib/exwin.so e' di prima della 0.043: il cursore delle caselle"
+            echo "    di testo non lampeggia e in una casella vuota non si vede."
+            echo "    netupdate -check -yes"
+        fi
+    fi
+    # LibreOffice's single-instance socket left by a power-off under a
+    # kernel before 0.384 is a plain file: ExOffice then ends at every
+    # start. Taken away while no soffice runs (0.384 writes a socket).
+    if [ -f /exwin/app/exoffice/writer ]; then
+        ls /tmp | grep "OSL_PIPE_" > /dev/null
+        if [ $? = 0 ]; then
+            ps | grep "soffice" > /dev/null
+            if [ $? != 0 ]; then
+                rm /tmp/OSL_PIPE_*
+                echo "  - Tolto da /tmp il socket rimasto di ExOffice (kernel di prima della"
+                echo "    0.384, dopo uno spegnimento): senza, ExOffice non ripartiva."
+            fi
+        fi
+    fi
+fi
 # ! THE CARDS (voce 157, netupdate 0.061, 4 December 2026): -check fetches
 # and installs the sound and network drivers a card wants, and says how to
 # turn on a dedicated video driver. The netupdate running this check may be

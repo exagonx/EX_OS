@@ -1799,6 +1799,43 @@ int ext2_symlink(int mnt, const char *percorso, const char *dest, uint32_t uid, 
 }
 
 /* What the directory entry says of a file, from its i_mode (FILETYPE). */
+static uint32_t dirtipo_di(uint32_t modo);
+
+/* =============================================================================
+ * A NAME WITH A TYPE AND NO DATA (0.013, kernel 0.384): a unix socket's name,
+ * a fifo. As Linux writes them: size 0, no block, i_block all zero, no
+ * extent flag; the entry says 6 (socket) or 5 (fifo). Nothing else here: a
+ * device would want its numbers in i_block, and nobody makes one yet.
+ * ============================================================================= */
+int ext2_mknod(int mnt, const char *percorso, uint32_t modo, uint32_t uid, uint32_t gid)
+{
+    Ext2Mount *m = prendi_scrivibile(mnt);
+    char       padre[EXT2_PERCORSO_MAX];
+    const char *nome;
+    uint8_t    pino[128], nino[128];
+    uint32_t   len, pnum, num;
+    int        r;
+
+    if (m == NULL) return -1;
+    if ((modo & MODE_TIPO) != MODE_SOCK && (modo & MODE_TIPO) != MODE_FIFO) return -1;
+
+    r = prepara(m, mnt, percorso, padre, &nome, &len, &pnum, pino);
+    if (r != 0) return r;
+
+    num = alloca_inode(m, (pnum - 1u) / m->inode_per_gruppo, 0);
+    if (num == 0) return -1;
+
+    inode_nuovo(nino, (modo & MODE_TIPO) | (modo & 07777u), 1, 0, 0, uid, gid);
+    if (scrivi_inode_nuovo(m, num, nino) != 0) { libera_inode(m, num, 0); return -1; }
+    if (dir_aggiungi(m, mnt, pnum, pino, nome, len, num, dirtipo_di(modo)) != 0) {
+        libera_inode(m, num, 0);
+        return -1;
+    }
+    if (scrivi_inode(m, pnum, pino) != 0) return -1;
+    return super_aggiorna(m);
+}
+
+/* What the directory entry says of a file, from its i_mode (FILETYPE). */
 static uint32_t dirtipo_di(uint32_t modo)
 {
     switch (modo & MODE_TIPO) {

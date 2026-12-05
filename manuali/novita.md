@@ -6,6 +6,7 @@
 
 **Contents**
 
+- [The text cursor in ExOffice and in the login window, File > New opens the other application, Calc writes past its hint (wserver 0.028, exwin.so 0.043, kernel 0.384) — tested in QEMU](#the-text-cursor-in-exoffice-and-in-the-login-window-file--new-opens-the-other-application-calc-writes-past-its-hint-wserver-0028-exwinso-0043-kernel-0384--tested-in-qemu)
 - [Comments at the end of a line in the shell (sh 0.021) — tested in QEMU](#comments-at-the-end-of-a-line-in-the-shell-sh-0021--tested-in-qemu)
 - [ExOffice, LibreOffice for EX-OS, in the Office group of the Start menu: Writer opens in a window on the desktop (netupdate 0.062, ld-exos.so, kernel 0.383, voce 144) — tested in QEMU](#exoffice-libreoffice-for-ex-os-in-the-office-group-of-the-start-menu-writer-opens-in-a-window-on-the-desktop-netupdate-0062-ld-exosso-kernel-0383-voce-144--tested-in-qemu)
 - [Rust in the 64-bit updates: rustc and its std installed by netupdate compile inside EX-OS (rustc 1.101, voce 159) — tested in QEMU](#rust-in-the-64-bit-updates-rustc-and-its-std-installed-by-netupdate-compile-inside-ex-os-rustc-1101-voce-159--tested-in-qemu)
@@ -306,6 +307,17 @@
 - [Compilation chain](#compilation-chain)
 
 ---
+
+## The text cursor in ExOffice and in the login window, File > New opens the other application, Calc writes past its hint (wserver 0.028, exwin.so 0.043, kernel 0.384) — tested in QEMU
+
+The user, on 5 December 2026: no text cursor in Writer or Calc, neither steady nor blinking; in Calc "=somma" stopped at "=s" with the suggestions shown; File > New with another kind of document did not open the other application; and in the login window "it types but shows no cursor", until the first letter.
+
+- **The focus, told to the window.** The desktop never told a program when one of its windows got or lost the keyboard: for Qt no window was active, LibreOffice never had a window with the focus and never drew its cursor. wserver 0.028 sends WIN_EV_FUOCO to a window that asks for it (WIN_MSG_FUOCO), at once when it asks and at every change; the Qt plugin passes it to Qt as the active window.
+- **A hint does not take the keys.** Calc's suggestion under "=s" is a window of its own: when it appeared it took the focus and the keys went nowhere. A window with WIN_ST_NO_FUOCO (Qt's popups and tooltips, windows that do not accept the focus) goes on top without taking the focus.
+- **File > New** opens Calc, Impress and the others from Writer.
+- **The caret of every ExWin text box** (exwin.so 0.043): 2 pixels wide and away from the focus ring — it was 1 pixel glued to it, and in an empty box the two were one line — and blinking every half second, only in the window that has the keyboard. The blink redraws the box alone.
+- **ExOffice starts again after a power-off.** LibreOffice leaves its socket in /tmp and, at the next start, removes it only if the file says socket: EX-OS wrote a plain file and soffice ended at once. Kernel 0.384 with ext4.mod 0.013 writes a socket's name with its type (mknod for sockets and FIFOs on ext2/ext4 disks); netupdate's check removes the plain file left by an older kernel.
+- Tested at 32 and 64 bit: tools/libreoffice-exos/prova-cursore.sh — before, none of the three; after, the cursor blinks (12 photos 0.13 s apart), File > New > Spreadsheet opens Calc, "=somma(" goes in whole; tools/prova_cursore_accesso.sh — the caret blinks in the empty name box, after "mario", and after Tab in the password box only.
 
 ## What's new
 

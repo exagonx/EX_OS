@@ -393,6 +393,23 @@ static inline void win_nome_foto(char *out, unsigned int max, unsigned int pid)
  * shape. A new list replaces the old one, n = 0 clears it. exwin.so sends
  * the text controls (areas, boxes, the Terminal) when they change. */
 #define WIN_MSG_PUNTATORE_ZONE 0x5717
+/* =============================================================================
+ * WHO HAS THE FOCUS (wserver 0.028, 5 December 2026, the user: "ExOffice
+ * funziona ma non si vede il cursore")
+ *
+ * WinRegione: id, and x = 1 to be told, 0 to stop. From then on the window
+ * gets WIN_EV_FUOCO with tasto = 1 when it becomes the one the keys go to
+ * (the modal rule applied) and tasto = 0 when it stops; and at once when it
+ * asks, 1 or 0, whichever it is then.
+ *
+ * ! A TOOLKIT THAT DRAWS ITS OWN CARET NEEDS THIS. Qt's windows were
+ * activated only when made: after a dialog closed, or a click on another
+ * window and back, nobody said "you have it again" - the keys still arrived
+ * (they name the window), but LibreOffice draws the text cursor only in a
+ * frame that got the focus, and the cursor never showed. Only to who asks:
+ * an older toolkit never sees the new event.
+ * ============================================================================= */
+#define WIN_MSG_FUOCO       0x5718  /* WinRegione: id, x = 1 acceso / 0 spento */
 
 /* (wserver 0.024, voce 139 D14) THE SIZE OF THE POINTER, for the whole
  * screen: a WinRegione with x = 32 or 48 pixels, 0 = automatic (48 on a
@@ -491,6 +508,9 @@ static inline void win_nome_appunti(char *out, unsigned int max, unsigned int pi
  * fields are described there. */
 #define WIN_EV_PREMUTO      11
 #define WIN_EV_RILASCIATO   12
+/* The focus came (tasto = 1) or went (tasto = 0), for a window that asked
+ * with WIN_MSG_FUOCO. No coordinates. */
+#define WIN_EV_FUOCO        13
 
 /* Stili di una finestra di primo livello */
 #define WIN_ST_TITOLO       0x0001  /* ha la barra del titolo */
@@ -545,6 +565,14 @@ static inline void win_nome_appunti(char *out, unsigned int max, unsigned int pi
  * button pressed anywhere outside it sends it WIN_EV_CHIUDI, as menus do on
  * every system: the user closes one by clicking elsewhere. */
 #define WIN_ST_COMPARSA     0x0100
+
+/* NEVER THE KEYS (wserver 0.028, 5 December 2026): a tooltip, a hint, a list
+ * the toolkit drives from its own window. Born or clicked, it comes to the
+ * top but the focus stays where it was. Calc's hint under "=s" took the
+ * focus when it appeared, every key went to the hint, and the cell stopped
+ * at "=s" with the suggestions there and no way to take one. An older server
+ * ignores the bit. */
+#define WIN_ST_NO_FUOCO     0x0200
 
 /* The title field of WinCrea and WinTitolo. ! IT IS THE LEAST, NOT THE MOST
  * (wserver 0.013): both structures end with the title, and a message longer

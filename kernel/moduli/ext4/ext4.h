@@ -69,6 +69,7 @@ int ext2_tempi   (int mnt, const char *percorso, uint32_t atime, uint32_t mtime,
                   uint32_t quali);
 int ext2_symlink (int mnt, const char *percorso, const char *dest, uint32_t uid, uint32_t gid);
 int ext2_link    (int mnt, const char *esistente, const char *nuovo);
+int ext2_mknod   (int mnt, const char *percorso, uint32_t modo, uint32_t uid, uint32_t gid);
 
 /* Blocks set aside for a file being appended to, and the superblock's
  * counters, to the disk (scrittura.c, «LA PRENOTAZIONE RESTA»). */

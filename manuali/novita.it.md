@@ -6,6 +6,7 @@
 
 **Indice**
 
+- [Il cursore del testo in ExOffice e nella finestra d'accesso, File > Nuovo apre l'altra applicazione, Calc scrive oltre il suggerimento (wserver 0.028, exwin.so 0.043, kernel 0.384) — testato in QEMU](#il-cursore-del-testo-in-exoffice-e-nella-finestra-daccesso-file--nuovo-apre-laltra-applicazione-calc-scrive-oltre-il-suggerimento-wserver-0028-exwinso-0043-kernel-0384--testato-in-qemu)
 - [Commenti in fondo alla riga nella shell (sh 0.021) — testato in QEMU](#commenti-in-fondo-alla-riga-nella-shell-sh-0021--testato-in-qemu)
 - [ExOffice, LibreOffice per EX-OS, nel gruppo Ufficio del menu Avvio: Writer si apre in una finestra della scrivania (netupdate 0.062, ld-exos.so, kernel 0.383, voce 144) — testato in QEMU](#exoffice-libreoffice-per-ex-os-nel-gruppo-ufficio-del-menu-avvio-writer-si-apre-in-una-finestra-della-scrivania-netupdate-0062-ld-exosso-kernel-0383-voce-144--testato-in-qemu)
 - [Rust negli aggiornamenti a 64 bit: rustc e la sua std installati da netupdate compilano dentro EX-OS (rustc 1.101, voce 159) — testato in QEMU](#rust-negli-aggiornamenti-a-64-bit-rustc-e-la-sua-std-installati-da-netupdate-compilano-dentro-ex-os-rustc-1101-voce-159--testato-in-qemu)
@@ -306,6 +307,17 @@
 - [Catena di compilazione](#catena-di-compilazione)
 
 ---
+
+## Il cursore del testo in ExOffice e nella finestra d'accesso, File > Nuovo apre l'altra applicazione, Calc scrive oltre il suggerimento (wserver 0.028, exwin.so 0.043, kernel 0.384) — testato in QEMU
+
+L'utente, il 5 dicembre 2026: in Writer e in Calc non si vede il cursore, né fisso né lampeggiante; in Calc "=somma" si fermava a "=s" coi suggerimenti aperti; File > Nuovo con un altro tipo di documento non apriva l'altra applicazione; e nella finestra d'accesso "scrive ma non mostra il cursore", fino al primo carattere.
+
+- **Il fuoco, detto alla finestra.** La scrivania non diceva mai a un programma quando una sua finestra prendeva o perdeva la tastiera: per Qt nessuna finestra era attiva, LibreOffice non aveva mai una finestra col fuoco e il cursore non lo disegnava. wserver 0.028 manda WIN_EV_FUOCO alla finestra che lo chiede (WIN_MSG_FUOCO), subito quando lo chiede e a ogni cambio; il plugin Qt lo passa a Qt come finestra attiva.
+- **Un suggerimento non si prende i tasti.** Il suggerimento di Calc sotto "=s" è una finestra a sé: appena compariva prendeva il fuoco e i tasti non andavano più da nessuna parte. Una finestra con WIN_ST_NO_FUOCO (i menu a comparsa e i suggerimenti di Qt, le finestre che non accettano il fuoco) va in cima senza prendere il fuoco.
+- **File > Nuovo** apre Calc, Impress e gli altri da Writer.
+- **Il cursore di ogni casella di testo di ExWin** (exwin.so 0.043): largo 2 pixel e staccato dal bordo del fuoco — era 1 pixel attaccato al bordo, e in una casella vuota i due erano una riga sola — e lampeggia ogni mezzo secondo, solo nella finestra che ha la tastiera. Il lampeggio ridisegna soltanto la casella.
+- **ExOffice riparte dopo uno spegnimento.** LibreOffice lascia il suo socket in /tmp e alla partenza successiva lo toglie solo se il file dice «socket»: EX-OS scriveva un file normale e soffice finiva subito. Il kernel 0.384 con ext4.mod 0.013 scrive il nome di un socket col suo tipo (mknod per socket e FIFO sui dischi ext2/ext4); la verifica di netupdate toglie il file normale lasciato da un kernel di prima.
+- Provato a 32 e 64 bit: tools/libreoffice-exos/prova-cursore.sh — prima, nessuna delle tre; dopo, il cursore lampeggia (12 foto a 0,13 s), File > Nuovo > Foglio elettronico apre Calc, "=somma(" entra intero; tools/prova_cursore_accesso.sh — il cursore lampeggia nella casella del nome vuota, dopo "mario", e dopo Tab solo nella password.
 
 ## Novità
 

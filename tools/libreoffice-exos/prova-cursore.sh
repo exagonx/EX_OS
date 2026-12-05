@@ -90,9 +90,12 @@ done
 # ! A DISK THAT RAN EXOFFICE BEFORE keeps /tmp/OSL_PIPE_* (LibreOffice's
 # single-instance socket, left by a power-off): kernel 0.383 writes it as a
 # plain file, LibreOffice removes an orphan only when stat() says socket,
-# bind() then says EADDRINUSE and soffice ends with 1 at once. Taken away
-# here until the kernel writes a socket's name with its type.
-if [ -n "${CURSORE_DISCO:-}" ]; then
+# bind() then says EADDRINUSE and soffice ends with 1 at once. Kernel 0.384
+# writes it as a socket; a disk that ran an older kernel still has the file.
+# Every disk: the test runs ExOffice before any reboot, under the kernel
+# the disk had, and netupdate runs here with -noverifica (the check that
+# removes it on a real machine).
+if true; then
     for t in $(/sbin/debugfs -R "ls /tmp" "$IMG?offset=1048576" 2>/dev/null | tr ' ' '\n' | grep '^OSL_PIPE_'); do
         /sbin/debugfs -w -R "rm /tmp/$t" "$IMG?offset=1048576" > /dev/null 2>&1 && echo "  tolto /tmp/$t"
     done
@@ -141,11 +144,18 @@ done
 [ $lamp -ge 1 ] && si "1. il cursore di Writer lampeggia ($lamp foto su 11 diverse dalla prima, $D/foto/r000.png)" \
     || no "1. nessun cursore che lampeggia nel documento ($D/foto/r000.png, r005.png)"
 c=$(diversi "$F/c4.ppm" "$F/calc.ppm")
-[ "${c:-0}" -ge 40000 ] && si "2. File > Nuovo > Foglio elettronico: la finestra cambia ($c punti, $D/foto/calc.png)" \
+calc=0; [ "${c:-0}" -ge 40000 ] && calc=1
+[ $calc = 1 ] && si "2. File > Nuovo > Foglio elettronico: la finestra cambia ($c punti, $D/foto/calc.png)" \
     || no "2. File > Nuovo non apre Calc ($c punti, $D/foto/nuovo.png, $D/foto/calc.png)"
+# 3. only in a Calc that came: with Writer still there "omma(" changes Writer
 c=$(diversi "$F/s.ppm" "$F/somma.ppm")
-[ "${c:-0}" -ge 100 ] && si "3. in Calc si scrive oltre =s ($c punti, $D/foto/somma.png)" \
-    || no "3. Calc fermo a =s ($c punti, $D/foto/s.png, $D/foto/somma.png)"
+if [ $calc = 0 ]; then
+    no "3. senza Calc non si prova =somma"
+elif [ "${c:-0}" -ge 100 ]; then
+    si "3. in Calc si scrive oltre =s ($c punti, $D/foto/somma.png)"
+else
+    no "3. Calc fermo a =s ($c punti, $D/foto/s.png, $D/foto/somma.png)"
+fi
 grep -a "\[FAULT\]\|KERNEL PANIC" /tmp/exos/serial$IST.txt > /dev/null 2>&1 && no "un [FAULT] sulla seriale"
 echo "=== $ok riusciti, $no no ==="
 [ $no = 0 ]

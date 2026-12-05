@@ -189,6 +189,9 @@ int vfs_lstat_utente(const char *abs, VfsStat *st);
 int vfs_readlink(const char *abs, char *buf, uint32_t max);
 int vfs_symlink(const char *dest, const char *abs);
 int vfs_link(const char *esistente, const char *nuovo);
+/* a socket's name or a fifo with its own type (0.384; ext2/ext4, EPERM
+ * elsewhere): modo 0xC000 / 0x1000 | permissions */
+int vfs_mknod(const char *abs, uint32_t modo);
 
 typedef struct {
     uint8_t usato;

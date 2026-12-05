@@ -13,6 +13,9 @@
  * the kernel is the one it was built for, and what it can write.
  *
  *     EXT4MOD_VERSIONE 0.004 (+0.001 a ogni modifica)
+ *     0.013: mknod - a unix socket's name (or a fifo) with its own type,
+ *            the kernel's interface is ABI 8 (kernel 0.384: an orphan
+ *            single-instance socket kept ExOffice from starting again).
  *     0.012: symbolic links (fast in i_block under 60 bytes, else one data
  *            block) and hard links; the kernel's interface is ABI 7
  *            (kernel 0.382, voce 144 - the user's choice: real links).
@@ -48,7 +51,7 @@
 
 #include "ext4.h"
 
-#define EXT4MOD_VERSIONE "0.012"
+#define EXT4MOD_VERSIONE "0.013"
 
 const ModuloKernel    *MK = NULL;
 const Ext2Interfaccia *K  = NULL;
@@ -178,6 +181,9 @@ static int op_symlink(int mnt, const char *p, const char *dest, uint32_t uid, ui
 static int op_link(int mnt, const char *esistente, const char *nuovo)
 { OPERAZIONE(mnt, ext2_link(mnt, esistente, nuovo)); }
 
+static int op_mknod(int mnt, const char *p, uint32_t modo, uint32_t uid, uint32_t gid)
+{ OPERAZIONE(mnt, ext2_mknod(mnt, p, modo, uid, gid)); }
+
 /* write(): the transaction stays open for the next one - committed at the
  * file's close, when half full, after 5 seconds (giornale_fine).
  *
@@ -240,6 +246,7 @@ static const Ext2Ops g_ops = {
     op_tempi,
     op_symlink,
     op_link,
+    op_mknod,
 };
 
 /* =============================================================================

@@ -194,15 +194,23 @@ int32_t unixn_lega(int h, const char *chiave, uint32_t lchiave,
     }
     interrupts_enable();
 
-    /* the file: something already at that path is EADDRINUSE (Linux) */
+    /* the file: something already at that path is EADDRINUSE (Linux).
+     * ! WITH THE SOCKET TYPE (0.384), srwxr-xr-x as Linux with umask 022:
+     * as a plain file, LibreOffice never took an orphan single-instance
+     * socket for one (it clears only what stat() calls S_IFSOCK), bind()
+     * said EADDRINUSE, and after a power-off ExOffice ended with 1 at every
+     * start. FAT and the like hold no types: a plain file there, as before. */
     if (!astratto) {
-        int f = vfs_open(k, O_CREAT | O_EXCL | O_WRONLY);
+        int f = vfs_mknod(k, 0xC000u | 0755u);
 
+        if (f == ERR(EPERM)) {
+            f = vfs_open(k, O_CREAT | O_EXCL | O_WRONLY);
+            if (f >= 0) { vfs_close(f); f = 0; }
+        }
         if (f < 0) {
             kfree(k); kfree(d);
             return f == ERR(EEXIST) ? ERR(EADDRINUSE) : f;
         }
-        vfs_close(f);
     }
 
     interrupts_disable();

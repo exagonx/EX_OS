@@ -28,10 +28,11 @@
 #include "kernel.h"
 #include "ext2.h"
 
-#define EXT2_IF_ABI         7u          /* 4: the journal hooks (kernel 0.265); 5: the mounts
+#define EXT2_IF_ABI         8u          /* 4: the journal hooks (kernel 0.265); 5: the mounts
                                            grow, the module's state hangs off each (0.343);
                                            6: tempi, the dates of a file (0.373);
-                                           7: symlink and link (0.382) */
+                                           7: symlink and link (0.382);
+                                           8: mknod, a socket's name (0.384) */
 #define EXT2_BLOCCO_MAX     4096u   /* the largest block this driver accepts */
 
 /* --- the on-disk format, as both halves need it ----------------------------- */
@@ -89,6 +90,8 @@
 #define MODE_DIR            0x4000u
 #define MODE_FILE           0x8000u
 #define MODE_LINK           0xA000u     /* a symbolic link (0.382) */
+#define MODE_SOCK           0xC000u     /* a unix socket's name (0.384) */
+#define MODE_FIFO           0x1000u
 
 /* file_type nelle voci di directory, quando FILETYPE e' attiva */
 #define DIRTIPO_FILE        1u
@@ -261,6 +264,12 @@ typedef struct {
      * volume). 0, -2 the name is taken, -3 too many links, -1 otherwise. */
     int  (*symlink)(int mnt, const char *p, const char *dest, uint32_t uid, uint32_t gid);
     int  (*link)   (int mnt, const char *esistente, const char *nuovo);
+    /* (ABI 8, kernel 0.384) a name with no data and a type of its own:
+     * modo = MODE_SOCK or MODE_FIFO | permissions. A bound unix socket's
+     * name is one, as on Linux - LibreOffice clears an orphan single-instance
+     * socket only when stat() says S_IFSOCK. 0, -2 the name is taken, -1
+     * otherwise (another type included). */
+    int  (*mknod)  (int mnt, const char *p, uint32_t modo, uint32_t uid, uint32_t gid);
 } Ext2Ops;
 #define EXT2_TEMPI_A 1u
 #define EXT2_TEMPI_M 2u

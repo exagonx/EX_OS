@@ -4,7 +4,7 @@
 
 **Scarica le ISO:** <http://exagonx.altervista.org/exos>
 
-**Versione:** 0.383
+**Versione:** 0.384
 **Autore:** Graziano Falcone <exagonx@hotmail.com>
 **Licenza:** GNU General Public License v2 (GPL-2.0)
 **Architettura:** x86 a 32 bit (dal Pentium MMX in su) e x86-64, dagli stessi sorgenti
@@ -120,6 +120,7 @@ Dentro EX-OS gli stessi manuali sono in `/doc/manuali` (dal CD:
 
 ## Ultime novità
 
+- [Il cursore del testo in ExOffice e nella finestra d'accesso; File > Nuovo apre l'altra applicazione](manuali/novita.it.md#il-cursore-del-testo-in-exoffice-e-nella-finestra-daccesso-file--nuovo-apre-laltra-applicazione-calc-scrive-oltre-il-suggerimento-wserver-0028-exwinso-0043-kernel-0384--testato-in-qemu) — *testato in QEMU*
 - [Commenti in fondo alla riga nella shell](manuali/novita.it.md#commenti-in-fondo-alla-riga-nella-shell-sh-0021--testato-in-qemu) — *testato in QEMU*
 - [ExOffice (LibreOffice per EX-OS) nel menu Ufficio, Writer in finestra](manuali/novita.it.md#exoffice-libreoffice-per-ex-os-nel-gruppo-ufficio-del-menu-avvio-writer-si-apre-in-una-finestra-della-scrivania-netupdate-0062-ld-exosso-kernel-0383-voce-144--testato-in-qemu) — *testato in QEMU*
 - [Rust negli aggiornamenti a 64 bit, compila dentro EX-OS](manuali/novita.it.md#rust-negli-aggiornamenti-a-64-bit-rustc-e-la-sua-std-installati-da-netupdate-compilano-dentro-ex-os-rustc-1101-voce-159--testato-in-qemu) — *testato in QEMU*
@@ -127,7 +128,6 @@ Dentro EX-OS gli stessi manuali sono in `/doc/manuali` (dal CD:
 - [I collegamenti simbolici e fisici, ln e la traccia delle syscall (kernel 0.382)](manuali/novita.it.md#i-collegamenti-simbolici-e-fisici-sui-dischi-ext2-ed-ext4-ln-e-la-traccia-delle-syscall-kernel-0382-ext4mod-0012-voce-144--testato-in-qemu) — *testato in QEMU*
 - [I socket unix col nome, un kernel oltre 512 KB, l'installazione da 2,88 MB](manuali/novita.it.md#i-socket-unix-con-un-nome-un-kernel-oltre-i-512-kb-limmagine-dinstallazione-da-288-mb-kernel-0382-voce-144--testato-in-qemu) — *testato in QEMU*
 - [La VMSVGA di VirtualBox col motore 2D: vmsvga.drv](manuali/novita.it.md#la-vmsvga-di-virtualbox-e-la-svga-ii-di-vmware-col-loro-motore-2d-vmsvgadrv-wserver-0027-voce-155--testato-in-qemu) — *testato in QEMU*
-- [netupdate installa i driver che servono alle schede](manuali/novita.it.md#netupdate-installa-i-driver-audio-e-di-rete-che-servono-alle-schede-e-dice-come-accendere-quello-video-netupdate-0061-voce-157--testato-in-qemu) — *testato in QEMU*
 
 Tutte le altre, dalla più recente: [Novità](manuali/novita.it.md).
 

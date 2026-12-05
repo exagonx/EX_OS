@@ -748,7 +748,7 @@ static int ext2_registra(const Ext2Ops *ops)
     }
     if (!ops->create || !ops->chown || !ops->chmod || !ops->mkdir || !ops->rmdir ||
         !ops->unlink || !ops->rename || !ops->write || !ops->truncate || !ops->sync ||
-        !ops->tempi || !ops->symlink || !ops->link)
+        !ops->tempi || !ops->symlink || !ops->link || !ops->mknod)
         return -1;
 
     g_ops = ops;
@@ -1406,6 +1406,9 @@ int ext2_symlink(int mnt, const char *p, const char *dest, uint32_t uid, uint32_
 
 int ext2_link(int mnt, const char *esistente, const char *nuovo)
 { VIA_NOMI(link(mnt, esistente, nuovo)); }
+
+int ext2_mknod(int mnt, const char *p, uint32_t modo, uint32_t uid, uint32_t gid)
+{ VIA_NOMI(mknod(mnt, p, modo, uid, gid)); }
 
 #undef VIA_MODULO
 #undef VIA_NOMI
