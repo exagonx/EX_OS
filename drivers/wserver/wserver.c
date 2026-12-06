@@ -76,7 +76,7 @@
 
 /* +0.001 a ogni modifica: `wserver -version` la stampa. Vedi
  * EX_VERSIONE in libc.h. */
-EX_VERSIONE("wserver", "0.028");   /* 0.028: WIN_MSG_FUOCO, a window told when it gets and loses the focus (WIN_EV_FUOCO: Qt's caret); 0.027: the rectangles shown go to a card that shows only what it is told (ACC_MSG_MOSTRA, SCHERMO: vmsvga.drv, voce 155); 0.026: WIN_PUNT_NESSUNO, no pointer over a window that asks (the screensaver); 0.025: -resta, the screen stays in graphics when the server ends: the graphical login starts the next one (voce 150); 0.024: the pointer at 48 px on large screens or by choice (WIN_MSG_PUNTATORE_MISURA, voce 139 D14); 0.023: resize from the four sides and corners, a 4 px band outside the frame, the crystal arrow of that side (voce 142); */ /* 0.022: crystal pointers, the shape chosen by the window (WIN_MSG_PUNTATORE, voce 139) */
+EX_VERSIONE("wserver", "0.029");   /* 0.029: WIN_MSG_CHIUDI, the X button of one window or of every window of a process (Gestione risorse, voce 143 D7); 0.028: WIN_MSG_FUOCO, a window told when it gets and loses the focus (WIN_EV_FUOCO: Qt's caret); 0.027: the rectangles shown go to a card that shows only what it is told (ACC_MSG_MOSTRA, SCHERMO: vmsvga.drv, voce 155); 0.026: WIN_PUNT_NESSUNO, no pointer over a window that asks (the screensaver); 0.025: -resta, the screen stays in graphics when the server ends: the graphical login starts the next one (voce 150); 0.024: the pointer at 48 px on large screens or by choice (WIN_MSG_PUNTATORE_MISURA, voce 139 D14); 0.023: resize from the four sides and corners, a 4 px band outside the frame, the crystal arrow of that side (voce 142); */ /* 0.022: crystal pointers, the shape chosen by the window (WIN_MSG_PUNTATORE, voce 139) */
 
 /* ! NO FIXED NUMBER OF WINDOWS (wserver 0.013, the user's rule: only the
  * configuration and the hardware set limits). Up to 0.012 there were 16
@@ -4099,6 +4099,20 @@ static int servi_messaggio(unsigned int ms)
         log_seriale("wserver: chiudo le applicazioni degli altri");
         for (n = 0; n < (int)g_fin_posti; n++) {
             if (!g_fin[n].usata || g_fin[n].padre || suo(g_fin[n].pid, meta.sender_pid)) continue;
+            if (g_fin[n].ridotta) ripristina(n);
+            manda_evento(&g_fin[n], WIN_EV_CHIUDI, 0, 0, 0, 0);
+        }
+        break;
+    }
+
+    case WIN_MSG_CHIUDI: {
+        WinRegione *w = (WinRegione *)buf;
+        int n;
+
+        if (meta.len < sizeof(WinRegione)) break;
+        for (n = 0; n < (int)g_fin_posti; n++) {
+            if (!g_fin[n].usata || g_fin[n].padre) continue;
+            if (w->id != 0 ? g_fin[n].id != w->id : g_fin[n].pid != (unsigned int)w->x) continue;
             if (g_fin[n].ridotta) ripristina(n);
             manda_evento(&g_fin[n], WIN_EV_CHIUDI, 0, 0, 0, 0);
         }

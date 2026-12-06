@@ -429,7 +429,7 @@ PROGRAMMI_FLOPPY := shell id date_prog chmod shutdown ls mem stack ps_prog kill_
 # =============================================================================
 PROGRAMMI_CD := sync_prog guardia polltest modulo wifid extaskbar prova64 sha256sum cattura grep readlink aggiungi dmesg smpprova cpu ahci cdinstall swaptest libctest filiprova hello netdetect nettest ping ipcfg dhcp host tcptest tcpserv crypttest ftp ftpswap soccorso scarica telnet telnetd sshd senderror netspeed xcp winprova exwincmd audio netupdate wifi blkscan automount eject fbprova memprova gfedit zip_prog tar_prog runbas_prog shmtest help_prog kbprova nice_prog renice_prog traccia_prog ln_prog
 # Le applicazioni grafiche non stanno in PROGRAMMI_CD: hanno un albero loro.
-PROGRAMMI_EXWIN := exwin_so exdlg_so exsuono_so exzip_so exdb_so eximg_so exfont_so exhttp_so exhtml_so excss_so exjs_so exdom_so wserver pm filemgr exeditor term fontprova finestreprova orologio accesso exbrowser exide archivi calctor pennello immagini exklondike exspider excell exmajong exgo explayer exvolume exwifi expackage exilla exbird exoffice vlcapri scegli salvaschermo
+PROGRAMMI_EXWIN := exwin_so exdlg_so exsuono_so exzip_so exdb_so eximg_so exfont_so exhttp_so exhtml_so excss_so exjs_so exdom_so wserver pm filemgr exeditor term fontprova finestreprova orologio accesso exbrowser exide archivi calctor pennello immagini exklondike exspider excell exmajong exgo explayer exvolume exwifi risorse expackage exilla exbird exoffice vlcapri scegli salvaschermo
 
 # I driver, con la stessa regola dei programmi. Quelli di base stanno gia'
 # dentro PROGRAMMI_FLOPPY (floppy_drv, kbd_drv): sul floppy servono a
@@ -2984,6 +2984,28 @@ $(EXVOLUME_BIN): $(EXVOLUME_SRC) $(EXVOLUME_LD) $(EXSUONO_STUB) $(EXSUONO_HDR) $
 
 .PHONY: exvolume
 exvolume: dirs $(EXVOLUME_BIN)
+
+# --- /exwin/bin/risorse: Gestione risorse (voce 143, 6 December 2026) ---------
+# Processes, graphs of CPU/RAM/swap/disk/network/GPU, users; Avvio >
+# Strumenti, and the taskbar clock's menu (risorse -prestazioni).
+RISORSE_SRC := exwin/bin/risorse/risorse.c
+RISORSE_BIN := $(BUILD_EXWIN_BIN)/risorse
+RISORSE_LD  := exwin/bin/risorse/risorse.ld
+
+$(RISORSE_BIN): $(RISORSE_SRC) $(RISORSE_LD) $(EXWIN_SO) $(EXLIB_HDR) $(EXWIN_HDR) \
+             drivers/net/ip_proto.h drivers/accel/accel_proto.h \
+             $(WIN_PROTO) $(LIBC_HDR) $(LIBC_DIN) $(LIBC_START) $(SEGNO_FLAG)
+	@echo "=== Compilazione /exwin/bin/risorse ==="
+	@mkdir -p $(BUILD_EXWIN_BIN) $(BUILD_OBJ)
+	$(CC) $(CFLAGS_USER) -I lib/include -I lib/exwin -I drivers/wserver -I drivers/kbd -I drivers/net -I drivers/accel -c $(RISORSE_SRC) -o $(BUILD_OBJ)/risorse_main.o
+	$(CC) -m32 -c $(LIBC_START)            -o $(BUILD_OBJ)/risorse_start.o
+	$(LD) -m $(CROSS_LD_EMU) -nostdlib --gc-sections $(LD_DIN) \
+	    $(BUILD_OBJ)/risorse_start.o $(BUILD_OBJ)/risorse_main.o \
+	    $(EXWIN_SO) $(LIBC_DIN) -o $@
+	@echo "[OK] risorse compilato: $@"
+
+.PHONY: risorse
+risorse: dirs $(RISORSE_BIN)
 
 # --- /exwin/bin/exwifi: the WiFi panel (@WIFI, 2026-10-14) ---------------------
 # Opened by the WiFi icon of the bar, like exvolume.

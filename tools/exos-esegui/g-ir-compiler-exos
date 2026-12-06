@@ -1,0 +1,19 @@
+#!/bin/sh
+# tools/exos-esegui/g-ir-compiler-exos - the host's g-ir-compiler for an EX-OS
+# cross build (a typelib is the same on every machine): the .gir it includes
+# come from the sysroot, GI's girdir, never from the host's /usr/share.
+# gobject-introspection-1.0.pc in the sysroot names it as g_ir_compiler.
+#
+# Copyright (C) 2026 Graziano Falcone <exagonx@hotmail.com>
+# SPDX-License-Identifier: GPL-2.0-or-later
+FUORI=${EXOS_FUORI:-$HOME/ex_os}
+GIH=$FUORI/cross_build/strumenti/gi-host
+[ -x "$GIH/bin/g-ir-compiler" ] || { echo "g-ir-compiler-exos: manca $GIH (bash tools/gobject-introspection-exos/costruisci.sh)" >&2; exit 1; }
+unset LD_LIBRARY_PATH    # meson's points at EX-OS libraries
+GIRDIR=""
+[ -n "${PKG_CONFIG_LIBDIR:-}" ] && GIRDIR=$(pkg-config --variable=girdir gobject-introspection-1.0 2>/dev/null)
+if [ -n "$GIRDIR" ] && [ -d "$GIRDIR" ]; then
+    export XDG_DATA_DIRS="${GIRDIR%/gir-1.0}" XDG_DATA_HOME="${GIRDIR%/gir-1.0}/nessuno-host"
+    exec "$GIH/bin/g-ir-compiler" --includedir="$GIRDIR" "$@"
+fi
+exec "$GIH/bin/g-ir-compiler" "$@"

@@ -19,5 +19,7 @@ nspr|https://github.com/mozilla/nspr.git|exos-4.41|4bd7005e86c9f19f92aef21d1b611
 nss|https://github.com/nss-dev/nss.git|exos-3.134|72611a02c4348e03bccc684c32990b8c93497648
 acpica|https://github.com/open-acpica/acpica.git|exos-20260930|e85aa3bebaae81ed1e6d163511ac7e1eafe732cf
 gimp|https://gitlab.gnome.org/GNOME/gimp.git|exos-3.2.8|7addd2b77efb798bbdc4d2fb082e786a48478ced
-gtk|https://gitlab.gnome.org/GNOME/gtk.git|exos-3.24.52|6a0b360d473f7c546314738c0c8dd9829eb9d3c2
+gtk3|https://gitlab.gnome.org/GNOME/gtk.git|exos-3.24.52|6a0b360d473f7c546314738c0c8dd9829eb9d3c2
 glade|https://gitlab.gnome.org/GNOME/glade.git|exos-3.40.0|b3823efd0acea2b0a5629b261cf56b1d3f2664aa
+gtk4|https://gitlab.gnome.org/GNOME/gtk.git|exos-4.24.2|2938ffc815387baf7c7894dfe6e345fa35761eaf
+openjdk|https://github.com/openjdk/jdk27u.git|exos-27.0.1.1|03d8fb0da157ce832839b05c99f2c9f78de25cb8

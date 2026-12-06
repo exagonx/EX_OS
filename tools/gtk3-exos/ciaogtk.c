@@ -1,0 +1,124 @@
+/* =============================================================================
+ * tools/gtk3-exos/ciaogtk.c - a GTK 3 program for tools/gtk3-exos/prova.sh
+ *
+ * Copyright (C) 2026 Graziano Falcone <exagonx@hotmail.com>
+ * SPDX-License-Identifier: GPL-2.0-or-later
+ *
+ * A window at 100,100 (client area) with everything at fixed places, so that
+ * the test clicks where things are: the menu bar (File > Esci) at the top,
+ * a line edit at 10,40 (200x30), a button at 10,100 (150x40). Each step
+ * says itself on stdout, which the test sends to the serial line:
+ *   GTK-PRONTO wxh     the window is mapped and painted once
+ *   GTK-TESTO text     Enter in the line edit
+ *   GTK-CLIC           the button
+ *   GTK-MENU           the File menu opened
+ *   GTK-ESCI           its item, then the program ends
+ *   GTK-FUOCO 1/0      the window got / lost the keys
+ * ============================================================================= */
+#include <gtk/gtk.h>
+#include <stdio.h>
+
+static gboolean pronto = FALSE;
+
+static void
+di (const char *s)
+{
+  printf ("%s\n", s);
+  fflush (stdout);
+}
+
+static gboolean
+disegnata (GtkWidget *w, cairo_t *cr, gpointer data)
+{
+  if (!pronto)
+    {
+      char riga[64];
+
+      pronto = TRUE;
+      g_snprintf (riga, sizeof (riga), "GTK-PRONTO %dx%d",
+                  gtk_widget_get_allocated_width (w), gtk_widget_get_allocated_height (w));
+      di (riga);
+    }
+  return FALSE;
+}
+
+static void
+invio (GtkEntry *e, gpointer data)
+{
+  char riga[300];
+
+  g_snprintf (riga, sizeof (riga), "GTK-TESTO %s", gtk_entry_get_text (e));
+  di (riga);
+}
+
+static void
+clic (GtkButton *b, gpointer data)
+{
+  di ("GTK-CLIC");
+}
+
+static void
+menu_aperto (GtkMenuItem *m, gpointer data)
+{
+  di ("GTK-MENU");
+}
+
+static void
+esci (GtkMenuItem *m, gpointer data)
+{
+  di ("GTK-ESCI");
+  gtk_main_quit ();
+}
+
+static gboolean
+fuoco (GtkWidget *w, GdkEventFocus *e, gpointer data)
+{
+  di (e->in ? "GTK-FUOCO 1" : "GTK-FUOCO 0");
+  return FALSE;
+}
+
+int
+main (int argc, char **argv)
+{
+  GtkWidget *win, *fisso, *barra, *file, *menu, *voce, *riga, *bottone;
+
+  gtk_init (&argc, &argv);
+
+  win = gtk_window_new (GTK_WINDOW_TOPLEVEL);
+  gtk_window_set_title (GTK_WINDOW (win), "Ciao GTK");
+  gtk_window_set_default_size (GTK_WINDOW (win), 320, 200);
+  gtk_window_move (GTK_WINDOW (win), 100, 100);
+  g_signal_connect (win, "destroy", G_CALLBACK (gtk_main_quit), NULL);
+  g_signal_connect (win, "focus-in-event", G_CALLBACK (fuoco), NULL);
+  g_signal_connect (win, "focus-out-event", G_CALLBACK (fuoco), NULL);
+
+  fisso = gtk_fixed_new ();
+  gtk_container_add (GTK_CONTAINER (win), fisso);
+
+  barra = gtk_menu_bar_new ();
+  file = gtk_menu_item_new_with_label ("File");
+  menu = gtk_menu_new ();
+  voce = gtk_menu_item_new_with_label ("Esci");
+  gtk_menu_shell_append (GTK_MENU_SHELL (menu), voce);
+  gtk_menu_item_set_submenu (GTK_MENU_ITEM (file), menu);
+  gtk_menu_shell_append (GTK_MENU_SHELL (barra), file);
+  gtk_widget_set_size_request (barra, 320, 28);
+  gtk_fixed_put (GTK_FIXED (fisso), barra, 0, 0);
+  g_signal_connect (file, "activate", G_CALLBACK (menu_aperto), NULL);
+  g_signal_connect (voce, "activate", G_CALLBACK (esci), NULL);
+
+  riga = gtk_entry_new ();
+  gtk_widget_set_size_request (riga, 200, 30);
+  gtk_fixed_put (GTK_FIXED (fisso), riga, 10, 40);
+  g_signal_connect (riga, "activate", G_CALLBACK (invio), NULL);
+
+  bottone = gtk_button_new_with_label ("Premi");
+  gtk_widget_set_size_request (bottone, 150, 40);
+  gtk_fixed_put (GTK_FIXED (fisso), bottone, 10, 100);
+  g_signal_connect (bottone, "clicked", G_CALLBACK (clic), NULL);
+
+  g_signal_connect_after (win, "draw", G_CALLBACK (disegnata), NULL);
+  gtk_widget_show_all (win);
+  gtk_main ();
+  return 0;
+}

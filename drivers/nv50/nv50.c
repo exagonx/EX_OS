@@ -48,7 +48,7 @@
 #include "accel_proto.h"
 
 /* +0.001 a ogni modifica: `nv50.drv -version` la stampa. */
-EX_VERSIONE("nv50.drv", "0.014");   /* 0.014: -i reads the architecture (voce 157) */
+EX_VERSIONE("nv50.drv", "0.015");   /* 0.015: the engine's busy time in AccInfo (voce 143 D5) */
 
 #define NV_VENDITORE   0x10DE
 
@@ -1604,6 +1604,7 @@ static int servizio_2d(void)
     IpcMessage    meta;
     unsigned char buf[64];
     unsigned int  servite = 0;
+    unsigned long long tsc_motore = 0;   /* voce 143 D5: see AccInfo */
 
     if (ipc_lookup(ACC_SERVIZIO) > 0) {
         printf("nv50: c'e' gia' un acceleratore '%s' acceso\n", ACC_SERVIZIO);
@@ -1629,7 +1630,11 @@ static int servizio_2d(void)
 
             if (meta.len < sizeof(r)) break;
             memcpy(&r, buf, sizeof(r));
-            e.esito = motore_riempi(r.x, r.y, r.w, r.h, r.colore) ? -EIO : 0;
+            {
+                unsigned long long t0 = acc_tsc();
+                e.esito = motore_riempi(r.x, r.y, r.w, r.h, r.colore) ? -EIO : 0;
+                tsc_motore += acc_tsc() - t0;
+            }
             if (e.esito == 0) servite++;
             ipc_send(meta.sender_pid, ACC_MSG_ESITO, &e, sizeof(e));
             break;
@@ -1640,7 +1645,11 @@ static int servizio_2d(void)
 
             if (meta.len < sizeof(c)) break;
             memcpy(&c, buf, sizeof(c));
-            e.esito = motore_copia(c.sx, c.sy, c.dx, c.dy, c.w, c.h) ? -EIO : 0;
+            {
+                unsigned long long t0 = acc_tsc();
+                e.esito = motore_copia(c.sx, c.sy, c.dx, c.dy, c.w, c.h) ? -EIO : 0;
+                tsc_motore += acc_tsc() - t0;
+            }
             if (e.esito == 0) servite++;
             ipc_send(meta.sender_pid, ACC_MSG_ESITO, &e, sizeof(e));
             break;
@@ -1654,6 +1663,8 @@ static int servizio_2d(void)
             i.bit       = 32;
             i.passo     = FB_PITCH;
             i.servite   = servite;
+            i.tsc_motore = tsc_motore;
+            i.tsc_ora    = acc_tsc();
             strcpy(i.nome, "nv50");
             ipc_send(meta.sender_pid, ACC_MSG_INFO_R, &i, sizeof(i));
             break;

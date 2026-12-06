@@ -903,6 +903,38 @@ fi
 # turn on a dedicated video driver. The netupdate running this check may be
 # the old one (it updates itself among the files, and the old process goes
 # on): then the cards were not looked at. 0.061 says NETUPDATE_SCHEDE=1.
+# ! GESTIONE RISORSE (voce 143, 6 December 2026): /exwin/bin/risorse in
+# Avvio > Strumenti, the clock's right button (orologio 0.004). Its numbers
+# come from kernel 0.385 (the memory of a process), ip.drv 0.030 (the bytes
+# of the card), the video drivers' engine time: older ones show 0 there.
+if [ -f /bin/grep ]; then
+    if [ -f /exwin/lib/exwin.so ] && [ ! -f /exwin/bin/risorse ]; then
+        echo "  - Manca /exwin/bin/risorse (Gestione risorse, Avvio > Strumenti)."
+        echo "    netupdate -check -yes"
+    fi
+    if [ -f /exwin/bin/risorse ]; then
+        grep "exwin/bin/risorse" /exwin/lib/applicazioni.cfg > /dev/null
+        if [ $? != 0 ]; then
+            echo "  - Gestione risorse c'e' ma non e' nel menu Strumenti: il menu e' tuo"
+            echo "    (Impostazioni > Sistema > Applicazioni del menu): aggiungi"
+            echo "    /exwin/bin/risorse con l'icona /exwin/icon/baseapp/risorse_64.ico"
+        fi
+        if [ -f /exwin/bin/orologio ]; then
+            /exwin/bin/orologio -version | grep "0\.00[0-3]" > /dev/null
+            if [ $? = 0 ]; then
+                echo "  - orologio e' di prima della 0.004: il tasto destro sull'ora non apre"
+                echo "    Data e ora ne' Gestione risorse. netupdate -check -yes"
+            fi
+        fi
+    fi
+    if [ -f /dev/ip.drv ]; then
+        /dev/ip.drv -version | grep "0\.0[0-2][0-9]" > /dev/null
+        if [ $? = 0 ]; then
+            echo "  - ip.drv e' di prima della 0.030: Gestione risorse non vede i byte della"
+            echo "    rete. netupdate -check -yes, poi riavvia"
+        fi
+    fi
+fi
 if [ "$NETUPDATE_SCHEDE" != 1 ]; then
     echo "  - Questo giro di netupdate non ha guardato le schede (driver audio e"
     echo "    rete, istruzioni per il video): ridai netupdate -check -yes"

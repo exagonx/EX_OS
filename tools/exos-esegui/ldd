@@ -1,0 +1,5 @@
+#!/bin/sh
+# an EX-OS program's libraries as ldd prints them (g-ir-scanner --use-ldd-wrapper)
+export EXOS_ESEGUI_LDLP="${LD_LIBRARY_PATH:-}"
+unset LD_LIBRARY_PATH
+exec python3 "$(dirname "$(readlink -f "$0")")/exos-esegui.py" -ldd "$@"

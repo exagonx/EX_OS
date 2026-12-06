@@ -11023,6 +11023,36 @@ void ex_list_clear(ExWindow f)
     L->ancora = 0;
 }
 
+/* (0.044, voce 143) one row's text changed in place, and the rows from
+ * `n` on taken away: a list refreshed every second (Gestione risorse) keeps
+ * its choice and where it is scrolled to, which clear and add would lose.
+ * Defined after lista_larg, below. */
+static int lista_larg(Lista *L, unsigned int lung);
+
+int ex_list_set_text(ExWindow f, unsigned int riga, const char *testo)
+{
+    Lista *L = lista_da_h(f);
+    char  *dst;
+
+    if (!L || !testo || riga >= L->n) return 0;
+    if (!lista_larg(L, (unsigned int)strlen(testo))) return 0;
+    dst = &L->voci[riga * L->larg];
+    strncpy(dst, testo, L->larg - 1);
+    dst[L->larg - 1] = '\0';
+    return 1;
+}
+
+void ex_list_truncate(ExWindow f, unsigned int n)
+{
+    Lista *L = lista_da_h(f);
+
+    if (!L || n >= L->n) return;
+    L->n = n;
+    if (L->sel >= n)    L->sel = n ? n - 1 : 0;
+    if (L->ancora >= n) L->ancora = L->sel;
+    if (L->primo >= n)  L->primo = n ? n - 1 : 0;
+}
+
 /* Rende 1 se la voce c'e' entrata, 0 se la lista e' piena. */
 /* Rows wide enough for `lung` bytes plus the zero: the width doubles and
  * every row is copied to its new place. 0 = no memory. */
@@ -11370,7 +11400,7 @@ void ex_item_rename(ExWindow c, unsigned int i, const char *testo)
  * modifica di lib/exwin. 0.001 = le tendine laterali e questa funzione;
  * 0.002 = ex_enable() ed EX_DISABLED; 0.003 = 192 oggetti, e il ridisegno
  * dell'applicazione quando si apre una tendina. */
-#define EXWIN_VERSIONE "0.043"   /* 0.043: il cursore delle caselle di testo largo 2 pixel, staccato dal bordo del fuoco (si vede anche nella casella vuota: l'accesso), lampeggia ogni 500 ms solo nella finestra che ha la tastiera (WIN_MSG_FUOCO, wserver 0.028); 0.042: ex_draw_children, i controlli nel buffer senza ex_update (accesso: niente lampo bianco); 0.041: EX_POINTER_NONE (lo salvaschermo senza puntatore); una sola riga accesa in un menu - quella del puntatore, o quella scelta coi tasti; 0.040: <root=1> nelle voci del menu Avvio (ExAppNode.root, in fondo alla struttura; voce 152); EXWIN_SERVER, il server della scrivania anche per un programma avviato da root; 0.039: le etichette restano nel loro rettangolo - una riga: taglio con "...", piu' righe: a capo sulle parole, EX_NOWRAP (voce 119); ex_pointer_size, il puntatore a 32 o 48 pixel (D14); la vista a icone delle liste, ex_list_set_view a 48 o 16 pixel, ex_list_item_at (voce 145); EXM_DROP_HOVER, le righe trascinate ferme un secondo su una riga di arrivo (D12); 0.038: le righe trascinate accendono la riga di arrivo di una lista che le accetta (ex_list_set_drop_target, voce 127); la selezione col rettangolo nelle liste a scelta multipla (voce 129), dal vuoto sotto le righe e da una colonna scelta con ex_list_set_rubber_column; 0.037: ex_terminal_create, un terminale che avvia un programma con i suoi argomenti (il file manager: Esegui nella shell, voce 146); 0.036: ridimensionare dai bordi (voce 142) - le finestre MDI figlie con EX_RESIZABLE si prendono da ogni lato e angolo con la freccia di cristallo, EXM_SIZE al rilascio; il bordo delle colonne della griglia mostra la freccia sinistra-destra; 0.035: l'albero, classe "tree" (ex_tree_*, albero.c, voce 140): voci con figli senza tetto, cartelle che si aprono, icone, tasti, rotella, spostamento trascinando se il programma lo permette; 0.034: la griglia, classe "grid" (ex_grid_*, griglia.c, voce 141): colonne coi tipi, intestazioni e numeri di riga come un foglio di calcolo, modifica nella cella, controllo del programma prima del cambio, Ctrl+C/X/V a righe e colonne, larghezza delle colonne trascinando; 0.033: ex_spawn_big, l'avviso "si sta caricando" e il registro anche per un programma piccolo con librerie grandi (Exilla, Exbird); 0.032: i puntatori di cristallo - le aree di testo dicono al server dove mostrare la I (WIN_MSG_PUNTATORE_ZONE), ex_window_pointer, ex_pointer_busy (voce 139); 0.031: il Terminale sceglie il testo col mouse e lo copia (Ctrl+Shift+C, Ctrl+Ins), doppio clic una parola; 0.030: gli appunti nel server a finestre, senza tetto, gli stessi di Exilla e Thunderbird (ex_clipboard_take); 0.029: il controllo "menuitem" (icona in un pulsante quadrato, nome accanto, triangolino con EX_SUBMENU; voce 122); 0.028: ex_window_frame, schermo intero e senza telaio (voce 121); 0.027: il foglio accanto al puntatore quando si trascinano righe di una lista, tre fogli per piu' righe (voce 114); 0.026: i temi (extema.c, debug/implementazione_TEMA001), il classico rifinito, ex_tema_colore e ex_tema_nome; 0.025: ex_update_rect (debug/bug_EXIDE001), gli appunti di misura sbagliata rifiutati (debug/bug_SHM001); 0.024: ex_open_file apre le cartelle col programma del tipo "/" (il file manager); 0.023: i programmi per tipo scelti in Impostazioni (ex_types, ex_type_set, ex_type_program, /boot/tipi.cfg); 0.022: tabulazioni nelle aree (ex_textarea_set_tab, ex_textarea_get_column), voci di menu spente (ex_menu_enable) */
+#define EXWIN_VERSIONE "0.044"   /* 0.044: ex_list_set_text ed ex_list_truncate, una lista aggiornata ogni secondo resta dov'era (Gestione risorse, voce 143); 0.043: il cursore delle caselle di testo largo 2 pixel, staccato dal bordo del fuoco (si vede anche nella casella vuota: l'accesso), lampeggia ogni 500 ms solo nella finestra che ha la tastiera (WIN_MSG_FUOCO, wserver 0.028); 0.042: ex_draw_children, i controlli nel buffer senza ex_update (accesso: niente lampo bianco); 0.041: EX_POINTER_NONE (lo salvaschermo senza puntatore); una sola riga accesa in un menu - quella del puntatore, o quella scelta coi tasti; 0.040: <root=1> nelle voci del menu Avvio (ExAppNode.root, in fondo alla struttura; voce 152); EXWIN_SERVER, il server della scrivania anche per un programma avviato da root; 0.039: le etichette restano nel loro rettangolo - una riga: taglio con "...", piu' righe: a capo sulle parole, EX_NOWRAP (voce 119); ex_pointer_size, il puntatore a 32 o 48 pixel (D14); la vista a icone delle liste, ex_list_set_view a 48 o 16 pixel, ex_list_item_at (voce 145); EXM_DROP_HOVER, le righe trascinate ferme un secondo su una riga di arrivo (D12); 0.038: le righe trascinate accendono la riga di arrivo di una lista che le accetta (ex_list_set_drop_target, voce 127); la selezione col rettangolo nelle liste a scelta multipla (voce 129), dal vuoto sotto le righe e da una colonna scelta con ex_list_set_rubber_column; 0.037: ex_terminal_create, un terminale che avvia un programma con i suoi argomenti (il file manager: Esegui nella shell, voce 146); 0.036: ridimensionare dai bordi (voce 142) - le finestre MDI figlie con EX_RESIZABLE si prendono da ogni lato e angolo con la freccia di cristallo, EXM_SIZE al rilascio; il bordo delle colonne della griglia mostra la freccia sinistra-destra; 0.035: l'albero, classe "tree" (ex_tree_*, albero.c, voce 140): voci con figli senza tetto, cartelle che si aprono, icone, tasti, rotella, spostamento trascinando se il programma lo permette; 0.034: la griglia, classe "grid" (ex_grid_*, griglia.c, voce 141): colonne coi tipi, intestazioni e numeri di riga come un foglio di calcolo, modifica nella cella, controllo del programma prima del cambio, Ctrl+C/X/V a righe e colonne, larghezza delle colonne trascinando; 0.033: ex_spawn_big, l'avviso "si sta caricando" e il registro anche per un programma piccolo con librerie grandi (Exilla, Exbird); 0.032: i puntatori di cristallo - le aree di testo dicono al server dove mostrare la I (WIN_MSG_PUNTATORE_ZONE), ex_window_pointer, ex_pointer_busy (voce 139); 0.031: il Terminale sceglie il testo col mouse e lo copia (Ctrl+Shift+C, Ctrl+Ins), doppio clic una parola; 0.030: gli appunti nel server a finestre, senza tetto, gli stessi di Exilla e Thunderbird (ex_clipboard_take); 0.029: il controllo "menuitem" (icona in un pulsante quadrato, nome accanto, triangolino con EX_SUBMENU; voce 122); 0.028: ex_window_frame, schermo intero e senza telaio (voce 121); 0.027: il foglio accanto al puntatore quando si trascinano righe di una lista, tre fogli per piu' righe (voce 114); 0.026: i temi (extema.c, debug/implementazione_TEMA001), il classico rifinito, ex_tema_colore e ex_tema_nome; 0.025: ex_update_rect (debug/bug_EXIDE001), gli appunti di misura sbagliata rifiutati (debug/bug_SHM001); 0.024: ex_open_file apre le cartelle col programma del tipo "/" (il file manager); 0.023: i programmi per tipo scelti in Impostazioni (ex_types, ex_type_set, ex_type_program, /boot/tipi.cfg); 0.022: tabulazioni nelle aree (ex_textarea_set_tab, ex_textarea_get_column), voci di menu spente (ex_menu_enable) */
 
 const char *ex_version(void) { return EXWIN_VERSIONE; }
 

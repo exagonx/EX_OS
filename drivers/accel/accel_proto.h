@@ -155,6 +155,24 @@ typedef struct {
      * and wserver reads 0: what the service wants to be told
      * (ACC_VUOLE_MOSTRA). */
     unsigned int vuole;
+
+    /* (voce 143 D5: the GPU of Gestione risorse) AT THE END as vuole. The
+     * TSC cycles spent serving RIEMPI and COPIA - programming and the wait
+     * until the engine is idle: every driver waits - and the TSC when the
+     * answer was written. Two answers make the share of time the 2D engine
+     * worked: (tsc_motore2 - tsc_motore1) / (tsc_ora2 - tsc_ora1), the same
+     * clock above and below, so no frequency to know. 0 from an older
+     * driver. */
+    unsigned long long tsc_motore;
+    unsigned long long tsc_ora;
 } AccInfo;
+
+/* the TSC: rdtsc is allowed in ring 3 (CR4.TSD clear) */
+static inline unsigned long long acc_tsc(void)
+{
+    unsigned int lo, hi;
+    __asm__ __volatile__("rdtsc" : "=a"(lo), "=d"(hi));
+    return ((unsigned long long)hi << 32) | lo;
+}
 
 #endif /* ACCEL_PROTO_H */

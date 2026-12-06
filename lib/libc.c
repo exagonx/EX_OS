@@ -17129,7 +17129,23 @@ static int cerca_utente(const char *nome, uid_t uid, struct passwd *pw,
         }
     }
     if (r == 0) return 0;                       /* the file, and not in it */
+    /* no file (the live CD): the caller from the environment, and root.
+     * ! NOT EVERY UID: up to 6/12/2026 any uid got the caller's name, and
+     * Gestione risorse showed every process as "utente" (voce 143). */
+    if (!nome && uid != (uid_t)getuid()) {
+        if (uid != 0) return 0;
+        v.uid = v.gid = 0;
+        strcpy(v.nome, "root");
+        voce_utente(pw, bnome, bcasa, &v);
+        return 1;
+    }
     voce_utente(pw, bnome, bcasa, NULL);        /* no file: the old answer */
+    if (nome && strcmp(nome, pw->pw_name) != 0 && strcmp(nome, "root") == 0) {
+        v.uid = v.gid = 0;
+        strcpy(v.nome, "root");
+        voce_utente(pw, bnome, bcasa, &v);
+        return 1;
+    }
     return nome ? strcmp(nome, pw->pw_name) == 0 : 1;
 }
 

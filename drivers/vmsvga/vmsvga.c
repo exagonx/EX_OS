@@ -41,7 +41,7 @@
 #include "pci_proto.h"
 #include "accel_proto.h"
 
-EX_VERSIONE("vmsvga.drv", "0.001");
+EX_VERSIONE("vmsvga.drv", "0.002");   /* 0.002: the engine's busy time in AccInfo (voce 143 D5) */
 
 #define VMW_VEND        0x15AD
 #define VMW_SVGA2       0x0405
@@ -564,6 +564,7 @@ static int servizio(void)
     IpcMessage    meta;
     unsigned char buf[64];
     unsigned int  servite = 0, padrone = 0, ultimo = 0, guardato = 0;
+    unsigned long long tsc_motore = 0;   /* voce 143 D5: see AccInfo */
 
     g_zitto = 1;
     g_riprova_porte = 1;
@@ -608,7 +609,11 @@ static int servizio(void)
 
             if (meta.len < sizeof(r)) break;
             memcpy(&r, buf, sizeof(r));
-            e.esito = riempi(&r);
+            {
+                unsigned long long t0 = acc_tsc();
+                e.esito = riempi(&r);
+                tsc_motore += acc_tsc() - t0;
+            }
             if (e.esito == 0) servite++;
             ipc_send(meta.sender_pid, ACC_MSG_ESITO, &e, sizeof(e));
             break;
@@ -619,7 +624,11 @@ static int servizio(void)
 
             if (meta.len < sizeof(c)) break;
             memcpy(&c, buf, sizeof(c));
-            e.esito = copia(&c);
+            {
+                unsigned long long t0 = acc_tsc();
+                e.esito = copia(&c);
+                tsc_motore += acc_tsc() - t0;
+            }
             if (e.esito == 0) servite++;
             ipc_send(meta.sender_pid, ACC_MSG_ESITO, &e, sizeof(e));
             break;
@@ -660,6 +669,8 @@ static int servizio(void)
             i.bit       = 32;
             i.passo     = g_passo;
             i.servite   = servite;
+            i.tsc_motore = tsc_motore;
+            i.tsc_ora    = acc_tsc();
             i.vuole     = ACC_VUOLE_MOSTRA;
             strcpy(i.nome, "vmsvga");
             ipc_send(meta.sender_pid, ACC_MSG_INFO_R, &i, sizeof(i));

@@ -6,6 +6,7 @@
 
 **Contents**
 
+- [Gestione risorse, the task manager: processes, graphs of CPU, memory, disk, network and GPU, users; the clock's right button (risorse 0.001, kernel 0.385, ip.drv 0.030, wserver 0.029, exwin.so 0.044, orologio 0.004, voce 143) — tested in QEMU](#gestione-risorse-the-task-manager-processes-graphs-of-cpu-memory-disk-network-and-gpu-users-the-clocks-right-button-risorse-0001-kernel-0385-ipdrv-0030-wserver-0029-exwinso-0044-orologio-0004-voce-143--tested-in-qemu)
 - [The text cursor in ExOffice and in the login window, File > New opens the other application, Calc writes past its hint (wserver 0.028, exwin.so 0.043, kernel 0.384) — tested in QEMU](#the-text-cursor-in-exoffice-and-in-the-login-window-file--new-opens-the-other-application-calc-writes-past-its-hint-wserver-0028-exwinso-0043-kernel-0384--tested-in-qemu)
 - [Comments at the end of a line in the shell (sh 0.021) — tested in QEMU](#comments-at-the-end-of-a-line-in-the-shell-sh-0021--tested-in-qemu)
 - [ExOffice, LibreOffice for EX-OS, in the Office group of the Start menu: Writer opens in a window on the desktop (netupdate 0.062, ld-exos.so, kernel 0.383, voce 144) — tested in QEMU](#exoffice-libreoffice-for-ex-os-in-the-office-group-of-the-start-menu-writer-opens-in-a-window-on-the-desktop-netupdate-0062-ld-exosso-kernel-0383-voce-144--tested-in-qemu)
@@ -308,7 +309,25 @@
 
 ---
 
-## The text cursor in ExOffice and in the login window, File > New opens the other application, Calc writes past its hint (wserver 0.028, exwin.so 0.043, kernel 0.384) — tested in QEMU
+## Gestione risorse, the task manager: processes, graphs of CPU, memory, disk, network and GPU, users; the clock's right button (risorse 0.001, kernel 0.385, ip.drv 0.030, wserver 0.029, exwin.so 0.044, orologio 0.004, voce 143) — tested in QEMU
+
+The user's choices of 3 December 2026 (voce 143): a resource manager like Windows', in Avvio > Strumenti, with the GPU measured by the drivers, drivers and services stopped by root only, and "Chiudi starts the program's own closing, Termina kills it unconditionally"; the right button on the taskbar clock for its settings and for Gestione risorse.
+
+- **Processi**: name, pid, user, CPU, memory, priority and threads of every process, refreshed in place (the choice and the scrolling stay). A click on a heading sorts, a second one reverses. Right button: Priorita' alta, normale, bassa, minima; **Chiudi** sends the X button to every window of the process (wserver 0.029, WIN_MSG_CHIUDI), so the program can ask to save - a process without windows gets TERM; **Termina** is KILL. The kernel decides who may: a user stops only their own processes, root every one; the status line says "serve root".
+- **Prestazioni**: the last 60 samples of CPU, RAM, virtual memory (the swap area), disk (busy share and bytes per second), network (the bytes through the card) and GPU (how much the 2D engine works).
+- **Utenti**: every user with processes, how many, their CPU and memory.
+- **The numbers, from the system**: kernel 0.385 writes the memory of a process in /proc/PID/stat and status (VmRSS, VmSwap), counted on its page tables - it was 0; ip.drv 0.030 counts the bytes of the card (ipcfg shows them; older clients take the shorter answer); sis, nv40, nv50 and vmsvga time their 2D engine.
+- **The clock's right button** (orologio 0.004): Data e ora... - date and time, time zone with European summer time, the time server, the time from the network at every boot, a panel over /bin/date (date 0.006: -server:NAME keeps the server in /boot/fuso.cfg) - and Gestione risorse on its graphs.
+- **Found by the test**: without /boot/utenti, getpwuid() gave the caller's name for every uid; now the caller, root for uid 0, and nothing for the others.
+- Tested at 32 and 64 bit: tools/prova_risorse.sh, 15 of 15 - from the Start menu, sorting, memory in /proc, Priorita' bassa read back from /proc, Termina, Chiudi on Prova font (gone from ps), the six graphs, Utenti, the clock's panel and its Gestione risorse, the refresh saved, no fault.
+
+## What's new
+
+Entries are marked **tested** when the work has been verified running inside
+EX-OS, **to be tested** when the code is there but the proof that counts —
+the one on real hardware or on the real case — has not been done yet.
+
+### The text cursor in ExOffice and in the login window, File > New opens the other application, Calc writes past its hint (wserver 0.028, exwin.so 0.043, kernel 0.384) — tested in QEMU
 
 The user, on 5 December 2026: no text cursor in Writer or Calc, neither steady nor blinking; in Calc "=somma" stopped at "=s" with the suggestions shown; File > New with another kind of document did not open the other application; and in the login window "it types but shows no cursor", until the first letter.
 
@@ -318,12 +337,6 @@ The user, on 5 December 2026: no text cursor in Writer or Calc, neither steady n
 - **The caret of every ExWin text box** (exwin.so 0.043): 2 pixels wide and away from the focus ring — it was 1 pixel glued to it, and in an empty box the two were one line — and blinking every half second, only in the window that has the keyboard. The blink redraws the box alone.
 - **ExOffice starts again after a power-off.** LibreOffice leaves its socket in /tmp and, at the next start, removes it only if the file says socket: EX-OS wrote a plain file and soffice ended at once. Kernel 0.384 with ext4.mod 0.013 writes a socket's name with its type (mknod for sockets and FIFOs on ext2/ext4 disks); netupdate's check removes the plain file left by an older kernel.
 - Tested at 32 and 64 bit: tools/libreoffice-exos/prova-cursore.sh — before, none of the three; after, the cursor blinks (12 photos 0.13 s apart), File > New > Spreadsheet opens Calc, "=somma(" goes in whole; tools/prova_cursore_accesso.sh — the caret blinks in the empty name box, after "mario", and after Tab in the password box only.
-
-## What's new
-
-Entries are marked **tested** when the work has been verified running inside
-EX-OS, **to be tested** when the code is there but the proof that counts —
-the one on real hardware or on the real case — has not been done yet.
 
 ### Comments at the end of a line in the shell (sh 0.021) — tested in QEMU
 

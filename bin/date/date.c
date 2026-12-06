@@ -18,6 +18,7 @@
  *     date -set-time:17:52:30       rimette l'ora     (serve root)
  *     date -ntp[:SERVER]            l'ora dalla rete  (serve root)
  *     date -fuso[:+1,ue]            il fuso per -ntp
+ *     date -server:NOME             il server di -ntp e -auto (fuso.cfg)
  *     date -auto                    -ntp in silenzio, da /boot/avvio.sh
  *     date -install | -remove       la riga in /boot/avvio.sh
  *
@@ -73,7 +74,7 @@
 #include "ip_proto.h"
 
 /* +0.001 a ogni modifica: `date -version` la stampa. Vedi EX_VERSIONE in libc.h. */
-EX_VERSIONE("date", "0.005");
+EX_VERSIONE("date", "0.006");
 
 /* The whole exchange, name included: without a network the machine has better
  * things to do. The name gets at most NTP_DNS_MS of it. */
@@ -115,6 +116,8 @@ static void aiuto(void)
     printf("  -fuso:+1,ue           lo cambia: ore da UTC (anche +5:30), e ue\n");
     printf("                        per l'ora legale europea o no. Senza\n");
     printf("                        %s vale +1,ue (Italia).\n\n", FUSO_CFG);
+    printf("  -server:NOME          il server di -ntp e -auto, scritto in %s\n", FUSO_CFG);
+    printf("                        (-server: da solo torna a %s)\n", NTP_SERVER);
     printf("  -auto                 come -ntp, senza stampare niente: per l'avvio\n");
     printf("  -install, -remove     a ogni accensione si' o no, in /boot/avvio.sh\n\n");
     printf("  -h                    questo aiuto (anche -help e --help)\n\n");
@@ -424,6 +427,40 @@ male:
     printf("      Si scrive in ore da UTC, con ,ue per l'ora legale europea\n");
     printf("      o ,no: -fuso:+1,ue (Italia), -fuso:0,no, -fuso:+5:30,no.\n");
     return 1;
+}
+
+/* (0.006, voce 143: the clock's Data e ora panel) the server for -ntp and
+ * -auto, kept in fuso.cfg next to the zone: until now -ntp:SERVER used it
+ * once and the boot asked pool.ntp.org again. "" goes back to the default. */
+static int server_imposta(const char *s)
+{
+    Fuso  f;
+    FILE *fp;
+    char  testo[12];
+    unsigned int i;
+
+    fuso_leggi(&f);
+    if (strlen(s) >= sizeof(f.server)) { printf("date: nome del server troppo lungo.\n"); return 1; }
+    for (i = 0; s[i]; i++)
+        if (s[i] <= ' ' || s[i] == '#' || s[i] == '=') {
+            printf("date: '%s' non e' il nome di un server.\n", s);
+            return 1;
+        }
+    strcpy(f.server, *s ? s : NTP_SERVER);
+    fp = fopen(FUSO_CFG, "w");
+    if (fp == NULL) {
+        printf("date: non riesco a scrivere %s (%s).\n", FUSO_CFG, strerror(errno));
+        if (errno == EACCES || errno == EPERM || errno == EROFS) printf("      Serve essere root (e /boot scrivibile).\n");
+        return 1;
+    }
+    fuso_scrivi_ore(testo, f.minuti);
+    fprintf(fp, "# %s - lo scrive `date -fuso:`, lo legge `date -ntp`\n", FUSO_CFG);
+    fprintf(fp, "# UTC%s; legale = ue (ora legale europea) oppure no\n", testo);
+    fprintf(fp, "minuti = %d\nlegale = %s\nserver = %s\n", f.minuti, f.ue ? "ue" : "no", f.server);
+    fclose(fp);
+    f.dal_file = 1;
+    fuso_mostra(&f);
+    return 0;
 }
 
 /* L'ultima domenica di `mese` (1-12) dell'anno, alle 01:00 UTC. */
@@ -744,6 +781,7 @@ int main(int argc, char **argv)
             return 0;
         }
         if (strncmp(a, "-fuso:", 6) == 0) return fuso_imposta(a + 6);
+        if (strncmp(a, "-server:", 8) == 0) return server_imposta(a + 8);
         if (strcmp(a, "-d") == 0) { solo_data = 1; continue; }
         if (strcmp(a, "-t") == 0) { solo_ora   = 1; continue; }
         if (strncmp(a, "-set-date:", 10) == 0 ||

@@ -1,0 +1,46 @@
+diff -ru a/include/libfyaml/libfyaml-endian.h b/include/libfyaml/libfyaml-endian.h
+--- a/include/libfyaml/libfyaml-endian.h	2026-12-06 04:20:51.143735675 +0100
++++ b/include/libfyaml/libfyaml-endian.h	2026-12-06 04:20:51.147735665 +0100
+@@ -27,7 +27,7 @@
+  *   #endif
+  *
+  * Supported platforms:
+- * - Linux / Cygwin / OpenBSD / GNU Hurd / Emscripten — via ``<endian.h>``
++ * - Linux / Cygwin / OpenBSD / GNU Hurd / Emscripten / EX-OS — via ``<endian.h>``
+  * - macOS / iOS — via ``<libkern/OSByteOrder.h>`` + ``<machine/endian.h>``
+  * - NetBSD / FreeBSD / DragonFly BSD — via ``<sys/endian.h>``
+  * - Windows (MSVC) — via ``<winsock2.h>`` (+ ``<sys/param.h>`` for MinGW)
+@@ -42,7 +42,7 @@
+ extern "C" {
+ #endif
+ 
+-#if defined(__linux__) || defined(__CYGWIN__) || defined(__OpenBSD__) || defined(__GNU__) || defined(__EMSCRIPTEN__)
++#if defined(__linux__) || defined(__CYGWIN__) || defined(__OpenBSD__) || defined(__GNU__) || defined(__EMSCRIPTEN__) || defined(__exos__)
+ # include <endian.h>
+ #elif defined(__APPLE__)
+ # include <libkern/OSByteOrder.h>
+diff -ru a/include/libfyaml/libfyaml-vlsize.h b/include/libfyaml/libfyaml-vlsize.h
+--- a/include/libfyaml/libfyaml-vlsize.h	2026-12-06 04:20:51.143735675 +0100
++++ b/include/libfyaml/libfyaml-vlsize.h	2026-12-06 04:21:38.123618748 +0100
+@@ -810,13 +810,19 @@
+ static inline const uint8_t *
+ fy_decode_size_nocheck(const uint8_t *start, size_t *sizep)
+ {
+-	return fy_decode_size32_nocheck(start, sizep);
++	uint64_t sz;
++	const uint8_t *ret;
++
++	/* the 32-bit decoder hands back a uint64_t */
++	ret = fy_decode_size32_nocheck(start, &sz);
++	*sizep = (size_t)sz;
++	return ret;
+ }
+ 
+ static inline const uint8_t *
+ fy_skip_size(const uint8_t *start, size_t bufsz)
+ {
+-	return fy_skip_size32(start, bufsz, &sz);
++	return fy_skip_size32(start, bufsz);
+ }
+ 
+ static inline const uint8_t *

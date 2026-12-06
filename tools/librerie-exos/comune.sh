@@ -258,10 +258,12 @@ lib_sorgente() {
 lib_config_sub() {
     local f
     find "$SRC" -name config.sub | while read -r f; do
-        # two layouts: one system per line (config.sub of 2023 and later),
-        # or several on one line ending with "| mint* \" (older ones)
-        grep -q '| exos\* ' "$f" || sed -i -e 's/^\t| mint\* \\$/\t| mint* \\\n\t| exos* \\/' \
-            -e 's/^\(\t *| .*\)| mint\* \\$/\1| mint* | exos* \\/' "$f"
+        # three layouts: one system per line (config.sub of 2023 and later),
+        # several on one line ending with "| mint* \" (older ones), or with a
+        # dash and the list ending "| -tirtos*)" (2015: libmypaint 1.6)
+        grep -q '| exos\* \|| -exos\*' "$f" || sed -i -e 's/^\t| mint\* \\$/\t| mint* \\\n\t| exos* \\/' \
+            -e 's/^\(\t *| .*\)| mint\* \\$/\1| mint* | exos* \\/' \
+            -e 's/| -tirtos\*)$/| -tirtos* | -exos*)/' "$f"
         [ "$("$f" $T)" = "${T%-exos}-pc-exos" ] || { echo "$f non riconosce exos"; exit 1; }
     done
 }
@@ -284,8 +286,37 @@ lib_libtool_exos() {
 # system is "Linux", as for libgit2 and LLVM: it has no idea of EX-OS, and
 # "Linux" gets the POSIX paths; every function is still checked at configure
 # time. __unix__ and EXOS_SOLO_POSIX (libc.h's own names out of the way).
+# lib_itstool: itstool on the PATH (the translations of XML files: Glade,
+# appstream). Debian's when installed; else itstool 2.0.7, pure Python over
+# python3-libxml2, fetched once into cross_build/strumenti and checked
+# against the release's sha256.
+LIB_ITS_VER=2.0.7
+LIB_ITS_SHA=6b9a7cd29a12bb95598f5750e8763cee78836a1a207f85b74d8b3275b27e87ca
+lib_itstool() {
+    command -v itstool > /dev/null && return
+    local d=$TC/strumenti/itstool-$LIB_ITS_VER a=$TP/itstool/itstool-$LIB_ITS_VER.tar.bz2
+    export PATH="$d/bin:$PATH"
+    [ -x "$d/bin/itstool" ] && return
+    python3 -c "import libxml2" 2> /dev/null || manca "libxml2 per Python (itstool)" "apt install python3-libxml2"
+    mkdir -p "$TP/itstool" "$TC/strumenti"
+    [ -f "$a" ] || curl -sSfL -o "$a" "https://files.itstool.org/itstool/itstool-$LIB_ITS_VER.tar.bz2" \
+        || { echo "non scarico itstool $LIB_ITS_VER"; exit 1; }
+    echo "$LIB_ITS_SHA  $a" | sha256sum -c --quiet || { echo "$a: sha256 diverso dalla release"; exit 1; }
+    rm -rf "$d"; tar xjf "$a" -C "$TC/strumenti" || exit 1
+    mkdir -p "$d/bin" "$d/share/itstool"
+    cp -r "$d/its" "$d/share/itstool/"
+    sed -e "s|@PYTHON@|/usr/bin/python3|" -e "s|@VERSION@|$LIB_ITS_VER|" -e "s|@DATADIR@|$d/share|" \
+        "$d/itstool.in" > "$d/bin/itstool" && chmod +x "$d/bin/itstool"
+}
+
+# lib_cmake_toolchain [PCDIR]: pkg-config sees PCDIR (lib_pc) or the
+# sysroot's lib/pkgconfig, never the host's - curl took Debian's
+# /usr/include for Brotli and zstd (OpenSSL 3 headers came along: #error)
 lib_cmake_toolchain() {
     cat > "$B/exos.cmake" <<FINE
+set(ENV{PKG_CONFIG_LIBDIR} "${1:-$CROSS/$T/lib/pkgconfig}")
+set(ENV{PKG_CONFIG_PATH} "")
+set(ENV{PKG_CONFIG_SYSROOT_DIR} "")
 set(CMAKE_SYSTEM_NAME Linux)
 set(CMAKE_SYSTEM_PROCESSOR ${T%-exos})
 set(CMAKE_C_COMPILER $CC)
@@ -328,6 +359,45 @@ pkg_config_libdir = '${pc:-/nessuno}'
 [built-in options]
 c_args = [${f%, }]
 cpp_args = [${f%, }]
+
+[host_machine]
+system = 'linux'
+cpu_family = '$fam'
+cpu = '$cpu'
+endian = 'little'
+FINE
+}
+
+# lib_meson_cross_oggi [PCDIR]: lib_meson_cross against the libc of today
+# (lib_libc_di_oggi, voce 160): what is built over GLib calls what the libc
+# got for it (eventfd, memmem, getresuid...), and the sysroot's libc.a is
+# older. Headers from $B/libc/include (-isystem), libc.a and libc.so from $B/libc, the
+# NONSHARED object at 32 bit (see lib_per). Calls lib_libc_di_oggi itself.
+lib_meson_cross_oggi() {
+    local pc=${1:-} cpu=${T%-exos} fam=x86_64 f="" x
+    [ "$cpu" = i386 ] && fam=x86
+    lib_libc_di_oggi
+    # ! -isystem, NOT -I: the libc's headers stay system headers, so a port
+    # built with -Werror=redundant-decls (Pango) does not stop on them; still
+    # searched before the sysroot's older ones (the compiler's own directory)
+    for x in $MARCH -D__unix__ -DEXOS_SOLO_POSIX -isystem "$B/libc/include"; do f="$f'$x', "; done
+    cat > "$B/exos.meson" <<FINE
+[binaries]
+c = '$B/pic/$CC'
+cpp = '$B/pic/$CXX'
+ar = '$CROSS/bin/$AR'
+strip = '$CROSS/bin/$STRIP'
+pkg-config = '$( [ -n "$pc" ] && echo pkg-config || echo false )'
+
+[properties]
+pkg_config_libdir = '${pc:-/nessuno}'
+needs_exe_wrapper = true
+
+[built-in options]
+c_args = [${f%, }]
+cpp_args = [${f%, }]
+c_link_args = ['-L$B/libc'$( [ -n "$NONSHARED" ] && echo ", '$NONSHARED'" )]
+cpp_link_args = ['-L$B/libc'$( [ -n "$NONSHARED" ] && echo ", '$NONSHARED'" )]
 
 [host_machine]
 system = 'linux'

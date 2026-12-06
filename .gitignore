@@ -654,5 +654,7 @@ __pycache__/
 /nspr/
 /acpica/
 /gimp/
-/gtk/
+/gtk3/
+/gtk4/
+/openjdk/
 /glade/

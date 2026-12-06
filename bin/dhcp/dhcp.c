@@ -65,7 +65,7 @@
 #include "rete.h"
 
 /* +0.001 a ogni modifica: `dhcp -version` la stampa. Vedi EX_VERSIONE in libc.h. */
-EX_VERSIONE("dhcp", "0.003");
+EX_VERSIONE("dhcp", "0.004");
 
 /* Porte fissate dalla specifica: non si scelgono. */
 #define PORTA_CLIENT   68
@@ -138,9 +138,9 @@ static int leggi_stato(IpStato *s)
     unsigned int  len;
 
     if (ipc_send(pid_ip, IP_MSG_STATO, NULL, 0) < 0) return -1;
-    if (attendi(IP_MSG_STATO_R, buf, &len, 2000) != 0 || len < sizeof(*s))
+    if (attendi(IP_MSG_STATO_R, buf, &len, 2000) != 0 || len < IP_STATO_MIN)
         return -1;
-    memcpy(s, buf, sizeof(*s));
+    IP_STATO_COPIA(s, buf, len);
     return 0;
 }
 

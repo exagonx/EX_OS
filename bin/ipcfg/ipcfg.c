@@ -43,7 +43,7 @@
 #include "rete.h"
 
 /* +0.001 a ogni modifica: `ipcfg -version` la stampa. Vedi EX_VERSIONE in libc.h. */
-EX_VERSIONE("ipcfg", "0.007");
+EX_VERSIONE("ipcfg", "0.008");
 
 static int pid_ip = 0;
 
@@ -84,11 +84,11 @@ static int mostra_stato(void)
     IpStato       s;
 
     if (manda(IP_MSG_STATO, NULL, 0) < 0) return 1;
-    if (attendi(IP_MSG_STATO_R, buf, &len) != 0 || len < sizeof(s)) {
+    if (attendi(IP_MSG_STATO_R, buf, &len) != 0 || len < IP_STATO_MIN) {
         printf("ipcfg: lo stack non risponde.\n");
         return 1;
     }
-    memcpy(&s, buf, sizeof(s));
+    IP_STATO_COPIA(&s, buf, len);
 
     printf("indirizzo   "); stampa_ip(s.cfg.ip);       printf("\n");
     printf("maschera    "); stampa_ip(s.cfg.maschera); printf("\n");
@@ -131,6 +131,10 @@ static int mostra_stato(void)
     /* ip.drv 0.029: zero with honest traffic (debug/bug_IP001) */
     printf("TCP fuori finestra %u (RST ignorati %u, challenge ACK %u)\n",
            s.tcp_fuori_fin, s.tcp_rst_ignorati, s.tcp_challenge);
+    /* ip.drv 0.030: what went through the card */
+    if (len >= sizeof(s))
+        printf("scheda             %llu byte in %llu frame inviati, %llu byte in %llu ricevuti\n",
+               s.eth_byte_inviati, s.eth_frame_inviati, s.eth_byte_ricevuti, s.eth_frame_ricevuti);
     return 0;
 }
 
@@ -252,11 +256,11 @@ int main(int argc, char **argv)
      * indicati: `ipcfg -g 1.2.3.4` non deve azzerare l'indirizzo solo
      * perché non è stato ripetuto sulla riga di comando. */
     if (manda(IP_MSG_STATO, NULL, 0) < 0) return 1;
-    if (attendi(IP_MSG_STATO_R, buf, &len) != 0 || len < sizeof(s)) {
+    if (attendi(IP_MSG_STATO_R, buf, &len) != 0 || len < IP_STATO_MIN) {
         printf("ipcfg: lo stack non risponde.\n");
         return 1;
     }
-    memcpy(&s, buf, sizeof(s));
+    IP_STATO_COPIA(&s, buf, len);
     c = s.cfg;
 
     for (i = 1; i < argc; i++) {

@@ -95,7 +95,7 @@
 
 /* +0.001 a ogni modifica: `sis.drv -version` la stampa. Vedi
  * EX_VERSIONE in libc.h. */
-EX_VERSIONE("sis.drv", "0.016");   /* 0.016: its windows shareable (kernel 0.374) */
+EX_VERSIONE("sis.drv", "0.017");   /* 0.017: the engine's busy time in AccInfo (voce 143 D5) */
 
 #define VGA_BASE      0x3B0
 #define VGA_PORTE     0x30

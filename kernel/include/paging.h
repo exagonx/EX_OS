@@ -279,6 +279,11 @@ void     paging_marca_swap(PDE *pd, vaddr_t virt, uint32_t slot);
 uintptr_t paging_pte_leggi(PDE *pd, vaddr_t virt);
 void     paging_pte_scrivi(PDE *pd, vaddr_t virt, uintptr_t valore);
 void     paging_switch(PDE *pd);
+/* (kernel 0.385, voce 143: memory per process in Gestione risorse) the user
+ * pages of a space: in RAM (`presenti`, shared ones included, as Linux's
+ * RSS) and out on the swap (`su_disco`). Interrupts off while it walks, as
+ * paging_vittima; a table address that is not RAM is skipped. */
+void     paging_conta_utente(PDE *pd, uint32_t *presenti, uint32_t *su_disco);
 
 /* =============================================================================
  * THE OTHER PROCESSORS' TLB (0.321, voce 92 b)

@@ -3,94 +3,7 @@ DOMANDE PER DOMANI (3/12/2026) - una per voce della coda
 Rispondi accanto a ogni domanda (basta il numero dell'opzione, o "consiglio").
 Le voci che posso fare da solo sono in fondo, con quello che faro'.
 
----------------------------------------------------------------------------
-VOCE 145 - FILE MANAGER: VISTA A ICONE
----------------------------------------------------------------------------
-D1. Dove si fa la vista a icone?
-    Esempio: oggi l'elenco del file manager e' il controllo "lista" di
-    exwin.so; la vista a icone puo' essere un modo nuovo di quella lista o un
-    disegno fatto dal solo file manager.
-    1) Un modo della lista in exwin.so (ex_list_set_view(lista, EX_LIST_ICONS)):
-       rettangolo, trascinamento, tasti, selezione multipla gia' fatti valgono
-       anche li'; exide e ogni programma possono usarla (anche la scrivania,
-       voce 108).
-       PRO: una volta sola per tutti. CONTRO: piu' lavoro adesso (le frecce
-       sinistra/destra, le righe che vanno a capo con la larghezza).
-    2) Solo dentro filemgr.
-       PRO: piu' corta. CONTRO: la scrivania e gli altri la rifanno da capo.
-    CONSIGLIO: 1.
-    Risposta: Modo 1 ( Un modo della lista in exwin.so)
-
-D2. Le misure delle icone: quali?
-    1) Due: grandi (48 px, nome sotto su due righe) e piccole (16 px accanto
-       al nome, in colonne come "Elenco" di Esplora risorse).
-    2) Tre come Windows 10: 32, 48, 96.
-    3) Una sola, 48.
-    CONSIGLIO: 1 (le icone di cristallo ci sono a 64 e 128: 48 si ricava bene,
-    16 sta gia' nell'elenco di oggi).
-    Risposta: 1 due grandi e piccole
-
-D3. I tipi di file che hanno un'icona propria (stile di cristallo, disegnate
-    da uno script come tools/icone-cristallo.py). Proposta:
-    cartella, file generico, testo (.txt .md .cfg), sorgente (.c .h .cpp .py
-    .sh .asm .bas), immagine (.png .jpg .bmp .ico .gif), audio (.mp3 .ogg
-    .wav .flac), video (.mp4 .mkv .avi .webm), documento (.odt .doc .docx
-    .rtf), foglio (.ods .xls .xlsx .csv), presentazione (.odp .ppt .pptx),
-    pdf, archivio (.zip .tar .gz .xz .iso), eseguibile (ELF), libreria (.so),
-    pagina web (.html).
-    Il tipo si decide con l'estensione, e per gli eseguibili guardando il file
-    (come fa gia' Esegui). Va bene l'elenco? Ne aggiungi o togli?
-    Risposta: Va bene  l'elenco sarebbe comodo se fosse implementabile se un giorno ci fosse un nuovo tipo si dovrebbe poter aggiungere dalla finestra opzioni tipi di file dove ce l'associazione file applicazione
-
-D4. La vista scelta si ricorda:
-    1) per tutto il file manager (in filemgr.cfg). PRO: semplice.
-    2) per ogni cartella, come Windows. CONTRO: un file nascosto in ogni
-       cartella o un elenco in ~/.exwin che cresce.
-    CONSIGLIO: 1.
-    Risposta: Per tutto il file manager proposta 1
-
----------------------------------------------------------------------------
-VOCE 143 - GESTIONE RISORSE E TASTO DESTRO SULL'OROLOGIO
----------------------------------------------------------------------------
-D5. L'uso della GPU: i driver sis, nv40, nv50 oggi non lo contano.
-    1) I driver misurano il tempo in cui il motore 2D lavora (percentuale come
-       Windows). PRO: un numero vero. CONTRO: ogni driver video da toccare.
-    2) Solo la memoria video usata. PRO: subito. CONTRO: non dice quanto lavora.
-    3) Niente GPU per adesso, la colonna arriva dopo.
-    CONSIGLIO: 2 subito, 1 driver per driver dopo.
-    Risposta: Scelta 1 I driver misurano il tempo in cui il motore 2D lavora
-
-D6. Chi puo' terminare driver e servizi?
-    1) Solo root (come kill oggi); l'utente normale solo i suoi programmi.
-    2) Tutti. CONTRO: un utente spegne la rete o il disco di tutti.
-    CONSIGLIO: 1.
-    Risposta: proposta 1 solo root mentre l'utente normale puo terminare solo i suoi che ha avviato
-
-D7. "Chiudi" e "Termina": va bene come Windows?
-    Chiudi = chiede al programma di chiudersi (EXM_CLOSE: puo' chiedere di
-    salvare); Termina = kill subito. Si/no.
-    Risposta:Esatto Chiudi avvia la procedura di chiusura del programma, Termina fa il kill incondizionato.
-
-D8. Le priorita': il kernel ha una priorita' per processo che si possa
-    cambiare da fuori? Se manca va aggiunta la syscall (nice/setpriority come
-    POSIX). Va bene aggiungerla? Si/no.
-    Risposta:Si va benissimo
-
----------------------------------------------------------------------------
-VOCE 119 - ETICHETTE COL TESTO PIU' LUNGO DEL LORO SPAZIO
----------------------------------------------------------------------------
-D10. La proposta scritta nella voce:
-    1) Etichetta alta una riga: il testo si taglia con "..."; alta due righe o
-       piu': a capo sulle parole di serie, "..." sull'ultima se non basta;
-       EX_NOWRAP per chi vuole il taglio anche su piu' righe.
-       PRO: dove il testo ci sta non cambia niente; dove non ci sta smette di
-       scrivere sopra gli altri controlli.
-    2) A capo sempre: il testo in piu' cade sotto e copre il controllo di
-       sotto (lo stesso guasto di oggi, spostato in giu').
-    CONSIGLIO: 1.
-    Risposta:Consiglio 1
-
----------------------------------------------------------------------------
+-----------------------------------------------------------------------
 VOCE 108 - ICONE DELLA SCRIVANIA LENTE AL CLIC
 ---------------------------------------------------------------------------
 D11. Prima misuro dove va il tempo (lo faccio da solo in QEMU). Se il tempo e'
@@ -106,37 +19,6 @@ D11. Prima misuro dove va il tempo (lo faccio da solo in QEMU). Se il tempo e'
     Risposta: Sembra che il problema sia stato risolto tramite altre modifiche e correzioni attualmente selezione e click funzionano ma se puoi controllare è meglio
 
 ---------------------------------------------------------------------------
-VOCE 127 - LA CARTELLA SOTTO IL PUNTATORE SI ACCENDE (fatta, una domanda)
----------------------------------------------------------------------------
-D12. Trascinando sopra una cartella chiusa dell'albero (col "+"):
-    1) dopo un secondo fermo si apre da sola, come Windows. PRO: si arriva in
-       fondo all'albero senza lasciare. CONTRO: l'albero si muove sotto il
-       puntatore.
-    2) resta chiusa.
-    CONSIGLIO: 1.
-    Risposta: Accetto il consiglio 1
-
----------------------------------------------------------------------------
-VOCE 128 - BARRA DI STRUMENTI (fatta, una domanda)
----------------------------------------------------------------------------
-D13. Oggi: Taglia, Copia, Incolla | Cancella | Nuovo file, Nuova cartella |
-    Cerca, coi suggerimenti al passaggio. Ne vuoi altri? (Su, Indietro/Avanti,
-    Rinomina, Vista elenco/icone quando c'e' la 145, Apri una shell qui.)
-    Risposta: si aggiungi le altre voci
-
----------------------------------------------------------------------------
-VOCE 139 - PUNTATORI DI CRISTALLO
----------------------------------------------------------------------------
-D14. La misura secondo lo schermo:
-    1) 32 px fino a 1600 di larghezza, 48 sopra (disegni ingranditi dallo
-       stesso script). 2) Sempre 32. 3) Scelta in Impostazioni.
-    CONSIGLIO: 3 con 1 come valore di serie.
-    Risposta: Accetto il consiglio 3
-
----------------------------------------------------------------------------
-VOCE 102 - shutdown NON SPEGNE IL .253 (serve che tu sia davanti)
----------------------------------------------------------------------------
----------------------------------------------------------------------------
 VOCE 101 - PIU' SCHEDE DI RETE INSIEME
 ---------------------------------------------------------------------------
 D16. Posso cominciare (in QEMU con due ne2k e una e1000) nell'ordine scritto
@@ -150,19 +32,6 @@ D16. Posso cominciare (in QEMU con due ne2k e una e1000) nell'ordine scritto
 ---------------------------------------------------------------------------
 LE DOMANDE RIMASTE DAI GIORNI SCORSI
 ---------------------------------------------------------------------------
-D17. LibreOffice fermo dopo "pronto": per vedere dove stanno i suoi fili
-    serve uno strumento che stampi i fili di un processo e dove sono fermi
-    (come "gdb thread apply all bt" o /proc/PID/task/*/stack di Linux).
-    1) Un comando nel kernel/procfs: /proc/PID/fili con lo stato e
-       l'indirizzo dove dorme ogni filo. 2) Un gdbserver minimo (piu' grande).
-    CONSIGLIO: 1.
-    Risposta: Se non aumenta eccessivamente il volume del kernel preferisco il comando nel kernel/procfs gdbserver minimo
-    
-D19. /tmp in RAM sul CD live (oggi il CD live non ha /tmp: le prove usano
-    TMPDIR=/disk/tmp). 1) Si', un ramdisk di dimensione scelta in kernel.cfg.
-    2) No. CONSIGLIO: 1.
-    Risposta: accetto il consiglio 1
-    
 D20. VOCE 103: LE TRE DECISIONI RIMASTE (spiegate meglio, come chiesto)
 
   D20a. DUE PROGRAMMI CHE SCRIVONO NELLO STESSO FILE MAPPATO (MAP_SHARED)
@@ -198,6 +67,7 @@ D20. VOCE 103: LE TRE DECISIONI RIMASTE (spiegate meglio, come chiesto)
     C) NON FARE NIENTE: i due programmi sullo stesso database restano
        rischiosi.
     CONSIGLIO: A.
+    Risposta: A come su linux
 
   D20b. LE FUNZIONI SPENTE NEI MOZCONFIG DI EXILLA ED EXBIRD
     Esempio: un video di YouTube in Exilla non ha audio, perche' Exilla e'
@@ -216,6 +86,7 @@ D20. VOCE 103: LE TRE DECISIONI RIMASTE (spiegate meglio, come chiesto)
         c'e'). Grande.
     CONSIGLIO: in quest'ordine: audio, parental controls, sandbox, webrtc,
     accessibilita'. Va bene l'ordine? Ne togli qualcuna?
+    Risposta: si va bene ľordine
 
   D20c. LO STATO DELLA RETE PER FIREFOX (netlink)
     Esempio: stacchi il cavo e lo riattacchi, o il DHCP cambia indirizzo;
@@ -232,10 +103,12 @@ D20. VOCE 103: LE TRE DECISIONI RIMASTE (spiegate meglio, come chiesto)
     CONSIGLIO: B (coerente con come EX-OS fa gia' la rete). Si lega alla
     voce 101 (piu' schede): ip.drv con piu' interfacce sapra' gia' dire
     quali ci sono.
+    Risposta: si fai la B nella libc
 
 D23. __unix__ nel GCC di EX-OS dopo LibreOffice (voce 144): procedo quando
     LibreOffice converte un documento?
     Risposta:si ma anche prima se è necessario
+    
 
 D28. LA LIBC CAMBIA struct stat E I BINARI DEGLI STRUMENTI NON LO SANNO
     (trovato il 4/12/2026: tools/toolchain.sh guardava una cross_build vuota
@@ -264,7 +137,256 @@ D28. LA LIBC CAMBIA struct stat E I BINARI DEGLI STRUMENTI NON LO SANNO
        nome nuovo.
     Consiglio: 2 (la piattaforma si adatta da sola, come chiede la regola di
     non adattare le applicazioni), poi la ricostruzione con calma.
-    Risposta:
+    Risposta: la 2
+
+---------------------------------------------------------------------------
+VOCE 161 - JAVA A 32 BIT (5/12/2026 sera)
+---------------------------------------------------------------------------
+D29. OpenJDK 27 (jdk-27.0.1.1-ga, clonato in openjdk/) NON HA PIU' IL PORT
+    x86 A 32 BIT: e' stato tolto con JEP 503 in JDK 25 (in src/hotspot/cpu/x86
+    non c'e' piu' un solo #ifndef _LP64). A 64 bit si fa il port os_exos con
+    il compilatore JIT che c'e' gia'. A 32 bit restano tre strade:
+    1) ZERO: lo stesso OpenJDK 27, con l'interprete Zero (C++ puro, usa
+       libffi che c'e' gia').
+       PRO: una versione sola, l'ultima, a 32 e 64; il port os_exos serve
+       una volta. CONTRO: senza JIT e' lento (5-20 volte meno del JIT): va
+       bene per programmi piccoli, non per un IDE o un server pesante.
+    2) JDK 21 LTS a 32 bit (l'ultima con x86_32 e il suo JIT).
+       PRO: veloce anche a 32 bit. CONTRO: due versioni da tenere (27 a 64,
+       21 a 32), il port os_exos fatto due volte; i programmi che vogliono
+       Java 22+ non girano a 32 bit; contro la regola "ultima versione".
+    3) Java solo a 64 bit per ora (come Rust, voce 159).
+       PRO: tutto il lavoro su una versione. CONTRO: le macchine a 32 bit
+       senza Java.
+    CONSIGLIO: 1 (Zero a 32 bit e JIT a 64, stessa versione): e' l'ultima
+    versione ovunque e il port si fa una volta; se a 32 bit serve
+    velocita', la 2 si puo' aggiungere dopo.
+    Risposta: 1
+
+D30. FLT_EVAL_METHOD E float_t A 64 BIT (trovato costruendo GLib, 5/12 notte)
+    IL PROBLEMA, con un esempio: lib/include/math.h dice sempre
+    FLT_EVAL_METHOD 2 e float_t = double_t = long double, "perche' l'x87 fa
+    i conti a 80 bit". E' vero a 32 bit (pentium-mmx, x87). A 64 bit no: GCC
+    fa i conti con SSE, a 32 e 64 bit esatti, e il suo float.h dice
+    FLT_EVAL_METHOD 0. Ogni programma che include float.h e math.h riceve
+    "FLT_EVAL_METHOD redefined" (GLib lo stampa decine di volte), e un
+    programma che sceglie la precisione dai due valori sbaglia a 64 bit
+    (crede di avere 80 bit intermedi che non ha).
+    1. math.h segue il compilatore: FLT_EVAL_METHOD = __FLT_EVAL_METHOD__;
+       con 0 (64 bit) float_t = float, double_t = double; con 2 (32 bit)
+       resta tutto come oggi.
+       PRO: vero su tutte e due le piattaforme, niente avvisi.
+       CONTRO: a 64 bit float_t cambia misura; un programma GIA' compilato
+       che passa float_t a una libreria compilata dopo (raro: quasi
+       nessuno lo usa nei prototipi) andrebbe ricompilato.
+    2. Lasciare com'e'.
+    CONSIGLIO: 1 (a 32 bit non cambia niente; a 64 bit diventa vero).
+    Risposta: 1
+
+D31. LA .253 ERA SPENTA (5/12 alle 23: nessuna risposta, nemmeno ARP)
+    IL PROBLEMA: la coda diceva "aggiorna la .253, verifica, POI
+    repo-update -tutti -verifynew". Senza la .253 non ho aggiornato niente
+    e NON ho lanciato repo-update: kernel 0.384, wserver 0.028, exwin.so
+    0.043 ed ExOffice restano solo nell'albero. Le prove in QEMU sono
+    passate tutte (cursore 3/3 e socket 3/3, a 32 e 64 bit).
+    Finche' repo-update non gira, eventfd e le funzioni della libc per GLib
+    (kernel 0.386, pronti nello scratchpad) non entrano nell'albero: le
+    librerie GTK le costruisco da un albero ridotto con quella libc.
+    1. Accendi la .253 al mattino: la aggiorno dal server locale, verifico,
+       lancio repo-update, poi metto dentro il kernel 0.386 con le prove.
+       PRO: l'ordine deciso, il ferro prima di pubblicare. CONTRO: aspetta te.
+    2. repo-update subito, la .253 dopo.
+       PRO: si sblocca la 0.386 stanotte. CONTRO: pubblica senza ferro.
+    CONSIGLIO: 1.
+    Risposta: 1
+    FATTO IN PARTE (6/12): .253 0.383 -> 0.385, verifiche a posto;
+    repo-update -tutti (verifica intera) lanciato. Resta: kernel 0.386.
+
+D32. GTK 4 VUOLE HARFBUZZ COSTRUITO CON GLIB (voce 161)
+    IL PROBLEMA: gtk/gtkmain.c usa hb_glib_script_to_script (da
+    <hb-glib.h>). La nostra HarfBuzz e' stata costruita a settembre con
+    -Dglib=disabled, quando GLib non c'era; quella parte sta DENTRO
+    libharfbuzz.so.0, non in una libreria a parte. Esempio: oggi
+    libharfbuzz.so.0 dipende da freetype, graphite2, libm; con GLib anche
+    da libglib-2.0 (che porta libpcre2-8 e libintl, circa 2,3 MB a 64 bit).
+    Chi usa HarfBuzz: pango (che GLib la vuole gia'), Qt, ExOffice.
+    FreeType NO (non dipende da HarfBuzz), quindi i programmi grafici di
+    base non cambiano.
+    1. Ricostruire HarfBuzz con -Dglib=enabled (come Debian e tutte le
+       distribuzioni): GLib, pcre2 e libintl diventano dipendenze di Qt e
+       di ExOffice nel catalogo di netupdate.
+       PRO: la HarfBuzz di sempre, GTK 4 senza toccarlo, e anche GIMP e
+       Glade la vogliono cosi'. CONTRO: chi installa Qt o ExOffice scarica
+       anche GLib (2,3 MB); bisogna mettere GLib nel CD e nel netinst
+       (lo devo fare comunque per GTK).
+    2. Lasciare HarfBuzz com'e' e cambiare GTK 4 perche' non usi hb-glib.
+       PRO: niente cambia per Qt ed ExOffice. CONTRO: va contro la regola
+       "si adatta il sistema, non l'applicazione"; ogni versione nuova di
+       GTK va ritoccata.
+    CONSIGLIO: 1. PROVATO stanotte con una HarfBuzz con GLib messa a parte
+    (cross_build/harfbuzz-glib-exos*, il sysroot non l'ho toccato): GTK 4
+    in ExWin passa la prova 10 su 10 a 32 e 64 bit (finestra, tasti,
+    bottone, menu, appunti nei due sensi). Con la 1 basta togliere
+    -Dglib=disabled in tools/harfbuzz-exos/costruisci.sh; finche' non
+    rispondi, tools/gtk4-exos/costruisci.sh dall'albero si ferma a
+    gtkmain.c.
+    Risposta:1
+
+D33. GLI HEADER DELLA LIBC DICHIARANO open() OVUNQUE (voce 161)
+    IL PROBLEMA: in EX-OS ogni header standard (stdio.h, stdlib.h,
+    math.h...) include libc.h, che dichiara tutta la POSIX: open, creat,
+    read... Un programma che si fa una funzione sua chiamata open non
+    compila piu'. Esempio: la demo print-editor di GTK 4 ha
+    "static void open (GApplication *...)": su Linux va (open() sta solo in
+    fcntl.h), da noi "conflicting types for 'open'" perche' stdlib.h ha
+    gia' portato la open della libc.
+    1. Con EXOS_SOLO_POSIX (il codice di terzi), open e creat dichiarate
+       solo da fcntl.h, come POSIX; libc.h le tiene per il codice di EX-OS.
+       PRO: le demo e il codice scritto per Linux compilano. CONTRO: un
+       porting di terzi che usava open() senza includere fcntl.h (sbagliato
+       anche su Linux, ma da noi passava) smette di compilare alla prossima
+       ricostruzione; va riprovato tutto quello che ricostruiamo.
+    2. Lasciare com'e' e spegnere le demo che ci inciampano.
+       PRO: niente cambia. CONTRO: il prossimo programma con una sua open,
+       read o close ci ricade.
+    CONSIGLIO: 1, una funzione alla volta quando un porting ci inciampa
+    (oggi open e creat), con le prove dei porting ricostruiti. Intanto GTK 4
+    l'ho costruito e provato senza demo (gtk4-demo, widget-factory,
+    print-editor...); con la 2 tolgo le demo dallo script.
+    Risposta: 1
+
+D34. DOVE GLIB CERCA I SUOI DATI (voce 160: GTK, Glade, GIMP)
+    IL PROBLEMA: GLib trova i tipi dei file (share/mime/mime.cache) e le
+    impostazioni dei programmi (share/glib-2.0/schemas) nelle cartelle di
+    XDG_DATA_DIRS; se la variabile non c'e' usa /usr/local/share e
+    /usr/share, che su EX-OS non esistono: i dati di terzi stanno in
+    /exos/share. Esempio, stanotte: Glade parte, GTK carica la sua prima
+    icona PNG, gdk-pixbuf chiede a GIO che tipo e', GIO senza base dati
+    risponde "application/octet-stream", nessun lettore la prende e GTK si
+    ferma (abort, codice 134). Poi alla chiusura "No GSettings schemas are
+    installed" e un altro abort. Con la base dati e gli schemi su
+    /disk/share e XDG_DATA_DIRS=/disk/share Glade passa la prova 6 su 6 a
+    32 e 64 bit.
+    La base dati dei tipi l'ho portata: shared-mime-info 2.5.1
+    (tools/shared-mime-info-exos, l'ultima, giugno 2026; 8 MB di dati + 4
+    MB di traduzioni, e update-mime-database per EX-OS). Gli schemi li
+    compila su-cd.sh (patch pronta).
+    1. GLib per EX-OS cerca in /exos/share quando XDG_DATA_DIRS manca (una
+       riga nella nostra patch di GLib, g_get_system_data_dirs), e
+       shared-mime-info va nel CD e nel netinst insieme a GLib (il gruppo
+       glib lo vuole).
+       PRO: funziona per ogni programma comunque parta (telnet, servizi,
+       menu); chi vuole altre cartelle mette XDG_DATA_DIRS come su Linux.
+       CONTRO: e' un cambio nella libreria di terzi (piccolo, documentato
+       nella patch); 12 MB in piu' per chi installa GLib.
+    2. XDG_DATA_DIRS=/exos/share messa dal sistema (avvio.sh / ambiente di
+       ExWin).
+       PRO: niente patch a GLib. CONTRO: un programma lanciato da telnet o
+       da un servizio senza quell'ambiente si ferma alla prima icona.
+    CONSIGLIO: 1.
+    Risposta: 1
+
+D35. GIMP 3 IN COSTRUZIONE INCROCIATA VUOLE ESEGUIRE PROGRAMMI DI EX-OS
+    IL PROBLEMA: durante la costruzione GIMP 3.2.8 lancia se stesso
+    (gimp-console) per fare dati, e GObject Introspection lancia un
+    programma compilato per il bersaglio per leggere i tipi delle
+    librerie. Su Linux la costruzione incrociata li fa girare con
+    qemu-user; EX-OS ha le sue chiamate di sistema, qemu-user non serve.
+    meson si ferma con: "When cross-compiling, the build requires either an
+    exe_wrapper or a native GIMP installed". E anche superato quello, in
+    costruzione incrociata GIMP spegne da solo l'introspezione (niente
+    plug-in in Python e JavaScript) e Script-Fu. Esempio: il menu Filtri
+    di GIMP 3 ha decine di voci fatte in Script-Fu e Python: senza, mancano.
+    1. "exos-esegui", un exe_wrapper: una QEMU con EX-OS resta accesa
+       durante la costruzione; lo script copia il programma e le sue
+       librerie (dal server http locale, wget dentro EX-OS), lo lancia via
+       telnet, riporta l'uscita e il codice. meson lo usa per ogni
+       programma del bersaglio.
+       PRO: GIMP completo (introspezione, Script-Fu, Python), e serve a
+       ogni porting futuro che esegue i suoi programmi (GTK con
+       l'introspezione, GStreamer...). Prova anche EX-OS sotto carico.
+       CONTRO: uno o due giorni di lavoro; ogni esecuzione costa 1-2
+       secondi; la costruzione dipende da una macchina virtuale.
+    2. Costruire GIMP 3.2.8 anche per Linux (con tutte le sue librerie,
+       per l'host, in cross_build) e darlo a meson come "GIMP nativo".
+       PRO: e' la strada prevista da GIMP. CONTRO: altrettanto lavoro
+       (babl, GEGL, gexiv2, libmypaint, appstream... due volte), e
+       introspezione e Script-Fu restano spenti.
+    3. Costruire GIMP dentro EX-OS (meson e Python ci sono gia', gcc per
+       EX-OS nel CD build): niente costruzione incrociata.
+       PRO: niente trucchi, prova vera della piattaforma. CONTRO: lento in
+       QEMU (ore); servono ninja e pkg-config per EX-OS; da capire se la
+       toolchain nativa regge un progetto cosi'.
+    CONSIGLIO: 1. Intanto costruisco le librerie che servono comunque
+    (lcms2, json-glib, babl, GEGL, exiv2, gexiv2, libmypaint, libarchive,
+    glib-networking...).
+    AGGIORNAMENTO 6/12 mattina: FATTE e provate dentro EX-OS, 15 su 15 a 32
+    e a 64 bit (tools/librerie-exos/prova-gimp.sh): exiv2, gexiv2, json-c,
+    libmypaint con i pennelli, libarchive, glib-networking, curl,
+    libfyaml, libxmlb, appstream, oltre a lcms2, babl, GEGL, json-glib.
+    Mancano a GIMP: librsvg (D37) e gobject-introspection, che GIMP 3.2.8
+    vuole SEMPRE (meson.build riga 493, non solo per i plug-in): la sua
+    costruzione esegue programmi del bersaglio, quindi passa anche lei da
+    questa domanda.
+    Risposta:1
+
+D36. LE LIBRERIE RIFATTE CONDIVISE PERDONO LE OPZIONI DI COLLEGAMENTO DI UPSTREAM
+    IL PROBLEMA: molte librerie le costruisco statiche e poi le ricollego
+    in .so con lib_condivisa (comune.sh). Cosi' si perdono le opzioni con
+    cui upstream collega la sua .so: -Bsymbolic (le chiamate interne
+    restano dentro la libreria) e gli script di versione (si esporta solo
+    l'elenco pubblico). Esempio vero di stanotte: json-glib chiama la sua
+    json_object_get_type() (il tipo GObject di JsonObject), ma json-c
+    (sotto libmypaint) ha una funzione con lo stesso nome; senza
+    -Bsymbolic il caricatore la mandava a json-c: GEGL cadeva a 32 bit e a
+    64 riceveva un tipo sbagliato senza dirlo. json-glib ora la costruisce
+    meson stesso (lib_condivisa_sua) e la prova passa.
+    Nella stessa situazione (controllato sui sorgenti):
+      -Bsymbolic: cairo, gdk-pixbuf, graphene, gtk3, harfbuzz, libepoxy, pango
+      script di versione: expat, libffi, libjpeg-turbo, libpng, libtiff,
+      pcre2, xz, zlib
+    (-fvisibility=hidden invece resta: e' un'opzione di compilazione.)
+    1. Ricostruirle tutte con la .so fatta dal loro sistema di costruzione
+       (lib_condivisa_sua, come exiv2, json-glib, GTK 4, babl, GEGL),
+       poi rifare le prove di GTK 3, GTK 4, Glade, ExOffice e Exilla.
+       PRO: le .so sono quelle che upstream prova; niente scontri di nomi;
+       le chiamate interne non passano dalla PLT (piu' veloci).
+       CONTRO: una notte di ricostruzioni e prove; zlib, libpng, expat
+       entrano in quasi tutto, una regressione si vedrebbe ovunque.
+    2. Lasciare lib_condivisa e passarle le stesse opzioni (-Bsymbolic e lo
+       script di versione di upstream) per ogni libreria.
+       PRO: piccole modifiche, gli script restano come sono.
+       CONTRO: le opzioni vanno copiate a mano da ogni upstream e tenute
+       allineate a ogni versione nuova: prima o poi divergono.
+    3. Lasciare com'e' e correggere caso per caso quando qualcosa cade.
+       PRO: niente lavoro adesso. CONTRO: questi guasti sono silenziosi (a
+       64 bit json-glib sbagliava senza cadere).
+    CONSIGLIO: 1, a partire dalle sette con -Bsymbolic (la pila di GTK),
+    poi le altre.
+    Risposta: 1
+
+D37. LIBRSVG (LE IMMAGINI SVG: GIMP LE VUOLE, E ANCHE LE ICONE DI GTK) E' IN RUST
+    IL PROBLEMA: GIMP 3.2.8 rifiuta di costruirsi senza librsvg (accetta
+    >= 2.40.6). librsvg dalla 2.41 e' scritta in Rust; l'ultima in C e' la
+    2.40.21 del 2020, non piu' mantenuta. Rust per EX-OS fa gia' le .so
+    (cdylib, tools/rust-exos/prova-dylib.sh 16/16) ma solo a 64 bit: a 32
+    bit Rust non c'e' ancora (voce 159).
+    Esempio: un'icona .svg di un tema GTK, o un file .svg aperto in GIMP,
+    passano tutti da librsvg.
+    1. librsvg attuale (Rust) costruita con cargo per x86_64-unknown-exos,
+       e per i686 dopo aver portato Rust a 32 bit.
+       PRO: la versione mantenuta, con le correzioni di sicurezza; serve
+       anche a gdk-pixbuf per le icone SVG. CONTRO: a 32 bit GIMP aspetta
+       Rust a 32 bit (giorni); cargo scarica molti crate (vanno su MEGA
+       come gli altri sorgenti di terzi).
+    2. librsvg 2.40.21 in C, a 32 e 64 bit subito.
+       PRO: si costruisce come le altre in un'ora. CONTRO: ferma dal 2020,
+       con guasti di sicurezza noti mai corretti in quel ramo; contro la
+       regola dell'ultima versione pubblica.
+    3. 1 a 64 bit e GIMP a 32 bit rimandato.
+       PRO: niente codice vecchio. CONTRO: GIMP a 32 bit arriva dopo.
+    CONSIGLIO: 1 (a 64 bit subito, a 32 con Rust a 32 bit).
+    Risposta: 1
 
 ---------------------------------------------------------------------------
 QUELLO CHE FACCIO DA SOLO (niente domande)

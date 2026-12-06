@@ -1082,6 +1082,34 @@ void paging_destroy_directory(PDE *pd)
  * ========================================================================== */
 static uint32_t g_giro_proc = 0;
 
+void paging_conta_utente(PDE *pd, uint32_t *presenti, uint32_t *su_disco)
+{
+    uint32_t i, j, n = 0, s = 0, fl;
+
+    if (pd != NULL && pd != kernel_page_directory) {
+        __asm__ volatile ("pushf; pop %0; cli" : "=r"(fl) : : "memory");
+        for (i = PD_INDEX(USER_SPACE_BASE); i < 1024; i++) {
+            PTE *pt;
+
+            if (i >= g_fb_pde_da && i < g_fb_pde_a) continue;   /* the kernel's */
+            if (!(pd[i] & PG_PRESENT) || (pd[i] & PG_HUGE)) continue;
+            if (PMM_OLTRE_RAM(PG_ADDR(pd[i]))) continue;
+            pt = (PTE *)PG_ADDR(pd[i]);
+            for (j = 0; j < 1024; j++) {
+                uint32_t pte = pt[j];
+
+                if (SWAP_PTE_E_SWAP(pte)) { s++; continue; }
+                if ((pte & (PG_PRESENT | PG_USER)) != (PG_PRESENT | PG_USER)) continue;
+                if (PMM_OLTRE_RAM(PG_ADDR(pte))) continue;      /* MMIO, framebuffer */
+                n++;
+            }
+        }
+        if (fl & 0x200u) __asm__ volatile ("sti" : : : "memory");
+    }
+    if (presenti) *presenti = n;
+    if (su_disco) *su_disco = s;
+}
+
 int paging_vittima(PDE **out_pd, uint32_t *out_virt, uint32_t *out_frame)
 {
     uint32_t tentativi;

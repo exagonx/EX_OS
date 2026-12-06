@@ -244,8 +244,8 @@ static int mio_indirizzo(unsigned char ip[4])
     IpStato       s;
 
     if (ipc_send((unsigned int)g_pid_ip, IP_MSG_STATO, 0, 0) < 0) return -1;
-    if (attendi(IP_MSG_STATO_R, buf, &len, 3000) != 0 || len < sizeof(s)) return -1;
-    memcpy(&s, buf, sizeof(s));
+    if (attendi(IP_MSG_STATO_R, buf, &len, 3000) != 0 || len < IP_STATO_MIN) return -1;
+    IP_STATO_COPIA(&s, buf, len);
     memcpy(ip, s.cfg.ip, 4);
     return 0;
 }

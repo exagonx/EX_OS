@@ -164,6 +164,18 @@ static inline void win_nome_servizio(char *out, unsigned int max)
 #define WIN_MSG_CHIUDI_ALTRE 0x570C /* nessun corpo                          */
 
 /* =============================================================================
+ * "CHIUDI" OF GESTIONE RISORSE (wserver 0.029, voce 143 D7, the user: "Chiudi
+ * avvia la procedura di chiusura del programma, Termina fa il kill")
+ *
+ * WinRegione: id = one window, or id = 0 and x = a pid: every top-level
+ * window of that process. The same close as the X button (WIN_EV_CHIUDI), a
+ * minimized window restored first as for WIN_MSG_CHIUDI_ALTRE, so "save the
+ * changes?" is asked where it can be seen. No answer: the window list says
+ * when they are gone. The server is per user: only the user's own windows.
+ * ============================================================================= */
+#define WIN_MSG_CHIUDI      0x5719  /* WinRegione: id, or id 0 and x = pid    */
+
+/* =============================================================================
  * THE POINTER PASSING OVER A WINDOW (wserver 0.008, 29 September 2026,
  * @EXWIN-PASSAGGIO, Exilla stage 3)
  *

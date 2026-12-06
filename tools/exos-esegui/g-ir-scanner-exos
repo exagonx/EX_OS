@@ -1,0 +1,42 @@
+#!/bin/sh
+# tools/exos-esegui/g-ir-scanner-exos - the host's g-ir-scanner for an EX-OS
+# cross build: the dumper it compiles runs in EX-OS through exos-esegui, and
+# its libraries are read with exos-esegui's -ldd (the host's ldd cannot).
+# gobject-introspection-1.0.pc in the sysroot names it as g_ir_scanner, so a
+# port's meson (gnome.generate_gir) finds it without options of its own.
+# The machine, 32 or 64 bit, follows the ELF class of the dumper.
+#
+# Copyright (C) 2026 Graziano Falcone <exagonx@hotmail.com>
+# SPDX-License-Identifier: GPL-2.0-or-later
+QUI=$(dirname "$(readlink -f "$0")")
+FUORI=${EXOS_FUORI:-$HOME/ex_os}
+GIH=$FUORI/cross_build/strumenti/gi-host
+[ -x "$GIH/bin/g-ir-scanner" ] || { echo "g-ir-scanner-exos: manca $GIH (bash tools/gobject-introspection-exos/costruisci.sh)" >&2; exit 1; }
+# ! the scanner compiles its dumper with "pkg-config --cflags" of the --pkg
+# it is given: without PKG_CONFIG_LIBDIR that is the HOST's pkg-config, and
+# the dumper of a 32-bit build took the PC's glibconfig.h (gsize unsigned
+# long). meson sets it for gnome.generate_gir (the cross file's
+# pkg_config_libdir); anyone else must set it.
+case "${1:-}" in --version|--help|-h) ;; *)
+[ -n "${PKG_CONFIG_LIBDIR:-}" ] || { echo "g-ir-scanner-exos: PKG_CONFIG_LIBDIR vuota, prenderei gli header dell'host" >&2; exit 1; }
+# ! and the dumper's compiler: without CC the scanner took the host's
+# x86_64-linux-gnu-gcc and the PC's libgobject (CMake's macros, Poppler)
+case "${CC:-}" in *-exos-gcc*) ;; *) echo "g-ir-scanner-exos: CC=\"${CC:-}\" non e' un gcc di EX-OS" >&2; exit 1 ;; esac ;;
+esac
+# ! meson points LD_LIBRARY_PATH at the EX-OS libraries it has just built:
+# the host's Python would load EX-OS's libglib (libm.so.4 missing). They are
+# kept for the EX-OS side only (exos-esegui looks there).
+export EXOS_ESEGUI_LIB="${LD_LIBRARY_PATH:-}${EXOS_ESEGUI_LIB:+:$EXOS_ESEGUI_LIB}"
+unset LD_LIBRARY_PATH
+export PYTHONPATH="$GIH/lib/x86_64-linux-gnu/gobject-introspection${PYTHONPATH:+:$PYTHONPATH}"
+# ! THE .gir IT INCLUDES (GLib-2.0, GObject-2.0...): the sysroot's, from
+# GI's girdir. CMake's macros (Poppler) give no --add-include-path, and the
+# scanner then searched ~/.local/share, XDG_DATA_DIRS and /usr/share of the
+# HOST. XDG_* point into the sysroot; its girdir is searched first.
+GIRDIR=""
+[ -n "${PKG_CONFIG_LIBDIR:-}" ] && GIRDIR=$(pkg-config --variable=girdir gobject-introspection-1.0 2>/dev/null)
+if [ -n "$GIRDIR" ] && [ -d "$GIRDIR" ]; then
+    export XDG_DATA_DIRS="${GIRDIR%/gir-1.0}" XDG_DATA_HOME="${GIRDIR%/gir-1.0}/nessuno-host"
+    set -- --add-include-path="$GIRDIR" "$@"
+fi
+exec "$GIH/bin/g-ir-scanner" --use-binary-wrapper="$QUI/esegui" --use-ldd-wrapper="$QUI/ldd" "$@"

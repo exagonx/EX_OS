@@ -124,7 +124,7 @@ static int ip_ricevi(IpcMessage *meta, void *buf, unsigned int len, unsigned int
 
 /* +0.001 a ogni modifica: `ip.drv -version` la stampa. Vedi
  * EX_VERSIONE in libc.h. */
-EX_VERSIONE("ip.drv", "0.029");
+EX_VERSIONE("ip.drv", "0.030");
 
 /* =============================================================================
  * Costanti di protocollo
@@ -548,8 +548,12 @@ static void manda_frame(const unsigned char *f, unsigned int len)
         g_loop_n++;
         return;
     }
-    if (g_pid_rete <= 0 || ipc_send(g_pid_rete, NET_MSG_INVIA, f, len) < 0)
+    if (g_pid_rete <= 0 || ipc_send(g_pid_rete, NET_MSG_INVIA, f, len) < 0) {
         g_st.scartati++;
+        return;
+    }
+    g_st.eth_byte_inviati += len;
+    g_st.eth_frame_inviati++;
 }
 
 /* the queued frames, in order; what they produce is queued again and
@@ -4296,6 +4300,8 @@ static void servi(void)
                      * testa sul perché l'ordine conta. */
                     g_ricevi_armato = 0;
                     riarma_ricezione();
+                    g_st.eth_byte_ricevuti += meta.len;
+                    g_st.eth_frame_ricevuti++;
                     tratta_frame(payload, meta.len);
                 } else if (meta.tipo == NET_MSG_ESITO) {
                     NetEsito e;

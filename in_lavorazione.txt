@@ -10662,6 +10662,11 @@ tools/netinst/velocita tolto da netinst.
       3.2.8 (GIMP_3_2_8), GTK 3.24.52 (GIMP 3.2 e Glade sono GTK3; l'ultima
       GTK in assoluto e' la 4.24.2, a nessuno dei due serve), Glade 3.40.0
       (GLADE_3_40_0). Clonati alla radice a profondita' 1, ramo exos-<ver>.
+      5/12 sera, l'utente: clonare anche GTK4 e Java, analizzare di notte
+      cosa serve in kernel e libc, fare le patch di base; domande in coda
+      (domande-per-domani.txt), mai fermarsi ad aspettare. Cartelle: gimp,
+      gtk3 (era gtk), gtk4 (4.24.2, exos-4.24.2), glade, openjdk (jdk27u,
+      jdk-27.0.1.1-ga, exos-27.0.1.1).
       ANALISI (5/12/2026, dai meson.build e dal sistema di oggi):
       A. LIBRERIE. Ci sono gia', condivise a 32 e 64: freetype, fontconfig,
          harfbuzz, libpng, zlib, libffi, libintl, expat, bzip2, xz, pcre2.
@@ -10698,6 +10703,223 @@ tools/netinst/velocita tolto da netinst.
       E. ORDINE PROPOSTO: GLib -> pixman, cairo, fribidi, pango, gdk-pixbuf,
          ATK, epoxy -> GTK3 col backend exwin, provato con gtk3-demo ->
          Glade (piccolo: prima conferma) -> babl, GEGL e il resto -> GIMP.
+      5/12 NOTTE (dopo il clear):
+      - GTK4 4.24.2 e OpenJDK (jdk27u, jdk-27.0.1.1-ga) clonati, in cloni.txt.
+      - ARCHIVI in cross_build/terze-parti, verificati: glib 2.90.2, pango
+        1.58.3, gdk-pixbuf 2.44.8, at-spi2-core 2.62.2 (c'e' ATK), libxml2
+        2.15.4 (i .sha256sum di download.gnome.org); cairo 1.18.6, pixman
+        0.46.4 (sha256/sha512 di cairographics.org); fribidi 1.0.18,
+        libjpeg-turbo 3.2.1 (digest delle release GitHub); libepoxy 1.5.10
+        (solo l'archivio dei sorgenti GitHub, senza digest: sha256
+        a7ced37f...0c15 annotato qui). GTK4 vuole glib >= 2.89.3, pango
+        >= 1.58, cairo >= 1.18.2, graphene (1.10.8, da scaricare).
+      - tools/glib-exos/costruisci.sh (nuovo; GLIB_CONFIGURA=1 si ferma dopo
+        meson setup): il configure a 64 arriva in fondo, mancava solo
+        xgettext dell'host (preso da cross_build/gettext-host di ExOffice).
+        COSA GLIB NON TROVA (meson-log): eventfd, mkostemp, memmem,
+        getresuid, close_range, fallocate, copy_file_range, splice,
+        getmntent_r/setmntent/endmntent/hasmntopt e <mntent.h>, sysinfo,
+        getauxval e <sys/auxv.h>, <sys/prctl.h>, <ftw.h>, wcsnlen,
+        strtoll_l/strtoull_l, valloc, endservent, getservbyname_r, prlimit.
+        Futex non serve (GMutex va su pthread). /proc/mounts c'e' gia'.
+      - KERNEL 0.386 PREPARATO (scratchpad, da applicare DOPO repo-update,
+        che ricompila dall'albero): FD_EVENTFD (kernel/ipc/eventfd.c, come
+        inotify: contatore a 64 bit, EFD_SEMAPHORE, read/write/poll,
+        contato per descrittore), SYS_EVENTFD 297. Libc: lib/libc_glib.c
+        con le funzioni sopra.
+      - JAVA: OpenJDK 27 non ha piu' x86 a 32 bit (JEP 503, JDK 25). Domanda
+        D29 in domande-per-domani.txt (Zero a 32 bit consigliato).
+        HotSpot e java.base vogliono in piu': eventfd, fallocate/
+        posix_fallocate, posix_fadvise, *xattr, getmntent_r, sendfile,
+        mincore, sysinfo, getloadavg, timer_create/timer_settime, sigqueue,
+        gettid, getcpu, malloc_trim/mallinfo, dlinfo/dlvsym, confstr,
+        strsep, getutxent, mknod nella libc.
+      - COSTRUITE (5/12 notte, a 32 e 64 bit, controlli di lib_condivisa
+        passati): pixman 0.46.4, fribidi 1.0.18, libjpeg-turbo 3.2.1 (SIMD
+        scelto a runtime), libxml2 2.15.4 (soname 16), libepoxy 1.5.10 (solo
+        EGL), libtiff 4.7.2 (firma GPG di Even Rouault), cairo 1.18.6 (con
+        cairo-gobject), GLIB 2.90.2. Script nuovi in tools/<nome>-exos/.
+        GLib e tutto cio' che sta sopra si costruiscono con
+        lib_meson_cross_oggi (nuova in comune.sh: la libc di oggi, header
+        con -isystem). FINO A REPO-UPDATE dall'albero ridotto nello
+        scratchpad (lib/ con libc_glib.c, libc_esportati.h rigenerata):
+        nell'albero vero libc.c non ha ancora libc_glib.c.
+      - GUASTI TROVATI E CORRETTI (nell'albero ridotto, da portare):
+        libc.h dichiarava MountInfo e mount() anche con EXOS_SOLO_POSIX (GIO
+        ha i suoi); mancavano IN6_IS_ADDR_MC_* e in6addr_any/loopback.
+        tools/glib-exos/exos-2.90.2.patch: g_unix_fd_query_path impara
+        __exos__ (/proc/self/fd/N).
+      - DA FARE NEL KERNEL 0.386 (dopo repo-update): eventfd (pronto), e
+        /proc/PID/fd/N come collegamento vero (readlink: il percorso del
+        file aperto da im + interno del VFS; pipe:[N], socket:[N],
+        anon_inode:[eventfd] come Linux; segui_nl con un ramo VFS_FS_PROC
+        che segue i bersagli assoluti).
+      - DOMANDA D30 (math.h: FLT_EVAL_METHOD 2 e float_t long double anche
+        a 64 bit, dove GCC fa i conti con SSE).
+      - COSTRUITE ANCHE (notte 5-6/12, 32 e 64): pango 1.58.3, gdk-pixbuf
+        2.44.8, ATK (at-spi2-core 2.62.2, atk_only), graphene 1.10.8 (per
+        GTK4), GTK 3.24.52 con le .so (libgtk-3, libgdk-3, libgailutil-3).
+      - IL BACKEND GDK "exwin" (voce 160 B): nel clone gtk3/ (ramo
+        exos-3.24.52) gdk/exwin, fatto dal lato client di broadway (le
+        finestre GDK come superfici, gli eventi come messaggi); lo strato
+        che parlava a broadwayd (gdkexwin-server.c) riscritto su
+        drivers/wserver/win_proto.h, come il plugin Qt: finestra del server
+        solo mentre e' mostrata (WIN_MSG_CREA / DISTRUGGI), zona condivisa
+        riempita con la sola regione dipinta poi WIN_MSG_AGGIORNA, GSource
+        su FD_IPC piu' lo scaffale (ipc_pronto), tasti in keysym X,
+        WIN_EV_FUOCO, comparse per menu e suggerimenti (WIN_EV_CHIUDI = clic
+        fuori), titolo CP437, cornice del server o NUDO per le CSD, schermo
+        intero (WIN_TELAIO_SCHERMO), riduci, puntatore per nome CSS.
+        Patch: tools/gtk3-exos/exos-3.24.52.patch (git diff nel clone).
+        Prova: tools/gtk3-exos/prova.sh [64|32] (ciaogtk.c): 9 controlli,
+        a 64 bit tutti passati (6/12 notte): finestra disegnata, tastiera,
+        bottone, menu sotto "File" e la voce Esci, incolla da un altro
+        processo e copia verso il server (appuntiprova scrivi/mostra).
+      - GUASTI TROVATI CON LA PROVA: (1) il monitor era 0x0 fino a un
+        messaggio di broadwayd che wserver non manda: GTK stringeva ogni
+        menu nell'area di lavoro, comparsa 12x12 a -6,-5 - ora la misura
+        viene da video_info all'apertura; (2) una WIN_MSG_MISURATA vecchia
+        (GDK aveva gia' chiesto un'altra misura) diceva a GTK che il menu
+        era 1x1 - contate le misure in volo; (3) schermo "composited" con
+        visual RGBA: GTK disegnava le ombre trasparenti dei menu e wserver,
+        che non ha l'alfa, le mostrava come una cornice nera spessa - ora
+        non composited, niente visual RGBA, niente ombre del client e il
+        margine di 4 px dei menu di Adwaita tolto con una regola CSS solo
+        sul display ExWin (gtkwindow.c, sopra il tema: il CSS
+        dell'utente vince ancora); (4) il primo titolo arriva con gli
+        attributi di gdk_window_new.
+      - GLI APPUNTI (gdkselection-exwin.c, gdkproperty-exwin.c): CLIPBOARD
+        e' quello di wserver (WIN_MSG_APPUNTI_*), PRIMARY resta nel
+        processo. Quando GTK prende CLIPBOARD, una SELECTION_REQUEST a se
+        stesso chiede l'UTF8_STRING e il testo va al server (giro tenuto);
+        se il giro del server cambia, un altro programma ha copiato e il
+        proprietario riceve SELECTION_CLEAR; senza proprietario nostro la
+        conversione prende il testo del server (UTF8_STRING, STRING, TEXT,
+        text/plain, TARGETS). Le proprieta' delle finestre ora esistono
+        davvero (nel processo). Lasciare gli appunti non li svuota: il
+        testo sopravvive al programma, come per exwin.so ed Exilla.
+      - DA FARE nel backend: l'area di lavoro senza la barra delle
+        applicazioni (il server non la dice: protocollo), le icone delle
+        finestre, il trascinamento (dnd).
+      - GTK 4.24.2 (notte 6/12): il backend "exwin" nel clone gtk4/ (ramo
+        exos-4.24.2) gdk/exwin, fatto come quello di GTK 3: il lato client
+        di broadway di GTK 4 con gdkexwin-server.c portato da GTK 3 (nomi
+        surface, roundtrip del frame clock risposto subito dal ciclo
+        principale - broadway senza browser rallentava a un fotogramma al
+        secondo -, ALT al posto di MOD1, il tasto chiudi della cornice come
+        GDK_DELETE). GSK disegna col renderer cairo (gskrenderer.c lo
+        sceglie per exwin: niente GL ne' Vulkan) in UNA superficie per
+        finestra che resta fra un fotogramma e l'altro
+        (gdkcairocontext-exwin.c): si ridisegna e si copia nella zona solo
+        il danno, broadway rifaceva tutto e lo mandava come PNG. Appunti:
+        GdkExwinClipboard (gdkclipboard-exwin.c) su WIN_MSG_APPUNTI; il
+        giro del server si guarda all'apertura e quando una finestra prende
+        la tastiera. meson.build: opzione exwin-backend; libdrm non
+        obbligatoria con exwin (il file cross dice "linux" ma DRM non c'e').
+        tools/gtk4-exos/costruisci.sh, exos-4.24.2.patch, ciaogtk4.c,
+        prova.sh (coordinate dalla cascata di wserver: GTK 4 non sceglie
+        dove va la finestra).
+      - GTK 4 IN EXWIN 10/10 A 32 E 64 BIT (6/12 notte,
+        tools/gtk4-exos/prova.sh con GPROVA_PRIMA = la HarfBuzz con GLib di
+        prova): finestra 320x200, tasti nella riga, bottone, menu File che
+        si apre, Esci, incolla da appuntiprova, copia verso il server,
+        nessun FAULT, nessun CRITICAL. Guasti trovati: (1) la copia non
+        partiva - gdk_clipboard_write_async vuole il tipo MIME internato
+        (g_intern_static_string), con un letterale esce subito con un
+        CRITICAL e la callback non arriva mai; (2) libgtk-4.so la fa GTK
+        stesso (shared_library): lib_condivisa_sua, e nelle dipendenze
+        -lcairo-script-interpreter; (3) pangoft2.pc senza fontconfig e
+        freetype2 (GTK 4 chiama Fc direttamente). Le prove GTK 3 e GTK 4
+        ora guardano anche i CRITICAL di GLib nella seriale e nel log di
+        QEMU. La seriale della prova GTK 4 si chiama come l'istanza
+        (serialgtk4-BIT: la prova leggeva il file di GTK 3).
+      - GLADE 3.40.0 IN EXWIN 6/6 A 32 E 64 BIT (6/12 notte,
+        tools/glade-exos/costruisci.sh + exos-3.40.0.patch + prova.sh):
+        la finestra, i cataloghi e il modulo GTK caricati, Glade ancora
+        vivo dopo 60 s, Ctrl+N e Ctrl+Q con codice 0, niente FAULT ne'
+        CRITICAL. bin/glade, glade-previewer, libgladeui-2.so.13,
+        lib/glade/modules/libgladegtk.so, tutte sulle .so di GTK. La patch:
+        meson.build eseguiva un programma di prova per una riga del
+        riepilogo (TLS), impossibile in costruzione incrociata. itstool
+        2.0.7 (il manuale di Yelp lo vuole, Debian qui non ce l'ha):
+        scaricato e verificato dallo script in cross_build/strumenti; msgfmt
+        quello di gettext-host. La prova cambia l'interprete della copia
+        di glade in /disk/ldexos.so (stessa lunghezza) per usare la libc
+        di oggi. DA FARE: il pacchetto [glade] a parte come Exbird
+        (gruppo Sviluppo).
+      - SHARED-MIME-INFO 2.5.1 (tools/shared-mime-info-exos, 32/64): senza
+        la base dati dei tipi gdk-pixbuf non riconosce nessuna immagine e
+        GTK si ferma alla prima icona (Glade, codice 134). mime.cache fatta
+        con l'update-mime-database dell'host; update-mime-database per
+        EX-OS nel pacchetto. Domanda D34: dove GLib cerca i dati
+        (XDG_DATA_DIRS manca: /usr/share).
+      - D33 PROVATA in albero2 (scratchpad/applica-d33.py): open/creat solo
+        da fcntl.h, le chiamate dei socket solo da sys/socket.h per il
+        codice di terzi; Glade ci inciampava con "static gboolean listen".
+        Con la correzione Glade compila; GTK 4 non ancora ricostruito con
+        essa.
+      - MESON 1.12.1: GTK 4.24 vuole meson >= 1.8, Debian 13 ha 1.7.0. Il
+        tarball della release (Python puro, sha256 di GitHub) in
+        cross_build/strumenti, scaricato dallo script se manca.
+      - complex.h (lib/include, da mettere nell'albero con le altre aggiunte
+        di libc dopo repo-update; ora in scratchpad/patch): le 66 funzioni
+        complesse c'erano gia' in libm (openlibm), mancava solo l'header -
+        il <tgmath.h> di GCC lo vuole anche per i conti reali.
+      - GTK 3, DUE GUASTI NELLA COSTRUZIONE (6/12): -Dbuiltin_immodules=yes
+        non e' un valore di GTK (all, none, backend o un elenco), i 22
+        metodi di input uscivano come moduli a parte e, con la costruzione
+        statica, ognuno con un GTK intero dentro (9 MB l'uno, 88 MB, e un
+        registro dei GType suo accanto a quello del programma). Ora sono
+        dentro libgtk-3.so; il modulo di stampa "file" si ricollega su
+        libgtk-3.so; la cartella di uscita si svuota prima (i moduli vecchi
+        restavano). Prova 9/9 rifatta.
+      - cairo: libcairo-script-interpreter.so.2 (GTK 4 la usa; c'era solo
+        l'archivio statico, che si trascinava zlib, FreeType e fontconfig).
+      - CD strumenti: i gruppi glib, pixman, fribidi, libjpeg, libxml2,
+        libepoxy, libtiff, graphene, cairo, pango, gdk-pixbuf, atk, gtk3 e
+        su-cd.sh (share/ di GLib e GTK, gschemas.compiled fatto con
+        glib-compile-schemas dell'host: senza, g_settings_new si ferma)
+        PRONTI nello scratchpad (applica-gtk-cd.py), da mettere con la libc
+        della 0.386: GLib la vuole.
+      - DOMANDE D32 (HarfBuzz costruito con GLib: gtkmain.c usa hb-glib) e
+        D33 (libc.h dichiara open() ovunque: la demo print-editor non
+        compila). Per provare stanotte: una HarfBuzz con GLib a parte
+        (scratchpad, tools/harfbuzz-glib-prova, il sysroot non si tocca) e
+        GTK 4 senza demo.
+      - LE LIBRERIE DI GIMP, PROVATE DENTRO EX-OS 15/15 A 32 E 64 BIT (6/12
+        mattina, tools/librerie-exos/prova-gimp.sh + prova-gimp.c): exiv2
+        scrive e rilegge un tag Exif, curl -V (HTTP2, brotli, zstd, OpenSSL)
+        e una copia file://, appstreamcli valida il suo metainfo, xb-tool
+        compila e interroga, poi json-c, libarchive (tar con zstd in
+        memoria), gexiv2, libmypaint (un tratto col pennello di serie),
+        babl, GEGL (197 operazioni dai moduli, invert-linear) e il TLS di
+        GIO su OpenSSL. Script nuovi (tutti 32/64, somme verificate):
+        exiv2 0.28.9, gexiv2 0.14.7 (GIMP vuole < 0.15), json-c 0.19,
+        libmypaint 1.6.1 (con intltool 0.51.0 per l'host, somma di Debian),
+        mypaint-brushes 2.0.2, libarchive 3.8.11, glib-networking 2.90.1
+        (moduli GIO condivisi), curl 8.23.0 (certificati in
+        /exos/ssl/certi.pem), libfyaml 0.9.6 (1.0 e' ancora rc; patch:
+        endian.h per nome di sistema, e il ramo a 32 bit di
+        libfyaml-vlsize.h che upstream non compila su nessuna macchina a
+        32 bit), libxmlb 0.3.30, appstream 1.2.3 (patch: la memoria fisica
+        con sysconf, il prodotto a 64 bit; appstreamcli 1.2.3 per l'host
+        costruito dallo script: la costruzione incrociata lo vuole).
+      - GUASTI TROVATI DALLA PROVA: exiv2 statico + lib_condivisa esportava
+        146 simboli su migliaia (visibilita' nascosta, exiv2lib_STATIC):
+        ora la sua .so. json-glib ricollegata perdeva -Bsymbolic di upstream
+        e la sua json_object_get_type() finiva in quella omonima di json-c:
+        GEGL cadeva a 32 bit (a 64 sbagliava in silenzio) - ora la sua .so.
+        Domanda D36 per le altre nella stessa situazione.
+      - comune.sh: lib_cmake_toolchain non lascia piu' a cmake il
+        pkg-config dell'host (curl prendeva brotli e zstd da /usr/include, e
+        con loro gli header di OpenSSL 3: #error); lib_config_sub conosce i
+        config.sub del 2015 (-tirtos*); lib_itstool (prima solo in Glade).
+      - A GIMP MANCANO: librsvg (Rust, domanda D37) e gobject-introspection,
+        che GIMP 3.2.8 vuole sempre: la sua costruzione esegue programmi del
+        bersaglio, come GIMP stesso (D35).
+      - NOTA: dl_iterate_phdr della libc dice "nessun oggetto" anche sotto
+        ld-exos (link.h: scritto quando i programmi erano solo statici):
+        il caricatore la lista ce l'ha. In coda.
 
   159. RUST A 32 BIT NEL NETINST (l'utente, 4/12/2026: "nel blocco netinst
       32 e 64 manca rust riesci ad aggiungerlo ?"; scelta: "Solo 64 bit per
@@ -11488,6 +11710,67 @@ tools/netinst/velocita tolto da netinst.
       `date -ntp[:SERVER]`, `date -fuso`, `date -auto` in avvio.sh (la nota
       "nessun client NTP" sopra era sbagliata): la finestra dell'orologio
       usa quelli, niente /bin/ntpdate nuovo.
+      FATTO GIA' (3/12, commit db930efc): D8 kernel 0.377 SYS_PRIORITA 292,
+      getpriority/setpriority/nice nella libc, /bin/nice e /bin/renice.
+      PASSI (6/12/2026, l'utente: "prima le vecchie"; guardato cosa c'e'):
+       1. rete: ip.drv conta solo i pacchetti (IpStato): byte inviati e
+          ricevuti in fondo alla struttura (i client vecchi leggono la loro
+          parte);
+       2. disco: c'e' gia' /proc/disco (letture, settori, tempi per disco);
+       3. GPU (D5): sis, nv40, nv50 misurano il tempo in cui il motore 2D
+          lavora; un messaggio per leggerlo;
+       4. utenti: dai processi raggruppati per uid (come la scheda Utenti di
+          Windows: ognuno con i suoi processi, CPU e memoria);
+       5. D6: kill di driver e servizi solo per root, l'utente solo i suoi
+          processi - verificare cosa fa oggi il kernel;
+       6. D7: Chiudi = EXM_CLOSE alle finestre del processo (wserver),
+          Termina = kill;
+       7. exwin/bin/risorse "Gestione risorse": schede Processi (nome, pid,
+          utente, CPU, memoria, priorita'; tasto destro Priorita', Chiudi,
+          Termina), Prestazioni (grafici CPU, RAM, memoria virtuale, disco,
+          rete, GPU), Utenti; aggiornamento scelto, di serie 1 s; Avvio >
+          Strumenti, icona chip di cristallo;
+       8. pm: tasto destro sull'orologio della barra - personalizzazione
+          (fuso, ora a mano, server dell'ora con date -ntp) e Gestione
+          risorse;
+       9. prova in QEMU a 32 e 64 bit, help, novita, README.
+      FATTO E PROVATO (6/12/2026, tools/prova_risorse.sh 15/15 a 32 e 64 bit):
+       1. ip.drv 0.030: eth_byte/frame_inviati/ricevuti in fondo a IpStato
+          (manda_frame e la ricezione dalla scheda), IP_STATO_MIN e
+          IP_STATO_COPIA: rete.c, exftp, dns, dhcp 0.004, ipcfg 0.008
+          accettano la risposta corta di un ip.drv vecchio; ipcfg mostra i
+          byte della scheda;
+       2. kernel 0.385: /proc/PID/stat rss e /proc/PID/status VmRSS/VmSwap
+          contati sulle tabelle delle pagine (paging_conta_utente, 32 e 64,
+          interrupt spenti come paging_vittima). eventfd passa alla 0.386
+          (applica-eventfd.py e albero2 rinumerati);
+       3. GPU: AccInfo.tsc_motore e tsc_ora in fondo (acc_tsc, rdtsc): sis
+          0.017, nv40 0.008, nv50 0.015, vmsvga 0.002 contano il tempo delle
+          RIEMPI/COPIA (tutti aspettano il motore);
+       4. utenti: dai processi per uid, scheda Utenti;
+       5. D6: il kernel gia' decide (segnali.c: un utente i suoi, root
+          tutti, init nessuno; driver e servizi sono di root); la riga di
+          stato traduce EPERM/ESRCH;
+       6. D7: wserver 0.029 WIN_MSG_CHIUDI (id di una finestra, o id 0 e x =
+          pid: la X a ogni finestra del processo); senza finestre SIGTERM;
+          Termina = SIGKILL;
+       7. exwin/bin/risorse 0.001 (Makefile, PROGRAMMI_EXWIN, Avvio >
+          Strumenti, icona chip di cristallo tools/risorse-icone.py ->
+          exwin/icon/baseapp/risorse_64/128.ico); exwin.so 0.044
+          ex_list_set_text ed ex_list_truncate (la lista aggiornata ogni
+          secondo resta dov'era);
+       8. orologio 0.004: tasto destro - Data e ora... (pannello su /bin/date:
+          data, ora, fuso, server, ora dalla rete all'avvio) e Gestione
+          risorse (risorse -prestazioni); date 0.006 -server:NOME scrive il
+          server in /boot/fuso.cfg (prima -ntp:SERVER lo usava una volta);
+       9. help risorse, help orologio, help date; verifica sistema.sh.
+      10. trovati dalla prova: il menu del tasto destro e' modale e il timer
+          rinfrescava la lista sotto - Chiudi prendeva la riga da un
+          puntatore vecchio e chiudeva exwin (ora per pid dopo il menu); gli
+          zombie in lista (ora nascosti); idle contava come CPU di un utente;
+          getpwuid() senza /boot/utenti dava il nome di chi chiama per ogni
+          uid (libc). D5-D7 tolte da domande-per-domani.txt. Sul ferro: la
+          .253 con netupdate, prima di repo-update (D31).
 
   142. RIDIMENSIONARE DA TUTTI I BORDI, COL PUNTATORE GIUSTO (l'utente,
       1/12/2026: "manca la forma del mouse in frecce su e giu', destra e

@@ -1267,7 +1267,11 @@
  * socket only when stat() says S_IFSOCK; as a plain file, after a power-off
  * with ExOffice open, bind() said EADDRINUSE and it ended with 1 at every
  * start. */
-#define EXOS_VERSION    "0.384"
+/* 0.384 -> 0.385 (voce 143, Gestione risorse): the memory of a process -
+ * /proc/PID/stat writes rss (pages in RAM) and /proc/PID/status VmRSS and
+ * VmSwap, counted on its page tables (paging_conta_utente, 32 and 64 bit,
+ * interrupts off as the swap's victim search); before, rss was 0. */
+#define EXOS_VERSION    "0.385"
 
 /* Autore e contatto */
 #define EXOS_AUTHOR     "Graziano Falcone"

@@ -413,7 +413,22 @@ typedef struct {
     unsigned int  tcp_challenge;
     unsigned int  tcp_rst_ignorati;
     unsigned int  tcp_fuori_fin;
+    /* (ip.drv 0.030, voce 143: the network graph of Gestione risorse) what
+     * went to and came from the card, every frame (ARP too, not the
+     * loopback), as Windows counts an adapter. A client built with this
+     * struct must accept a shorter answer from an older ip.drv. */
+    unsigned long long eth_byte_inviati;
+    unsigned long long eth_byte_ricevuti;
+    unsigned long long eth_frame_inviati;
+    unsigned long long eth_frame_ricevuti;
 } IpStato;
+
+/* the shortest IP_MSG_STATO_R a client accepts: ip.drv before 0.030 (still
+ * running after a netupdate, until the reboot). Copy what came into a
+ * zeroed IpStato with IP_STATO_COPIA. */
+#define IP_STATO_MIN ((unsigned int)__builtin_offsetof(IpStato, eth_byte_inviati))
+#define IP_STATO_COPIA(s, buf, len) do { memset((s), 0, sizeof(*(s))); \
+        memcpy((s), (buf), (len) < sizeof(*(s)) ? (len) : sizeof(*(s))); } while (0)
 
 /* Una voce della tabella ARP, come la vede un client */
 typedef struct {

@@ -1,0 +1,28 @@
+--- a/glib/glib-unix.c	2026-12-05 22:25:33.238019067 +0100
++++ b/glib/glib-unix.c	2026-12-05 22:25:33.250019091 +0100
+@@ -952,7 +952,8 @@
+ g_unix_fd_query_path (int      fd,
+                       GError **error)
+ {
+-#if defined(__linux__) || defined(__sun) || defined(_AIX) || defined (__CYGWIN__)
++/* EX-OS: /proc/self/fd/N is a link to the open file, as on Linux (kernel 0.385) */
++#if defined(__linux__) || defined(__sun) || defined(_AIX) || defined (__CYGWIN__) || defined (__exos__)
+   char *path;
+   char *proc_path;
+ 
+--- a/glib/gutils.c	2026-12-06 12:00:27.450957074 +0100
++++ b/glib/gutils.c	2026-12-06 12:00:27.462957033 +0100
+@@ -2604,7 +2604,13 @@
+    */
+ #ifndef G_OS_WIN32
+   if (!data_dirs || !data_dirs[0])
++#ifdef __exos__
++    /* EX-OS: third-party data (mime/mime.cache, glib-2.0/schemas, icons)
++     * lives in /exos/share; there is no /usr. XDG_DATA_DIRS still wins. */
++    data_dirs = "/exos/share/";
++#else
+     data_dirs = "/usr/local/share/:/usr/share/";
++#endif
+ 
+   data_dir_vector = g_strsplit (data_dirs, G_SEARCHPATH_SEPARATOR_S, 0);
+ #else

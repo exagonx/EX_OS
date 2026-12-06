@@ -744,6 +744,49 @@ PDE *paging_create_directory(void)
     return pml4;
 }
 
+void paging_conta_utente(PDE *pml4, uint32_t *presenti, uint32_t *su_disco)
+{
+    uint32_t i4, i3, i2, i1, n = 0, s = 0;
+    uint64_t fl;
+
+    if (pml4 != NULL && pml4 != k_pml4) {
+        __asm__ volatile ("pushfq; popq %0; cli" : "=r"(fl) : : "memory");
+        for (i4 = 0; i4 < VOCI; i4++) {
+            uint64_t *pdpt;
+
+            if (!(pml4[i4] & PG_PRESENT)) continue;
+            if ((i4 == FB_SLOT && g_fb_alias) || i4 == PILE_SLOT || i4 == DM_SLOT) continue;
+            if (!pmm_e_ram(PG_ADDR(pml4[i4]))) continue;
+            pdpt = TAB(pml4[i4]);
+            for (i3 = 0; i3 < VOCI; i3++) {
+                uint64_t *pd;
+
+                if (!(pdpt[i3] & PG_PRESENT) || !pmm_e_ram(PG_ADDR(pdpt[i3]))) continue;
+                pd = TAB(pdpt[i3]);
+                for (i2 = 0; i2 < VOCI; i2++) {
+                    uint64_t *pt;
+
+                    if (i4 == 0 && i3 == 0 && i2 < FASCIA_VOCI) continue;  /* the kernel's band */
+                    if (!(pd[i2] & PG_PRESENT) || (pd[i2] & PG_HUGE)) continue;
+                    if (!pmm_e_ram(PG_ADDR(pd[i2]))) continue;
+                    pt = TAB(pd[i2]);
+                    for (i1 = 0; i1 < VOCI; i1++) {
+                        uint64_t pte = pt[i1];
+
+                        if (SWAP_PTE_E_SWAP(pte)) { s++; continue; }
+                        if ((pte & (PG_PRESENT | PG_USER)) != (PG_PRESENT | PG_USER)) continue;
+                        if (!pmm_e_ram(PG_ADDR(pte))) continue;    /* MMIO, framebuffer */
+                        n++;
+                    }
+                }
+            }
+        }
+        if (fl & 0x200u) __asm__ volatile ("sti" : : : "memory");
+    }
+    if (presenti) *presenti = n;
+    if (su_disco) *su_disco = s;
+}
+
 void paging_destroy_directory(PDE *pml4)
 {
     uint32_t i4, i3, i2, i1, dma_tenute = 0;

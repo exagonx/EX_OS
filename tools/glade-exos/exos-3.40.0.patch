@@ -1,0 +1,18 @@
+diff --git a/meson.build b/meson.build
+index 187555f..1c73529 100644
+--- a/meson.build
++++ b/meson.build
+@@ -224,7 +224,12 @@ int main(int argc, char **argv)
+   return 0;
+ }
+ '''
+-tls_backend_support = cc.run(tls_backend_support_src, dependencies: gio_dep).stdout()
++# EX-OS: a cross build cannot run it, and it only feeds the summary below
++if meson.can_run_host_binaries()
++  tls_backend_support = cc.run(tls_backend_support_src, dependencies: gio_dep).stdout()
++else
++  tls_backend_support = 'unknown (cross build)'
++endif
+ 
+ output = '\nConfiguration:\n\n'
+ output += '\tCompiler:                ' + cc.get_id() + '\n'

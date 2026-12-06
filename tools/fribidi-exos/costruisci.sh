@@ -1,0 +1,38 @@
+#!/bin/bash
+# =============================================================================
+# tools/fribidi-exos/costruisci.sh - GNU FriBidi for EX-OS, 32 and 64 bit
+# (voce 160)
+#
+# Copyright (C) 2026 Graziano Falcone <exagonx@hotmail.com>
+# SPDX-License-Identifier: GPL-2.0-or-later
+#
+#     tools/fribidi-exos/costruisci.sh [32|64]     both by default
+#
+# The Unicode bidirectional algorithm (Arabic and Hebrew mixed with Latin),
+# asked by Pango for GTK3 and GTK4. libfribidi.so.0, headers in
+# include/fribidi.
+#
+# The archive: fribidi-1.0.18.tar.xz from
+# https://github.com/fribidi/fribidi/releases/tag/v1.0.18, sha256 equal to
+# the digest of the release (1de5e807...727f).
+# =============================================================================
+NOME=fribidi
+VER=1.0.18
+. "$(dirname "$0")/../librerie-exos/comune.sh"
+ARCHIVIO=$TP/fribidi/fribidi-$VER.tar.xz
+
+costruisci() {
+    lib_per "$1"
+    lib_sorgente
+    lib_meson_cross
+    meson setup "$B/obj" "$SRC" --cross-file "$B/exos.meson" --prefix=/exos --libdir=lib \
+        --buildtype=release -Db_ndebug=true --wrap-mode=nodownload -Ddefault_library=static \
+        -Ddeprecated=true -Ddocs=false -Dbin=false -Dtests=false \
+        > "$B/configura.log" 2>&1 || { tail -30 "$B/configura.log"; exit 1; }
+    ninja -C "$B/obj" -j4 > "$B/costruisci.log" 2>&1 || { grep -m10 -B2 -A5 'rror' "$B/costruisci.log"; exit 1; }
+    DESTDIR="$OUT" meson install -C "$B/obj" --no-rebuild > "$B/installa.log" 2>&1 || { tail -20 "$B/installa.log"; exit 1; }
+    rm -rf "$DEST/share" "$DEST/lib/pkgconfig"
+    lib_condivisa fribidi 0 ""
+    lib_fine
+}
+lib_tutte "$1"

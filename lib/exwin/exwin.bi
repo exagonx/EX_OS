@@ -573,6 +573,8 @@ declare sub ex_list_set_rubber_column cdecl alias "ex_list_set_rubber_column" (b
 declare sub ex_list_set_drop_target cdecl alias "ex_list_set_drop_target" (byval lista as ExWindow, byval si as long)
 '' La vista a icone (exwin.so 0.039): 0 righe, 48 icone grandi, 16 piccole.
 declare sub ex_list_set_view cdecl alias "ex_list_set_view" (byval lista as ExWindow, byval lato as long)
+declare function ex_list_set_text cdecl alias "ex_list_set_text" (byval lista as ExWindow, byval i as ulong, byval testo as zstring ptr) as long
+declare sub ex_list_truncate cdecl alias "ex_list_truncate" (byval lista as ExWindow, byval n as ulong)
 declare function ex_list_get_view cdecl alias "ex_list_get_view" (byval lista as ExWindow) as long
 declare function ex_list_item_at cdecl alias "ex_list_item_at" (byval lista as ExWindow, byval x as long, byval y as long) as long
 '' L'icona di un file secondo il tipo (exwin.so 0.039): modo = st_mode, lato 16 o 48.

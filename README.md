@@ -4,7 +4,7 @@
 
 **Download the ISOs:** <http://exagonx.altervista.org/exos>
 
-**Version:** 0.384
+**Version:** 0.385
 **Author:** Graziano Falcone <exagonx@hotmail.com>
 **License:** GNU General Public License v2 (GPL-2.0)
 **Architecture:** x86 32-bit (Pentium MMX and up) and x86-64, from the same sources
@@ -120,6 +120,7 @@ Inside EX-OS the same manuals are in `/doc/manuali` (from the CD:
 
 ## Latest changes
 
+- [Gestione risorse, the task manager; the clock's right button](manuali/novita.md#gestione-risorse-the-task-manager-processes-graphs-of-cpu-memory-disk-network-and-gpu-users-the-clocks-right-button-risorse-0001-kernel-0385-ipdrv-0030-wserver-0029-exwinso-0044-orologio-0004-voce-143--tested-in-qemu) — *tested in QEMU*
 - [The text cursor in ExOffice and in the login window; File > New opens the other application](manuali/novita.md#the-text-cursor-in-exoffice-and-in-the-login-window-file--new-opens-the-other-application-calc-writes-past-its-hint-wserver-0028-exwinso-0043-kernel-0384--tested-in-qemu) — *tested in QEMU*
 - [Comments at the end of a line in the shell](manuali/novita.md#comments-at-the-end-of-a-line-in-the-shell-sh-0021--tested-in-qemu) — *tested in QEMU*
 - [ExOffice (LibreOffice for EX-OS) in the Office menu, Writer in a window](manuali/novita.md#exoffice-libreoffice-for-ex-os-in-the-office-group-of-the-start-menu-writer-opens-in-a-window-on-the-desktop-netupdate-0062-ld-exosso-kernel-0383-voce-144--tested-in-qemu) — *tested in QEMU*
@@ -127,7 +128,6 @@ Inside EX-OS the same manuals are in `/doc/manuali` (from the CD:
 - [LibreOffice converts its first document inside EX-OS (64 bit)](manuali/novita.md#libreoffice-converts-its-first-document-inside-ex-os-a-library-is-loaded-once-whatever-the-path-that-names-it-ld-exosso-kernel-0382-voce-144--tested-in-qemu) — *tested in QEMU*
 - [Symbolic and hard links, ln, and a syscall trace (kernel 0.382)](manuali/novita.md#symbolic-and-hard-links-on-ext2-and-ext4-disks-ln-and-a-syscall-trace-kernel-0382-ext4mod-0012-voce-144--tested-in-qemu) — *tested in QEMU*
 - [Named unix sockets, a kernel past 512 KB, the install image at 2.88 MB](manuali/novita.md#unix-sockets-with-a-name-a-kernel-past-512-kb-the-install-image-at-288-mb-kernel-0382-voce-144--tested-in-qemu) — *tested in QEMU*
-- [VirtualBox VMSVGA with its 2D engine: vmsvga.drv](manuali/novita.md#virtualboxs-vmsvga-and-vmwares-svga-ii-with-their-2d-engine-vmsvgadrv-wserver-0027-voce-155--tested-in-qemu) — *tested in QEMU*
 
 All the others, newest first: [What's new](manuali/novita.md).
 

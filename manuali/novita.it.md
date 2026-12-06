@@ -6,6 +6,7 @@
 
 **Indice**
 
+- [Gestione risorse, il task manager: processi, grafici di CPU, memoria, disco, rete e GPU, utenti; il tasto destro sull'orologio (risorse 0.001, kernel 0.385, ip.drv 0.030, wserver 0.029, exwin.so 0.044, orologio 0.004, voce 143) — testato in QEMU](#gestione-risorse-il-task-manager-processi-grafici-di-cpu-memoria-disco-rete-e-gpu-utenti-il-tasto-destro-sullorologio-risorse-0001-kernel-0385-ipdrv-0030-wserver-0029-exwinso-0044-orologio-0004-voce-143--testato-in-qemu)
 - [Il cursore del testo in ExOffice e nella finestra d'accesso, File > Nuovo apre l'altra applicazione, Calc scrive oltre il suggerimento (wserver 0.028, exwin.so 0.043, kernel 0.384) — testato in QEMU](#il-cursore-del-testo-in-exoffice-e-nella-finestra-daccesso-file--nuovo-apre-laltra-applicazione-calc-scrive-oltre-il-suggerimento-wserver-0028-exwinso-0043-kernel-0384--testato-in-qemu)
 - [Commenti in fondo alla riga nella shell (sh 0.021) — testato in QEMU](#commenti-in-fondo-alla-riga-nella-shell-sh-0021--testato-in-qemu)
 - [ExOffice, LibreOffice per EX-OS, nel gruppo Ufficio del menu Avvio: Writer si apre in una finestra della scrivania (netupdate 0.062, ld-exos.so, kernel 0.383, voce 144) — testato in QEMU](#exoffice-libreoffice-per-ex-os-nel-gruppo-ufficio-del-menu-avvio-writer-si-apre-in-una-finestra-della-scrivania-netupdate-0062-ld-exosso-kernel-0383-voce-144--testato-in-qemu)
@@ -308,7 +309,25 @@
 
 ---
 
-## Il cursore del testo in ExOffice e nella finestra d'accesso, File > Nuovo apre l'altra applicazione, Calc scrive oltre il suggerimento (wserver 0.028, exwin.so 0.043, kernel 0.384) — testato in QEMU
+## Gestione risorse, il task manager: processi, grafici di CPU, memoria, disco, rete e GPU, utenti; il tasto destro sull'orologio (risorse 0.001, kernel 0.385, ip.drv 0.030, wserver 0.029, exwin.so 0.044, orologio 0.004, voce 143) — testato in QEMU
+
+Le scelte dell'utente del 3 dicembre 2026 (voce 143): una gestione risorse come quella di Windows, in Avvio > Strumenti, con la GPU misurata dai driver, driver e servizi fermati solo da root, e "Chiudi avvia la procedura di chiusura del programma, Termina fa il kill incondizionato"; il tasto destro sull'orologio della barra per le sue impostazioni e per la Gestione risorse.
+
+- **Processi**: nome, pid, utente, CPU, memoria, priorita' e fili di ogni processo, aggiornati sul posto (la scelta e lo scorrimento restano). Un clic su un'intestazione ordina, il secondo rovescia. Tasto destro: Priorita' alta, normale, bassa, minima; **Chiudi** manda la X a ogni finestra del processo (wserver 0.029, WIN_MSG_CHIUDI), cosi' il programma puo' chiedere di salvare - a un processo senza finestre arriva TERM; **Termina** e' KILL. Chi puo' lo decide il kernel: un utente ferma solo i suoi processi, root tutti; la riga in basso dice "serve root".
+- **Prestazioni**: gli ultimi 60 campioni di CPU, RAM, memoria virtuale (l'area di scambio), disco (quanto e' occupato e i byte al secondo), rete (i byte della scheda) e GPU (quanto lavora il motore 2D).
+- **Utenti**: ogni utente con processi, quanti, la loro CPU e la memoria.
+- **I numeri, dal sistema**: il kernel 0.385 scrive la memoria di un processo in /proc/PID/stat e status (VmRSS, VmSwap), contata sulle sue tabelle delle pagine - era 0; ip.drv 0.030 conta i byte della scheda (ipcfg li mostra; i client vecchi prendono la risposta corta); sis, nv40, nv50 e vmsvga misurano il loro motore 2D.
+- **Il tasto destro sull'orologio** (orologio 0.004): Data e ora... - data e ora, fuso con l'ora legale europea, il server dell'ora, l'ora dalla rete a ogni accensione, un pannello sopra /bin/date (date 0.006: -server:NOME tiene il server in /boot/fuso.cfg) - e la Gestione risorse sui grafici.
+- **Trovato dalla prova**: senza /boot/utenti, getpwuid() dava il nome di chi chiama per ogni uid; ora chi chiama, root per l'uid 0, e niente per gli altri.
+- Testato a 32 e 64 bit: tools/prova_risorse.sh, 15 su 15 - dal menu Avvio, l'ordinamento, la memoria in /proc, Priorita' bassa riletta da /proc, Termina, Chiudi su Prova font (sparito da ps), i sei grafici, Utenti, il pannello dell'orologio e la sua Gestione risorse, l'aggiornamento salvato, nessun fault.
+
+## Novità
+
+Le voci sono marcate **testato** quando il lavoro è stato verificato girando
+dentro EX-OS, **da testare** quando il codice c'è ma la prova che conta —
+quella sull'hardware o sul caso reale — non è ancora stata fatta.
+
+### Il cursore del testo in ExOffice e nella finestra d'accesso, File > Nuovo apre l'altra applicazione, Calc scrive oltre il suggerimento (wserver 0.028, exwin.so 0.043, kernel 0.384) — testato in QEMU
 
 L'utente, il 5 dicembre 2026: in Writer e in Calc non si vede il cursore, né fisso né lampeggiante; in Calc "=somma" si fermava a "=s" coi suggerimenti aperti; File > Nuovo con un altro tipo di documento non apriva l'altra applicazione; e nella finestra d'accesso "scrive ma non mostra il cursore", fino al primo carattere.
 
@@ -318,12 +337,6 @@ L'utente, il 5 dicembre 2026: in Writer e in Calc non si vede il cursore, né fi
 - **Il cursore di ogni casella di testo di ExWin** (exwin.so 0.043): largo 2 pixel e staccato dal bordo del fuoco — era 1 pixel attaccato al bordo, e in una casella vuota i due erano una riga sola — e lampeggia ogni mezzo secondo, solo nella finestra che ha la tastiera. Il lampeggio ridisegna soltanto la casella.
 - **ExOffice riparte dopo uno spegnimento.** LibreOffice lascia il suo socket in /tmp e alla partenza successiva lo toglie solo se il file dice «socket»: EX-OS scriveva un file normale e soffice finiva subito. Il kernel 0.384 con ext4.mod 0.013 scrive il nome di un socket col suo tipo (mknod per socket e FIFO sui dischi ext2/ext4); la verifica di netupdate toglie il file normale lasciato da un kernel di prima.
 - Provato a 32 e 64 bit: tools/libreoffice-exos/prova-cursore.sh — prima, nessuna delle tre; dopo, il cursore lampeggia (12 foto a 0,13 s), File > Nuovo > Foglio elettronico apre Calc, "=somma(" entra intero; tools/prova_cursore_accesso.sh — il cursore lampeggia nella casella del nome vuota, dopo "mario", e dopo Tab solo nella password.
-
-## Novità
-
-Le voci sono marcate **testato** quando il lavoro è stato verificato girando
-dentro EX-OS, **da testare** quando il codice c'è ma la prova che conta —
-quella sull'hardware o sul caso reale — non è ancora stata fatta.
 
 ### Commenti in fondo alla riga nella shell (sh 0.021) — testato in QEMU
 

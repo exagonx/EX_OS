@@ -538,7 +538,14 @@ static void f_p_stat(Usc *u, const Process *p, int gruppo)
         voce(u, "", (uint64_t)n, " ");
     }
     voce(u, "", n_fili(p->tgid), " 0 ");            /* num_threads itrealvalue */
-    voce(u, "", p->created_tick, " 0 0");           /* starttime vsize rss */
+    {   /* starttime vsize rss (0.385: the pages in RAM, voce 143) */
+        uint32_t ram = 0;
+
+        if (p->state != PROC_ZOMBIE && p->state != PROC_UNUSED)
+            paging_conta_utente(p->page_directory, &ram, 0);
+        voce(u, "", p->created_tick, " 0 ");
+        voce(u, "", ram, "");
+    }
     for (k = 25; k <= 38; k++) testo(u, " 0");
     voce(u, " ", p->cpu, "");                       /* processor (0.319) */
     for (k = 40; k <= 52; k++) testo(u, " 0");
@@ -558,6 +565,14 @@ static void f_p_status(Usc *u, const Process *p)
     voce(u, "", p->gid, "\t"); voce(u, "", p->gid, "\n");
     voce(u, "FDSize:\t", p->fdt ? (uint32_t)FD_N(p) : 0u, "\n");
     voce(u, "Threads:\t", n_fili(p->tgid), "\n");
+    {   /* 0.385 (voce 143): as Linux, in kB */
+        uint32_t ram = 0, disco = 0;
+
+        if (p->state != PROC_ZOMBIE && p->state != PROC_UNUSED)
+            paging_conta_utente(p->page_directory, &ram, &disco);
+        voce(u, "VmRSS:\t", (uint64_t)ram * (PAGE_SIZE / 1024u), " kB\n");
+        voce(u, "VmSwap:\t", (uint64_t)disco * (PAGE_SIZE / 1024u), " kB\n");
+    }
     {   /* where it may run (0.319, voce 92), as Linux writes it: 0-2,5 */
         uint32_t n = smp_al_lavoro(), c, primo = 1;
 

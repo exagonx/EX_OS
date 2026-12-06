@@ -1341,6 +1341,12 @@ unsigned int ex_list_count(ExWindow lista);
 unsigned int ex_list_get_selected(ExWindow lista);
 void         ex_list_select(ExWindow lista, unsigned int i);
 const char  *ex_list_text(ExWindow lista, unsigned int i);
+/* (exwin.so 0.044, voce 143) a list refreshed in place: ex_list_set_text
+ * changes row `i` (1 = done, 0 = no such row or no memory), ex_list_truncate
+ * keeps the first `n` rows. The choice and the scrolling stay where they
+ * were, which ex_list_clear and ex_list_add would lose. Then ex_redraw. */
+int          ex_list_set_text(ExWindow lista, unsigned int i, const char *testo);
+void         ex_list_truncate(ExWindow lista, unsigned int n);
 
 /* -----------------------------------------------------------------------------
  * THE GRID, class "grid" (exwin.so 0.034, voce 141)

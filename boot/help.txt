@@ -795,6 +795,46 @@ lo toglie lui).
 !! NIENTE CURSORE, Calc fermo su "=s", File > Nuovo che non apre niente:
 wserver di prima della 0.028. netupdate -check -yes, poi esci e rientra.
 
+[risorse gestione-risorse taskmanager processi prestazioni]
+Gestione risorse: cosa sta facendo la macchina (Avvio > Strumenti)
+
+  risorse                  la finestra, sulla scheda Processi
+  risorse -prestazioni     sui grafici (anche dal tasto destro sull'orologio)
+
+  Processi      nome, pid, utente, CPU, memoria, priorita', fili; un clic su
+                un'intestazione ordina, un secondo la rovescia
+                tasto destro: Priorita' alta/normale/bassa/minima,
+                Chiudi (come la X: il programma puo' chiedere di salvare;
+                senza finestre gli arriva TERM), Termina (subito, KILL)
+                Canc = Chiudi
+  Prestazioni   gli ultimi 60 campioni: CPU, RAM, memoria virtuale (l'area
+                di scambio), disco (quanto e' occupato e i KB/s), rete (i
+                byte della scheda), GPU (quanto lavora il motore 2D di sis,
+                nv40, nv50, vmsvga)
+  Utenti        ogni utente con processi: quanti, CPU, memoria
+  Visualizza    ogni quanto si aggiorna (mezzo secondo .. 5 secondi), scritto
+                in ~/.exwin/config/risorse.cfg
+
+!! I PERMESSI LI DECIDE IL KERNEL: un utente termina e abbassa solo i suoi
+processi; driver e servizi sono di root, alzare una priorita' anche. La
+riga in basso dice "serve root". I processi degli altri utenti si vedono
+col solo nome: /proc/PID e' loro.
+!! MEMORIA 0, RETE "niente byte", GPU "senza misura": kernel di prima della
+0.385, ip.drv di prima della 0.030, driver video di prima della misura del
+motore (sis 0.017, nv40 0.008, nv50 0.015, vmsvga 0.002). netupdate -check.
+
+[orologio data-ora fuso]
+l'orologio della barra: data e ora, e il tasto destro
+
+  clic                     Informazioni su
+  tasto destro             Data e ora..., Gestione risorse
+
+Data e ora... fa da /bin/date: la data e l'ora a mano (Imposta), il fuso
+in ore da UTC e l'ora legale europea (Applica), il server dell'ora
+(Sincronizza: lo scrive in /boot/fuso.cfg e chiede l'ora), l'ora dalla
+rete a ogni accensione (date -install / -remove). Serve root: se no il
+pannello mostra la risposta di date, "Serve essere root".
+
 [nice renice priorita]
 la priorita' di un comando o di un processo che gira
 
@@ -1159,6 +1199,9 @@ file su ext2 sono in UTC, su FAT in ora locale, come le scrive Windows.
   date -fuso               il fuso del file, e quello in uso se e' diverso
   date -fuso:+1,ue         Italia: UTC+1 con l'ora legale europea
   date -fuso:0,no          UTC tutto l'anno
+  date -server:ntp1.inrim.it   il server di -ntp e -auto (scritto in
+                               /boot/fuso.cfg; date -server: torna a
+                               pool.ntp.org)
 
 Senza /boot/fuso.cfg vale UTC+1 con l'ora legale. Da un CD il file non si
 scrive: il fuso nuovo vale fino allo spegnimento.

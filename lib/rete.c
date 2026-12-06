@@ -158,9 +158,9 @@ static int indirizzo_configurato(int pid_ip)
         if (ipc_recv_timeout(&meta, buf, sizeof(buf), 1000) < 0) return 0;
         if ((int)meta.sender_pid != pid_ip) continue;
         if (meta.tipo != IP_MSG_STATO_R) continue;
-        if (meta.len < sizeof(s)) return 0;
+        if (meta.len < IP_STATO_MIN) return 0;
 
-        memcpy(&s, buf, sizeof(s));
+        IP_STATO_COPIA(&s, buf, meta.len);
         return (s.cfg.ip[0] | s.cfg.ip[1] | s.cfg.ip[2] | s.cfg.ip[3]) != 0;
     }
     return 0;

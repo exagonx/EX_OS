@@ -1,0 +1,6 @@
+#!/bin/sh
+# runs an EX-OS program through exos-esegui (one path, for options that want one)
+# LD_LIBRARY_PATH names EX-OS libraries: for the guest, not for the host's python3
+export EXOS_ESEGUI_LDLP="${LD_LIBRARY_PATH:-}"
+unset LD_LIBRARY_PATH
+exec python3 "$(dirname "$(readlink -f "$0")")/exos-esegui.py" "$@"

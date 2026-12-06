@@ -215,5 +215,7 @@
         ex_file_icon_name;
         ex_file_icon_set;
         ex_file_icons_reload;
+        ex_list_set_text;
+        ex_list_truncate;
     local: *;
 };

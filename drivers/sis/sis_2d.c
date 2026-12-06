@@ -2154,6 +2154,7 @@ int sis2d_servizio(void)
     IpcMessage meta;
     unsigned char buf[64];
     unsigned int servite = 0;
+    unsigned long long tsc_motore = 0;   /* voce 143 D5: see AccInfo */
 
     if (sis2d_apri(0) != 0) {
         /* Niente scheda, niente motore, niente servizio: e va bene cosi'. */
@@ -2184,7 +2185,11 @@ int sis2d_servizio(void)
 
             if (meta.len < sizeof(r)) break;
             memcpy(&r, buf, sizeof(r));
-            e.esito = sis2d_riempi(r.x, r.y, r.w, r.h, impacchetta(r.colore));
+            {
+                unsigned long long t0 = acc_tsc();
+                e.esito = sis2d_riempi(r.x, r.y, r.w, r.h, impacchetta(r.colore));
+                tsc_motore += acc_tsc() - t0;
+            }
             if (e.esito == 0) servite++;
             ipc_send(meta.sender_pid, ACC_MSG_ESITO, &e, sizeof(e));
             break;
@@ -2195,7 +2200,11 @@ int sis2d_servizio(void)
 
             if (meta.len < sizeof(c)) break;
             memcpy(&c, buf, sizeof(c));
-            e.esito = sis2d_copia(c.sx, c.sy, c.dx, c.dy, c.w, c.h);
+            {
+                unsigned long long t0 = acc_tsc();
+                e.esito = sis2d_copia(c.sx, c.sy, c.dx, c.dy, c.w, c.h);
+                tsc_motore += acc_tsc() - t0;
+            }
             if (e.esito == 0) servite++;
             ipc_send(meta.sender_pid, ACC_MSG_ESITO, &e, sizeof(e));
             break;
@@ -2209,6 +2218,8 @@ int sis2d_servizio(void)
             i.bit       = g_bit;
             i.passo     = g_passo;
             i.servite   = servite;
+            i.tsc_motore = tsc_motore;
+            i.tsc_ora    = acc_tsc();
             strcpy(i.nome, "sis");
             ipc_send(meta.sender_pid, ACC_MSG_INFO_R, &i, sizeof(i));
             break;

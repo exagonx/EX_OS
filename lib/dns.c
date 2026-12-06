@@ -285,8 +285,8 @@ int dns_risolvi_entro(const char *nome, unsigned char *ip, unsigned char *da,
 
     if (ipc_send(pid_ip, IP_MSG_STATO, NULL, 0) < 0) return -ENODEV;
     if (attendi_da(pid_ip, IP_MSG_STATO_R, buf, &len, ATTESA_MS) != 0 ||
-        len < sizeof(st)) return -ENODEV;
-    memcpy(&st, buf, sizeof(st));
+        len < IP_STATO_MIN) return -ENODEV;
+    IP_STATO_COPIA(&st, buf, len);
 
     if ((st.cfg.dns[0] | st.cfg.dns[1] | st.cfg.dns[2] | st.cfg.dns[3]) == 0)
         return -ENETDOWN;
