@@ -58,10 +58,14 @@ lib_per() {
     # the compiler must know -shared and link programs to .so files: the
     # specs file of tools/gcc-exos/specs-condivise.sh, lost when a toolchain
     # is rebuilt (cross64.sh writes it, the 32-bit one does not)
-    local sp
+    local sp f
     for sp in "$CROSS/bin/$T-gcc" "$ALTRO/bin/$T-gcc"; do
         [ -x "$sp" ] || continue
-        grep -q ld-exos.so "$("$sp" -print-libgcc-file-name | xargs dirname)/specs" 2>/dev/null ||
+        # (and the -shared-libgcc rule, December 2026, where libgcc_s is used:
+        # older specs lack it)
+        f="$("$sp" -print-libgcc-file-name | xargs dirname)/specs"
+        { grep -q ld-exos.so "$f" 2>/dev/null &&
+          { ! grep -q "as-needed -lgcc_s" "$f" || grep -q "shared-libgcc:-lgcc_s" "$f"; }; } ||
             "$R/tools/gcc-exos/specs-condivise.sh" "$sp" > /dev/null || exit 1
     done
     CC=$T-gcc; CXX=$T-g++; AR=$T-ar; RANLIB=$T-ranlib; STRIP=$T-strip
@@ -274,12 +278,19 @@ lib_config_sub() {
 # linux* is. Without it libtool says "dynamic_linker=no" and builds only
 # static archives. On the disk there are no symbolic links: the real file
 # goes under its soname name (lib_condivisa_sua does it).
+# ! EVERY CASE, NOT TWO FORMS (December 2026, D36): libtool 2.5 writes
+# "linux* | ironclad*-gnu | k*bsd*-gnu..." and the old two patterns hit only
+# "gnu* | linux* | tpf*" - expat, libpng and xz said "dynamic linker
+# characteristics... no" and built no .so. So exos* goes after every
+# "linux* |" and every bare "linux*)" at the start of a case line.
 lib_libtool_exos() {
     local f=${1:-$SRC/configure}
-    grep -q 'linux\* | exos\* ' "$f" && return
-    sed -i -E -e 's/^([ \t]*)linux\* \| (k\*bsd\*-gnu|gnu\*)/\1linux* | exos* | \2/' \
+    grep -q 'dynamic_linker' "$f" || return 0
+    grep -q '^[[:space:]]*linux\* | exos\* ' "$f" && return
+    sed -i -E -e 's/^([ \t]*)linux\* \| /\1linux* | exos* | /' \
+        -e 's/^([ \t]*)linux\*\)/\1linux* | exos*)/' \
         -e 's/^([ \t]*)gnu\* \| linux\* \| tpf\*/\1gnu* | linux* | exos* | tpf*/' "$f"
-    grep -q 'linux\* | exos\* ' "$f" || { echo "$f: libtool non ha imparato exos"; exit 1; }
+    grep -q '^[[:space:]]*linux\* | exos\* ' "$f" || { echo "$f: libtool non ha imparato exos"; exit 1; }
 }
 
 # a CMake toolchain file for EX-OS in $B/exos.cmake. ! CMake is told the
@@ -339,6 +350,9 @@ FINE
 # checked at configure time. The compilers are the -fPIC wrappers in PATH.
 # lib_meson_cross [PCDIR]: with PCDIR, pkg-config reads only the .pc files
 # there (written by the caller for libraries of the sysroot), never the host's.
+# ! C++ LINKS WITH -shared-libgcc, as g++ on Linux always does: the
+# unwinder from libgcc_s.so.1, never the hidden copy in libgcc.a
+# (tools/gcc-exos/specs-condivise.sh; meson's find_library failed on it).
 lib_meson_cross() {
     local pc=${1:-}
     local cpu=${T%-exos} fam=x86_64
@@ -359,6 +373,7 @@ pkg_config_libdir = '${pc:-/nessuno}'
 [built-in options]
 c_args = [${f%, }]
 cpp_args = [${f%, }]
+cpp_link_args = ['-shared-libgcc']
 
 [host_machine]
 system = 'linux'
@@ -397,7 +412,7 @@ needs_exe_wrapper = true
 c_args = [${f%, }]
 cpp_args = [${f%, }]
 c_link_args = ['-L$B/libc'$( [ -n "$NONSHARED" ] && echo ", '$NONSHARED'" )]
-cpp_link_args = ['-L$B/libc'$( [ -n "$NONSHARED" ] && echo ", '$NONSHARED'" )]
+cpp_link_args = ['-L$B/libc', '-shared-libgcc'$( [ -n "$NONSHARED" ] && echo ", '$NONSHARED'" )]
 
 [host_machine]
 system = 'linux'

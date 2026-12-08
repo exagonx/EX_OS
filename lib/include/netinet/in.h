@@ -17,5 +17,6 @@
 #define EXOS_NETINET_IN_H
 
 #include "../libc.h"
+#include "../sys/socket.h"   /* as glibc: the socket calls come along (D33) */
 
 #endif /* EXOS_NETINET_IN_H */

@@ -26,10 +26,15 @@ costruisci() {
     lib_per "$1"
     lib_sorgente
     lib_config_sub
+    # ! THE .so IS THE PACKAGE'S OWN (D36, December 2026): libtool links it
+    # with upstream's version script; rebuilt from the .a with lib_condivisa
+    # it exported every internal symbol. lib_libtool_exos: libtool learns
+    # that EX-OS makes shared objects.
+    lib_libtool_exos "$SRC/configure"
     mkdir -p "$B/obj"
     ( cd "$B/obj" && "$SRC/configure" --host=$T --build="$("$SRC/build-aux/config.guess")" \
         --prefix=/exos CC=$CC AR=$AR RANLIB=$RANLIB CFLAGS="$CFLAGS" \
-        --disable-shared --enable-static --disable-nls --disable-scripts --disable-doc \
+        --enable-shared --enable-static --disable-nls --disable-scripts --disable-doc \
         --enable-threads=posix ) > "$B/configura.log" 2>&1 \
         || { tail -20 "$B/configura.log"; exit 1; }
     make -C "$B/obj" -j3 > "$B/costruisci.log" 2>&1 || { grep -m10 -B2 -A5 'rror' "$B/costruisci.log"; exit 1; }
@@ -38,7 +43,7 @@ costruisci() {
     # unxz, xzcat, lzma... are links to xz: no links on a CD, and `xz -d`,
     # `xz -c` say the same
     find "$DEST/bin" -type l -delete
-    lib_condivisa lzma 5
+    lib_condivisa_sua lzma 5
     lib_fine
 }
 lib_tutte "$1"

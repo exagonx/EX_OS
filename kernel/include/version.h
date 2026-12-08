@@ -1271,7 +1271,26 @@
  * /proc/PID/stat writes rss (pages in RAM) and /proc/PID/status VmRSS and
  * VmSwap, counted on its page tables (paging_conta_utente, 32 and 64 bit,
  * interrupts off as the swap's victim search); before, rss was 0. */
-#define EXOS_VERSION    "0.385"
+/* 0.385 -> 0.386 (voce 160, GLib under GTK and GIMP): eventfd - SYS_EVENTFD
+ * 297 gives an FD_EVENTFD descriptor over a 64-bit counter
+ * (kernel/ipc/eventfd.c): read, write, poll, dup, fork, spawn, fstat, closed
+ * at exit; EFD_SEMAPHORE, O_NONBLOCK, O_CLOEXEC. GLib wakes its main loops
+ * with it. And (the user, 7 December 2026: the mouse in jerks while a program
+ * loads) a woken process that beats the running one gets the processor at
+ * once, not at the end of its 40 ms quantum; who waited for something
+ * (spinta) goes before those of its level that compute; kill, Ctrl+C and
+ * Termina reach a program that never calls the kernel (sched.c,
+ * sched_uscita_ring3; tools/prova_latenza.sh). */
+/* 0.386 -> 0.387 (voce 167, the telnet client for BBSes): the text console
+ * takes SGR 5 and 25 as ANSI.SYS, bit 7 of the attribute (blink on the VGA
+ * text mode, as DOS; the console on the framebuffer draws it as the bright
+ * background of the BBSes' iCE colours - it dropped the bit), and 100-107,
+ * the bright backgrounds of aixterm; before, ANSI art lost those colours. And
+ * the console on the framebuffer draws CP437 as text mode does: font8x16 has
+ * Latin-15 letters where the double frames, half blocks and Greek go (a
+ * BBS's frame came out "OUUI"); the 75 glyphs it lacks are in
+ * font8x16_cp437.h, for the console only (exwin.so draws Latin-1 with them). */
+#define EXOS_VERSION    "0.387"
 
 /* Autore e contatto */
 #define EXOS_AUTHOR     "Graziano Falcone"

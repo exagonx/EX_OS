@@ -1161,10 +1161,10 @@ index 0000000..813c8e8
 +
 diff --git a/gdk/exwin/gdkdisplay-exwin.c b/gdk/exwin/gdkdisplay-exwin.c
 new file mode 100644
-index 0000000..6a3181c
+index 0000000..d26834d
 --- /dev/null
 +++ b/gdk/exwin/gdkdisplay-exwin.c
-@@ -0,0 +1,479 @@
+@@ -0,0 +1,488 @@
 +/* GDK - The GIMP Drawing Kit
 + * gdkdisplay-exwin.c
 + * 
@@ -1395,6 +1395,15 @@ index 0000000..6a3181c
 +
 +  /* CLIPBOARD is wserver's (gdkclipboard-exwin.c); PRIMARY stays local */
 +  display->clipboard = gdk_exwin_clipboard_new (display);
++
++  /* ! wserver HAS NO ALPHA AND NO COMPOSITOR (voce 168): GdkDisplay starts
++   * out claiming both, and GTK then kept a transparent shadow margin round
++   * every client-decorated window - grey bullshit around GTK Demo, inside
++   * the server's frame. Said as it is, GTK draws "solid-csd": no shadow,
++   * square corners, the headerbar up against the window's edge. */
++  gdk_display_set_composited (display, FALSE);
++  gdk_display_set_rgba (display, FALSE);
++  gdk_display_set_shadow_width (display, FALSE);
 +
 +  g_signal_emit_by_name (display, "opened");
 +
@@ -2310,10 +2319,10 @@ index 0000000..e609673
 +
 diff --git a/gdk/exwin/gdkexwin-server.c b/gdk/exwin/gdkexwin-server.c
 new file mode 100644
-index 0000000..542f140
+index 0000000..cd581e4
 --- /dev/null
 +++ b/gdk/exwin/gdkexwin-server.c
-@@ -0,0 +1,1552 @@
+@@ -0,0 +1,1568 @@
 +/* GDK - The GIMP Drawing Kit
 + * gdkexwin-server.c: GDK's windows as windows of ExWin (see
 + * gdkexwin-server.h). The same protocol as Qt's "exwin" platform plugin
@@ -2352,6 +2361,8 @@ index 0000000..542f140
 +#include <poll.h>
 +#include <libc.h>
 +#include <exos/win_proto.h>
++G_STATIC_ASSERT (GDK_EXWIN_LATO_SINISTRA == WIN_LATO_SINISTRA && GDK_EXWIN_LATO_DESTRA == WIN_LATO_DESTRA &&
++                 GDK_EXWIN_LATO_ALTO == WIN_LATO_ALTO && GDK_EXWIN_LATO_BASSO == WIN_LATO_BASSO);
 +#include <exos/kbd_proto.h>
 +
 +/* how long the server may take to answer WIN_MSG_CREA */
@@ -3350,8 +3361,11 @@ index 0000000..542f140
 +    c->stile |= WIN_ST_COMPARSA | WIN_ST_SOPRA | WIN_ST_NO_FUOCO;
 +  else
 +    {
-+      if (!(f->stile & GDK_EXWIN_STILE_NUDA))
-+        c->stile |= WIN_ST_TITOLO | WIN_ST_BORDO | WIN_ST_CHIUDI;
++      /* (voce 168) made WITH the frame even when GTK draws its own: a
++       * window made without a title is not a window for the server (no
++       * taskbar entry, and attesa's box waited for it forever); the frame
++       * goes right after WIN_MSG_CREATA, WIN_TELAIO_NUDO */
++      c->stile |= WIN_ST_TITOLO | WIN_ST_BORDO | WIN_ST_CHIUDI;
 +      if (f->stile & GDK_EXWIN_STILE_RIDIM)
 +        c->stile |= WIN_ST_RIDIM;
 +      if (f->stile & GDK_EXWIN_STILE_MODALE)
@@ -3405,6 +3419,8 @@ index 0000000..542f140
 +  manda (server, WIN_MSG_PASSAGGIO, &on, sizeof (on));
 +  if (!f->temp)
 +    manda (server, WIN_MSG_FUOCO, &on, sizeof (on));
++  if (!f->temp && (f->stile & GDK_EXWIN_STILE_NUDA))
++    manda_regione (server, WIN_MSG_TELAIO, f->sid, WIN_TELAIO_NUDO, 0, 0, 0);
 +  if (f->forma != WIN_PUNT_FRECCIA)
 +    manda_regione (server, WIN_MSG_PUNTATORE, f->sid, f->forma, 0, 0, 0);
 +
@@ -3494,6 +3510,15 @@ index 0000000..542f140
 +{
 +  _gdk_exwin_server_surface_set_style (server, id, GDK_EXWIN_STILE_MODALE,
 +                                      modal_hint ? GDK_EXWIN_STILE_MODALE : 0);
++}
++
++void
++_gdk_exwin_server_surface_moveresize (GdkExwinServer *server, gint id, guint lati)
++{
++  Finestra *f = trova (server, id);
++
++  if (f && f->sid && !f->temp)
++    manda_regione (server, WIN_MSG_MUOVI, f->sid, lati, 0, 0, 0);
 +}
 +
 +void
@@ -3868,10 +3893,10 @@ index 0000000..542f140
 +}
 diff --git a/gdk/exwin/gdkexwin-server.h b/gdk/exwin/gdkexwin-server.h
 new file mode 100644
-index 0000000..26574f4
+index 0000000..f5d3ee1
 --- /dev/null
 +++ b/gdk/exwin/gdkexwin-server.h
-@@ -0,0 +1,148 @@
+@@ -0,0 +1,158 @@
 +/* GDK - The GIMP Drawing Kit
 + * gdkexwin-server.h: GDK's windows as windows of ExWin, the window server
 + * of EX-OS (drivers/wserver/win_proto.h in EX-OS). Made from the Broadway
@@ -3903,6 +3928,11 @@ index 0000000..26574f4
 +
 +/* What a window is for the server: decided before it is shown (the frame
 + * changes while it lives, the rest is chosen at WIN_MSG_CREA) */
++/* the sides for _moveresize: win_proto.h's WIN_LATO_* */
++#define GDK_EXWIN_LATO_SINISTRA    1
++#define GDK_EXWIN_LATO_DESTRA      2
++#define GDK_EXWIN_LATO_ALTO        4
++#define GDK_EXWIN_LATO_BASSO       8
 +#define GDK_EXWIN_STILE_NUDA       (1 << 0)   /* no frame: client side decorations */
 +#define GDK_EXWIN_STILE_RIDIM      (1 << 1)   /* the resize grip */
 +#define GDK_EXWIN_STILE_MODALE     (1 << 2)
@@ -3988,6 +4018,11 @@ index 0000000..26574f4
 +void               _gdk_exwin_server_surface_set_title       (GdkExwinServer    *server,
 +                                                             gint               id,
 +                                                             const char        *title);
++/* (voce 168) the server drags the window (lati 0) or the sides
++ * WIN_LATO_* while the left button is down: X11's _NET_WM_MOVERESIZE */
++void               _gdk_exwin_server_surface_moveresize      (GdkExwinServer    *server,
++                                                             gint               id,
++                                                             guint              lati);
 +/* GDK_EXWIN_STILE_* bits: `quali` says which ones `valori` sets */
 +void               _gdk_exwin_server_surface_set_style       (GdkExwinServer    *server,
 +                                                             gint               id,
@@ -5095,10 +5130,10 @@ index 0000000..1fbc5e9
 +G_END_DECLS
 diff --git a/gdk/exwin/gdksurface-exwin.c b/gdk/exwin/gdksurface-exwin.c
 new file mode 100644
-index 0000000..ddcb7ef
+index 0000000..a863bc6
 --- /dev/null
 +++ b/gdk/exwin/gdksurface-exwin.c
-@@ -0,0 +1,1709 @@
+@@ -0,0 +1,1741 @@
 +/* GDK - The GIMP Drawing Kit
 + * Copyright (C) 1995-2007 Peter Mattis, Spencer Kimball,
 + * Josh MacDonald, Ryan Lortie
@@ -6228,6 +6263,14 @@ index 0000000..ddcb7ef
 +                            NULL, NULL);
 +}
 +
++/* (voce 168) GDK's edges as the server's sides, WIN_LATO_*: NW, N, NE, W,
++ * E, SW, S, SE in the enum's order */
++static const guint lati_del_bordo[8] = {
++  GDK_EXWIN_LATO_SINISTRA | GDK_EXWIN_LATO_ALTO, GDK_EXWIN_LATO_ALTO, GDK_EXWIN_LATO_DESTRA | GDK_EXWIN_LATO_ALTO,
++  GDK_EXWIN_LATO_SINISTRA, GDK_EXWIN_LATO_DESTRA,
++  GDK_EXWIN_LATO_SINISTRA | GDK_EXWIN_LATO_BASSO, GDK_EXWIN_LATO_BASSO, GDK_EXWIN_LATO_DESTRA | GDK_EXWIN_LATO_BASSO
++};
++
 +static void
 +gdk_exwin_toplevel_begin_resize (GdkToplevel    *toplevel,
 +                                    GdkSurfaceEdge  edge,
@@ -6246,6 +6289,14 @@ index 0000000..ddcb7ef
 +
 +  if (impl->maximized)
 +    return;
++
++  /* ! THE SERVER DRAGS, NOT US: Broadway's emulation here moved the window
++   * at every motion event GTK saw, and GTK sees none once the pointer is
++   * outside the window - the headerbar did not move it at all (voce 168) */
++  if (edge >= 0 && edge < 8)
++    _gdk_exwin_server_surface_moveresize (GDK_EXWIN_DISPLAY (gdk_surface_get_display (surface))->server,
++                                          impl->id, lati_del_bordo[edge]);
++  return;
 +
 +  mv_resize = get_move_resize_data (gdk_surface_get_display (surface), TRUE);
 +
@@ -6287,6 +6338,11 @@ index 0000000..ddcb7ef
 +
 +  if (impl->maximized)
 +    return;
++
++  /* the server drags, as for begin_resize */
++  _gdk_exwin_server_surface_moveresize (GDK_EXWIN_DISPLAY (gdk_surface_get_display (surface))->server,
++                                        impl->id, 0);
++  return;
 +
 +  mv_resize = get_move_resize_data (gdk_surface_get_display (surface), TRUE);
 +
@@ -6591,6 +6647,17 @@ index 0000000..ddcb7ef
 +      break;
 +
 +    case LAST_PROP + GDK_TOPLEVEL_PROP_DECORATED:
++      /* (voce 168) GTK says FALSE when it draws the title bar itself (a
++       * headerbar): the server's frame goes, as X11's _MOTIF_WM_HINTS -
++       * before, GTK Demo had two title bars, ours round GTK's */
++      {
++        GdkExwinDisplay *display = GDK_EXWIN_DISPLAY (gdk_surface_get_display (surface));
++
++        _gdk_exwin_server_surface_set_style (display->server, GDK_EXWIN_SURFACE (surface)->id,
++                                             GDK_EXWIN_STILE_NUDA,
++                                             g_value_get_boolean (value) ? 0 : GDK_EXWIN_STILE_NUDA);
++      }
++      g_object_notify_by_pspec (G_OBJECT (surface), pspec);
 +      break;
 +
 +    case LAST_PROP + GDK_TOPLEVEL_PROP_DELETABLE:

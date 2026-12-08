@@ -697,9 +697,11 @@ void    siglongjmp(sigjmp_buf env, int val) __attribute__((noreturn));
  * creazione, che EX-OS IGNORA (non ha proprietari ne' permessi sui file).
  * Sta nella firma perche' senza di lui non compila una riga come
  * open(path, O_CREAT|O_WRONLY, 0644), che e' come la scrivono tutti. */
+#ifndef EXOS_SOLO_POSIX    /* third-party code: from <fcntl.h>, see the end */
 int     open(const char *path, int flags, ...);
 /* open(path, O_WRONLY | O_CREAT | O_TRUNC, mode), the oldest name for it. */
 int     creat(const char *path, mode_t mode);
+#endif
 int     close(int fd);
 ssize_t read(int fd, void *buf, size_t n);
 ssize_t readlink(const char *percorso, char *buf, size_t n);
@@ -1736,6 +1738,7 @@ int blkinfo(BlkInfo *buf, unsigned int max, unsigned int start);
  * I montaggi sono in lettura/scrittura salvo MNT_SOLA_LETTURA; su un
  * montaggio in sola lettura ogni tentativo di modifica torna -EROFS.
  * ============================================================================= */
+#ifndef EXOS_SOLO_POSIX      /* GIO has a MountInfo and a mount() of its own (voce 160) */
 #define MOUNTINFO_PUNTO_MAX 24
 
 typedef struct {
@@ -1751,6 +1754,7 @@ typedef struct {
 int mount(const char *dev, const char *punto, unsigned int flag);
 int umount(const char *punto);
 int mountinfo(MountInfo *buf, unsigned int max, unsigned int start);
+#endif /* !EXOS_SOLO_POSIX: Montaggi */
 
 /* =============================================================================
  * Installazione dell'avvio su disco
@@ -2670,6 +2674,18 @@ char   *tmpnam(char *buf);
 int     mkstemp(char *modello);      /* il modello finisce per XXXXXX */
 int     mkstemps(char *modello, int suffisso);   /* XXXXXX poi un suffisso; solo in libc.a */
 char   *mkdtemp(char *modello);      /* XXXXXX: crea la directory (0700) e ne rende il nome; solo in libc.a */
+/* voce 160 (lib/libc_glib.c, libc.a only): what GLib asks */
+int     mkostemp(char *modello, int flag);               /* mkstemp with O_CLOEXEC, O_APPEND... */
+int     mkostemps(char *modello, int suffisso, int flag);
+int     getresuid(uid_t *r, uid_t *e, uid_t *s);         /* the saved id is the effective one */
+int     getresgid(gid_t *r, gid_t *e, gid_t *s);
+pid_t   gettid(void);                                    /* the thread's id */
+void   *memmem(const void *pagliaio, size_t lp, const void *ago, size_t la);
+void   *valloc(size_t n);                                /* page-aligned */
+int     close_range(unsigned int primo, unsigned int ultimo, int flag);
+#define CLOSE_RANGE_CLOEXEC 4
+int     posix_fallocate(int fd, off_t da, off_t quanti); /* the error is returned, not in errno */
+int     fallocate(int fd, int modo, off_t da, off_t quanti);   /* modo 0 only, else EOPNOTSUPP */
 /* ! mktemp NON crea il file: da' solo il nome, e fra il nome e l'uso ci
  * puo' entrare qualcun altro. E' cosi' su ogni Unix — si usi mkstemp. */
 char   *mktemp(char *modello);
@@ -2954,6 +2970,8 @@ locale_t    uselocale(locale_t l);
 const char *getlocalename_l(int categoria, locale_t l);
 double      strtod_l(const char *s, char **fine, locale_t l);
 float       strtof_l(const char *s, char **fine, locale_t l);
+long long   strtoll_l(const char *s, char **fine, int base, locale_t l);             /* voce 160 */
+unsigned long long strtoull_l(const char *s, char **fine, int base, locale_t l);
 long double strtold_l(const char *s, char **fine, locale_t l);
 /* (19/11/2026) one language of messages: strerror's, whatever the locale */
 char       *strerror_l(int err, locale_t l);
@@ -4621,6 +4639,17 @@ struct in6_addr { unsigned char s6_addr[16]; };
     ((a)->s6_addr[0] == 0xfe && ((a)->s6_addr[1] & 0xc0) == 0x80)
 #define IN6_IS_ADDR_SITELOCAL(a) \
     ((a)->s6_addr[0] == 0xfe && ((a)->s6_addr[1] & 0xc0) == 0xc0)
+/* the multicast scopes of RFC 3493 (GIO's GInetAddress, voce 160) */
+#define EXOS_IN6_MC_AMBITO(a, s) (IN6_IS_ADDR_MULTICAST(a) && ((a)->s6_addr[1] & 0xf) == (s))
+#define IN6_IS_ADDR_MC_NODELOCAL(a) EXOS_IN6_MC_AMBITO(a, 0x1)
+#define IN6_IS_ADDR_MC_LINKLOCAL(a) EXOS_IN6_MC_AMBITO(a, 0x2)
+#define IN6_IS_ADDR_MC_SITELOCAL(a) EXOS_IN6_MC_AMBITO(a, 0x5)
+#define IN6_IS_ADDR_MC_ORGLOCAL(a)  EXOS_IN6_MC_AMBITO(a, 0x8)
+#define IN6_IS_ADDR_MC_GLOBAL(a)    EXOS_IN6_MC_AMBITO(a, 0xe)
+#define IN6ADDR_ANY_INIT      { { 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0 } }
+#define IN6ADDR_LOOPBACK_INIT { { 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1 } }
+extern const struct in6_addr in6addr_any;       /* ::  (lib/libc_glib.c, libc.a only) */
+extern const struct in6_addr in6addr_loopback;  /* ::1 */
 
 struct sockaddr_in6 {
     sa_family_t     sin6_family;
@@ -4664,6 +4693,7 @@ struct msghdr {
     int           msg_flags;
 };
 
+#ifndef EXOS_SOLO_POSIX    /* third-party code: from <sys/socket.h>, see the end */
 int     socket(int dominio, int tipo, int protocollo);
 int     socketpair(int dominio, int tipo, int protocollo, int sv[2]);
 int     bind(int fd, const struct sockaddr *a, socklen_t len);
@@ -4677,6 +4707,7 @@ ssize_t sendto(int fd, const void *buf, size_t n, int flag,
                const struct sockaddr *a, socklen_t len);
 ssize_t recvfrom(int fd, void *buf, size_t n, int flag,
                  struct sockaddr *a, socklen_t *len);
+#endif
 /* I dati di controllo (cmsg), con le macro di Linux. Dalla 0.358 (voce 115)
  * socketpair(AF_UNIX, SOCK_STREAM) da' due capi del kernel, e sendmsg/recvmsg
  * su un capo portano i descrittori di SCM_RIGHTS insieme ai byte; sui socket
@@ -4705,15 +4736,19 @@ static __inline__ struct cmsghdr *__exos_cmsg_nxthdr(struct msghdr *m, struct cm
 }
 #define CMSG_NXTHDR(m, c)  __exos_cmsg_nxthdr((m), (c))
 
+#ifndef EXOS_SOLO_POSIX    /* third-party code: from <sys/socket.h>, see the end */
 ssize_t sendmsg(int fd, const struct msghdr *m, int flag);
 ssize_t recvmsg(int fd, struct msghdr *m, int flag);
+#endif
 ssize_t readv(int fd, const struct iovec *v, int n);
 ssize_t writev(int fd, const struct iovec *v, int n);
+#ifndef EXOS_SOLO_POSIX    /* third-party code: from <sys/socket.h>, see the end */
 int     shutdown(int fd, int come);
 int     getsockopt(int fd, int livello, int nome, void *val, socklen_t *len);
 int     setsockopt(int fd, int livello, int nome, const void *val, socklen_t len);
 int     getsockname(int fd, struct sockaddr *a, socklen_t *len);
 int     getpeername(int fd, struct sockaddr *a, socklen_t *len);
+#endif
 
 unsigned short htons(unsigned short v);
 unsigned short ntohs(unsigned short v);
@@ -4795,3 +4830,54 @@ int             munlock(const void *addr, size_t lung);
 #endif
 
 #endif /* LIBC_H */
+
+/* ! OUTSIDE THE GUARD: WHAT ONLY ITS OWN HEADER DECLARES (D33, December 2026).
+ * Every standard header of EX-OS includes libc.h, so for third-party code
+ * (EXOS_SOLO_POSIX) a name declared there was declared by stdio.h, time.h,
+ * math.h... too. A program with a function or a variable of its own by a
+ * POSIX name did not compile: "static gboolean listen" in Glade
+ * (glade-previewer-main.c, through time.h), "static void open" in GTK 4's
+ * print-editor demo (through stdlib.h). As POSIX: open and creat come from
+ * <fcntl.h>, the socket calls from <sys/socket.h>; those headers say
+ * EXOS_VUOLE_* and include libc.h again, after its guard, to get here. EX-OS's
+ * own code (no EXOS_SOLO_POSIX) still has them all from libc.h. */
+#if defined(EXOS_SOLO_POSIX) && defined(EXOS_VUOLE_FCNTL) && !defined(EXOS_FCNTL_DICHIARATE)
+#define EXOS_FCNTL_DICHIARATE
+#ifdef __cplusplus
+extern "C" {
+#endif
+int     open(const char *path, int flags, ...);
+int     creat(const char *path, mode_t mode);
+#ifdef __cplusplus
+}
+#endif
+#endif
+#if defined(EXOS_SOLO_POSIX) && defined(EXOS_VUOLE_SOCKET) && !defined(EXOS_SOCKET_DICHIARATE)
+#define EXOS_SOCKET_DICHIARATE
+#ifdef __cplusplus
+extern "C" {
+#endif
+int     socket(int dominio, int tipo, int protocollo);
+int     socketpair(int dominio, int tipo, int protocollo, int sv[2]);
+int     bind(int fd, const struct sockaddr *a, socklen_t len);
+int     listen(int fd, int coda);
+int     accept(int fd, struct sockaddr *a, socklen_t *len);
+int     accept4(int fd, struct sockaddr *a, socklen_t *len, int flag);
+int     connect(int fd, const struct sockaddr *a, socklen_t len);
+ssize_t send(int fd, const void *buf, size_t n, int flag);
+ssize_t recv(int fd, void *buf, size_t n, int flag);
+ssize_t sendto(int fd, const void *buf, size_t n, int flag,
+               const struct sockaddr *a, socklen_t len);
+ssize_t recvfrom(int fd, void *buf, size_t n, int flag,
+                 struct sockaddr *a, socklen_t *len);
+ssize_t sendmsg(int fd, const struct msghdr *m, int flag);
+ssize_t recvmsg(int fd, struct msghdr *m, int flag);
+int     shutdown(int fd, int come);
+int     getsockopt(int fd, int livello, int nome, void *val, socklen_t *len);
+int     setsockopt(int fd, int livello, int nome, const void *val, socklen_t len);
+int     getsockname(int fd, struct sockaddr *a, socklen_t *len);
+int     getpeername(int fd, struct sockaddr *a, socklen_t *len);
+#ifdef __cplusplus
+}
+#endif
+#endif

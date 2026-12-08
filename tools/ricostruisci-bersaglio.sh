@@ -212,15 +212,42 @@ if [ "$1" = "--verifica" ]; then
     ora=$(mktemp)
     impronta_lista > "$ora"
 
-    if ! cmp -s "$IMPRONTA" "$ora"; then
-        echo "ABI: la libc e' CAMBIATA dopo l'ultima ricostruzione del bersaglio."
-        mostra_differenze "$IMPRONTA" "$ora"
-        verdetto_rosso
+    # ! struct stat GROWN AT THE END IS NOT A BREAK (D28): if the only shape
+    # that changed is its size, and the registered size is one the libc
+    # still fills by an older name (abi_gen_stat_* in tools/abi-bersaglio.c),
+    # the binaries keep calling that name and get exactly what they had.
+    coperta=$(awk '
+        NR == FNR { if ($1 !~ /^abi_gen_/) pri[$1] = $2; next }
+        $1 ~ /^abi_gen_stat_/ { gen[$2] = 1; next }
+        { ades[$1] = $2 }
+        END {
+            n = 0
+            for (k in pri) if (!(k in ades) || pri[k] != ades[k]) { n++; diversa = k }
+            for (k in ades) if (!(k in pri)) { n++; diversa = k }
+            if (n == 1 && diversa == "abi_dim_stat" && (pri[diversa] in gen))
+                print pri[diversa] " " ades[diversa]
+        }
+    ' "$IMPRONTA" "$ora")
+    if [ -n "$coperta" ]; then
+        set -- $coperta
+        echo "ABI: il bersaglio e' allineato alla libc corrente."
+        echo "     struct stat e' cresciuta in fondo ($1 -> $2 byte): i binari"
+        echo "     registrati chiamano il nome della loro generazione, che"
+        echo "     riempie ancora $1 byte (lib/libc.c, in fondo)."
         rm -f "$ora"
+        exit 0
+    fi
+
+    grep -v '^abi_gen_' "$IMPRONTA" > "$ora.pri"; grep -v '^abi_gen_' "$ora" > "$ora.ora"
+    if ! cmp -s "$ora.pri" "$ora.ora"; then
+        echo "ABI: la libc e' CAMBIATA dopo l'ultima ricostruzione del bersaglio."
+        mostra_differenze "$ora.pri" "$ora.ora"
+        verdetto_rosso
+        rm -f "$ora" "$ora.pri" "$ora.ora"
         exit 1
     fi
 
-    rm -f "$ora"
+    rm -f "$ora" "$ora.pri" "$ora.ora"
     echo "ABI: il bersaglio e' allineato alla libc corrente"
     echo "     ($(wc -l < "$IMPRONTA") forme confrontate, nessuna cambiata)."
     exit 0

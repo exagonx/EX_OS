@@ -15,7 +15,7 @@
 # Built with Meson (tools/librerie-exos/comune.sh lib_meson_cross): FreeType
 # is found through a .pc written here for the sysroot (lib_pc), never the
 # host's pkg-config, and --wrap-mode=nodownload: nothing is fetched during a
-# build. No GLib, Cairo, ICU, graphite (not on EX-OS yet), no tests or
+# build. No Cairo, no tests or
 # utilities; the newer raster/vector/gpu libraries are left out (nobody asks
 # for them). with_libstdcxx=false is upstream's default: HarfBuzz uses no
 # libstdc++ at all, so it does not depend on libstdc++.so.
@@ -24,6 +24,14 @@
 # exists. libharfbuzz.so.0 now needs libgraphite2.so.3 ([graphite] in
 # tools/iso/strumenti.txt, wanted by [harfbuzz]); libharfbuzz-icu.so.0 is a
 # library of its own, so Qt and VLC do not drag ICU along.
+# ! WITH GLIB (D32, December 2026: the user's answer 1): GTK 4 calls
+# hb_glib_script_to_script (gtk/gtkmain.c), and that part lives INSIDE
+# libharfbuzz.so.0, as on every distribution. libharfbuzz.so.0 now needs
+# libglib-2.0.so.0 too ([harfbuzz] wants [glib]). Tried first apart
+# (cross_build/harfbuzz-glib-exos*): GTK 4 10/10 at 32 and 64 bit.
+# ! THE .so ARE MESON'S OWN (D36, answer 1): rebuilt from the .a with
+# lib_condivisa they lost upstream's -Bsymbolic (HarfBuzz's calls to itself
+# could go to another library's function of the same name).
 #
 # The archive: harfbuzz-15.0.0.tar.xz from
 # https://github.com/harfbuzz/harfbuzz/releases/tag/15.0.0, sha256 equal to
@@ -40,10 +48,15 @@ costruisci() {
     lib_pc "$B/pc" graphite2 1.3.15 "-I$CROSS/$T/include" "-L$CROSS/$T/lib -lgraphite2"
     lib_pc "$B/pc" icu-uc 79.1 "-I$CROSS/$T/include" "-L$CROSS/$T/lib -licuuc"
     lib_pc "$B/pc" freetype2 26.5.20 "-I$CROSS/$T/include/freetype2 -I$CROSS/$T/include" "-L$CROSS/$T/lib -lfreetype"
-    lib_meson_cross "$B/pc"
+    local I=$CROSS/$T/include L=$CROSS/$T/lib g
+    for g in glib-2.0 gobject-2.0; do
+        lib_pc "$B/pc" $g 2.90.2 "-I$I/glib-2.0" "-L$L -l$g -lglib-2.0 -lintl"
+    done
+    # today's libc first, its headers as system headers: GLib's needs it
+    lib_meson_cross_oggi "$B/pc"
     meson setup "$B/obj" "$SRC" --cross-file "$B/exos.meson" --prefix=/exos --libdir=lib \
-        --buildtype=release --wrap-mode=nodownload -Ddefault_library=static \
-        -Dfreetype=enabled -Dglib=disabled -Dgobject=disabled -Dcairo=disabled -Dchafa=disabled \
+        --buildtype=release --wrap-mode=nodownload -Ddefault_library=both \
+        -Dfreetype=enabled -Dglib=enabled -Dgobject=disabled -Dcairo=disabled -Dchafa=disabled \
         -Dicu=enabled -Dgraphite2=enabled -Dpng=disabled -Dzlib=disabled -Draster=disabled -Dvector=disabled -Dgpu=disabled \
         -Dsubset=enabled -Dtests=disabled -Dintrospection=disabled -Ddocs=disabled -Dutilities=disabled \
         -Dbenchmark=disabled > "$B/configura.log" 2>&1 || { tail -30 "$B/configura.log"; exit 1; }
@@ -55,9 +68,11 @@ costruisci() {
     rm -rf "$DEST/share" "$DEST/lib/pkgconfig" "$DEST/lib/cmake"
     grep -q "Graphite2 *: YES\|graphite2.*: YES" "$B/configura.log" ||
         { grep -i graphite "$B/configura.log"; echo "harfbuzz: senza Graphite2"; exit 1; }
-    lib_condivisa harfbuzz 0 "-lfreetype -lgraphite2 -lm"
-    lib_condivisa harfbuzz-icu 0 "-lharfbuzz -licuuc -lm"
-    lib_condivisa harfbuzz-subset 0 "-lharfbuzz -lm"
+    grep -q "GLib *: YES\|glib.*: YES" "$B/configura.log" ||
+        { grep -i glib "$B/configura.log"; echo "harfbuzz: senza GLib"; exit 1; }
+    lib_condivisa_sua harfbuzz 0 "-lfreetype -lgraphite2 -lglib-2.0 -lm"
+    lib_condivisa_sua harfbuzz-icu 0 "-lharfbuzz -licuuc -lm"
+    lib_condivisa_sua harfbuzz-subset 0 "-lharfbuzz -lm"
     lib_fine
 }
 lib_tutte "$1"

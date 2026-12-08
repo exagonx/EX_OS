@@ -176,6 +176,23 @@ static inline void win_nome_servizio(char *out, unsigned int max)
 #define WIN_MSG_CHIUDI      0x5719  /* WinRegione: id, or id 0 and x = pid    */
 
 /* =============================================================================
+ * THE SERVER MOVES OR RESIZES A WINDOW ON REQUEST (wserver 0.030, voce 168)
+ *
+ * WinRegione: id, x = 0 to move, or the sides to drag (WIN_LATO_*). Sent
+ * while the left button is down in a window that draws its own title bar
+ * (GTK's headerbar, a frame WIN_TELAIO_NUDO): from there the server takes
+ * over as if the press had been on its own title bar or edge - X11's
+ * _NET_WM_MOVERESIZE. The window gets a WIN_EV_MOUSE_SU at once (its press
+ * is over) and WIN_MSG_POSTA / WIN_EV_MISURA at the end. Ignored when the
+ * button is already up, or another drag is going on.
+ * ============================================================================= */
+#define WIN_MSG_MUOVI       0x571A  /* WinRegione: id, x = 0 or WIN_LATO_*  */
+#define WIN_LATO_SINISTRA   1
+#define WIN_LATO_DESTRA     2
+#define WIN_LATO_ALTO       4
+#define WIN_LATO_BASSO      8
+
+/* =============================================================================
  * THE POINTER PASSING OVER A WINDOW (wserver 0.008, 29 September 2026,
  * @EXWIN-PASSAGGIO, Exilla stage 3)
  *

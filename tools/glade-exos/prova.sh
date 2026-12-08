@@ -19,6 +19,9 @@
 #   - Glade still runs after a while (ps);
 #   - Ctrl+N, a new project, then Ctrl+Q: Glade ends with code 0;
 #   - no [FAULT], PANIC or CRITICAL of GLib.
+# GPROVA_UI=1: Glade opens /disk/finestra.ui, a project holding a GtkWindow
+# (the .253, 8 December 2026: Glade's window stopped answering when a
+# GtkWindow was made - Glade puts a toplevel inside its design view).
 #
 # ! THE LIBC OF TODAY: Glade's programs have /lib/ld-exos.so as interpreter,
 # the CD's libc, still without what GLib needs (eventfd, the functions of
@@ -102,6 +105,22 @@ if mancano:
 PY
 [ $? = 0 ] || exit 1
 cp "$FONTI"/*.ttf "$S/fonts/" 2>/dev/null
+cat > "$S/finestra.ui" <<'UI'
+<?xml version="1.0" encoding="UTF-8"?>
+<interface>
+  <requires lib="gtk+" version="3.24"/>
+  <object class="GtkWindow" id="finestra">
+    <property name="can-focus">False</property>
+    <property name="title">Prova</property>
+    <child>
+      <object class="GtkButton" id="bottone">
+        <property name="label">Premi</property>
+        <property name="visible">True</property>
+      </object>
+    </child>
+  </object>
+</interface>
+UI
 # GSettings: GTK's schemas, compiled as su-cd.sh does for the CD (without
 # them g_settings_new aborts: "No GSettings schemas are installed")
 mkdir -p "$S/share/glib-2.0/schemas"
@@ -162,7 +181,8 @@ F=/tmp/exos/foto-glade-$BIT; rm -rf "$F"; mkdir -p "$F"
     echo "key:alt-f5@4"
     echo "foto:$F/fondo.ppm@2"
     echo "key:alt-f1@2"
-    echo "/disk/glade/glade &@1"
+    if [ -n "${GPROVA_UI:-}" ]; then echo "/disk/glade/glade /disk/finestra.ui &@1"
+    else echo "/disk/glade/glade &@1"; fi
     echo "key:alt-f5@${PAUSA_AVVIO:-60}"
     echo "foto:$F/finestra.ppm@2"
     echo "key:alt-f1@2"

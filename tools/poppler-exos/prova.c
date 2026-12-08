@@ -28,9 +28,12 @@ static void esito(int ok, const char *cosa, const char *dettaglio)
 static PopplerPage *apri(const char *file, PopplerDocument **doc)
 {
     GError *err = NULL;
-    char *uri = g_filename_to_uri(file, NULL, &err);
+    /* a file: URI wants an absolute path */
+    char *ass = g_canonicalize_filename(file, NULL);
+    char *uri = g_filename_to_uri(ass, NULL, &err);
     *doc = uri ? poppler_document_new_from_file(uri, NULL, &err) : NULL;
     g_free(uri);
+    g_free(ass);
     if (!*doc) { esito(0, file, err ? err->message : "?"); return NULL; }
     return poppler_document_get_page(*doc, 0);
 }

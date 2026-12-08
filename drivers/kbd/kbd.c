@@ -129,7 +129,7 @@
 
 /* +0.001 a ogni modifica: `kbd.drv -version` la stampa. Vedi
  * EX_VERSIONE in libc.h. */
-EX_VERSIONE("kbd.drv", "0.013");   /* 0.013: Esc during the boot logo brings the text (voce 150) */
+EX_VERSIONE("kbd.drv", "0.014");   /* 0.014: Ctrl+] [ \ 6 - Spazio in termios byte mode, by the key's place (voce 167, telnet) */
 
 static const Keymap *g_map = &g_keymaps[0];   /* us */
 
@@ -1610,6 +1610,30 @@ static void kbd_process_scancode(unsigned char sc)
         const char *t = fn[kbd_func_key(sc) - KBD_K_F1];
         ring_put_bytes(c, t, strlen(t));
         return;
+    }
+
+    /* ! Ctrl WITH [ \ ] 6 - AND THE SPACE BAR, BY THE KEY'S PLACE, as the
+     * Linux console does whatever the layout (kbd.drv 0.014): only the
+     * letters became control codes, so Ctrl+] - telnet's way out - typed a
+     * bare ']' and the session could not be left. On an Italian keyboard
+     * Ctrl+] is the "+" key, where ']' sits on the US one. */
+    if ((c->term & KBD_T_BYTE) && g_ctrl && !g_alt && !g_altgr) {
+        char k = 0;
+        int  ok = 1;
+
+        switch (sc) {
+            case 0x1A: k = 0x1B; break;          /* Ctrl+[  ESC */
+            case 0x2B: k = 0x1C; break;          /* Ctrl+\  FS  */
+            case 0x1B: k = 0x1D; break;          /* Ctrl+]  GS  */
+            case 0x07: k = 0x1E; break;          /* Ctrl+6  RS  */
+            case 0x0C: k = 0x1F; break;          /* Ctrl+-  US  */
+            case 0x39: case 0x03: k = 0; break;  /* Ctrl+Spazio, Ctrl+2: NUL */
+            default:   ok = 0; break;
+        }
+        if (ok) {
+            ring_put_bytes(c, &k, 1);
+            return;
+        }
     }
 
     ascii = kbd_tastierino(sc);

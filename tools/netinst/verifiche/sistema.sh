@@ -935,6 +935,57 @@ if [ -f /bin/grep ]; then
         fi
     fi
 fi
+# ! THE LOGIN SCREEN'S SERVICES BOX (voce 163, accesso 0.004, 7 December
+# 2026) and the Sviluppo group of the Start menu (EX-IDE moved there from
+# Strumenti: netupdate's menu merge moves a program to its new place).
+if [ -f /bin/grep ] && [ -f /exwin/bin/accesso ]; then
+    /exwin/bin/accesso -version | grep "0\.00[0-3]" > /dev/null
+    if [ $? = 0 ]; then
+        echo "  - accesso e' di prima della 0.004: la finestra dell'accesso non mostra"
+        echo "    i servizi in ascolto. netupdate -check -yes"
+    fi
+fi
+if [ -f /bin/grep ] && [ -f /exwin/bin/exide ] && [ -f /exwin/lib/applicazioni.cfg ]; then
+    grep "submenu=Sviluppo" /exwin/lib/applicazioni.cfg > /dev/null
+    if [ $? != 0 ]; then
+        echo "  - Nel menu Avvio manca il gruppo Sviluppo (EX-IDE, Glade, i demo di"
+        echo "    GTK): netupdate -check -yes rimette il menu di serie e tiene le tue voci"
+    fi
+fi
+# ! THE TELNET CLIENT (voce 167, telnet 0.002, 7 December 2026): termios and
+# sockets (any terminal), TLS, the BBSes. Ctrl+] - its menu - needs kbd.drv
+# 0.014 on the console: before, Ctrl+] typed a bare ']'.
+if [ -f /bin/grep ] && [ -f /bin/telnet ]; then
+    /bin/telnet -version | grep "telnet 0\.001" > /dev/null
+    if [ $? = 0 ]; then
+        echo "  - telnet e' la 0.001: solo console, niente TLS ne' BBS. netupdate -check -yes"
+    fi
+    if [ -f /dev/kbd.drv ]; then
+        /dev/kbd.drv -version | grep "0\.01[0-3]" > /dev/null
+        if [ $? = 0 ]; then
+            echo "  - kbd.drv e' di prima della 0.014: sulla console Ctrl+] (il menu di"
+            echo "    telnet) scrive ']'. netupdate -check -yes, poi riavvia"
+        fi
+    fi
+fi
+# ! GLIB'S SECOND LIST OF DATA FOLDERS (7 December 2026): xdgmime looked in
+# /usr/share by default, every PNG was application/octet-stream and Glade
+# and gtk3-demo aborted from the menu. The type of a PNG that GTK 3 or
+# Glade brings says whether the GLib on the disk is the new one.
+PNGPROVA=""
+if [ -f /exos/share/icons/hicolor/256x256/apps/gtk3-demo.png ]; then
+    PNGPROVA=/exos/share/icons/hicolor/256x256/apps/gtk3-demo.png
+fi
+if [ -f /exos/share/glade/pixmaps/plus.png ]; then
+    PNGPROVA=/exos/share/glade/pixmaps/plus.png
+fi
+if [ -f /bin/grep ] && [ -f /exos/bin/gio ] && [ -n "$PNGPROVA" ] && [ -f /exos/share/mime/mime.cache ]; then
+    /exos/bin/gio info -a standard::content-type $PNGPROVA | grep "image/png" > /dev/null
+    if [ $? != 0 ]; then
+        echo "  - GLib non riconosce i PNG (gio info dice un altro tipo): Glade e GTK3"
+        echo "    demo si chiudono subito. netupdate -check -yes porta la GLib nuova."
+    fi
+fi
 if [ "$NETUPDATE_SCHEDE" != 1 ]; then
     echo "  - Questo giro di netupdate non ha guardato le schede (driver audio e"
     echo "    rete, istruzioni per il video): ridai netupdate -check -yes"

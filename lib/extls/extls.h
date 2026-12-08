@@ -244,7 +244,8 @@ int extls_ripresa(void *t);
 const char *extls_alpn_scelto(const void *t);
 
 /* L'impronta SHA-256 del certificato del sito (il DER intero), dopo una
- * stretta riuscita o rifiutata per il certificato. 1 se c'e'. */
+ * stretta riuscita o rifiutata per il certificato. 0 se c'e', -1 se no
+ * (! diceva "1 se c'e'": il codice rende 0, e telnet ci e' cascato). */
 int extls_impronta_sito(void *t, unsigned char out[EXTLS_IMPRONTA]);
 
 /* =============================================================================

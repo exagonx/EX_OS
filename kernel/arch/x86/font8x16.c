@@ -26,6 +26,14 @@
  * 0xC0 disegna un angolo di cornice e la `a` con accento grave e' 0x85, non
  * 0xE0. Verificato guardando i glifi, non fidandosi della riga.
  *
+ * ! MA E' CP437 SOLO IN PARTE (7 dicembre 2026, voce 167, con una BBS): le
+ * cornici doppie (0xB5-0xBE, 0xC6-0xD8), i mezzi blocchi, il greco, i glifi
+ * sotto il 32 e lo 0xFF sono lettere Latin-15 del font di partenza, che le
+ * doppie non le ha. La console del kernel prende quei 75 glifi da
+ * font8x16_cp437.h (tools/font8x16-cp437.py); QUI restano come sono, perche'
+ * exwin.so disegna con questi slot le lettere Latin-1 che CP437 non ha (E grave a
+ * 0xC8, A grave, O grave...): cambiarle qui romperebbe le finestre.
+ *
  * ! E CP437 E' LA SCELTA GIUSTA, non un incidente: in MODO TESTO i glifi li
  * tiene la scheda video, e quelli sono CP437 per costruzione. Se questo font
  * fosse Latin-1, la stessa `a` accentata comparirebbe in due posti diversi a

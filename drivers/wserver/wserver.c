@@ -76,7 +76,7 @@
 
 /* +0.001 a ogni modifica: `wserver -version` la stampa. Vedi
  * EX_VERSIONE in libc.h. */
-EX_VERSIONE("wserver", "0.029");   /* 0.029: WIN_MSG_CHIUDI, the X button of one window or of every window of a process (Gestione risorse, voce 143 D7); 0.028: WIN_MSG_FUOCO, a window told when it gets and loses the focus (WIN_EV_FUOCO: Qt's caret); 0.027: the rectangles shown go to a card that shows only what it is told (ACC_MSG_MOSTRA, SCHERMO: vmsvga.drv, voce 155); 0.026: WIN_PUNT_NESSUNO, no pointer over a window that asks (the screensaver); 0.025: -resta, the screen stays in graphics when the server ends: the graphical login starts the next one (voce 150); 0.024: the pointer at 48 px on large screens or by choice (WIN_MSG_PUNTATORE_MISURA, voce 139 D14); 0.023: resize from the four sides and corners, a 4 px band outside the frame, the crystal arrow of that side (voce 142); */ /* 0.022: crystal pointers, the shape chosen by the window (WIN_MSG_PUNTATORE, voce 139) */
+EX_VERSIONE("wserver", "0.030");   /* 0.030: WIN_MSG_MUOVI, the server drags or resizes a window that draws its own title bar (GTK's headerbar, voce 168); a frameless window (WIN_TELAIO_NUDO) stays in the taskbar; 0.029: WIN_MSG_CHIUDI, the X button of one window or of every window of a process (Gestione risorse, voce 143 D7); 0.028: WIN_MSG_FUOCO, a window told when it gets and loses the focus (WIN_EV_FUOCO: Qt's caret); 0.027: the rectangles shown go to a card that shows only what it is told (ACC_MSG_MOSTRA, SCHERMO: vmsvga.drv, voce 155); 0.026: WIN_PUNT_NESSUNO, no pointer over a window that asks (the screensaver); 0.025: -resta, the screen stays in graphics when the server ends: the graphical login starts the next one (voce 150); 0.024: the pointer at 48 px on large screens or by choice (WIN_MSG_PUNTATORE_MISURA, voce 139 D14); 0.023: resize from the four sides and corners, a 4 px band outside the frame, the crystal arrow of that side (voce 142); */ /* 0.022: crystal pointers, the shape chosen by the window (WIN_MSG_PUNTATORE, voce 139) */
 
 /* ! NO FIXED NUMBER OF WINDOWS (wserver 0.013, the user's rule: only the
  * configuration and the hardware set limits). Up to 0.012 there were 16
@@ -3531,6 +3531,45 @@ static void telaio(int idx, unsigned int modo)
                f->id, f->telaio, f->w, f->h, f->x, f->y);
 }
 
+/* WIN_MSG_MUOVI (0.030, voce 168): the press inside the window becomes a
+ * press on our own title bar (lati 0) or edge - the same state
+ * mouse_agisci() sets, so the drag, the outline, the release and
+ * WIN_MSG_POSTA are the ones every window has. */
+static void muovi_chiesto(int idx, unsigned int lati)
+{
+    Finestra *f = &g_fin[idx];
+
+    if (!(g_bottoni & MOUSE_BTN_SIN) || g_trascino >= 0 || g_ridim >= 0) return;
+    if (f->padre || f->telaio == WIN_TELAIO_SCHERMO) return;
+    if (lati & ~(unsigned int)(LATO_S | LATO_D | LATO_A | LATO_B)) return;
+
+    /* its press is over: the release would come after the drag, and a
+     * toolkit holding a button down misreads every click after it */
+    if (g_giu_su == idx) {
+        manda_evento(f, WIN_EV_MOUSE_SU, g_px, g_py, 0, g_mouse_mod);
+        g_giu_su = -1;
+    }
+    f->massima = 0;
+    if (lati) {
+        g_ridim = idx;
+        g_rlati = lati;
+        g_rx = (int)f->x;
+        g_ry = (int)f->y;
+        g_rw = f->w;
+        g_rh = f->h;
+        g_r_px = g_px;
+        g_r_py = g_py;
+    } else {
+        g_trascino = idx;
+        g_tr_dx = g_px - (int)f->x;
+        g_tr_dy = g_py - (int)f->y;
+        g_tr_x  = (int)f->x;
+        g_tr_y  = (int)f->y;
+    }
+    if (g_verboso)
+        printf("wserver: la finestra %u si %s su richiesta\n", f->id, lati ? "ridimensiona" : "sposta");
+}
+
 static void distruggi(int idx)
 {
     unsigned int k, j = 0;
@@ -3721,7 +3760,11 @@ static unsigned int elenco_fai(void)
         const Finestra *f = &g_fin[i];
         WinVoce *v;
 
-        if (!f->usata || !(f->stile & WIN_ST_TITOLO)) continue;
+        /* (0.030) a window that took its frame off (WIN_TELAIO_NUDO: GTK's
+         * headerbar) is still a window: its title bar is drawn by itself */
+        if (!f->usata) continue;
+        if (!(f->stile & WIN_ST_TITOLO) &&
+            !(f->telaio == WIN_TELAIO_NUDO && (f->stile_vero & WIN_ST_TITOLO))) continue;
         if (f->stile & (WIN_ST_SFONDO | WIN_ST_SOPRA | WIN_ST_MODALE)) continue;
         if (!(f->stile & WIN_ST_VISIBILE) && !f->ridotta) continue;
 
@@ -4102,6 +4145,15 @@ static int servi_messaggio(unsigned int ms)
             if (g_fin[n].ridotta) ripristina(n);
             manda_evento(&g_fin[n], WIN_EV_CHIUDI, 0, 0, 0, 0);
         }
+        break;
+    }
+
+    case WIN_MSG_MUOVI: {
+        WinRegione *w = (WinRegione *)buf;
+        int idx;
+        if (meta.len < sizeof(WinRegione)) break;
+        idx = trova_id(w->id);
+        if (idx >= 0 && suo(g_fin[idx].pid, meta.sender_pid)) muovi_chiesto(idx, w->x);
         break;
     }
 

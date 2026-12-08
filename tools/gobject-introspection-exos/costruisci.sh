@@ -112,6 +112,9 @@ costruisci() {
     ninja -C "$B/obj" -j4 > "$B/costruisci.log" 2>&1 || { grep -m10 -B2 -A12 'rror' "$B/costruisci.log"; exit 1; }
     rm -rf "$DEST"
     DESTDIR="$OUT" meson install -C "$B/obj" --no-rebuild > "$B/installa.log" 2>&1 || { tail -20 "$B/installa.log"; exit 1; }
+    # the Python scanners stay home: their giscanner module is not built for
+    # EX-OS (prebuilt cross build), they would only say "No module named"
+    rm -f "$DEST/bin/g-ir-scanner" "$DEST/bin/g-ir-annotation-tool"
     lib_condivisa_sua girepository-1.0 1 "-lgio-2.0 -lgobject-2.0 -lgmodule-2.0 -lglib-2.0 -lffi -lintl"
     local pc="$DEST/lib/pkgconfig/gobject-introspection-1.0.pc" S
     [ -f "$pc" ] || { echo "manca $pc"; exit 1; }

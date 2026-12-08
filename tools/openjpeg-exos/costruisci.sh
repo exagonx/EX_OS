@@ -46,6 +46,8 @@ FINE
     make -C "$B/obj" install DESTDIR="$OUT" > "$B/installa.log" 2>&1 || { tail -20 "$B/installa.log"; exit 1; }
     rm -rf "$DEST/share/man" "$DEST/share/doc"
     lib_condivisa_sua openjp2 7 "-lm"
+    # the CD's copy too (su-cd.sh takes lib/ whole): no .so.2.5.4 on EX-OS
+    sed -i "s|libopenjp2\.so\.$VER|libopenjp2.so.7|g" "$DEST"/lib/cmake/openjpeg-*/*.cmake
     local S c f
     c=$(cd "$DEST/lib/cmake" && ls -d openjpeg-*)
     for S in "$CROSS/$T" "$ALTRO/$T"; do

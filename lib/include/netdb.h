@@ -17,6 +17,7 @@
 #define EXOS_NETDB_H
 
 #include "libc.h"
+#include "netinet/in.h"     /* as glibc (D33) */
 
 /* ! QUI E NON IN libc.h (30 settembre 2026): libc.h e' incluso da tutto, e
  * NO_DATA & c. come macro globali si scontravano con un enum di SpiderMonkey

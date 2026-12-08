@@ -2436,10 +2436,10 @@ index 0000000..d4c78d9
 +#endif /* __GDK_EXWIN_EVENT_SOURCE_H__ */
 diff --git a/gdk/exwin/gdkexwin-server.c b/gdk/exwin/gdkexwin-server.c
 new file mode 100644
-index 0000000..7a5b02f
+index 0000000..1bef978
 --- /dev/null
 +++ b/gdk/exwin/gdkexwin-server.c
-@@ -0,0 +1,1513 @@
+@@ -0,0 +1,1529 @@
 +/* GDK - The GIMP Drawing Kit
 + * gdkexwin-server.c: GDK's windows as windows of ExWin (see
 + * gdkexwin-server.h). The same protocol as Qt's "exwin" platform plugin
@@ -2478,6 +2478,8 @@ index 0000000..7a5b02f
 +#include <poll.h>
 +#include <libc.h>
 +#include <exos/win_proto.h>
++G_STATIC_ASSERT (GDK_EXWIN_LATO_SINISTRA == WIN_LATO_SINISTRA && GDK_EXWIN_LATO_DESTRA == WIN_LATO_DESTRA &&
++                 GDK_EXWIN_LATO_ALTO == WIN_LATO_ALTO && GDK_EXWIN_LATO_BASSO == WIN_LATO_BASSO);
 +#include <exos/kbd_proto.h>
 +
 +/* how long the server may take to answer WIN_MSG_CREA */
@@ -3437,8 +3439,11 @@ index 0000000..7a5b02f
 +    c->stile |= WIN_ST_COMPARSA | WIN_ST_SOPRA | WIN_ST_NO_FUOCO;
 +  else
 +    {
-+      if (!(f->stile & GDK_EXWIN_STILE_NUDA))
-+        c->stile |= WIN_ST_TITOLO | WIN_ST_BORDO | WIN_ST_CHIUDI;
++      /* (voce 168) made WITH the frame even when GTK draws its own: a
++       * window made without a title is not a window for the server (no
++       * taskbar entry, and attesa's box waited for it forever); the frame
++       * goes right after WIN_MSG_CREATA, WIN_TELAIO_NUDO */
++      c->stile |= WIN_ST_TITOLO | WIN_ST_BORDO | WIN_ST_CHIUDI;
 +      if (f->stile & GDK_EXWIN_STILE_RIDIM)
 +        c->stile |= WIN_ST_RIDIM;
 +      if (f->stile & GDK_EXWIN_STILE_MODALE)
@@ -3492,6 +3497,8 @@ index 0000000..7a5b02f
 +  manda (server, WIN_MSG_PASSAGGIO, &on, sizeof (on));
 +  if (!f->temp)
 +    manda (server, WIN_MSG_FUOCO, &on, sizeof (on));
++  if (!f->temp && (f->stile & GDK_EXWIN_STILE_NUDA))
++    manda_regione (server, WIN_MSG_TELAIO, f->sid, WIN_TELAIO_NUDO, 0, 0, 0);
 +  if (f->forma != WIN_PUNT_FRECCIA)
 +    manda_regione (server, WIN_MSG_PUNTATORE, f->sid, f->forma, 0, 0, 0);
 +
@@ -3581,6 +3588,15 @@ index 0000000..7a5b02f
 +{
 +  _gdk_exwin_server_window_set_style (server, id, GDK_EXWIN_STILE_MODALE,
 +                                      modal_hint ? GDK_EXWIN_STILE_MODALE : 0);
++}
++
++void
++_gdk_exwin_server_window_moveresize (GdkExwinServer *server, gint id, guint lati)
++{
++  Finestra *f = trova (server, id);
++
++  if (f && f->sid && !f->temp)
++    manda_regione (server, WIN_MSG_MUOVI, f->sid, lati, 0, 0, 0);
 +}
 +
 +void
@@ -3955,10 +3971,10 @@ index 0000000..7a5b02f
 +}
 diff --git a/gdk/exwin/gdkexwin-server.h b/gdk/exwin/gdkexwin-server.h
 new file mode 100644
-index 0000000..44d32de
+index 0000000..c1e69e7
 --- /dev/null
 +++ b/gdk/exwin/gdkexwin-server.h
-@@ -0,0 +1,140 @@
+@@ -0,0 +1,150 @@
 +/* GDK - The GIMP Drawing Kit
 + * gdkexwin-server.h: GDK's windows as windows of ExWin, the window server
 + * of EX-OS (drivers/wserver/win_proto.h in EX-OS). Made from the Broadway
@@ -3987,6 +4003,11 @@ index 0000000..44d32de
 +
 +/* What a window is for the server: decided before it is shown (the frame
 + * changes while it lives, the rest is chosen at WIN_MSG_CREA) */
++/* the sides for _moveresize: win_proto.h's WIN_LATO_* */
++#define GDK_EXWIN_LATO_SINISTRA    1
++#define GDK_EXWIN_LATO_DESTRA      2
++#define GDK_EXWIN_LATO_ALTO        4
++#define GDK_EXWIN_LATO_BASSO       8
 +#define GDK_EXWIN_STILE_NUDA       (1 << 0)   /* no frame: client side decorations */
 +#define GDK_EXWIN_STILE_RIDIM      (1 << 1)   /* the resize grip */
 +#define GDK_EXWIN_STILE_MODALE     (1 << 2)
@@ -4066,6 +4087,11 @@ index 0000000..44d32de
 +void               _gdk_exwin_server_window_set_title       (GdkExwinServer    *server,
 +                                                             gint               id,
 +                                                             const char        *title);
++/* (voce 168) the server drags the window (lati 0) or the sides
++ * WIN_LATO_* while the left button is down: X11's _NET_WM_MOVERESIZE */
++void               _gdk_exwin_server_window_moveresize       (GdkExwinServer    *server,
++                                                             gint               id,
++                                                             guint              lati);
 +/* GDK_EXWIN_STILE_* bits: `quali` says which ones `valori` sets */
 +void               _gdk_exwin_server_window_set_style       (GdkExwinServer    *server,
 +                                                             gint               id,
@@ -6359,10 +6385,10 @@ index 0000000..4062c90
 +}
 diff --git a/gdk/exwin/gdkwindow-exwin.c b/gdk/exwin/gdkwindow-exwin.c
 new file mode 100644
-index 0000000..374920e
+index 0000000..0ca586a
 --- /dev/null
 +++ b/gdk/exwin/gdkwindow-exwin.c
-@@ -0,0 +1,1742 @@
+@@ -0,0 +1,1763 @@
 +/* GDK - The GIMP Drawing Kit
 + * Copyright (C) 1995-2007 Peter Mattis, Spencer Kimball,
 + * Josh MacDonald, Ryan Lortie
@@ -7896,6 +7922,14 @@ index 0000000..374920e
 +    }
 +}
 +
++/* (voce 168) GDK's edges as the server's sides, WIN_LATO_*: NW, N, NE, W,
++ * E, SW, S, SE in the enum's order */
++static const guint lati_del_bordo[8] = {
++  GDK_EXWIN_LATO_SINISTRA | GDK_EXWIN_LATO_ALTO, GDK_EXWIN_LATO_ALTO, GDK_EXWIN_LATO_DESTRA | GDK_EXWIN_LATO_ALTO,
++  GDK_EXWIN_LATO_SINISTRA, GDK_EXWIN_LATO_DESTRA,
++  GDK_EXWIN_LATO_SINISTRA | GDK_EXWIN_LATO_BASSO, GDK_EXWIN_LATO_BASSO, GDK_EXWIN_LATO_DESTRA | GDK_EXWIN_LATO_BASSO
++};
++
 +static void
 +gdk_exwin_window_begin_resize_drag (GdkWindow     *window,
 +				       GdkWindowEdge  edge,
@@ -7916,6 +7950,14 @@ index 0000000..374920e
 +
 +  if (impl->maximized)
 +    return;
++
++  /* ! THE SERVER DRAGS, NOT US: Broadway's emulation here moved the window
++   * at every motion event GTK saw, and GTK sees none once the pointer is
++   * outside the window (voce 168) */
++  if (edge >= 0 && edge < 8)
++    _gdk_exwin_server_window_moveresize (GDK_EXWIN_DISPLAY (gdk_window_get_display (window))->server,
++                                         impl->id, lati_del_bordo[edge]);
++  return;
 +
 +  mv_resize = get_move_resize_data (gdk_window_get_display (window), TRUE);
 +
@@ -7956,6 +7998,11 @@ index 0000000..374920e
 +
 +  if (impl->maximized)
 +    return;
++
++  /* the server drags, as for begin_resize_drag */
++  _gdk_exwin_server_window_moveresize (GDK_EXWIN_DISPLAY (gdk_window_get_display (window))->server,
++                                       impl->id, 0);
++  return;
 +
 +  mv_resize = get_move_resize_data (gdk_window_get_display (window), TRUE);
 +

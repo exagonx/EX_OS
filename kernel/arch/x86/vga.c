@@ -133,6 +133,7 @@ typedef struct {
      * reverse video (SGR 7), a scrolling region (DECSTBM, ESC[t;br; 0 in
      * reg_basso means down to the last row), a saved cursor (ESC 7 / 8). */
     uint8_t   inverso;
+    uint8_t   lampo;      /* SGR 5: bit 7 of the attribute, whatever ground comes after */
     uint8_t   reg_alto, reg_basso;
     uint8_t   sal_row, sal_col, sal_colore, sal_inverso;
 } Console;
@@ -416,6 +417,12 @@ static const uint8_t ansi_to_vga[8] = {
  * ============================================================================= */
 
 extern const uint8_t font8x16[256 * 16];
+/* ! THE CP437 GLYPHS font8x16 HAS NOT (0.387, voce 167): the double frames,
+ * half blocks, Greek, the PC's glyphs under 32. The console on the
+ * framebuffer drew "OUUI" for a BBS's double frame; text mode had them right
+ * (the card's own glyphs). font8x16 stays as it is: exwin.so draws Latin-1
+ * letters with those slots. tools/font8x16-cp437.py makes the table. */
+#include "font8x16_cp437.h"
 
 #define CELLA_W  8
 #define CELLA_H  16
@@ -468,8 +475,11 @@ static void disegna_cella(uint32_t i, uint16_t cella)
     uint8_t  ch   = (uint8_t)(cella & 0xFF);
     uint8_t  attr = (uint8_t)(cella >> 8);
     uint32_t fg = vga_rgb[attr & 0x0F];
-    uint32_t bg = vga_rgb[(attr >> 4) & 0x07];
-    const uint8_t *g = &font8x16[(uint32_t)ch * CELLA_H];
+    /* bit 7: blink on the VGA text mode, as DOS; drawn here, the bright
+     * background of the BBSes' iCE colours (0.387) */
+    uint32_t bg = vga_rgb[(attr >> 4) & 0x0F];
+    const uint8_t *g = cp437_dove[ch] ? &cp437_glifi[(uint32_t)(cp437_dove[ch] - 1) * CELLA_H]
+                                      : &font8x16[(uint32_t)ch * CELLA_H];
     uint32_t r, b;
 
     for (r = 0; r < CELLA_H; r++) {
@@ -991,8 +1001,8 @@ static void vga_scroll(Console *c)
 
 /* =============================================================================
  * ansi_apply_sgr — Applica i parametri SGR raccolti (ESC[...m) al colore
- * corrente. Supporta i codici standard 0/1/30-37/39/40-47/49 e
- * l'estensione bright 90-97; altri codici (underline ecc.) sono ignorati
+ * corrente. Supporta i codici standard 0/1/30-37/39/40-47/49,
+ * l'estensione bright 90-97 e 100-107, 5/25 come sfondo brillante (0.387); altri codici (underline ecc.) sono ignorati
  * perché non rappresentabili nell'attributo VGA testuale.
  * ============================================================================= */
 static void ansi_apply_sgr(Console *c)
@@ -1006,6 +1016,7 @@ static void ansi_apply_sgr(Console *c)
         fg = VGA_COLOR_WHITE;
         bg = VGA_COLOR_BLACK;
         c->inverso = 0;
+        c->lampo = 0;
     }
 
     for (i = 0; i < c->param_count; i++) {
@@ -1014,6 +1025,7 @@ static void ansi_apply_sgr(Console *c)
             fg = VGA_COLOR_WHITE;
             bg = VGA_COLOR_BLACK;
             c->inverso = 0;
+            c->lampo = 0;
         } else if (p == 1) {
             fg |= 0x08;
         } else if (p == 22) {
@@ -1032,9 +1044,23 @@ static void ansi_apply_sgr(Console *c)
             bg = VGA_COLOR_BLACK;
         } else if (p >= 90 && p <= 97) {
             fg = ansi_to_vga[p - 90] | 0x08;
+        } else if (p >= 100 && p <= 107) {
+            bg = ansi_to_vga[p - 100] | 0x08;
+        } else if (p == 5 || p == 6) {
+            /* ! BLINK IS BIT 7 OF THE ATTRIBUTE, as ANSI.SYS (0.387): it
+             * blinks on the VGA text mode, as on DOS, and the console on
+             * the framebuffer draws it as the bright background of the
+             * BBSes' "iCE colours" (ESC[5;44m, a light blue ground) */
+            c->lampo = 1;
+        } else if (p == 25) {
+            if (c->lampo) bg &= 0x07;
+            c->lampo = 0;
         }
     }
 
+    /* ! AFTER THE LOOP: ESC[5;44m sets the ground after the blink, and the
+     * 44 used to wipe the bit out */
+    if (c->lampo) bg |= 0x08;
     c->colore = vga_make_color(fg, bg);
 }
 
@@ -1304,6 +1330,7 @@ static void putchar_su(Console *c, char ch)
             case 'c':                                       /* RIS */
                 c->colore = vga_make_color(VGA_COLOR_WHITE, VGA_COLOR_BLACK);
                 c->inverso = 0;
+                c->lampo = 0;
                 c->reg_alto = c->reg_basso = 0;
                 erase_cells(c, 0, TOTALE_C);
                 c->row = c->col = 0;

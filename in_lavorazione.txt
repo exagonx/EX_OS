@@ -10641,6 +10641,356 @@ tools/netinst/velocita tolto da netinst.
       17/11, DOPO IL RIAVVIO NELLA 0.343: il telnetd 0.015 dell'avvio, porta
       23, telnet_piu_prova.py 6 su 6.
 
+  DOMANDE CHIUSE IL 7/12/2026 (tolte da domande-per-domani.txt):
+      D28: la 2 c'era gia' da novembre (stat/__exos_stat2/3, ogni libc converte il Stat grezzo del kernel); gcc/cc1/nasm del CD statici con __exos_stat2: il guasto non avviene. Corretto il controllo che lo gridava (abi-bersaglio.c abi_gen_stat_1/2, ricostruisci-bersaglio.sh --verifica).
+      D30: math.h: float_t/double_t da __FLT_EVAL_METHOD__ (64: float/double, 32 come prima), FLT_EVAL_METHOD solo se float.h non l'ha detto; INFINITY/NAN come float.h di GCC. Provato c99..C++20, 32/64, -Werror.
+      D31: .253 aggiornata 0.383->0.385 (6/12) e 0.385->0.386 (7/12, verifiche a posto); repo-update -tutti fatto il 6/12.
+      D32: harfbuzz -Dglib=enabled, [harfbuzz] vuole glib; GTK 4 dall'albero si costruisce a 32 e 64.
+      D33: libc.h: open/creat e socket fuori dalla guardia solo con EXOS_VUOLE_FCNTL/SOCKET; netinet/in.h, netdb.h, arpa/inet.h come glibc. json-c, libarchive, curl, glib ricostruiti a 64 senza errori.
+      D34: GLib cerca in /exos/share quando XDG_DATA_DIRS manca (exos-2.90.2.patch), shared-mime-info nel gruppo glib; tools/glib-exos/prova-dati.sh 2/2 a 32 e 64.
+      D35: tools/exos-esegui (agente in EX-OS, exe_wrapper di meson): prova.sh 5/5 a 32 e 64; usato da gobject-introspection 1.86.0 (6/6 a 32 e 64).
+      D36: .so fatte dal loro sistema di costruzione (lib_condivisa_sua): harfbuzz, zlib, expat, libffi, libpng, pcre2, xz, libjpeg-turbo, libtiff; gtk3 10/10, gtk4 10/10, glade 6/6, prova-gimp 15/15, poppler 10/10 a 32 e 64.
+      D37 (librsvg) fatta a 64 bit, resta nel file per i 32 (Rust a 32, voce 159).
+
+  ORDINE DI LAVORO DELLE DOMANDE CON RISPOSTA (l'utente, 7/12/2026: "ho
+  risposto al file domande-per-domani.txt ma vedo che ad essere elaborate
+  sono poche cose il resto ancora sta li"), dopo la pubblicazione della
+  0.386 e la prova di Glade dal menu (voce 165):
+      0. voce 168: le finestre GTK senza la doppia barra (come su X11).
+      0b. voce 169: l'arresto con conferma, 3 s e Annulla, file aperti.
+      1. D11: controllare in QEMU selezione e doppio clic sulla scrivania
+         (l'utente: "sembra risolto ... se puoi controllare e' meglio").
+      2. D23: __unix__ nel GCC di EX-OS ("si, anche prima se necessario").
+      3. D16 / voce 101: piu' schede di rete (rete0, rete1...), ip.drv con
+         piu' interfacce, DHCP su tutte le schede col cavo (risposta 1).
+      4. D20c: AF_NETLINK nella libc verso ip.drv (risposta B), sopra la 3.
+      5. D20b: le funzioni spente di Exilla/Exbird, nell'ordine audio
+         (cubeb su exsuono), parental controls, sandbox, webrtc,
+         accessibilita'.
+      6. D20a: page cache nel kernel come Linux, MAP_SHARED vero (risposta
+         A); prove con e2fsck a ogni giro.
+      7. D29: OpenJDK 27, JIT a 64 bit e Zero a 32 (risposta 1).
+      Poi GIMP 3.2.8 e la voce 164 (CD a 32 bit a 2,88, tre dischetti).
+      Poi la voce 166 (exirc, client IRC stile mIRC; risposte 7/12).
+
+  167. IL CLIENT TELNET, PER UNIX E PER LE BBS (l'utente, 7/12/2026:
+      "attualmente c'e' il client telnet ma e' abbastanza semplice da essere
+      quasi inutile, puoi implementare le funzioni, cache, connessione ssl,
+      supporto per vecchie BBS, e tutte quelle correzioni che servono per
+      renderlo stabile ed efficiente"). FATTO SUBITO (richiesta diretta).
+      telnet 0.002 in quattro file (bin/telnet/telnet.c, protocollo.c,
+      schermo.c, cifrato.c, telnet.h): termios crudo, poll() e socket della
+      libc al posto di kbd.drv e ip.drv a mano (prima solo sulla console,
+      un giro IPC per ogni tasto); opzioni con RFC 1143 (rifiutava una sola
+      volta), 255 raddoppiato in uscita (prima partiva nudo = IAC), TTYPE a
+      giro (LINUX/ANSI/VT100; ANSI, ANSI-BBS, VT100 con -bbs; prima "EXOS",
+      che nessun server conosce), NAWS con la misura vera e a ogni cambio,
+      BINARY, TIMING-MARK, TSPEED, NEW-ENVIRON USER (-l), modo riga quando
+      il server non fa l'eco (SMTP, MUD); menu di Ctrl+] (chiudi, stato,
+      manda ayt/brk/ip/ao/ec/el/eof/susp/abort/nop, log, baud, bbs, cs,
+      binario, eco, bs, invio); NOP ogni 240 s di silenzio sulle porte
+      telnet; con un tubo manda le righe ed esce dopo -attesa S.
+      SCHERMO: codifica del server riconosciuta al primo byte oltre 127
+      (CP437/UTF-8, -cs), terminale CP437 o UTF-8 (LANG, -terminale), via
+      l'iconv della libc; il cursore seguito dal client: risponde a ESC[6n
+      (le BBS misurano lo schermo con ESC[255;255H ESC[6n) e ESC[c; regole
+      ANSI.SYS con -bbs (ESC[2J torna in alto, ^L pulisce, i glifi sotto il
+      32); grafica DEC (ESC(0, SO/SI) in CP437; BS = ESC[D (quello della
+      console cancella); -baud N, -log FILE; colori e schermo alternativo
+      rimessi a posto all'uscita.
+      TLS (-tls, porta 992) con lib/extls come netupdate: CA di sistema e
+      personali, certificato fatto in casa con impronta e domanda (stesso
+      fidati.txt del browser) o -impronta HEX; biglietti di sessione in
+      ~/.app/telnet/sessioni.dat (0600, uno per uso).
+      CACHE: ~/.app/telnet/indirizzi.txt (se il DNS non risponde si prova
+      l'ultimo indirizzo, e lo dice), rubrica /exos/telnet/rubrica.txt e
+      ~/.app/telnet/rubrica.txt ("nome host [porta] [opzioni]"), -elenco.
+      kbd.drv 0.014: in modo byte Ctrl+[ \ ] 6 - Spazio per posizione del
+      tasto, come la console Linux (Ctrl+] scriveva ']': dal menu non si
+      usciva; sulla tastiera italiana e' il tasto "+").
+      KERNEL 0.387: SGR 5/25 = bit 7 dell'attributo come ANSI.SYS (lampeggia
+      in modo testo VGA come DOS; la console sul framebuffer lo disegna come
+      sfondo brillante, colori iCE: prima il bit si perdeva; tenuto a
+      parte e messo dopo lo sfondo, ESC[5;44m lo cancellava) e 100-107.
+      FONT DELLA CONSOLE SUL FRAMEBUFFER: font8x16.c e' CP437 solo in parte
+      (le cornici doppie, i mezzi blocchi, il greco, i glifi sotto il 32 e
+      lo 0xFF sono lettere Latin-15: una cornice doppia usciva "OUUI"). I 75
+      glifi in kernel/arch/x86/font8x16_cp437.h (tools/font8x16-cp437.py,
+      dai font Fixed di console-setup: FullCyrSlav per primo, Lat15/Uni2/
+      Uni3 fanno le doppie con le linee singole), solo per la console:
+      font8x16.c NON cambia, exwin.so disegna con quelle caselle E/A/O grave
+      (codice_a_cp437 rende il byte Latin-1). Il 0x80-0xA5 ridisegnato a
+      mano il 24/8 non si tocca.
+      PROVATO: tools/prova_telnet_client.sh 25/25 a 32 e a 64 bit (con lo
+      sfondo brillante letto sulla foto dello schermo). La prima prova e'
+      finita sulla Synchronet vera dell'host (porte 2323 e 2324 occupate):
+      ha riconosciuto "ANSI" e la misura; ora la prova usa 24231-24233 e
+      24992 e si ferma se una e' occupata.
+      help telnet, verifica sistema.sh (telnet 0.001, kbd.drv prima della
+      0.014), tools/prova_telnet_client.sh 32/64 con tools/telnet_bbs_prova.py
+      (BBS CP437, Unix UTF-8, porta senza telnet, TLS fatto in casa).
+      ZMODEM (l'utente, 7/12 sera: "implementa anche ZMODEM per scaricare
+      dalle BBS"): bin/telnet/zmodem.c, il ricevitore. L'avvio si riconosce
+      nel flusso ("**" ZDLE "B0"), intestazioni hex/bin16/bin32, sottopacchetti
+      fino a 8 KB, ESCCTL se il server non ha BINARY (CR NUL della NVT); in
+      ~/scaricati (-scarica DIR, "scarica" dal menu; -nozmodem), NOME.parziale
+      ripreso con ZRPOS, stesso nome e misura = ZSKIP, diverso = NOME.1, nome
+      ridotto all'ultima parte e niente file nascosti, ZCOMMAND rifiutato,
+      Ctrl+X/Ctrl+C/Esc = otto CAN; la data del file dal mittente. Guasti
+      trovati col vero sz: il CRC delle intestazioni hex con due zeri in
+      piu' (la forma "aumentata" di lrzsz), il CR LF dopo un'intestazione hex
+      preso per dati (ZSINIT di sz -e), un'intestazione rovinata a ZNAK invece
+      di ZRPOS e la fine di un ZCRCW persa = 10 s di attesa (ora ZRPOS, 4 KB
+      di spazzatura = ZRPOS, 2 s di silenzio dentro un sottopacchetto = rotto).
+      PROVATO: tools/prova_telnet_client.sh 37/37 a 32 e 64 (sz di lrzsz di
+      Debian, scaricato con apt-get download in ~/ex_os/note-telnet/lrzsz,
+      MAI installato; i file riletti con debugfs dall'immagine); fuori da
+      EX-OS con un banco (zmodem.c + sz su socketpair) con un byte rovinato
+      ogni 1,5/3/7 KB: file sempre giusti; con 1 ogni 1,5 KB piu' lento di
+      rz (30-60 s contro 3), con 3-7 KB come rz.
+      INVIO ZMODEM (l'utente, 7/12 sera: "implementa anche l'invio ZMODEM
+      verso la BBS"): stesso zmodem.c, il lato di sz. ZRINIT della BBS ->
+      domanda dei file a schermo (zm_chiedi in telnet.c, "..." per gli
+      spazi) o -invia; "invia FILE..." dal menu manda "rz\r" + ZRQINIT. ZFILE
+      con misura/data/modo/file e byte rimasti, ZRPOS = da li' (rz -r
+      riprende), ZSKIP, ZCRC, ZEOF/ZRINIT, ZFIN/"OO". 1 KB a flusso (ZCRCG),
+      ZCRCQ ogni 4 KB, al piu' 32 KB non confermati, ZCRCW se il ricevitore
+      ha un buffer piccolo. In uscita 0xFF = ZDLE ZRUB1 (mai un IAC), senza
+      BINARY il CR scappato (tutti i controlli solo con ESCCTL del ricevitore:
+      raddoppiavano la linea, e un ZDLE 'J' di ZDATA rovinato in ZDLE 'i'
+      faceva buttare a rz il file intero, "zgethdr returned 361"). Guasti trovati contro il
+      vero rz con byte rovinati (sorgenti di lrzsz in ~/ex_os/note-telnet/
+      lrzsz-src, apt-get source --download-only): 16 pacchetti per giro e 64
+      KB in volo = rz conta un errore ogni 1,4 KB di spazzatura e a 20 si
+      arrende (ora 2 per giro, 32 KB); i ZRPOS che rz ripete per lo stesso
+      punto facevano ripartire ogni volta e dimezzare i blocchi fino a 32
+      byte (ora come sz: ZRPOS sposta e basta, si riparte dopo aver letto
+      tutto quel che e' arrivato; ignorarli per 1 s era peggio); la mancata
+      conferma di un ZCRCW rimandava una testata vuota (ora il pezzo); le
+      nostre intestazioni perse aspettavano i 10 s di rz (ora 4 s); uno ZEOF
+      ripetuto mentre rz aspettava un ZDATA = fermi un minuto (ora un ZACK
+      corto riporta indietro); un ZRINIT ignorato perche' un ZRPOS vecchio ci
+      aveva riportati nei dati: rz 0.12.21 cadeva ("double free detected").
+      Banco fuori da EX-OS: 32 giri su 32 giusti contro rz con un byte
+      rovinato ogni 3 e 7 KB, con e senza BINARY; rz -r riprende.
+      PROVATO: tools/prova_telnet_client.sh 48/48 a 32 e 64 (tre modi di
+      invio verso il vero rz: domanda a schermo con BINARY e un nome con lo
+      spazio, -invia senza BINARY con un file che manca, "invia" dal menu
+      verso una shell finta che avvia rz alla riga "rz").
+      XMODEM E YMODEM (l'utente, 8/12: "procedi se non interferisce con
+      l'altro agente"): bin/telnet/xmodem.c, dal menu - xscarica NOME
+      (CRC, checksum dopo tre 'C', blocchi 128 e 1K), yscarica [g] (YMODEM,
+      YMODEM-G), xinvia [1k] FILE, yinvia FILE...; BINARY chiesto nei due
+      sensi, senza il CR esce CR NUL; i file in -scarica / ~/scaricati,
+      .parziale tolto se si interrompe (non si riprende). Guasto trovato col
+      banco: un SOH rovinato faceva aspettare 10 s (ora il resto si scarta e
+      mezzo secondo di silenzio = NAK); il ciclo di telnet aspetta al piu'
+      200 ms durante un trasferimento. Banco contro sx/sb/rx/rb di lrzsz con
+      un byte rovinato ogni 3 e 7 KB: file giusti (lenti: un errore costa
+      mezzo secondo). PROVATO: prova_telnet_client.sh 63/63 a 32 e 64.
+      ! NON FATTO, da chiedere: START_TLS dentro telnet; IPv6 (tocca ip.drv
+      e libc, l'altra sessione ci lavora)
+      (opzione 46), IPv6 (lo stack non lo ha), la musica ANSI (ESC[M ... ^N).
+
+  166. CLIENT IRC PER EXWIN ALLO STILE DI mIRC (l'utente, 7/12/2026: "mi
+      serve un client IRC per canali gia' esistenti allo stile di MIRC ma
+      per exwin, completo di tutte quelle funzionalita' per operare
+      tranquillamente con le varie opzioni").
+      RISPOSTE DELL'UTENTE (7/12): 1A - dopo l'ordine gia' deciso (dopo
+      GIMP e voce 164); nome exirc; 3A - DCC SEND/GET nella prima
+      versione; 4A - solo alias semplici e azioni automatiche (entrare nei
+      canali, identificarsi, risposte), niente linguaggio stile .mrc.
+      Autore Graziano Falcone <exagonx@hotmail.com> (scritto "Falocne":
+      refuso), licenza GNU GPL 2 o successiva (intestazione in ogni file,
+      Informazioni... nel menu ?, risposta CTCP VERSION); gruppo Internet.
+      Programma nativo exwin/bin/exirc, C su exwin.so, socket
+      della libc, TLS con lib/extls (porta 6697), nessuna libreria di terzi.
+      Come mIRC: elenco server con rete/porta/TLS/nick/nick di riserva/
+      password (PASS, SASL PLAIN, NickServ), connessione automatica e
+      rientro nei canali, piu' server insieme; albero a sinistra (server >
+      canali > privati), una finestra per canale con l'argomento in cima,
+      testo con orario e colori mIRC (^B ^C ^U ^O ^R ^I), elenco utenti a
+      destra con @ % + e tasto destro (Whois, Query, Op/DeOp, Voice, Kick,
+      Ban, Kick+Ban, Ignora, CTCP Ping/Version/Time); Lista canali (/LIST
+      con filtro), modi del canale (+t +n +i +m +k +l +b con la lista dei
+      ban); comandi / (JOIN PART MSG QUERY ME NOTICE NICK TOPIC MODE KICK
+      BAN WHOIS AWAY QUIT RAW...), alias, nick col Tab, storia dei
+      comandi; avvisi su parole chiave e nick (lampeggio in barra), log
+      su disco per canale; ignore, notify (ISON), DCC CHAT e DCC SEND/GET;
+      IRCv3 di base (CAP, server-time, multi-prefix, away-notify,
+      account-notify), UTF-8 con ripiego latin-1 in ingresso; opzioni in
+      ~/.exwin/config/exirc.cfg. Gruppo Internet, icona di cristallo,
+      help, verifica sistema.sh, netupdate; prova tools/prova_irc.sh 32/64
+      con un server IRC locale (ngircd del host), senza reti esterne.
+
+  169. L'ARRESTO CHIEDE CONFERMA E PENSA AI FILE APERTI (l'utente, 7/12/2026,
+      spegnendo la .253 con Glade aperto: "l'arresto se trova applicazioni
+      utente attive con file aperti deve chiedere se deve procedere al
+      salvataggio dei files prima di arrestare, e comunque e' necessaria una
+      conferma e almeno 3 secondi di attesa con un tasto annulla").
+      Oggi (pm, arresta()): Riavvia e Spegni chiedono SUBITO ai programmi
+      di chiudersi (ex_close_others), senza conferma; ognuno poi chiede da
+      se' se salvare (Glade l'ha fatto) e la finestra in basso aspetta.
+      DA FARE: (1) sempre una conferma prima di tutto, "Spegnere?" con il
+      conto alla rovescia di almeno 3 s e Annulla (Invio/Esc); (2) prima di
+      chiedere ai programmi di chiudersi, l'elenco dei programmi
+      dell'utente con file aperti (/proc/PID/fd: file regolari aperti in
+      scrittura, fuori da /proc, /dev, /tmp) e la domanda se salvarli: Si'
+      = ai programmi la richiesta di chiusura e si aspetta che ognuno
+      finisca (i loro "salvare?"), No = si arresta lo stesso, Annulla.
+      RISPOSTE (7/12): conto alla rovescia "Spegnimento tra 3... 2... 1..."
+      con Annulla e "Spegni ora", da solo dopo 3 s; vale anche per Esci
+      (fine sessione) e per reboot/halt da console ("sei sicuro?" 3 s,
+      Ctrl+C annulla; -f e gli script senza domanda).
+      NOTA (8/12): "file aperti" non si puo' sapere dal kernel (/proc/PID/fd
+      da' solo il tipo, nessun percorso) e non servirebbe: Glade, come ogni
+      editor, il progetto non lo tiene aperto, le modifiche non salvate le
+      sa solo il programma. Quindi: con programmi dell'utente aperti la
+      finestra li elenca e chiede "Chiudi i programmi e spegni" (ognuno
+      chiede da se' "salvare?", com'e' successo) / Annulla; senza programmi
+      aperti il conto alla rovescia di 3 s con Annulla e "Spegni ora".
+
+  168. LE FINESTRE GTK COME FINESTRE DI EXWIN (l'utente, 7/12/2026: "gtk4-demo
+      sembra una finestra della shell con all'interno una finestra gtk, e'
+      possibile implementare le toolkit di exos per far si che le finestre
+      e gli strumenti gtk operano come finestre native?"). Oggi il backend
+      GDK exwin (nato da Broadway) obbliga GTK alle decorazioni sue (CSD):
+      la cornice blu di ExWin e dentro la barra di GTK con _ [] X e il
+      margine d'ombra. SCELTA "Come su X11": una finestra con headerbar
+      (gtk_window_set_titlebar: GTK4 demo, Glade) nasce SENZA cornice
+      ExWin; il server impara a trascinarla e ridimensionarla quando GTK lo
+      chiede (messaggio nuovo, come _NET_WM_MOVERESIZE: gdk_toplevel_begin_
+      move/resize e GDK3 begin_move_drag/begin_resize_drag), riduci e
+      ingrandisci passano dal server, niente ombre (non composito); le
+      finestre senza headerbar (dialoghi, programmi classici) tengono la
+      cornice ExWin. GTK3 e GTK4. ASPETTO: resta Adwaita, l'utente:
+      "Restare Adwaita come design non e' un contro, deve distinguersi
+      dalle finestre fatte con il toolkit di exwin come avviene con qt".
+      Prove: tools/gtk3-exos/prova.sh e gtk4-exos/prova.sh (una barra sola,
+      trascinare la headerbar sposta la finestra, i bordi la ridimensionano,
+      _ e [] funzionano, la barra delle applicazioni la mostra), poi
+      prova_sviluppo.sh. Ordine: subito dopo la pubblicazione del 7/12.
+
+  165. IL GRUPPO SVILUPPO NEL MENU AVVIO (l'utente, 7/12/2026:
+      "Attualmente EX-IDE e' su Strumenti bisogna creare il gruppo
+      Sviluppo e spostare EX-IDE li dentro, su sviluppo ci andra' anche
+      Glade, e i due GTK3-demo e GTK4-demo"). exwin/lib/applicazioni.cfg:
+      <submenu=Sviluppo> con EX-IDE (netupdate -check lo sposta: la fusione
+      del menu riconosce il programma); strumenti.txt: menu = Sviluppo/...
+      in [glade], [gtk3], [gtk4] (partono senza lanciatore: GLib cerca in
+      /exos/share (D34), il caricatore in /exos/lib, fontconfig ha la sua
+      configurazione di riserva con /exwin/font); le icone dalle loro
+      (tools/{glade,gtk3,gtk4}-exos/icone, png2ico.py), copiate da
+      su-cd.sh; prova_menu_passaggio.sh: sotto Terminale ora Prova font;
+      help, verifica sistema.sh.
+      GUASTO TROVATO dalla prova col clic vero (tools/prova_sviluppo.sh:
+      netupdate -install:glade/gtk4 su un disco installato, poi Avvio >
+      Sviluppo > ...): GTK4 demo parte, Glade e GTK3 demo abort() con
+      "Couldn't recognize the image file format ... plus.png". Riprodotto
+      sulla .253: gio info su un PNG = application/octet-stream, con
+      XDG_DATA_DIRS=/exos/share = image/png. GLib ha DUE elenchi di
+      cartelle: la D34 aveva corretto g_get_system_data_dirs (gutils.c),
+      ma g_content_type_guess legge quello di xdgmime (xdgmime.c, di serie
+      /usr/local/share:/usr/share) finche' nessuno chiede prima le
+      cartelle a GIO. exos-2.90.2.patch: anche xdgmime.c dice /exos/share/;
+      tools/glib-exos/prova-dati.sh ora indovina il tipo di un PNG senza
+      variabili (con mime.cache su un ramdisk montato in /exos/share: la
+      radice del CD e' in sola lettura): con la GLib vecchia NO, con la
+      nuova 3/3 a 32 e 64. Help [glade gtk3-demo png ...], verifica
+      sistema.sh (gio info su un PNG di GTK 3 o Glade).
+      SULLA .253 (7/12 sera, prima di riavviare sul kernel nuovo): Glade
+      dal menu "si e' bloccato alla creazione della finestra", ma era vivo:
+      all'arresto e' comparso il suo "salvare il progetto?". Quindi la
+      finestra principale non si e' disegnata, i dialoghi si'. In QEMU a 1
+      processore si apre: prova con SV_CPU=4, poi sulla .253 con
+      GDK_EXWIN_DEBUG=1 e cattura.
+
+  164. L'AVVIO A 2,88 MB: CD CON EMULAZIONE 2,88 E TRE DISCHETTI (l'utente,
+      7/12/2026, quando il CD a 64 bit non si costruiva piu' - loader,
+      kernel 0.386 e RDBOOT.LZ4 sforavano l'1,44 di 2 KB: "ci sono format
+      come il DMF 1,7MB ma i BIOS di default supportano floppy da 3,5" da
+      720, 1.44, 2.88 MB quindi il 2.88 e' idoneo per la partenza da cdrom
+      con emulazione floppy mentre l'avvio da floppy sara' un set di 3
+      floppy che andranno a caricare l'immagine distribuita come unico
+      ramdisk da 2.88").
+      FATTO 7/12 per il CD a 64 bit: tools/mkiso.py prende 1,2/1,44/2,88 MB
+      (tipo El Torito dalla misura), Makefile assembla stage1-cd.bin e
+      stage2-cd.bin con DISCHETTO=288, tools/mkiso64.sh formatta come
+      mkchiave.sh. DA FARE: il CD a 32 bit (dist/floppy.img 1,44 con 39 KB
+      liberi: sforera' presto) con la sua immagine da 2,88; poi i tre
+      dischetti da 1,44 che caricano in RAM l'immagine da 2,88 (Stage 2 che
+      chiede il dischetto successivo). Provare su QEMU, VirtualBox e la
+      .253 prima di pubblicare.
+
+  163. I SERVIZI NELLA SCHERMATA DI LOGIN (l'utente, 7/12/2026: "nella
+      schermata di login estendi con un ulteriore rettangolino dove mostra
+      i servizi avviati e il numero di utenti connessi su quale servizio se
+      mariadb, apache, o telnetd"). FATTA 7/12/2026: accesso 0.004,
+      tools/prova_servizi.sh 7 su 7 a 32 e 64 bit (telnetd 23 "0 connessi",
+      poi una connessione dall'ospite e "1 connesso"); help servizi,
+      verifica sistema.sh (accesso prima della 0.004). Due inciampi della
+      prova, non del programma: il disco installato ha la e1000 scritta da
+      hwconfig (con una ne2k la rete non parte) e telnetd -auto vuole
+      "avvio = login", non "si"; la foto a ora fissa arrivava prima della
+      connessione: ora aspetta la riga "N connessi" di accesso.
+      Primo esame: exwin/bin/accesso disegna il login; i dati ci sono gia'
+      in ip.drv, IP_MSG_TCP_TABELLA (ip_proto.h, quella di ipcfg -tcp):
+      ogni presa TCP con stato, porte, l'altro capo e il PID proprietario.
+      Servizio = presa in ascolto (porta + nome del programma del PID);
+      connessi = prese APERTE sulla stessa porta locale. Domande
+      all'utente, RISPOSTE (7/12): (a) TUTTI i programmi in ascolto, col
+      nome e la porta (non solo i tre); (b) SOLO IL NUMERO di connessi per
+      servizio, niente nomi: "poi ci sara' un app a parte che mostrera' gli
+      utenti connessi autenticati ma e' una cosa che solo dopo il login
+      puo' essere vista" (voce futura); (c) visibile sempre, spegnibile da
+      un file di configurazione. (d) come contare, l'utente: "sarebbe
+      sufficiente un monitor che controlla le porte attive e in base alla
+      porta stipula quante connessioni richiedono quella porta": le prese
+      in ascolto danno i servizi, le prese APERTE con quella porta locale
+      il numero; IP_MSG_TCP_TABELLA a intervalli (ogni 2 s), nessun
+      cambio a telnetd, MariaDB o Apache.
+
+  162. IL MOUSE A SCATTI SOTTO CARICO (l'utente, 7/12/2026: "quando avvio
+      una applicazione o questa e' sotto carico tutto il resto
+      dell'interfaccia compreso il mouse inizia a muoversi a scatti ...
+      stessi sintomi anche su VirtualBox e macchina reale 253"; scelta
+      "vai procedi 1 2 e 3": misura, cambio subito, spinta).
+      ANALISI: IRQ12 -> kbd.drv (PRIO_HIGH) -> ipc_send -> wserver
+      (PRIO_NORMAL da agosto, non e' piu' un .drv) -> puntatore disegnato
+      da wserver. (1) chi viene svegliato va solo in coda: il processore
+      cambia a fine quanto (4 tick = 40 ms), anche per kbd.drv; (2)
+      wserver aspetta dietro a ogni filo pronto del programma che carica,
+      40 ms ciascuno; (3) il lucchetto unico del kernel con molte chiamate
+      di sistema: da misurare.
+      MISURA (tools/prova_latenza.sh, tools/prove/latenzaprova.c): S alta
+      priorita' come kbd.drv, R normale come wserver. Prima, QEMU 4 cpu 64
+      bit con 4 programmi che calcolano: S->R p50 15 ms, max 40; totale
+      p50 35 ms, max 60 (a vuoto 5 us). .253 con 0.385: S->R p99 7,8 ms.
+      GUASTO TROVATO MISURANDO: kill -9 (e Ctrl+C, Termina di risorse) non
+      ferma un programma che calcola senza chiamare il kernel: syscall.c
+      lo dichiarava. Sulla .253 otto programmi immortali, telnet muto:
+      reset a mano (7/12).
+      FATTO nel kernel 0.386 (sched.c): batte, c_e_migliore, sveglia_nota,
+      Process.spinta e .cambia; sched_pick_next prima chi ha spinta;
+      sched_battito_comune cambia quando uno migliore e' pronto;
+      sched_uscita_ring3 (da bkl_esci) = da_finire, kill a chi calcola,
+      cambio subito. PRONTO_MAX (10 tick): chi e' pronto da 100 ms passa
+      davanti a tutti - senza, a 1 cpu, tre programmi che leggono il disco
+      si svegliavano sempre con la spinta e il quarto restava pronto per
+      sempre (SIGKILL inutile per 15 s).
+      PROVATO 7/12 (tools/prova_latenza.sh, 4 programmi di carico, QEMU):
+      64 bit 4 cpu, calcolo: S->R p50 4 us max 2,3 ms (prima 15 ms / 40
+      ms), totale = il sonno di S (10 ms) come a vuoto; 64 1 cpu, 32 1 cpu,
+      32 4 cpu uguali; tutti i programmi muoiono al SIGKILL. RESTA la
+      causa 3: 4 programmi che fanno chiamate su 4 cpu, S->R p99 21-23 ms
+      (lucchetto unico del kernel) - voce a parte. Poi la .253 (l'utente:
+      "procedi poi sulla 253 con la prova").
+      VERIFICATA 7/12/2026 sulla .253 (0.386 via netupdate, 2227 file):
+      calcolo S->R p99 39 us (era 7,8 ms con la 0.385), SIGKILL termina
+      chi calcola; l'utente: "Si adesso anche con piu programmi attivi non
+      da piu segno di rallentamento". Resta il lucchetto unico (chiamate,
+      p99 20 ms): voce a parte, da aprire.
+
   161. JAVA (l'utente, 5/12/2026: "mi servira' anche il porting di JAVA e'
       possibile ?"). Si': OpenJDK, l'ultima versione pubblicata (da
       verificare quando si clona). Prima idea: HotSpot vuole un port di

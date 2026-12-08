@@ -372,6 +372,7 @@ void syscall_init(void)
     syscall_table[SYS_UNIX_PRESA]     = sys_unix_presa;     /* 0.382 */
     syscall_table[SYS_TRACCIA]        = sys_traccia;        /* 0.382 */
     syscall_table[SYS_COLLEGAMENTO]   = sys_collegamento;   /* 0.382 */
+    syscall_table[SYS_EVENTFD]        = sys_eventfd;        /* 0.386 */
     syscall_table[SYS_CONSOLE_CTRLC]  = sys_console_ctrlc;
     syscall_table[SYS_CONSOLE_PRONTO] = sys_console_pronto;
 

@@ -82,8 +82,9 @@ PY
 # 1. JPEG 2000 made and read back in EX-OS
 ( cd "$D" && $E "$O/bin/opj_compress" -i verde.ppm -o verde.jp2 > opj.log 2>&1 && \
   $E "$O/bin/opj_decompress" -i verde.jp2 -o ritorno.ppm >> opj.log 2>&1 )
-[ -s "$D/verde.jp2" ] && cmp -s "$D/verde.ppm" "$D/ritorno.ppm" \
-    && si "opj_compress e opj_decompress: JPEG 2000 di $(stat -c %s "$D/verde.jp2") byte, ritorno uguale byte per byte" \
+# the pixels only: opj_decompress writes "# OpenJPEG-2.5.4" in the header
+[ -s "$D/verde.jp2" ] && cmp -s <(tail -c 12288 "$D/verde.ppm") <(tail -c 12288 "$D/ritorno.ppm") \
+    && si "opj_compress e opj_decompress: JPEG 2000 di $(stat -c %s "$D/verde.jp2") byte, pixel uguali byte per byte" \
     || no "OpenJPEG (vedi $D/opj.log)"
 # the PDF holding it
 python3 - "$D" <<'PY'

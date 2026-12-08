@@ -13,7 +13,7 @@
 #
 # ExWin from the CD (800x600), then with the mouse, photographing each step:
 #   1  "Avvio": the menu, with the groups Applicazioni, Internet, Strumenti,
-#      Multimedia, Giochi and their icons, and no "Applicazioni..." below
+#      Sviluppo, Multimedia, Giochi and their icons, and no "Applicazioni..." below
 #      the line;
 #   2  "Applicazioni...": the group opens beside it (File manager, Archivi,
 #      Calctor, Pennello, Immagini);
@@ -30,7 +30,8 @@
 # looking at them:
 # they stay as PNG in cross_build/<machine>/prova-menu-avvio<64>/.
 # Coordinates for 800x600 (the CD) and the menu of exwin/lib/applicazioni.txt
-# (5 groups, no loose entries): the menu starts at y = 600 - 28 - 278 - 2.
+# (6 groups since Sviluppo, 7/12/2026; no loose entries): the menu starts
+# at y = 600 - 28 - 302 - 2.
 # =============================================================================
 cd "$(dirname "$0")/.." || exit 1
 MACCHINA="${MACCHINA:-$(hostname | tr 'A-Z' 'a-z')}"
@@ -58,7 +59,7 @@ passi_a() {
 casa() { for i in 1 2 3 4 5; do echo "mon:mouse_move -600 -600@0"; done; }
 clic() { casa; passi_a "$1" "$2"; echo "mon:mouse_button 1;mouse_button 0@${3:-3}"; }
 
-AVVIO="37 586"; APPLICAZIONI="100 307"; CALCTOR="300 359"; IMPOSTAZIONI="100 457"
+AVVIO="37 586"; APPLICAZIONI="100 283"; CALCTOR="300 335"; IMPOSTAZIONI="100 457"
 {
     echo "exwin@14"; echo "key:alt-f5@3"
     clic $AVVIO;               echo "foto:$T/1-menu.ppm@1"
@@ -108,11 +109,11 @@ if calc != aperto:
 else:
     print("  [NO] dopo Calctor il menu e' ancora li' (%s)" % calc)
 # the icon of «Applicazioni» (blue): in the square button on the left of the
-# row (x 8-30, menu at x 4, row at y 296-318), there with the box ticked,
+# row (x 8-30, menu at x 4, row at y 272-294), there with the box ticked,
 # gone without; the name is black beside it, outside the button
 def blu(n):
     c = 0
-    for y in range(302, 313):
+    for y in range(278, 289):
         for x in range(10, 29):
             p = px(n, x, y); r, g, b = int(p[0:2], 16), int(p[2:4], 16), int(p[4:6], 16)
             if b > r + 60: c += 1
@@ -126,7 +127,7 @@ try:
 except Exception as e:
     print("  [NO] manca la fotografia senza icone (%s)" % e)
 # the triangle of a group: dark pixels at the end of «Applicazioni»'s row
-# (x 206-214, y 303-311); none at the end of «Esci» (fixed entries start at
+# (x 206-214, y 279-287); none at the end of «Esci» (fixed entries start at
 # 292 + 10, Esci is the fourth: y 494-516)
 def scuri(n, y0):
     c = 0
@@ -136,7 +137,7 @@ def scuri(n, y0):
             if int(p[0:2], 16) + int(p[2:4], 16) + int(p[4:6], 16) < 200: c += 1
     return c
 try:
-    g, e = scuri("1-menu", 303), scuri("1-menu", 501)
+    g, e = scuri("1-menu", 279), scuri("1-menu", 501)
     if g >= 10 and e == 0:
         print("  [OK] il triangolino del gruppo (%d pixel), nessuno su Esci" % g); ok += 1
     else:

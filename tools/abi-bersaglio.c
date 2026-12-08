@@ -99,6 +99,14 @@ CAMPO(stat_atime,       struct stat, st_atime)
 CAMPO(stat_mtime,       struct stat, st_mtime)
 CAMPO(stat_ctime,       struct stat, st_ctime)
 CAMPO(stat_rdev,        struct stat, st_rdev)
+/* ! THE SIZES THE OLDER stat NAMES STILL FILL (D28, December 2026): struct
+ * stat grows only at the end, and every generation keeps its own name in
+ * the libc (stat, __exos_stat2, __exos_stat3: the end of lib/libc.c), which
+ * copies only what that generation had. A binary built with one of these
+ * sizes is safe however big struct stat gets: --verifica says so instead of
+ * "rebuild everything". A new generation adds its line here. */
+char abi_gen_stat_1[offsetof(struct stat, st_rdev)];   /* stat (before 7/11) */
+char abi_gen_stat_2[offsetof(struct stat, st_atim)];   /* __exos_stat2 (7-18/11) */
 
 DIM(timeval,            struct timeval)
 CAMPO(timeval_sec,      struct timeval, tv_sec)

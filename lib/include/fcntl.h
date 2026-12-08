@@ -24,6 +24,7 @@
 #ifndef EXOS_FCNTL_H
 #define EXOS_FCNTL_H
 
+#define EXOS_VUOLE_FCNTL    /* open, creat: see the end of libc.h */
 #include "libc.h"
 
 #define O_BINARY    0

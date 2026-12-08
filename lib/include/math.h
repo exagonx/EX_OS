@@ -67,8 +67,10 @@ extern "C" {
 #define HUGE_VAL    (__builtin_huge_val())
 #define HUGE_VALF   (__builtin_huge_valf())
 #define HUGE_VALL   (__builtin_huge_vall())
-#define INFINITY    (__builtin_inff())
-#define NAN         (__builtin_nanf(""))
+/* spelled as GCC's float.h (C23 defines them there too): a redefinition
+ * is quiet only with the same tokens AND the same spaces between them */
+#define INFINITY    (__builtin_inff ())
+#define NAN         (__builtin_nanf (""))
 
 /* Classificazione: le fa il compilatore, che sa com'e' fatto un double sul
  * bersaglio meglio di qualunque funzione. */
@@ -138,15 +140,28 @@ int finitel(long double x);
 #define islessgreater(x, y)  __builtin_islessgreater((x), (y))
 #define isunordered(x, y)    __builtin_isunordered((x), (y))
 
-/* Il tipo con cui l'x87 fa i conti internamente: `float_t` e `double_t`
- * sono entrambi `long double` perche' i registri dell'x87 sono a 80 bit e
- * un calcolo intermedio ci passa comunque. Dirlo e' piu' onesto che
- * dichiararli `float` e `double`, che darebbe l'idea di
- * un'approssimazione che non avviene. Servono anche loro al configure
- * della libstdc++ (FLT_EVAL_METHOD). */
-#define FLT_EVAL_METHOD 2
+/* float_t and double_t: the type the compiler really computes in (D30,
+ * December 2026). At 32 bit (pentium-mmx) GCC computes on the x87, 80 bits:
+ * __FLT_EVAL_METHOD__ 2, both long double. At 64 bit it computes with SSE,
+ * float in float and double in double: 0. math.h said 2 everywhere, so at
+ * 64 bit every file with float.h too got "FLT_EVAL_METHOD redefined" (GLib
+ * dozens of times) and a program choosing its precision from it believed
+ * in 80-bit intermediates it does not have. FLT_EVAL_METHOD is float.h's
+ * (GCC's, the same value): here only if nobody said it, for libstdc++'s
+ * configure. */
+#ifndef FLT_EVAL_METHOD
+#define FLT_EVAL_METHOD __FLT_EVAL_METHOD__
+#endif
+#if __FLT_EVAL_METHOD__ == 0
+typedef float  float_t;
+typedef double double_t;
+#elif __FLT_EVAL_METHOD__ == 1
+typedef double float_t;
+typedef double double_t;
+#else
 typedef long double float_t;
 typedef long double double_t;
+#endif
 
 /* =============================================================================
  * Le tre che stanno nella LIBC, non in libm: si usano senza -lm.

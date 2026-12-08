@@ -10,7 +10,7 @@
 #   2  the pointer on Internet, then on Giochi: that row has the colour, the
 #      first one no longer;
 #   3  Strumenti opened by a click, the pointer on Terminale in the side
-#      list: Terminale lit; then the down arrow: EX-IDE lit (the arrows go on
+#      list: Terminale lit; then the down arrow: Prova font lit (the arrows go on
 #      from where the pointer is).
 #
 #     bash tools/prova_menu_passaggio.sh [32|64] [dir]
@@ -86,19 +86,19 @@ try:
         POSTI[t] = dove(f1, t)
     POSTI["Applicazioni"] = dove(apri("2-internet"), "Applicazioni")
     POSTI["Terminale"] = dove(apri("5-freccia"), "Terminale")
-    POSTI["EX-IDE"] = dove(apri("4-terminale"), "EX-IDE")
-    # the pointer sits on Terminale in both photos: one row (24) above EX-IDE
-    if POSTI["Terminale"] is None and POSTI["EX-IDE"]:
-        POSTI["Terminale"] = (POSTI["EX-IDE"][0], POSTI["EX-IDE"][1] - 24)
+    POSTI["Prova font"] = dove(apri("4-terminale"), "Prova font")
+    # the pointer sits on Terminale in both photos: one row (24) above Prova font
+    if POSTI["Terminale"] is None and POSTI["Prova font"]:
+        POSTI["Terminale"] = (POSTI["Prova font"][0], POSTI["Prova font"][1] - 24)
     # ! AND OFTEN OVER BOTH WORDS (3 December 2026: neither was read, two
     # [NO] for a menu that did the right thing): ExEditor, the row above,
-    # is never under the pointer - Terminale is one row below it, EX-IDE two
+    # is never under the pointer - Terminale is one row below it, Prova font two
     ed = dove(apri("4-terminale"), "ExEditor") or dove(apri("5-freccia"), "ExEditor")
     if ed:
         if POSTI["Terminale"] is None:
             POSTI["Terminale"] = (ed[0], ed[1] + 24)
-        if POSTI["EX-IDE"] is None:
-            POSTI["EX-IDE"] = (ed[0], ed[1] + 48)
+        if POSTI["Prova font"] is None:
+            POSTI["Prova font"] = (ed[0], ed[1] + 48)
     print("  posti: %s" % POSTI)
     acceso = colori(f1, "Applicazioni")
     spento = colori(f1, "Internet")
@@ -113,8 +113,8 @@ try:
     f4 = apri("4-terminale")
     si(colori(f4, "Terminale") == acceso, "nell'elenco di Strumenti il puntatore accende Terminale")
     f5 = apri("5-freccia")
-    si(colori(f5, "EX-IDE") == acceso and colori(f5, "Terminale") != acceso,
-       "la freccia giu' riparte da li': EX-IDE")
+    si(colori(f5, "Prova font") == acceso and colori(f5, "Terminale") != acceso,
+       "la freccia giu' riparte da li': Prova font")
 except Exception as e:
     print("  [NO] %s" % e); esito = 1
 sys.exit(esito)

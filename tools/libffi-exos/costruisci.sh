@@ -32,10 +32,15 @@ costruisci() {
     lib_per "$1"
     lib_sorgente
     lib_config_sub
+    # ! THE .so IS THE PACKAGE'S OWN (D36, December 2026): libtool links it
+    # with upstream's version script; rebuilt from the .a with lib_condivisa
+    # it exported every internal symbol. lib_libtool_exos: libtool learns
+    # that EX-OS makes shared objects.
+    lib_libtool_exos "$SRC/configure"
     mkdir -p "$B/obj"
     ( cd "$B/obj" && "$SRC/configure" --host=$T --build="$("$SRC/config.guess")" \
         --prefix=/exos CC=$CC AR=$AR RANLIB=$RANLIB CFLAGS="$CFLAGS" \
-        --disable-shared --enable-static --disable-docs --disable-multi-os-directory ) \
+        --enable-shared --enable-static --disable-docs --disable-multi-os-directory ) \
         > "$B/configura.log" 2>&1 || { tail -20 "$B/configura.log"; exit 1; }
     make -C "$B/obj" -j4 > "$B/costruisci.log" 2>&1 || { grep -m10 -B2 -A5 'rror' "$B/costruisci.log"; exit 1; }
     make -C "$B/obj" install DESTDIR="$OUT" > "$B/installa.log" 2>&1 || { tail -20 "$B/installa.log"; exit 1; }
@@ -44,7 +49,7 @@ costruisci() {
     mkdir -p "$B/pc"
     mv "$DEST/lib/pkgconfig/libffi.pc" "$B/pc/" 2>/dev/null
     rm -rf "$DEST/lib/pkgconfig"
-    lib_condivisa ffi 8
+    lib_condivisa_sua ffi 8
     mkdir -p "$DEST/lib/pkgconfig"
     printf 'prefix=%s\nlibdir=${prefix}/lib\nincludedir=${prefix}/include\nName: libffi\nDescription: Library supporting Foreign Function Interfaces (EX-OS)\nVersion: %s\nLibs: -L${libdir} -lffi\nCflags: -I${includedir}\n' \
         "$CROSS/$T" "$VER" > "$DEST/lib/pkgconfig/libffi.pc"

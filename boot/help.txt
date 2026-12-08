@@ -322,6 +322,32 @@ resta in grafica a 100x37 caratteri; per il testo vero: svga.drv testo).
 Se lo schermo resta in testo con logo = 1, /boot/stage2.bin e' di prima
 del logo: netupdate -check -yes e riavvio.
 
+[servizi accesso grafico porte connessi telnetd mariadb apache]
+accesso: il riquadro dei servizi (accesso 0.004, 7/12/2026)
+
+In alto a sinistra della finestra dell'accesso un riquadro "Servizi" dice
+quali programmi sono in ascolto in rete e quante connessioni ha ciascuno,
+per porta: "telnetd  23  1 connesso", "mariadbd  3306  0 connessi",
+"httpd  80  2 connessi". Si aggiorna ogni due secondi da ip.drv. Conta le
+connessioni aperte, non dice chi: gli utenti si vedono dopo l'accesso.
+"rete non attiva": ip.drv non risponde (ipcfg, poi netdetect -c e dhcp).
+"nessun servizio in ascolto": la rete c'e', nessun server e' acceso.
+Per toglierlo:  servizi = 0  in /boot/accesso.cfg (servizi = 1 lo rimette).
+
+[glade gtk3-demo png immagine formato abort sviluppo gio tipo]
+Glade o GTK3 demo dal menu Sviluppo si chiudono subito (GLib, 7/12/2026)
+
+Sulla seriale: "Unable to load image (Couldn't recognize the image file
+format for file .../plus.png)" e poi abort(). GLib riconosce il tipo dei
+file con la base dati di shared-mime-info, in /exos/share/mime; fino alla
+GLib del 7/12/2026 una delle sue due liste di cartelle cercava ancora in
+/usr/share, che su EX-OS non c'e', e ogni PNG risultava
+"application/octet-stream". GTK 4 non ne soffre: i PNG li legge da se'.
+Prova:  /exos/bin/gio info -a standard::content-type <un file .png>
+deve dire image/png. Rimedio: netupdate -check -yes (porta la GLib
+nuova). Nel frattempo, prima di lanciarli da una console:
+  export XDG_DATA_DIRS=/exos/share
+
 [xhci tastiera usb 3 driver mancante installazione wserver hwconfig]
 Dopo l'installazione manca un driver che sul CD c'e' (xhci.drv)
 
@@ -1902,6 +1928,9 @@ Impostazioni, scheda Scrivania, "Icone accanto alle voci del menu".
 
 IL MENU DI AVVIO E' CAMBIATO DOPO netupdate: dal 7/11/2026 i programmi
 stanno in gruppi (Applicazioni, Internet, Strumenti, Multimedia, Giochi).
+Dal 7/12/2026 c'e' anche Sviluppo: EX-IDE vi passa da Strumenti con il
+primo netupdate -check; Glade, GTK3 demo e GTK4 demo vi entrano quando si
+installano (netupdate -install:glade, -install:gtk3, -install:gtk4).
 Le voci aggiunte a mano restano, in fondo (netupdate 0.046). Una voce
 aggiunta a mano a un programma che non c'e' piu' sul disco non torna.
 Per aggiungere e togliere voci: Impostazioni, scheda Sistema,
@@ -2293,14 +2322,73 @@ il nome di un host in indirizzo, e viceversa
   host esempio.it
 
 [telnet]
-apre una sessione su un host
+apre una sessione su un host: server Unix, BBS, MUD
 
   telnet 10.0.2.2
   telnet host 2323                 su una porta diversa
+  telnet -bbs bbs.esempio.it       una BBS: CP437, ANSI.SYS, Backspace ^H
+  telnet -tls bbs.esempio.it       cifrato (telnets, porta 992)
+  telnet -baud 2400 -bbs host      le animazioni ANSI al ritmo di un modem
+  telnet -log sessione.ans host    cattura quel che arriva
+  telnet -scarica /disco/bbs host  dove vanno i file ZMODEM (~/scaricati)
+  telnet -invia "a.zip b.txt" host i file da mandare quando la BBS li chiede
+  telnet nome                      una voce della rubrica
+  telnet -elenco                   rubrica e indirizzi ricordati
+  telnet -h                        tutte le opzioni
 
-Se la macchina dall'altra parte si riavvia o il server muore, ip.drv dalla
-0.020 chiude la connessione da solo e il client esce. Con una macchina vecchia
-(ip.drv 0.019 o prima) il client resta fermo sul prompt: Ctrl+] e poi quit.
+Ctrl+] apre il menu: chiudi, stato, manda ayt|brk|ip|..., log, baud, bbs,
+cs, binario, eco (aiuto le elenca). Su una tastiera italiana Ctrl+] e' il
+tasto "+" (serve kbd.drv 0.014; con -e ^A un altro tasto).
+
+Funziona ovunque ci sia un terminale: console, terminale di ExWin, una
+sessione telnet o ssh; con un tubo (telnet host 25 < righe.txt) manda le
+righe ed esce dopo 5 s di silenzio (-attesa S).
+
+La codifica del server si riconosce al primo carattere oltre il 127: CP437
+per le BBS, UTF-8 per Unix (-cs per imporla). Le BBS chiedono ESC[6n per
+sapere se il terminale e' ANSI: risponde il client, che segue il cursore.
+
+Con -tls il certificato si verifica sempre. Uno fatto in casa (molte BBS) fa
+vedere l'impronta SHA-256 e chiede se fidarsi: la scelta va in
+~/.app/exhttp/fidati.txt, lo stesso file del browser. Le sessioni TLS si
+riprendono (~/.app/telnet/sessioni.dat): la seconda volta niente catena da
+verificare.
+
+Rubrica: /exos/telnet/rubrica.txt e ~/.app/telnet/rubrica.txt, una riga
+"nome host [porta] [opzioni]", per esempio
+  miabbs  bbs.esempio.it  23  -bbs -baud 9600
+Se il DNS non risponde si prova l'indirizzo dell'ultima volta
+(~/.app/telnet/indirizzi.txt), e lo dice.
+
+ZMODEM: quando la BBS manda un file (il suo comando di download, o sz) il
+client se ne accorge da solo e lo scarica in ~/scaricati (-scarica CARTELLA,
+o "scarica CARTELLA" dal menu). Ctrl+X, Ctrl+C o Esc lo fermano: il pezzo
+resta come NOME.parziale e la volta dopo si riprende da li'. Un file con lo
+stesso nome e la stessa misura si salta, uno diverso diventa NOME.1. Solo la
+parte finale del nome (niente cartelle della BBS, niente file nascosti) e mai
+comandi eseguiti. -nozmodem (o "zmodem no") lascia passare tutto a schermo.
+
+Invio verso la BBS (upload): quando la BBS si mette a ricevere (il suo
+comando di upload, o rz) il client chiede quali file mandare; "..." per un
+nome con gli spazi, Invio da solo annulla. Con -invia "FILE FILE" li ha gia'
+e non chiede. Dal menu "invia FILE..." manda "rz" e parte da solo: su un
+host Unix avvia rz come fa sz. Ctrl+X ferma anche l'invio.
+
+XMODEM e YMODEM, per le BBS che non sanno ZMODEM: non partono da soli. Si
+sceglie il protocollo sulla BBS, poi dal menu (Ctrl+]):
+  xscarica NOME       XMODEM (CRC, o checksum se la BBS e' vecchia; anche 1K):
+                      XMODEM non dice il nome ne' la misura, il file tiene i
+                      SUB (1Ah) che riempiono l'ultimo blocco
+  yscarica            YMODEM: nomi, misure e date arrivano con i file
+  yscarica g          YMODEM-G: senza conferme, il piu' veloce su Internet;
+                      a un blocco rovinato si ferma (non sa ripetere)
+  xinvia [1k] FILE    manda un file con XMODEM (blocchi da 1 KB con 1k)
+  yinvia FILE...      manda dei file con YMODEM ("..." per gli spazi)
+Vanno dove va ZMODEM; un file interrotto si toglie (non si puo' riprendere).
+
+Senza -tls tutto viaggia in chiaro, password compresa. Se la macchina
+dall'altra parte muore ip.drv chiude la connessione e il client esce; ogni
+4 minuti di silenzio manda un NOP (-k S) per tenere viva la linea nei router.
 
 [telnetd]
 il servizio telnet: le sessioni da fuori

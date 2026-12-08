@@ -62,7 +62,11 @@ fatte=""
 # trap as Qt's libpng above. libharfbuzz-icu went to [base] meanwhile.
 for NOME in zlib bzip2 xz lz4 zstd pcre2 fmt libpng freetype graphite harfbuzz openssl mariadb-connector-c mariadb-connector-cpp mariadb \
         expat apr apr-util httpd php valkey nano ogg vorbis opus flac libvpx dav1d ffmpeg vlc mesa \
-        icu nspr nss sqlite fontconfig libintl libffi gdbm mpdecimal readline libuuid python; do
+        icu nspr nss sqlite fontconfig libintl libffi gdbm mpdecimal readline libuuid python \
+        shared-mime-info glib pixman fribidi libjpeg-turbo libxml2 libepoxy libtiff graphene cairo pango gdk-pixbuf atk gtk3 \
+        brotli nghttp2 lcms2 json-c json-glib babl gegl exiv2 gexiv2 libmypaint mypaint-brushes libarchive curl glib-networking libfyaml libxmlb appstream gobject-introspection openjpeg poppler librsvg gtk4 glade; do
+    # librsvg is Rust: 64 bit only until Rust builds for 32 (voce 159)
+    [ "$NOME$BIT" = librsvg32 ] && continue
     N=${EXOS_FUORI}/cross_build/$NOME-exos$BIT/exos
     if [ ! -d "$N/src/$NOME" ]; then
         manca "$NOME a $BIT bit" "tools/$NOME-exos/costruisci.sh $BIT"
@@ -79,6 +83,8 @@ for NOME in zlib bzip2 xz lz4 zstd pcre2 fmt libpng freetype graphite harfbuzz o
         # the 32-bit gcc's own include directory; FreeBASIC's .bi stay out
         if [ -d "$E/i386-exos/include" ]; then
             for x in "$N"/include/*; do
+                # an empty include/ (glib-networking: GIO modules only)
+                [ -e "$x" ] || continue
                 [ "$(basename "$x")" = freebasic ] || cp -rp --remove-destination "$x" "$E/i386-exos/include/"
             done
         fi
@@ -111,6 +117,24 @@ for NOME in zlib bzip2 xz lz4 zstd pcre2 fmt libpng freetype graphite harfbuzz o
     if [ -d "$N/share/icu" ]; then
         mkdir -p "$E/share"; rm -rf "$E/share/icu"; cp -rp "$N/share/icu" "$E/share/"
     fi
+    # GLib's and GTK's data: the GSettings schemas, the themes, the icons
+    # GTK draws with, the translations (exos/share, XDG_DATA_DIRS); the
+    # .gir, Glade's catalogs, MyPaint's brushes, poppler-data (Chinese,
+    # Japanese, Korean PDFs), AppStream's data
+    for d in glib-2.0 gtk-3.0 gtk-4.0 icons themes locale mime gir-1.0 glade mypaint-data poppler appstream; do
+        if [ -d "$N/share/$d" ]; then
+            mkdir -p "$E/share"; cp -rp --remove-destination "$N/share/$d" "$E/share/"
+        fi
+    done
+    # the Start menu's icons of the Sviluppo group (made by tools/png2ico.py
+    # from each program's own icon; the catalog's menu lines name them)
+    case $NOME in
+        glade) I=tools/glade-exos/icone/glade;     S=glade ;;
+        gtk3)  I=tools/gtk3-exos/icone/gtk3-demo;  S=gtk-3.0 ;;
+        gtk4)  I=tools/gtk4-exos/icone/gtk4-demo;  S=gtk-4.0 ;;
+        *)     I= ;;
+    esac
+    [ -n "$I" ] && mkdir -p "$E/share/$S" && cp "${I}_64.ico" "${I}_128.ico" "$E/share/$S/"
     rm -rf "$E/src/$NOME"
     cp -rp "$N/src/$NOME" "$E/src/"
     fatte="$fatte $NOME"
@@ -118,6 +142,17 @@ done
 # fontconfig's configuration: built for /exwin/lib/fontconfig, but the tools
 # publish exos/ only - so exos/fontconfig, named by FONTCONFIG_PATH.
 # ! cp -L: conf.d is made of links, and the repository carries files
+# ! WITHOUT gschemas.compiled g_settings_new() ABORTS: GTK's file chooser and
+# colour chooser read their settings at once. The compiled file (GVDB, the
+# same on every architecture) is made here with the host's
+# glib-compile-schemas, as a distribution's package does at install.
+if [ -d "$E/share/glib-2.0/schemas" ]; then
+    if command -v glib-compile-schemas > /dev/null 2>&1; then
+        glib-compile-schemas "$E/share/glib-2.0/schemas" || exit 1
+    else
+        manca "glib-compile-schemas sull'host (gli schemi di GSettings)" "sudo apt install libglib2.0-bin"
+    fi
+fi
 FCI=${EXOS_FUORI}/cross_build/costruzione-fontconfig/exos$BIT/inst/exwin/lib/fontconfig
 if [ -f "$FCI/fonts.conf" ]; then
     rm -rf "$E/fontconfig"; mkdir -p "$E/fontconfig"

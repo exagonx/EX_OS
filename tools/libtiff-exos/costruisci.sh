@@ -27,11 +27,15 @@ costruisci() {
     lib_per "$1"
     lib_sorgente
     lib_cmake_toolchain
+    # ! THE .so IS THE PACKAGE'S OWN (D36, December 2026): CMake links it
+    # with upstream's options and exports; rebuilt from the .a with
+    # lib_condivisa it exported every internal symbol. Shared only: CMake
+    # builds one kind, and nothing links libtiff.a (-ltiff through .pc files).
     cmake -S "$SRC" -B "$B/obj" -DCMAKE_TOOLCHAIN_FILE="$B/exos.cmake" \
         -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/exos -DCMAKE_INSTALL_LIBDIR=lib \
-        -DCMAKE_POSITION_INDEPENDENT_CODE=ON -DBUILD_SHARED_LIBS=OFF \
+        -DCMAKE_POSITION_INDEPENDENT_CODE=ON -DBUILD_SHARED_LIBS=ON \
         -Dzlib=ON -Djpeg=ON -Dlzma=ON -Dzstd=ON -Dwebp=OFF -Dlerc=OFF -Djbig=OFF -Dlibdeflate=OFF \
-        -Dcxx=OFF -Dtiff-tools=OFF -Dtiff-tests=OFF -Dtiff-docs=OFF -Dtiff-contrib=OFF \
+        -Dtiff-cxx=OFF -Dtiff-tools=OFF -Dtiff-tests=OFF -Dtiff-docs=OFF -Dtiff-contrib=OFF \
         > "$B/configura.log" 2>&1 || { tail -20 "$B/configura.log"; exit 1; }
     for c in "ZLIB support" "JPEG support" "LZMA2 support" "ZSTD support"; do
         grep -q "$c: *Requested:ON Availability:TRUE Support:ON\|$c *: *ON\|$c.*TRUE" "$B/configura.log" ||
@@ -41,7 +45,7 @@ costruisci() {
     make -C "$B/obj" install DESTDIR="$OUT" > "$B/installa.log" 2>&1 || { tail -20 "$B/installa.log"; exit 1; }
     rm -rf "$DEST/lib/cmake" "$DEST/lib/pkgconfig" "$DEST/share" "$DEST/bin"
     mkdir -p "$DEST/bin"
-    lib_condivisa tiff 6 "-ljpeg -lz -llzma -lzstd -lm"
+    lib_condivisa_sua tiff 6 "-ljpeg -lz -llzma -lzstd -lm"
     lib_fine "$TP/libtiff/tiff-$VER.tar.xz.sig" "$TP/libtiff/libtiff-keys.asc"
 }
 lib_tutte "$1"

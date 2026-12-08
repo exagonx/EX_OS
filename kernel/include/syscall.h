@@ -271,7 +271,7 @@ typedef struct {
  * cioe' sopra qualunque cosa il compilatore avesse messo dopo. Il sintomo era
  * «video_info non risponde», che non somiglia per niente a una scrittura fuori
  * limite. Chi aggiunge una syscall aggiorna anche questo. */
-#define SYSCALL_COUNT   297     /* la piu' alta e' SYS_COLLEGAMENTO = 296 */
+#define SYSCALL_COUNT   298     /* la piu' alta e' SYS_EVENTFD = 297 */
 
 /* =============================================================================
  * Codici errno
@@ -553,6 +553,10 @@ typedef struct {
  * (0x20000) on open answers ELOOP on a link. Links live on ext2/ext4 only:
  * symlink and link elsewhere are EPERM. */
 #define SYS_COLLEGAMENTO   296
+/* SYS_EVENTFD (0.386, voce 160): ebx = initial count, ecx = flags
+ * (EFD_SEMAPHORE 1, O_NONBLOCK, O_CLOEXEC). Returns an FD_EVENTFD
+ * descriptor: kernel/include/eventfd.h. */
+#define SYS_EVENTFD        297
 #define COLL_READLINK   0
 #define COLL_SYMLINK    1
 #define COLL_LINK       2
@@ -2227,6 +2231,7 @@ int32_t sys_logo(InterruptFrame *f);                   /* 0.378 */
 int32_t sys_unix_presa(InterruptFrame *f);             /* 0.382 */
 int32_t sys_traccia(InterruptFrame *f);                /* 0.382 */
 int32_t sys_collegamento(InterruptFrame *f);           /* 0.382 */
+int32_t sys_eventfd(InterruptFrame *f);                /* 0.386 */
 int32_t sys_console_ctrlc(InterruptFrame *f);
 int32_t sys_ipc_register(InterruptFrame *f);
 int32_t sys_ipc_lookup(InterruptFrame *f);

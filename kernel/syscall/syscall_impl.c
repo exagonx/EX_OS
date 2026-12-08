@@ -28,6 +28,7 @@
 #include "pty.h"
 #include "shmfd.h"     /* FD_SHM (0.358) */
 #include "inotify.h"   /* FD_INOTIFY (0.373) */
+#include "eventfd.h"   /* FD_EVENTFD (0.386) */
 #include "unixnome.h"  /* FD_UNIX_PRESA (0.382) */
 #include "isr.h"
 
@@ -584,6 +585,9 @@ int32_t sys_read(InterruptFrame *frame)
     if (FDV(proc, fd).type == FD_INOTIFY)       /* 0.373: whole events */
         return inotify_leggi((int)FDV(proc, fd).inode, buf, count,
                              (FDV(proc, fd).flags & O_NONBLOCK) != 0);
+    if (FDV(proc, fd).type == FD_EVENTFD)       /* 0.386: the 8-byte counter */
+        return eventfd_leggi((int)FDV(proc, fd).inode, buf, count,
+                             (FDV(proc, fd).flags & O_NONBLOCK) != 0);
 
     /* ! Leggere dall'estremita' SBAGLIATA e' un errore, non un'attesa. */
     if (FDV(proc, fd).type == FD_PIPE_W) return ERR(EBADF);
@@ -826,6 +830,9 @@ int32_t sys_write(InterruptFrame *frame)
      * valore di ritorno e richiamare. Vedi kernel/ipc/pipe.c. */
     /* ... and writes the other one, the one the other end reads (0.358) */
     if (FDV(proc, fd).type == FD_UNIX_PRESA) return ERR(ENOTCONN);   /* 0.382 */
+    if (FDV(proc, fd).type == FD_EVENTFD)       /* 0.386: adds to the counter */
+        return eventfd_scrivi((int)FDV(proc, fd).inode, buf, count,
+                              (FDV(proc, fd).flags & O_NONBLOCK) != 0);
     if (FDV(proc, fd).type == FD_UNIX) {
         return pipe_scrivi((int)FDV(proc, fd).inode2, buf, count,
                            (FDV(proc, fd).flags & O_NONBLOCK) != 0);
@@ -1115,6 +1122,7 @@ static int32_t fd_riferimento(const FileDescriptor *d)
     case FD_UNIX:   unix_conta(d);                             return 0;
     case FD_SHM:    shmfd_apri((int)d->inode);                 return 0;
     case FD_INOTIFY: inotify_apri((int)d->inode);              return 0;
+    case FD_EVENTFD: eventfd_apri((int)d->inode);              return 0;
     case FD_UNIX_PRESA: unixn_apri((int)d->inode);             return 0;
     case FD_PTY_M:  pty_apri_riferimento((int)d->inode, 1);    return 0;
     case FD_PTY_S:  pty_apri_riferimento((int)d->inode, 0);    return 0;
@@ -1134,6 +1142,7 @@ static void fd_riferimento_via(const FileDescriptor *d)
                     pipe_chiudi_scrittore((int)d->inode2);     break;
     case FD_SHM:    shmfd_chiudi((int)d->inode);               break;
     case FD_INOTIFY: inotify_chiudi((int)d->inode);            break;
+    case FD_EVENTFD: eventfd_chiudi((int)d->inode);            break;
     case FD_UNIX_PRESA: unixn_chiudi((int)d->inode);           break;
     case FD_PTY_M:  pty_chiudi((int)d->inode, 1);              break;
     case FD_PTY_S:  pty_chiudi((int)d->inode, 0);              break;
@@ -1177,6 +1186,7 @@ static void fd_lascia(Process *p, int fd)
         break;
     case FD_SHM:    shmfd_chiudi((int)FDV(p, fd).inode);          break;
     case FD_INOTIFY: inotify_chiudi((int)FDV(p, fd).inode);       break;
+    case FD_EVENTFD: eventfd_chiudi((int)FDV(p, fd).inode);       break;
     case FD_UNIX_PRESA: unixn_chiudi((int)FDV(p, fd).inode);      break;
     case FD_FILE:   vfs_close_di((int)FDV(p, fd).inode, p->fdt);  break;
     case FD_PIPE_R: pipe_chiudi_lettore((int)FDV(p, fd).inode);   break;
@@ -1280,6 +1290,7 @@ static int32_t fd_duplica(Process *proc, int vecchio, int nuovo)
     if (FDV(proc, vecchio).type == FD_UNIX) unix_conta(&FDV(proc, vecchio));
     if (FDV(proc, vecchio).type == FD_SHM)  shmfd_apri((int)FDV(proc, vecchio).inode);
     if (FDV(proc, vecchio).type == FD_INOTIFY) inotify_apri((int)FDV(proc, vecchio).inode);
+    if (FDV(proc, vecchio).type == FD_EVENTFD) eventfd_apri((int)FDV(proc, vecchio).inode);
     if (FDV(proc, vecchio).type == FD_UNIX_PRESA) unixn_apri((int)FDV(proc, vecchio).inode);
     /* and a pty counts its descriptors too (it was missing until 0.283) */
     if (FDV(proc, vecchio).type == FD_PTY_M)
@@ -1596,6 +1607,28 @@ int32_t sys_shmfd_crea(InterruptFrame *frame)
     if (fd < 0) { shmfd_chiudi(h); return ERR(EMFILE); }
     FDV(proc, fd).type        = FD_SHM;
     FDV(proc, fd).flags       = O_RDWR | (FR_A1(frame) & O_CLOEXEC);
+    FDV(proc, fd).offset      = 0;
+    FDV(proc, fd).inode       = (uint32_t)h;
+    FDV(proc, fd).inode2      = 0;
+    FDV(proc, fd).driver_data = NULL;
+    return fd;
+}
+
+/* SYS_EVENTFD (297, 0.386): ebx = the initial count, ecx = EFD_SEMAPHORE
+ * (1), O_NONBLOCK, O_CLOEXEC. See kernel/include/eventfd.h. */
+int32_t sys_eventfd(InterruptFrame *frame)
+{
+    Process *proc = proc_get_current();
+    uint32_t ini  = FR_A1(frame);
+    uint32_t fl   = FR_A2(frame);
+    int      h, fd;
+
+    if (fl & ~(uint32_t)(EFD_SEMAPHORE | O_NONBLOCK | O_CLOEXEC)) return ERR(EINVAL);
+    if ((h = eventfd_crea(ini, (fl & EFD_SEMAPHORE) != 0)) < 0) return (int32_t)h;
+    fd = find_free_fd(proc);
+    if (fd < 0) { eventfd_chiudi(h); return ERR(EMFILE); }
+    FDV(proc, fd).type        = FD_EVENTFD;
+    FDV(proc, fd).flags       = O_RDWR | (fl & (O_NONBLOCK | O_CLOEXEC));
     FDV(proc, fd).offset      = 0;
     FDV(proc, fd).inode       = (uint32_t)h;
     FDV(proc, fd).inode2      = 0;
@@ -2297,6 +2330,7 @@ int32_t sys_fork(InterruptFrame *frame)
         if (d.type == FD_UNIX)   unix_conta(&d);
         if (d.type == FD_SHM)    shmfd_apri((int)d.inode);
         if (d.type == FD_INOTIFY) inotify_apri((int)d.inode);
+        if (d.type == FD_EVENTFD) eventfd_apri((int)d.inode);
         if (d.type == FD_UNIX_PRESA) unixn_apri((int)d.inode);
         if (d.type == FD_PTY_M)  pty_apri_riferimento((int)d.inode, 1);
         if (d.type == FD_PTY_S)  pty_apri_riferimento((int)d.inode, 0);
@@ -4195,6 +4229,7 @@ return ERR(ENOMEM); }
             case FD_UNIX:   unix_conta(&FDV(parent, sfd));                    break;
             case FD_SHM:    shmfd_apri((int)FDV(parent, sfd).inode);          break;
             case FD_INOTIFY: inotify_apri((int)FDV(parent, sfd).inode);       break;
+            case FD_EVENTFD: eventfd_apri((int)FDV(parent, sfd).inode);       break;
             case FD_UNIX_PRESA: unixn_apri((int)FDV(parent, sfd).inode);      break;
             case FD_PTY_M:  pty_apri_riferimento((int)FDV(parent, sfd).inode, 1); break;
             case FD_PTY_S:  pty_apri_riferimento((int)FDV(parent, sfd).inode, 0); break;
@@ -4507,6 +4542,8 @@ uint32_t usp       = res.user_stack_top;
                     shmfd_apri((int)FDV(parent, pf).inode);
                 } else if (FDV(parent, pf).type == FD_INOTIFY) {
                     inotify_apri((int)FDV(parent, pf).inode);
+                } else if (FDV(parent, pf).type == FD_EVENTFD) {
+                    eventfd_apri((int)FDV(parent, pf).inode);
                 } else if (FDV(parent, pf).type == FD_UNIX_PRESA) {
                     unixn_apri((int)FDV(parent, pf).inode);
                 } else if (FDV(parent, pf).type == FD_PTY_M) {
@@ -5093,6 +5130,10 @@ int32_t sys_fstat(InterruptFrame *frame)
     }
     if (FDV(proc, fd).type == FD_UNIX_PRESA) {          /* 0.382 */
         stat_flusso(st, 0x500000u + FDV(proc, fd).inode, STAT_S_IFSOCK | 0777u);
+        return 0;
+    }
+    if (FDV(proc, fd).type == FD_EVENTFD) {    /* 0.386: Linux's anon inode, mode 0600 */
+        stat_flusso(st, 0x700000u + FDV(proc, fd).inode, 0600u);
         return 0;
     }
     if (FDV(proc, fd).type == FD_SHM) {         /* a regular file of memory */
@@ -8781,6 +8822,11 @@ static int poll_guarda(Process *self, struct pollfd *v)
             if (inotify_pronto_locked((int)d->inode)) pronto |= POLLIN;
             break;
 
+        case FD_EVENTFD:                /* 0.386: a count to read, room to add */
+            if (eventfd_pronto_locked((int)d->inode)) pronto |= POLLIN;
+            if (eventfd_spazio_locked((int)d->inode)) pronto |= POLLOUT;
+            break;
+
         /* (0.382) a listening unix socket: a connection waits for accept.
          * Not listening and not connected: POLLHUP, as Linux says for an
          * unconnected stream socket. */
@@ -8868,6 +8914,9 @@ static int poll_registra(Process *self, struct pollfd *v, uint32_t n)
         } else if (d->type == FD_INOTIFY && (v[i].events & POLLIN)) {
             if (!inotify_attesa_registra_locked((int)d->inode, self->pid))
                 tutte = 0;
+        } else if (d->type == FD_EVENTFD && (v[i].events & (POLLIN | POLLOUT))) {
+            if (!eventfd_attesa_registra_locked((int)d->inode, self->pid))
+                tutte = 0;
         } else if (d->type == FD_UNIX_PRESA && (v[i].events & POLLIN)) {
             if (!unixn_attesa_registra_locked((int)d->inode, self->pid))
                 tutte = 0;
@@ -8902,6 +8951,7 @@ static void poll_disregistra(Process *self, struct pollfd *v, uint32_t n)
         else if (d->type == FD_PTY_M)  pty_attesa_togli_locked((int)d->inode, 1, self->pid);
         else if (d->type == FD_PTY_S)  pty_attesa_togli_locked((int)d->inode, 0, self->pid);
         else if (d->type == FD_INOTIFY) inotify_attesa_togli_locked((int)d->inode, self->pid);
+        else if (d->type == FD_EVENTFD) eventfd_attesa_togli_locked((int)d->inode, self->pid);
         else if (d->type == FD_UNIX_PRESA) unixn_attesa_togli_locked((int)d->inode, self->pid);
         else if (d->type == FD_UNIX) {
             pipe_attesa_togli_locked((int)d->inode,  1, self->pid);

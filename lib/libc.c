@@ -22067,6 +22067,7 @@ int posix_spawnp(int *pid, const char *file, const AzioniSp *az, const AttrSp *a
     return sp_fai(pid, file, az, at, argv, envp, 1);
 }
 #include "libc_gnu.c"        /* what Mesa asks (voce 88): static libc only */
+#include "libc_glib.c"       /* what GLib asks (voce 160): static libc only */
 #include "libc_avvio.c"
 #endif
 

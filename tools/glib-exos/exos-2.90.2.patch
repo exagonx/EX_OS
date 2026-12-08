@@ -26,3 +26,21 @@
  
    data_dir_vector = g_strsplit (data_dirs, G_SEARCHPATH_SEPARATOR_S, 0);
  #else
+--- a/gio/xdgmime/xdgmime.c	2026-12-07 20:10:00.000000000 +0100
++++ b/gio/xdgmime/xdgmime.c	2026-12-07 20:10:00.000000000 +0100
+@@ -228,7 +228,15 @@
+   xdg_data_dirs = getenv ("XDG_DATA_DIRS");
+ 
+   if (xdg_data_dirs == NULL)
++#ifdef __exos__
++    /* EX-OS: the same default as g_get_system_data_dirs() in gutils.c -
++     * g_content_type_guess() reads THIS list, not that one, until someone
++     * asks GIO for its mime dirs first (Glade and gtk3-demo started from
++     * the menu got application/octet-stream for every PNG, and aborted). */
++    xdg_data_dirs = "/exos/share/";
++#else
+     xdg_data_dirs = "/usr/local/share/:/usr/share/";
++#endif
+ 
+   /* Work out how many dirs we’re dealing with. */
+   if (xdg_data_home != NULL || home != NULL)

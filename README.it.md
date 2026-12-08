@@ -4,7 +4,7 @@
 
 **Scarica le ISO:** <http://exagonx.altervista.org/exos>
 
-**Versione:** 0.385
+**Versione:** 0.387
 **Autore:** Graziano Falcone <exagonx@hotmail.com>
 **Licenza:** GNU General Public License v2 (GPL-2.0)
 **Architettura:** x86 a 32 bit (dal Pentium MMX in su) e x86-64, dagli stessi sorgenti
@@ -120,6 +120,7 @@ Dentro EX-OS gli stessi manuali sono in `/doc/manuali` (dal CD:
 
 ## Ultime novità
 
+- [Il client telnet per Unix e BBS: TLS, CP437 e ANSI, ZMODEM nei due sensi, XMODEM e YMODEM, rubrica; la console disegna le cornici doppie](manuali/novita.it.md#il-client-telnet-per-unix-e-per-le-bbs-tls-cp437-e-ansi-la-risposta-a-esc6n-zmodem-xmodem-e-ymodem-rubrica-e-cache-la-console-disegna-le-cornici-doppie-telnet-0002-kbddrv-0014-kernel-0387-voce-167--testato-in-qemu) — *testato in QEMU*
 - [Gestione risorse, il task manager; il tasto destro sull'orologio](manuali/novita.it.md#gestione-risorse-il-task-manager-processi-grafici-di-cpu-memoria-disco-rete-e-gpu-utenti-il-tasto-destro-sullorologio-risorse-0001-kernel-0385-ipdrv-0030-wserver-0029-exwinso-0044-orologio-0004-voce-143--testato-in-qemu) — *testato in QEMU*
 - [Il cursore del testo in ExOffice e nella finestra d'accesso; File > Nuovo apre l'altra applicazione](manuali/novita.it.md#il-cursore-del-testo-in-exoffice-e-nella-finestra-daccesso-file--nuovo-apre-laltra-applicazione-calc-scrive-oltre-il-suggerimento-wserver-0028-exwinso-0043-kernel-0384--testato-in-qemu) — *testato in QEMU*
 - [Commenti in fondo alla riga nella shell](manuali/novita.it.md#commenti-in-fondo-alla-riga-nella-shell-sh-0021--testato-in-qemu) — *testato in QEMU*
@@ -127,7 +128,6 @@ Dentro EX-OS gli stessi manuali sono in `/doc/manuali` (dal CD:
 - [Rust negli aggiornamenti a 64 bit, compila dentro EX-OS](manuali/novita.it.md#rust-negli-aggiornamenti-a-64-bit-rustc-e-la-sua-std-installati-da-netupdate-compilano-dentro-ex-os-rustc-1101-voce-159--testato-in-qemu) — *testato in QEMU*
 - [LibreOffice converte il suo primo documento dentro EX-OS (64 bit)](manuali/novita.it.md#libreoffice-converte-il-suo-primo-documento-dentro-ex-os-una-libreria-si-carica-una-volta-sola-qualunque-sia-il-percorso-che-la-nomina-ld-exosso-kernel-0382-voce-144--testato-in-qemu) — *testato in QEMU*
 - [I collegamenti simbolici e fisici, ln e la traccia delle syscall (kernel 0.382)](manuali/novita.it.md#i-collegamenti-simbolici-e-fisici-sui-dischi-ext2-ed-ext4-ln-e-la-traccia-delle-syscall-kernel-0382-ext4mod-0012-voce-144--testato-in-qemu) — *testato in QEMU*
-- [I socket unix col nome, un kernel oltre 512 KB, l'installazione da 2,88 MB](manuali/novita.it.md#i-socket-unix-con-un-nome-un-kernel-oltre-i-512-kb-limmagine-dinstallazione-da-288-mb-kernel-0382-voce-144--testato-in-qemu) — *testato in QEMU*
 
 Tutte le altre, dalla più recente: [Novità](manuali/novita.it.md).
 

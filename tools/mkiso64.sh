@@ -33,18 +33,23 @@ case "$QUALE" in
 esac
 # Stage 2 del CD: quello assemblato apposta da `make iso64` (senza volume in
 # RAM), non quello di build/, che dipende da cio' che si e' costruito per ultimo.
+# ! Both for the 2,88 MB image (7 December 2026): no fallback to build/, whose
+# loaders are for 1,44 MB.
+STAGE1=${EXOS_FUORI}/build-64/avvio/stage1-cd.bin
 STAGE2=${EXOS_FUORI}/build-64/avvio/stage2-cd.bin
-[ -f "$STAGE2" ] || STAGE2=${EXOS_FUORI}/build/stage2.bin
-for f in ${EXOS_FUORI}/build/stage1.bin "$STAGE2" "$KERNEL"; do
+for f in "$STAGE1" "$STAGE2" "$KERNEL"; do
     [ -f "$f" ] || { echo "mkiso64: manca $f" >&2; exit 1; }
 done
 
 # --- l'immagine di avvio (interna) ---------------------------------------------
 mkdir -p ${EXOS_FUORI}/build-64/avvio dist
 AVVIO=${EXOS_FUORI}/build-64/avvio/avvio-$QUALE.img
-dd if=/dev/zero of="$AVVIO" bs=512 count=2880 status=none
-mformat -f 1440 -v "EXOS64  " -i "$AVVIO" ::
-dd if=${EXOS_FUORI}/build/stage1.bin of="$AVVIO" bs=512 count=1 conv=notrunc status=none
+# ! 2,88 MB (7 December 2026): 1,44 no longer held loader, kernel and
+# RDBOOT.LZ4. The geometry of tools/mkchiave.sh and boot.asm DISCHETTO=288:
+# 36 sectors, clusters of two, 15 root sectors, FAT of 9.
+dd if=/dev/zero of="$AVVIO" bs=512 count=5760 status=none
+mformat -i "$AVVIO" -v "EXOS64  " -T 5760 -h 2 -s 36 -c 2 -r 15 -L 9 -m 0xf0 ::
+dd if="$STAGE1" of="$AVVIO" bs=512 count=1 conv=notrunc status=none
 mcopy -i "$AVVIO" "$STAGE2" ::/LOADER.BIN
 mcopy -i "$AVVIO" "$KERNEL" ::/KERNEL.BIN
 # Il sistema di base (@RDBOOT): Stage 2 lo porta in RAM anche dal CD, e il

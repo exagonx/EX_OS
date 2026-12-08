@@ -16,6 +16,7 @@
 #ifndef EXOS_SYS_SOCKET_H
 #define EXOS_SYS_SOCKET_H
 
+#define EXOS_VUOLE_SOCKET   /* the socket calls: see the end of libc.h */
 #include "../libc.h"
 
 #endif /* EXOS_SYS_SOCKET_H */

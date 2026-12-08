@@ -96,10 +96,16 @@ sezione("endfile", lambda v: "%{shared:crtendS.o%s} %{!shared:" + v + "}")
 sezione("lib", lambda v: "%{shared:-lc} %{!shared:" + v + "}")
 # the shared unwinder (tools/librerie-exos/cxx-condivise.sh), where the
 # sysroot has it: not with -static or -static-libgcc; --as-needed, so a
-# program or library that throws nothing gets no DT_NEEDED
+# program or library that throws nothing gets no DT_NEEDED.
+# ! -shared-libgcc FORCES -lgcc_s, as on Linux (D36, December 2026): our
+# libgcc.a carries the unwinder too (Linux keeps it in libgcc_eh.a), and
+# under --allow-shlib-undefined - the find_library of meson with a C++ compiler -
+# --as-needed dropped libgcc_s.so.1 (libstdc++.so.6 names it already), ld
+# took the _Unwind_* of libstdc++ from libgcc.a, hidden: "referenced by DSO", the
+# check failed and HarfBuzz linked without -lm.
 if sys.argv[1] == "si":
     sezione("libgcc", lambda v: "%{static|static-libgcc:" + v + "} %{!static:%{!static-libgcc:"
-            "--push-state --as-needed -lgcc_s --pop-state " + v + "}}")
+            "%{shared-libgcc:-lgcc_s} %{!shared-libgcc:--push-state --as-needed -lgcc_s --pop-state} " + v + "}}")
 sys.stdout.write(t)
 ' "$GCC_S" "$LIBSYS" > "$DIR/specs" || exit 1
 echo "specs-condivise: $DIR/specs (-shared allowed)"

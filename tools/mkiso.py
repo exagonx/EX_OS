@@ -369,7 +369,10 @@ def terminatore():
 # invisibile e' un CD che nessuno sa piu' rifare.
 # =============================================================================
 
-BOOT_MEDIA_FLOPPY_144 = 0x02        # 0=nessuna, 1=1.2MB, 2=1.44MB, 3=2.88MB
+# the image's size gives its media type (2.88 MB since 7 December 2026: the
+# 64-bit CD no longer fitted in 1.44, the user: "il 2.88 e' idoneo per la
+# partenza da cdrom con emulazione floppy")
+BOOT_MEDIA = {1228800: 0x01, 1474560: 0x02, 2949120: 0x03}
 
 
 def descrittore_avvio(blocco_catalogo):
@@ -388,7 +391,7 @@ def descrittore_avvio(blocco_catalogo):
     return bytes(d)
 
 
-def catalogo_avvio(blocco_immagine):
+def catalogo_avvio(blocco_immagine, media):
     """Le due voci da 32 byte: validazione e voce iniziale."""
     c = bytearray(BLOCCO)
 
@@ -420,7 +423,7 @@ def catalogo_avvio(blocco_immagine):
     # --- voce iniziale: dove sta l'immagine e come si emula ---
     e = bytearray(32)
     e[0] = 0x88                     # avviabile
-    e[1] = BOOT_MEDIA_FLOPPY_144
+    e[1] = media
     # e[2:4] segmento di caricamento: 0 = il valore convenzionale 0x7C0
     # e[4]   tipo di sistema: si prende dalla tabella delle partizioni
     #        dell'immagine, e un floppy non ne ha: 0
@@ -541,7 +544,7 @@ def costruisci(radice, etichetta, joliet, avvio=None):
 
     if avvio is not None:
         metti(b_boot, descrittore_avvio(b_catalogo))
-        metti(b_catalogo, catalogo_avvio(avvio.extent))
+        metti(b_catalogo, catalogo_avvio(avvio.extent, BOOT_MEDIA[avvio.dim]))
 
     def scrivi_dirs(voce, padre):
         metti(voce.extent_iso, contenuto_directory(voce, padre, joliet=False))
@@ -655,9 +658,9 @@ def main():
             print("mkiso: immagine di avvio '%s' non trovata" % avvio_file)
             return 1
         dati = open(avvio_file, "rb").read()
-        if len(dati) != 1474560:
+        if len(dati) not in BOOT_MEDIA:
             print("mkiso: '%s' e' di %d byte: l'emulazione floppy vuole "
-                  "esattamente 1474560 (1.44 MB)" % (avvio_file, len(dati)))
+                  "1228800, 1474560 o 2949120 (1.2, 1.44, 2.88 MB)" % (avvio_file, len(dati)))
             return 1
         avvio = Voce("boot.img", is_dir=False)
         avvio.dati = dati

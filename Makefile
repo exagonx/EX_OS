@@ -3391,12 +3391,12 @@ ACCESSO_SRC := exwin/bin/accesso/accesso.c
 ACCESSO_BIN := $(BUILD_EXWIN_BIN)/accesso
 ACCESSO_LD  := exwin/bin/accesso/accesso.ld
 
-$(ACCESSO_BIN): $(ACCESSO_SRC) $(ACCESSO_LD) $(EXUSER_SRC) $(EXUSER_HDR) $(EXWIN_SO) \
+$(ACCESSO_BIN): $(ACCESSO_SRC) $(ACCESSO_LD) $(EXUSER_SRC) $(EXUSER_HDR) $(EXWIN_SO) drivers/net/ip_proto.h \
              $(EXLIB_HDR) $(EXWIN_HDR) $(WIN_PROTO) $(LIBC_HDR) $(LIBC_DIN) \
              $(LIBC_START) $(SEGNO_FLAG)
 	@echo "=== Compilazione /exwin/bin/accesso ==="
 	@mkdir -p $(BUILD_EXWIN_BIN) $(BUILD_OBJ)
-	$(CC) $(CFLAGS_USER) -I lib/include -I lib/exwin -I lib/exuser -I drivers/wserver -I drivers/kbd -c $(ACCESSO_SRC) -o $(BUILD_OBJ)/accesso_main.o
+	$(CC) $(CFLAGS_USER) -I lib/include -I lib/exwin -I lib/exuser -I drivers/wserver -I drivers/kbd -I drivers/net -c $(ACCESSO_SRC) -o $(BUILD_OBJ)/accesso_main.o
 	$(CC) $(CFLAGS_USER) -I lib/include -I lib/exuser -I drivers/kbd -c $(EXUSER_SRC) -o $(BUILD_OBJ)/accesso_user.o
 	$(CC) -m32 -c $(LIBC_START)            -o $(BUILD_OBJ)/accesso_start.o
 	$(LD) -m $(CROSS_LD_EMU) -nostdlib --gc-sections $(LD_DIN) \
@@ -5004,23 +5004,33 @@ $(SCARICA_BIN): $(SCARICA_SRC) $(SCARICA_LD) $(EXHTTP_SO) $(EXHTTP_HDR) \
 scarica: dirs $(SCARICA_BIN)
 
 # --- /bin/telnet: sessione interattiva su TCP (solo CD) ----------------------
-# Sta con gli altri strumenti di rete. A differenza di ftp ha bisogno anche
-# del servizio TASTIERA, perche' una sessione interattiva vuole i tasti uno
-# per uno: aspetta rete e tastiera sulla stessa cassetta postale IPC.
-TELNET_SRC := bin/telnet/telnet.c
+# 0.002 (voce 167): termios, poll() and a socket - it works in any terminal,
+# the console, the ExWin terminal, a telnetd or sshd session - and TLS
+# (telnets) with the same client as netupdate, compiled in as there. Four
+# files: telnet.c (options, address book, cache, loop, menu), protocollo.c,
+# schermo.c (code pages, ANSI, BBS), cifrato.c (TLS).
+TELNET_SRC := bin/telnet/telnet.c bin/telnet/protocollo.c bin/telnet/schermo.c bin/telnet/zmodem.c bin/telnet/xmodem.c bin/telnet/cifrato.c
+TELNET_HDR := bin/telnet/telnet.h
 TELNET_BIN := $(BUILD_BIN_CD)/telnet
 TELNET_LD  := bin/telnet/telnet.ld
 
-$(TELNET_BIN): $(TELNET_SRC) $(TELNET_LD) $(IP_PROTO) drivers/kbd/kbd_proto.h $(DNS_SRC) $(DNS_HDR) $(RETE_SRC) $(RETE_HDR) $(LIBC_HDR) $(LIBC_DIN) $(LIBC_START) $(SEGNO_FLAG)
+$(TELNET_BIN): $(TELNET_SRC) $(TELNET_HDR) $(TELNET_LD) $(EXTLS_CLIENT) $(LIBC_HDR) $(LIBC_DIN) $(LIBC_START) $(SEGNO_FLAG)
 	@echo "=== Compilazione /bin/telnet ==="
 	@mkdir -p $(BUILD_BIN_CD) $(BUILD_OBJ)
-	$(CC) $(CFLAGS_USER) -I lib/include -I drivers/net -I drivers/pci -I drivers/kbd -c $(TELNET_SRC) -o $(BUILD_OBJ)/telnet_main.o
-	$(CC) $(CFLAGS_USER) -I lib/include -I drivers/net -I drivers/pci -c $(DNS_SRC)  -o $(BUILD_OBJ)/telnet_dns.o
-	$(CC) $(CFLAGS_USER) -I lib/include -I drivers/net -I drivers/pci -c $(RETE_SRC) -o $(BUILD_OBJ)/telnet_rete.o
+	@for f in $(TELNET_SRC); do \
+	    $(CC) $(CFLAGS_USER) -I lib/include $(EXTLS_INC) -c $$f \
+	        -o $(BUILD_OBJ)/telnet_$$(basename $$f .c).o || exit 1; \
+	done
+	@for f in $(EXTLS_CLIENT); do \
+	    $(CC) $(CFLAGS_USER) -I lib/include $(EXTLS_INC) -c $$f \
+	        -o $(BUILD_OBJ)/telnet_tls_$$(basename $$f .c).o || exit 1; \
+	done
 	$(CC) -m32 -c $(LIBC_START)                        -o $(BUILD_OBJ)/telnet_start.o
 	$(LD) -m $(CROSS_LD_EMU) -nostdlib --gc-sections $(LD_DIN) \
-	    $(BUILD_OBJ)/telnet_start.o $(BUILD_OBJ)/telnet_main.o $(BUILD_OBJ)/telnet_dns.o \
-	    $(BUILD_OBJ)/telnet_rete.o $(LIBC_DIN) -o $@
+	    $(BUILD_OBJ)/telnet_start.o \
+	    $(foreach f,$(TELNET_SRC),$(BUILD_OBJ)/telnet_$(basename $(notdir $(f))).o) \
+	    $(foreach f,$(EXTLS_CLIENT),$(BUILD_OBJ)/telnet_tls_$(basename $(notdir $(f))).o) \
+	    $(LIBC_DIN) -o $@
 	@echo "[OK] telnet compilato: $@"
 
 .PHONY: telnet
@@ -6229,6 +6239,7 @@ KERNEL_C_SRC   := $(KERNEL_DIR)/arch/x86/gdt.c \
                   $(KERNEL_DIR)/ipc/ipc.c \
                   $(KERNEL_DIR)/ipc/pipe.c \
                   $(KERNEL_DIR)/ipc/unixnome.c \
+                  $(KERNEL_DIR)/ipc/eventfd.c \
                   $(KERNEL_DIR)/ipc/pty.c \
                   $(KERNEL_DIR)/syscall/syscall.c \
                   $(KERNEL_DIR)/syscall/syscall_impl.c \
@@ -6382,8 +6393,14 @@ kernel64:
 	@# build/ cambia con cio' che si e' costruito per ultimo (`make installa` lo
 	@# lascia con RAMDISCO=1, e un CD avviato cosi' monta come radice la sua
 	@# immagine di avvio, dove /bin non c'e'. Successo il 10 ottobre 2026).
+	@# ! A 2,88 MB DAL 7 DICEMBRE 2026 (kernel 0.386, the user: "il 2.88 e'
+	@# idoneo per la partenza da cdrom con emulazione floppy"): loader, kernel
+	@# and RDBOOT.LZ4 went past 1,44 MB by 2 KB, "Disk full". The same
+	@# numbers as the USB key (boot.asm and loader.asm with DISCHETTO=288);
+	@# El Torito media type 3 (tools/mkiso.py).
 	@mkdir -p $(EXOS_FUORI)/build-64/avvio
-	$(AS) -f bin $(STAGE2_64) -DSVGAMODO=$(SVGA_MODO) -DRAMDISCO=0 -DRICHIEDE64 $(STAGE2_ASM_SRC) -o $(EXOS_FUORI)/build-64/avvio/stage2-cd.bin
+	$(AS) -f bin -DDISCHETTO=288 bootloader/stage1/boot.asm -o $(EXOS_FUORI)/build-64/avvio/stage1-cd.bin
+	$(AS) -f bin $(STAGE2_64) -DSVGAMODO=$(SVGA_MODO) -DRAMDISCO=0 -DRICHIEDE64 -DDISCHETTO=288 $(STAGE2_ASM_SRC) -o $(EXOS_FUORI)/build-64/avvio/stage2-cd.bin
 	@# Il sistema di base a 64 bit (@RDBOOT): i comandi di build-64/bin.
 	@chmod +x $(TOOLS_DIR)/mkrdboot.sh
 	@$(TOOLS_DIR)/mkrdboot.sh x86_64 $(EXOS_FUORI)/build-64/rdboot.img

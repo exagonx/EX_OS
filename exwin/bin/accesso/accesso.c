@@ -35,9 +35,10 @@
 #include "libc.h"
 #include "exwin.h"
 #include "exuser.h"
+#include "ip_proto.h"
 
 /* +0.001 a ogni modifica: `accesso -version` la stampa. */
-#define VERSIONE_APP "0.003"   /* 0.003: the card and its controls drawn again (0.002 left them out); 0.002: no white flash at a repaint (the .253) */
+#define VERSIONE_APP "0.004"   /* 0.004: the services box (voce 163); 0.003: the card and its controls drawn again (0.002 left them out); 0.002: no white flash at a repaint (the .253) */
 EX_VERSIONE("accesso", VERSIONE_APP);
 
 #define FONDO        0x00060A18     /* the night blue of the logo */
@@ -169,6 +170,194 @@ fine:
 #define CARTA_W 380
 #define CARTA_H 176
 
+/* -----------------------------------------------------------------------------
+ * THE SERVICES BOX (0.004, voce 163; the user, 7 December 2026: "un ulteriore
+ * rettangolino dove mostra i servizi avviati e il numero di utenti connessi
+ * ... mariadb, apache, o telnetd"; "sarebbe sufficiente un monitor che
+ * controlla le porte attive e in base alla porta stipula quante connessioni
+ * richiedono quella porta")
+ *
+ * Every two seconds ip.drv's TCP table (IP_MSG_TCP_TABELLA, what ipcfg -tcp
+ * prints): a socket LISTENING is a service, named by the program that owns
+ * it, and the connections OPEN on the same local port are its connected
+ * users. Any service, today's and tomorrow's, with no change to it. Only
+ * numbers, no names: who is logged in is for a program after the login.
+ * Shown before the login, so to whoever stands at the screen:
+ * "servizi = 0" in /boot/accesso.cfg hides it.
+ * --------------------------------------------------------------------------- */
+typedef struct {
+    unsigned int porta, gruppo, connessi;
+    char         nome[24];
+} Servizio;
+
+#define SERV_RIGA   18
+static Servizio     *g_serv;            /* grows with the services, no ceiling */
+static int           g_nserv, g_serv_posti;
+static int           g_serv_acceso = 1;
+static int           g_serv_rete;       /* 0 = ip.drv did not answer */
+static unsigned int  g_risp_pid, g_risp_tipo;
+
+static void servizi_cfg(void)
+{
+    char buf[512];
+    FILE *fp = fopen("/boot/accesso.cfg", "r");
+
+    if (!fp) return;
+    while (fgets(buf, sizeof(buf), fp)) {
+        char *s = buf, *v;
+
+        while (*s == ' ' || *s == '\t') s++;
+        if (*s == '#' || strncmp(s, "servizi", 7) != 0) continue;
+        v = strchr(s, '=');
+        if (v) g_serv_acceso = atoi(v + 1) != 0;
+    }
+    fclose(fp);
+}
+
+static int filtro_ip(const IpcMessage *m, void *dato)
+{
+    (void)dato;
+    return (m->sender_pid == g_risp_pid && m->tipo == g_risp_tipo) ? IPC_MIO : IPC_ALTRUI;
+}
+
+/* one page of the table; the window server's events stay on the shelf */
+static int tabella_pagina(int pid, unsigned int da, IpTcpTabella *t)
+{
+    IpTcpChiediTabella q;
+    IpcMessage         meta;
+
+    int                r;
+
+    q.da = da;
+    if ((r = ipc_send((unsigned int)pid, IP_MSG_TCP_TABELLA, &q, sizeof(q))) < 0) return r;
+    g_risp_pid = (unsigned int)pid;
+    g_risp_tipo = IP_MSG_TCP_TABELLA_R;
+    if ((r = ipc_scegli(filtro_ip, 0, &meta, t, sizeof(*t), 500)) < 0) return r;
+    if (meta.len < sizeof(*t) - sizeof(t->riga)) return -1000 - (int)meta.len;
+    return 0;
+}
+
+/* the program's name from /proc/GROUP/stat: "pid (name) ...", no path */
+static void nome_gruppo(unsigned int g, char *nome, size_t max)
+{
+    char  per[32], buf[256], *a, *b, *s;
+    int   fd, n;
+
+    snprintf(nome, max, "pid %u", g);
+    snprintf(per, sizeof(per), "/proc/%u/stat", g);
+    if ((fd = open(per, O_RDONLY)) < 0) return;
+    n = (int)read(fd, buf, sizeof(buf) - 1);
+    close(fd);
+    if (n <= 0) return;
+    buf[n] = 0;
+    if (!(a = strchr(buf, '(')) || !(b = strrchr(buf, ')')) || b <= a) return;
+    *b = 0;
+    s = strrchr(a + 1, '/');
+    snprintf(nome, max, "%s", s ? s + 1 : a + 1);
+}
+
+static Servizio *servizio_di(unsigned int porta)
+{
+    int i;
+
+    for (i = 0; i < g_nserv; i++) if (g_serv[i].porta == porta) return &g_serv[i];
+    return 0;
+}
+
+/* Reads the table again; 1 if what the box shows has changed. */
+static int servizi_leggi(void)
+{
+    static IpTcpTabella t;
+    Servizio           *vecchi = 0;
+    int                 pid = ipc_lookup(IP_SERVIZIO), nvecchi = g_nserv, giro, cambiato, i;
+    int                 rete = 0, perche = 0;
+    unsigned int        da;
+
+    if (nvecchi > 0 && (vecchi = malloc((size_t)nvecchi * sizeof(*vecchi))) != 0)
+        memcpy(vecchi, g_serv, (size_t)nvecchi * sizeof(*vecchi));
+    g_nserv = 0;
+    /* two rounds: the listening sockets first, then the open ones counted
+     * against them (a page may hold a connection before its listener) */
+    for (giro = 0; pid > 0 && giro < 2; giro++) {
+        da = 0;
+        do {
+            if ((perche = tabella_pagina(pid, da, &t)) != 0) { giro = 2; break; }
+            rete = 1;
+            for (i = 0; i < (int)t.n && i < IP_TCP_RIGHE_MAX; i++) {
+                const IpTcpRiga *r = &t.riga[i];
+                Servizio        *s;
+
+                if (giro == 0 && r->stato == IP_TCPS_ASCOLTA && !servizio_di(r->porta_loc)) {
+                    if (g_nserv == g_serv_posti) {
+                        int       np = g_serv_posti ? g_serv_posti * 2 : 8;
+                        Servizio *n = realloc(g_serv, (size_t)np * sizeof(*n));
+
+                        if (!n) continue;
+                        g_serv = n; g_serv_posti = np;
+                    }
+                    s = &g_serv[g_nserv++];
+                    s->porta = r->porta_loc;
+                    s->gruppo = r->proprietario;
+                    s->connessi = 0;
+                    nome_gruppo(r->proprietario, s->nome, sizeof(s->nome));
+                }
+                if (giro == 1 && r->stato == IP_TCPS_APERTA && (s = servizio_di(r->porta_loc)) != 0)
+                    s->connessi++;
+            }
+            da = t.prossimo;
+        } while (da != 0);
+    }
+    /* by port */
+    for (i = 1; i < g_nserv; i++) {
+        Servizio s = g_serv[i];
+        int      j = i;
+
+        while (j > 0 && g_serv[j - 1].porta > s.porta) { g_serv[j] = g_serv[j - 1]; j--; }
+        g_serv[j] = s;
+    }
+    cambiato = rete != g_serv_rete || nvecchi != g_nserv ||
+               (g_nserv && (!vecchi || memcmp(vecchi, g_serv, (size_t)g_nserv * sizeof(*vecchi)) != 0));
+    /* on the log at every change: the box says it, the log says why */
+    if (cambiato) {
+        int tutti = 0;
+
+        for (i = 0; i < g_nserv; i++) tutti += (int)g_serv[i].connessi;
+        printf("accesso: servizi: %d in ascolto, %d connessi, rete %s (ip %d, %d)\n", g_nserv,
+               tutti, rete ? "si" : "no", pid, perche);
+    }
+    g_serv_rete = rete;
+    free(vecchi);
+    return cambiato;
+}
+
+/* top left, so it never covers the card or the logo; as many rows as fit
+ * in half the screen, the last one says how many more */
+static void servizi_disegna(ExWindow f)
+{
+    int  righe = g_nserv ? g_nserv : 1, max = ((int)g_sh / 2 - 34) / SERV_RIGA, i, x = 16, y = 16;
+    int  w = 340, h;
+    char riga[80];
+
+    if (max < 2) max = 2;
+    if (righe > max) righe = max;
+    h = 34 + righe * SERV_RIGA;
+    ex_fill_rect(f, x, y, w, h, ex_tema_colore(EX_TC_FONDO));
+    ex_draw_raised(f, x, y, w, h);
+    ex_draw_text(f, x + 12, y + 8, "Servizi", ex_tema_colore(EX_TC_TESTO));
+    if (!g_serv_rete) { ex_draw_text(f, x + 12, y + 28, "rete non attiva", TESTO_DEBOLE); return; }
+    if (!g_nserv) { ex_draw_text(f, x + 12, y + 28, "nessun servizio in ascolto", TESTO_DEBOLE); return; }
+    for (i = 0; i < righe; i++) {
+        const Servizio *s = &g_serv[i];
+
+        if (i == righe - 1 && g_nserv > righe)
+            snprintf(riga, sizeof(riga), "... e altri %d", g_nserv - righe + 1);
+        else
+            snprintf(riga, sizeof(riga), "%-16.16s %5u  %u %s", s->nome, s->porta, s->connessi,
+                     s->connessi == 1 ? "connesso" : "connessi");
+        ex_draw_text(f, x + 12, y + 28 + i * SERV_RIGA, riga, ex_tema_colore(EX_TC_TESTO));
+    }
+}
+
 static int g_cx, g_cy;      /* the card's corner */
 
 static void prova_accesso(void)
@@ -218,6 +407,10 @@ static long proc(ExWindow f, unsigned int msg, unsigned int wp, long lp)
     case EXM_CLOSE:
         return 0;           /* nobody closes the login screen */
 
+    case EXM_TIMER:
+        if (g_serv_acceso && servizi_leggi()) proc(f, EXM_PAINT, 0, 0);
+        return 0;
+
     case EXM_PAINT: {
         int sw = (int)g_sw, sh = (int)g_sh;
 
@@ -236,6 +429,7 @@ static long proc(ExWindow f, unsigned int msg, unsigned int wp, long lp)
         ex_draw_text(f, g_cx + 20, g_cy + 56, "Password", ex_tema_colore(EX_TC_TESTO));
         if (g_stato[0]) ex_draw_text(f, g_cx + 20, g_cy + 96, g_stato, 0x00B02020);
         ex_draw_text(f, 16, sh - 24, "EX-OS - Extensible Operating System", TESTO_DEBOLE);
+        if (g_serv_acceso) servizi_disegna(f);
         ex_draw_children(f);
         ex_update(f);
         return 0;
@@ -269,6 +463,11 @@ static int schermata(void)
     ex_create("button", "Riavvia", EX_CHILD, g_cx + 166, g_cy + 136, 92, 26, g_f, ID_RIAVVIA, 0);
     ex_create("button", "Spegni", EX_CHILD, g_cx + 268, g_cy + 136, 92, 26, g_f, ID_SPEGNI, 0);
     ex_set_focus(g_nome);
+    servizi_cfg();
+    if (g_serv_acceso) {
+        servizi_leggi();
+        ex_set_timer(g_f, 2000);
+    }
     proc(g_f, EXM_PAINT, 0, 0);
 
     while (g_fatto == FATTO_NIENTE && ex_get_message(&m)) ex_dispatch(&m);

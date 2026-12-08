@@ -22,6 +22,7 @@
 #include "pty.h"
 #include "shmfd.h"     /* FD_SHM at exit (0.358) */
 #include "inotify.h"   /* FD_INOTIFY at exit (0.373) */
+#include "eventfd.h"   /* FD_EVENTFD at exit (0.386) */
 #include "unixnome.h"  /* FD_UNIX_PRESA at exit (0.382) */
 #include "paging.h"
 #include "kmalloc.h"
@@ -482,6 +483,7 @@ static void runq_add(Process *proc)
 {
     uint32_t prio = proc->priority;
 
+    proc->pronto_dal = g_ticks;     /* 0.386: see sched_pick_next */
 
     if (g_run_queue[prio] == NULL) {
         /* Lista vuota: processo punta a se stesso */
@@ -798,6 +800,9 @@ static void proc_chiudi_fd(Process *p)
                 break;
             case FD_INOTIFY:        /* 0.373 */
                 inotify_chiudi_locked((int)FDV(p, fd).inode);
+                break;
+            case FD_EVENTFD:        /* 0.386 */
+                eventfd_chiudi_locked((int)FDV(p, fd).inode);
                 break;
             case FD_UNIX_PRESA:     /* 0.382 */
                 unixn_chiudi_locked((int)FDV(p, fd).inode);
@@ -1672,6 +1677,73 @@ int sched_spazio_altrove(const void *pd)
     return 0;
 }
 
+/* =============================================================================
+ * WHO WAITS FOR THE USER GOES FIRST (0.386, the user 7 December 2026: "quando
+ * avvio una applicazione o questa e' sotto carico tutto il resto
+ * dell'interfaccia compreso il mouse inizia a muoversi a scatti" - QEMU,
+ * VirtualBox and the .253 alike)
+ *
+ * The mouse goes IRQ12 -> kbd.drv (PRIO_HIGH) -> ipc_send -> wserver
+ * (PRIO_NORMAL, a program like the others since August) -> the pointer,
+ * drawn by wserver. Up to 0.385 a woken process only went into its queue:
+ * the processor changed hands when the one running had used its whole
+ * quantum (4 ticks, 40 ms) - kbd.drv too, high priority and all - and
+ * wserver then waited its turn behind every thread of the program loading,
+ * 40 ms each. Measured with tools/prova_latenza.sh (4 processors, 4
+ * programs computing): from kbd.drv's message to wserver 15 ms typical,
+ * 40 ms at worst; 5 us with nothing running.
+ *
+ *   - a READY process BEATS the running one with a higher priority, or with
+ *     the same one and `spinta` against none (batte);
+ *   - spinta: woken having used at most half its quantum (it was waiting,
+ *     not computing); a whole quantum used takes it away. One that sleeps a
+ *     moment after 40 ms of work gets none: no cheating with short sleeps;
+ *   - who wakes a process that beats the one running HERE leaves `cambia`
+ *     to it, and the change happens on the way back to ring 3
+ *     (sched_uscita_ring3): at once, not at the end of the quantum;
+ *   - every tick each processor looks whether one that beats its own is
+ *     ready (c_e_migliore): a process woken on another processor gets one
+ *     within 10 ms, not 40;
+ *   - ! NOBODY STARVES: one READY for PRONTO_MAX ticks goes before all of
+ *     its level, spinta included. Without it (prova_latenza.sh, one
+ *     processor) three programs that read the disk woke with spinta at
+ *     every turn and the fourth, which had not run yet, stood READY for
+ *     ever - a SIGKILL could not end it in 15 s.
+ * ========================================================================== */
+#define PRONTO_MAX 10u      /* ticks: 100 ms */
+static int batte(const Process *p, const Process *cur)
+{
+    if (p->priority != cur->priority) return p->priority > cur->priority;
+    return p->spinta && !cur->spinta;
+}
+
+static int c_e_migliore(const Process *cur)
+{
+    int32_t prio;
+
+    for (prio = PRIO_MAX; prio >= (int32_t)cur->priority; prio--) {
+        Process *head = g_run_queue[prio];
+        Process *p;
+
+        if (head == NULL) continue;
+        p = head;
+        do {
+            if (p->state == PROC_READY && batte(p, cur) && sched_puo_qui(p)) return 1;
+            p = p->next;
+        } while (p != head);
+    }
+    return 0;
+}
+
+/* a process just made READY by a wake: spinta, and `cambia` to the one
+ * running here if it beats it. Interrupts off. */
+static void sveglia_nota(Process *p)
+{
+    p->spinta = (uint8_t)(p->quantum * 2u >= p->quantum_total);
+    if (g_current != NULL && g_current != p && batte(p, g_current) && sched_puo_qui(p))
+        g_current->cambia = 1;
+}
+
 static Process *sched_pick_next(void)
 {
     int32_t prio;
@@ -1680,8 +1752,21 @@ static Process *sched_pick_next(void)
         Process *head = g_run_queue[prio];
         if (head == NULL) continue;
 
-        /* Scansiona la coda circolare cercando un processo READY */
+        /* 0.386: who has been ready too long first, then who waited for
+         * something (spinta); the queue's turn does not move for them */
         Process *p = head;
+        do {
+            if (p->state == PROC_READY && g_ticks - p->pronto_dal >= PRONTO_MAX &&
+                sched_puo_qui(p)) return p;
+            p = p->next;
+        } while (p != head);
+        do {
+            if (p->state == PROC_READY && p->spinta && sched_puo_qui(p)) return p;
+            p = p->next;
+        } while (p != head);
+
+        /* Scansiona la coda circolare cercando un processo READY */
+        p = head;
         do {
             if (p->state == PROC_READY && sched_puo_qui(p)) {
                 /* Avanza la testa della coda (round-robin) */
@@ -1712,6 +1797,7 @@ static void sched_switch_to(Process *next)
     /* Aggiorna stato */
     if (prev->state == PROC_RUNNING) {
         prev->state = PROC_READY;
+        prev->pronto_dal = g_ticks;
     }
     next->state   = PROC_RUNNING;
     next->quantum = next->quantum_total;    /* Ricarica quantum */
@@ -1787,7 +1873,10 @@ static void sched_battito_comune(void)
             sched_switch_to(next);
         }
     } else if (g_current->quantum == 0) {
-        Process *next = sched_pick_next();
+        Process *next;
+
+        g_current->spinta = 0;      /* a whole quantum used: it computes (0.386) */
+        next = sched_pick_next();
         /* ! NOBODY ELSE READY: THE ONE RUNNING GOES ON (0.319). sched_pick_next
          * looks only at READY processes, so with nobody else waiting it
          * answered the idle task, and a process working alone handed the
@@ -1805,6 +1894,11 @@ static void sched_battito_comune(void)
             /* Stesso processo: ricarica quantum e continua */
             g_current->quantum = g_current->quantum_total;
         }
+    } else if (c_e_migliore(g_current)) {
+        /* 0.386: one that beats it is ready - woken here by an interrupt,
+         * or on another processor. Not at the end of the quantum. */
+        g_current->cambia = 0;
+        sched_switch_to(sched_pick_next());
     }
 }
 
@@ -1858,6 +1952,41 @@ void sched_fine_chiesta(void)
     runq_remove(io);
     sched_switch_to(sched_pick_next());
     for (;;) __asm__ volatile ("hlt");      /* uno zombie non viene piu' scelto */
+}
+
+/* =============================================================================
+ * sched_uscita_ring3 - the last look before going back to ring 3 (bkl_esci,
+ * interrupts off, after every interrupt, exception and system call)
+ *
+ * 1. da_finire: sched_fine_chiesta, as before.
+ * 2. ! A KILL REACHES A PROGRAM THAT ONLY COMPUTES (0.386). kill, Ctrl+C,
+ *    Termina of Gestione risorse raise `interrotto`, and only the end of a
+ *    system call read it (syscall.c): a loop that never called the kernel
+ *    ran on for ever. Found by tools/prova_latenza.sh on the .253: four
+ *    programs computing outlived SIGKILL, the machine stopped answering
+ *    telnet. Here it is the same safe point: the thread was in ring 3, it
+ *    holds no lock and no half-done structure of the kernel; it ends as the
+ *    system call path ends it (the disks synced, code 130).
+ * 3. cambia: a process that beats this one was woken here (sveglia_nota):
+ *    it gets the processor now.
+ * ========================================================================== */
+void sched_uscita_ring3(void)
+{
+    Process *io = g_current;
+
+    sched_fine_chiesta();
+    if (io == NULL || io == g_idle_task || io->nel_kernel) return;
+    if (io->interrotto) {
+        klog(LOG_INFO, "SCHED: PID %u interrotto fuori da una chiamata, esce", io->pid);
+        interrupts_enable();
+        vfs_sync();
+        proc_esci_fatale(130);      /* 128 + 2, as syscall.c */
+    }
+    if (io->cambia) {
+        io->cambia = 0;
+        if (io->state == PROC_RUNNING && c_e_migliore(io))
+            sched_switch_to(sched_pick_next());
+    }
 }
 
 /* =============================================================================
@@ -1997,6 +2126,7 @@ static void sched_irq0_handler(InterruptFrame *frame)
                 (int32_t)(g_ticks - p->sleep_until) >= 0) {   /* voce 26 */
                 p->state = PROC_READY;
                 runq_add(p);
+                sveglia_nota(p);
                 klog(LOG_DEBUG, "SCHED: PID %u svegliato dal sleep", p->pid);
             }
 
@@ -2012,6 +2142,7 @@ static void sched_irq0_handler(InterruptFrame *frame)
                 p->block_until = 0;
                 p->state       = PROC_READY;
                 runq_add(p);
+                sveglia_nota(p);
                 klog(LOG_DEBUG, "SCHED: PID %u svegliato per scadenza", p->pid);
             }
             if (p->state == PROC_SLEEPING) scadenza_nota(p->sleep_until);
@@ -2138,6 +2269,7 @@ void sched_unblock_locked(uint32_t pid)
         p->block_until = 0;
         p->state = PROC_READY;
         runq_add(p);
+        sveglia_nota(p);
         klog(LOG_DEBUG, "SCHED: PID %u sbloccato", pid);
     }
 }

@@ -17,5 +17,6 @@
 #define EXOS_ARPA_INET_H
 
 #include "../libc.h"
+#include "../netinet/in.h"   /* as glibc (D33) */
 
 #endif /* EXOS_ARPA_INET_H */

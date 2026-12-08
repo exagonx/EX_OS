@@ -395,6 +395,11 @@ typedef enum {
      * connect turns this descriptor into an FD_UNIX end; accept on a
      * listening one gives new FD_UNIX ends. */
     FD_UNIX_PRESA = 15,
+
+    /* ! AN EVENTFD COUNTER (0.386, voce 160: GLib's main loop). `inode` is
+     * the handle of kernel/ipc/eventfd.c, counted per descriptor like
+     * FD_INOTIFY. */
+    FD_EVENTFD  = 16,
 } FDType;
 
 typedef struct {
@@ -1016,6 +1021,17 @@ typedef struct Process {
      * the collector's ring while there is one (SYS_EXTASKBAR). */
     uint8_t  sottofondo;
 
+    /* (0.386, the user 7/12/2026: the mouse in jerks while a program loads)
+     *   spinta  1 = woken after using at most half of its quantum: it
+     *           waits for something (the mouse, a key, a message), so it
+     *           goes before those of its level that compute, and takes the
+     *           processor from them at once. Lost by using a whole quantum.
+     *   cambia  1 = something woke here a process that beats this one: look
+     *           again on the way back to ring 3 (sched_uscita_ring3). In
+     *           the padding before in_raccolta: the layout does not move. */
+    uint8_t  spinta;
+    uint8_t  cambia;
+
     /* 1 while proc_reap_zombie is taking this PCB apart (0.288): see the
      * comment at the top of proc_reap_zombie. Taken with a compare-and-swap,
      * given back once the slot is PROC_UNUSED. */
@@ -1047,6 +1063,11 @@ typedef struct Process {
      * ATTESA_COMUNE (1, no word can sit there). */
     paddr_t         attesa_fis;
 
+    /* The tick it became READY at (0.386): one ready for more than
+     * PRONTO_MAX ticks goes before everybody of its level, spinta or not -
+     * see sched_pick_next. */
+    uint32_t        pronto_dal;
+
 } Process;
 #define ATTESA_COMUNE 1u
 
@@ -1076,6 +1097,7 @@ void     sched_stop(void);    /* congela i context switch; g_ticks continua ad a
 /* Piu' processori (tappa 3 dell'SMP, sched.c). */
 void     sched_battito_cpu(void);           /* il timer di un processore in piu' */
 void     sched_fine_chiesta(void);          /* «da_finire», all'uscita dal kernel */
+void     sched_uscita_ring3(void);          /* bkl_esci: da_finire, a kill, a better one (0.386) */
 uint32_t sched_cpu_prepara(uint32_t n);     /* l'ozio del processore n: rende la sua pila */
 void     sched_cpu_entra(void);             /* il processore n comincia a lavorare */
 int      sched_spazio_altrove(const void *pd);

@@ -62,6 +62,7 @@ size_t    wcrtomb(char *dst, wchar_t c, mbstate_t *stato);
  * in libc.h, come ogni altra cosa: la fonte e' una sola. */
 
 size_t    wcslen(const wchar_t *s);
+size_t    wcsnlen(const wchar_t *s, size_t max);    /* voce 160, libc.a only */
 int       wcwidth(wchar_t c);
 int       wcswidth(const wchar_t *s, size_t n);
 wchar_t  *wcschr(const wchar_t *s, wchar_t c);

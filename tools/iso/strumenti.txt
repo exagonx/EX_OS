@@ -626,6 +626,7 @@ dice  = HarfBuzz 15.0.0: la composizione del testo (quale glifo, dove)
 prova = lib/libharfbuzz.so.0
 vuole = freetype
 vuole = graphite
+vuole = glib
 mbyte = 3
 solo  = lib/libharfbuzz.a
 solo  = lib/libharfbuzz.so
@@ -1114,3 +1115,774 @@ solo  = include/python3.15
 solo  = src/python
 
 nota  = python3 prog.py
+
+[shared-mime-info]
+nome  = shared-mime-info
+dice  = shared-mime-info 2.5.1: i tipi dei file (GIO, gdk-pixbuf, GTK)
+prova = share/mime/mime.cache
+vuole = glib
+vuole = libxml2
+mbyte = 12
+solo  = share/mime
+solo  = bin/update-mime-database
+solo  = src/shared-mime-info
+nota  = un pacchetto con tipi suoi: update-mime-database /exos/share/mime
+
+
+[glib]
+nome  = GLib
+dice  = GLib 2.90.2: la base di GTK (GObject, GIO, i cicli di eventi)
+prova = lib/libglib-2.0.so.0
+vuole = libffi
+vuole = pcre2
+vuole = libintl
+vuole = zlib
+vuole = shared-mime-info
+mbyte = 20
+solo  = lib/libglib-2.0.so
+solo  = lib/libglib-2.0.so.0
+solo  = lib/libgobject-2.0.so
+solo  = lib/libgobject-2.0.so.0
+solo  = lib/libgio-2.0.so
+solo  = lib/libgio-2.0.so.0
+solo  = lib/libgmodule-2.0.so
+solo  = lib/libgmodule-2.0.so.0
+solo  = lib/libgthread-2.0.so
+solo  = lib/libgthread-2.0.so.0
+solo  = lib/libgirepository-2.0.so
+solo  = lib/libgirepository-2.0.so.0
+solo  = lib/girepository-1.0/GIRepository-3.0.typelib
+solo  = lib/girepository-1.0/GLib-2.0.typelib
+solo  = lib/girepository-1.0/GLibUnix-2.0.typelib
+solo  = lib/girepository-1.0/GModule-2.0.typelib
+solo  = lib/girepository-1.0/GObject-2.0.typelib
+solo  = lib/girepository-1.0/Gio-2.0.typelib
+solo  = lib/girepository-1.0/GioUnix-2.0.typelib
+solo  = share/gir-1.0/GIRepository-3.0.gir
+solo  = share/gir-1.0/GLib-2.0.gir
+solo  = share/gir-1.0/GLibUnix-2.0.gir
+solo  = share/gir-1.0/GModule-2.0.gir
+solo  = share/gir-1.0/GObject-2.0.gir
+solo  = share/gir-1.0/Gio-2.0.gir
+solo  = share/gir-1.0/GioUnix-2.0.gir
+solo  = include/glib-2.0
+solo  = include/gio-unix-2.0
+solo  = i386-exos/include/glib-2.0
+solo  = i386-exos/include/gio-unix-2.0
+solo  = share/glib-2.0
+solo  = share/locale
+solo  = bin/gio
+solo  = bin/gdbus
+solo  = bin/gsettings
+solo  = bin/gresource
+solo  = bin/gapplication
+solo  = bin/gobject-query
+solo  = bin/gio-querymodules
+solo  = bin/glib-compile-resources
+solo  = bin/glib-compile-schemas
+solo  = src/glib
+solo  = bin/gdbus-codegen
+solo  = bin/gi-compile-repository
+solo  = bin/gi-decompile-typelib
+solo  = bin/gi-inspect-typelib
+solo  = bin/glib-genmarshal
+solo  = bin/glib-gettextize
+solo  = bin/glib-mkenums
+solo  = bin/gtester
+solo  = bin/gtester-report
+nota  = gcc prog.c $(pkg-config...) non c'e': -I/exos/include/glib-2.0 -lglib-2.0
+
+
+[pixman]
+nome  = pixman
+dice  = pixman 0.46: le operazioni sui pixel di cairo
+prova = lib/libpixman-1.so.0
+mbyte = 2
+solo  = lib/libpixman-1.a
+solo  = lib/libpixman-1.so
+solo  = lib/libpixman-1.so.0
+solo  = include/pixman-1
+solo  = i386-exos/include/pixman-1
+solo  = src/pixman
+
+
+[fribidi]
+nome  = FriBidi
+dice  = GNU FriBidi: il testo da destra a sinistra (arabo, ebraico)
+prova = lib/libfribidi.so.0
+mbyte = 1
+solo  = lib/libfribidi.a
+solo  = lib/libfribidi.so
+solo  = lib/libfribidi.so.0
+solo  = include/fribidi
+solo  = i386-exos/include/fribidi
+solo  = src/fribidi
+
+
+[libjpeg]
+nome  = libjpeg-turbo
+dice  = libjpeg-turbo 3.2.1: le immagini JPEG
+prova = lib/libjpeg.so.8
+mbyte = 2
+solo  = lib/libjpeg.a
+solo  = lib/libjpeg.so
+solo  = lib/libjpeg.so.8
+file  = jpeglib.h
+file  = jerror.h
+file  = jconfig.h
+file  = jmorecfg.h
+solo  = src/libjpeg-turbo
+
+
+[libxml2]
+nome  = libxml2
+dice  = libxml2: leggere e scrivere XML
+prova = lib/libxml2.so.16
+vuole = zlib
+mbyte = 4
+solo  = lib/libxml2.a
+solo  = lib/libxml2.so
+solo  = lib/libxml2.so.16
+solo  = include/libxml2
+solo  = i386-exos/include/libxml2
+solo  = src/libxml2
+
+
+[libepoxy]
+nome  = libepoxy
+dice  = libepoxy: le funzioni di OpenGL trovate a run time
+prova = lib/libepoxy.so.0
+vuole = mesa
+mbyte = 3
+solo  = lib/libepoxy.a
+solo  = lib/libepoxy.so
+solo  = lib/libepoxy.so.0
+solo  = include/epoxy
+solo  = i386-exos/include/epoxy
+solo  = src/libepoxy
+
+
+[libtiff]
+nome  = libtiff
+dice  = libtiff 4.7.2: le immagini TIFF
+prova = lib/libtiff.so.6
+vuole = libjpeg
+vuole = zlib
+vuole = xz
+vuole = zstd
+mbyte = 2
+solo  = lib/libtiff.so
+solo  = lib/libtiff.so.6
+solo  = lib/libtiffxx.a
+file  = tiff.h
+file  = tiffio.h
+file  = tiffio.hxx
+file  = tiffconf.h
+file  = tiffvers.h
+solo  = src/libtiff
+
+
+[graphene]
+nome  = Graphene
+dice  = Graphene 1.10.8: vettori e matrici per GTK 4
+prova = lib/libgraphene-1.0.so.0
+vuole = glib
+mbyte = 1
+solo  = lib/libgraphene-1.0.a
+solo  = lib/libgraphene-1.0.so
+solo  = lib/libgraphene-1.0.so.0
+solo  = include/graphene-1.0
+solo  = i386-exos/include/graphene-1.0
+solo  = src/graphene
+
+
+[cairo]
+nome  = cairo
+dice  = cairo 1.18.6: il disegno 2D di GTK (anche PDF, PostScript, SVG)
+prova = lib/libcairo.so.2
+vuole = pixman
+vuole = fontconfig
+vuole = freetype
+vuole = libpng
+vuole = glib
+mbyte = 10
+solo  = lib/libcairo.a
+solo  = lib/libcairo.so
+solo  = lib/libcairo.so.2
+solo  = lib/libcairo-gobject.a
+solo  = lib/libcairo-gobject.so
+solo  = lib/libcairo-gobject.so.2
+solo  = lib/libcairo-script-interpreter.a
+solo  = lib/libcairo-script-interpreter.so
+solo  = lib/libcairo-script-interpreter.so.2
+solo  = lib/cairo
+solo  = include/cairo
+solo  = i386-exos/include/cairo
+solo  = src/cairo
+
+
+[pango]
+nome  = Pango
+dice  = Pango 1.58: impaginare il testo di GTK
+prova = lib/libpango-1.0.so.0
+vuole = glib
+vuole = cairo
+vuole = harfbuzz
+vuole = fribidi
+mbyte = 2
+solo  = lib/libpango-1.0.a
+solo  = lib/libpango-1.0.so
+solo  = lib/libpango-1.0.so.0
+solo  = lib/libpangocairo-1.0.a
+solo  = lib/libpangocairo-1.0.so
+solo  = lib/libpangocairo-1.0.so.0
+solo  = lib/libpangoft2-1.0.a
+solo  = lib/libpangoft2-1.0.so
+solo  = lib/libpangoft2-1.0.so.0
+solo  = include/pango-1.0
+solo  = i386-exos/include/pango-1.0
+solo  = src/pango
+
+
+[gdk-pixbuf]
+nome  = GdkPixbuf
+dice  = GdkPixbuf: caricare le immagini per GTK (PNG, JPEG, TIFF)
+prova = lib/libgdk_pixbuf-2.0.so.0
+vuole = glib
+vuole = libpng
+vuole = libjpeg
+vuole = libtiff
+mbyte = 3
+solo  = lib/libgdk_pixbuf-2.0.a
+solo  = lib/libgdk_pixbuf-2.0.so
+solo  = lib/libgdk_pixbuf-2.0.so.0
+solo  = include/gdk-pixbuf-2.0
+solo  = i386-exos/include/gdk-pixbuf-2.0
+solo  = bin/gdk-pixbuf-csource
+solo  = bin/gdk-pixbuf-pixdata
+solo  = bin/gdk-pixbuf-query-loaders
+solo  = src/gdk-pixbuf
+
+
+[atk]
+nome  = ATK
+dice  = ATK: l'accessibilita' di GTK 3
+prova = lib/libatk-1.0.so.0
+vuole = glib
+mbyte = 1
+solo  = lib/libatk-1.0.a
+solo  = lib/libatk-1.0.so
+solo  = lib/libatk-1.0.so.0
+solo  = include/atk-1.0
+solo  = i386-exos/include/atk-1.0
+solo  = src/atk
+
+
+[gtk3]
+nome  = GTK 3
+dice  = GTK 3.24.52 con le finestre di ExWin (GIMP, Glade, Geany...)
+prova = lib/libgtk-3.so.0
+vuole = glib
+vuole = cairo
+vuole = pango
+vuole = gdk-pixbuf
+vuole = atk
+vuole = libepoxy
+mbyte = 60
+solo  = lib/libgtk-3.a
+solo  = lib/libgtk-3.so
+solo  = lib/libgtk-3.so.0
+solo  = lib/libgdk-3.a
+solo  = lib/libgdk-3.so
+solo  = lib/libgdk-3.so.0
+solo  = lib/libgailutil-3.a
+solo  = lib/libgailutil-3.so
+solo  = lib/libgailutil-3.so.0
+solo  = lib/gtk-3.0
+solo  = include/gtk-3.0
+solo  = include/gail-3.0
+solo  = i386-exos/include/gtk-3.0
+solo  = i386-exos/include/gail-3.0
+solo  = share/gtk-3.0
+solo  = share/icons
+solo  = share/themes
+menu  = Sviluppo/GTK3 demo | /exos/bin/gtk3-demo | /exos/share/gtk-3.0/gtk3-demo_64.ico
+solo  = bin/gtk3-demo
+solo  = bin/gtk3-demo-application
+solo  = bin/gtk3-icon-browser
+solo  = bin/gtk3-widget-factory
+solo  = bin/gtk-builder-tool
+solo  = bin/gtk-encode-symbolic-svg
+solo  = bin/gtk-launch
+solo  = bin/gtk-query-immodules-3.0
+solo  = bin/gtk-query-settings
+solo  = bin/gtk-update-icon-cache
+solo  = src/gtk3
+
+[brotli]
+nome  = Brotli
+dice  = Brotli 1.2.1: compressione (pagine web, WOFF2, curl, Poppler)
+prova = lib/libbrotlicommon.so.1
+mbyte = 4
+solo  = lib/libbrotlicommon.a
+solo  = lib/libbrotlicommon.so
+solo  = lib/libbrotlicommon.so.1
+solo  = lib/libbrotlidec.a
+solo  = lib/libbrotlidec.so
+solo  = lib/libbrotlidec.so.1
+solo  = lib/libbrotlienc.a
+solo  = lib/libbrotlienc.so
+solo  = lib/libbrotlienc.so.1
+solo  = include/brotli
+solo  = i386-exos/include/brotli
+solo  = bin/brotli
+solo  = src/brotli
+
+
+[nghttp2]
+nome  = nghttp2
+dice  = nghttp2: HTTP/2 per curl e per exhttp.so
+prova = lib/libnghttp2.so.14
+mbyte = 4
+solo  = lib/libnghttp2.a
+solo  = lib/libnghttp2.so
+solo  = lib/libnghttp2.so.14
+solo  = include/nghttp2
+solo  = i386-exos/include/nghttp2
+solo  = src/nghttp2
+
+
+[lcms2]
+nome  = Little CMS
+dice  = Little CMS 2.20: gestione del colore (profili ICC)
+prova = lib/liblcms2.so.2
+mbyte = 8
+solo  = lib/liblcms2.a
+solo  = lib/liblcms2.so
+solo  = lib/liblcms2.so.2
+solo  = include/lcms2.h
+solo  = include/lcms2_plugin.h
+solo  = i386-exos/include/lcms2.h
+solo  = i386-exos/include/lcms2_plugin.h
+solo  = src/lcms2
+
+
+[json-c]
+nome  = json-c
+dice  = json-c 0.19: JSON in C (libmypaint)
+prova = lib/libjson-c.so.5
+mbyte = 2
+solo  = lib/libjson-c.so
+solo  = lib/libjson-c.so.5
+solo  = include/json-c
+solo  = i386-exos/include/json-c
+solo  = src/json-c
+
+
+[json-glib]
+nome  = JSON-GLib
+dice  = JSON-GLib 1.10.8: JSON con GObject (GEGL, GIMP)
+prova = lib/libjson-glib-1.0.so.0
+vuole = glib
+mbyte = 4
+solo  = lib/libjson-glib-1.0.so
+solo  = lib/libjson-glib-1.0.so.0
+solo  = include/json-glib-1.0
+solo  = i386-exos/include/json-glib-1.0
+solo  = bin/json-glib-format
+solo  = bin/json-glib-validate
+solo  = src/json-glib
+
+
+[babl]
+nome  = babl
+dice  = babl 0.1.128: conversioni fra formati di pixel (GEGL, GIMP)
+prova = lib/libbabl-0.1.so.0
+vuole = lcms2
+mbyte = 4
+solo  = lib/babl-0.1
+solo  = lib/libbabl-0.1.so
+solo  = lib/libbabl-0.1.so.0
+solo  = include/babl-0.1
+solo  = i386-exos/include/babl-0.1
+solo  = bin/babl
+solo  = src/babl
+
+
+[gegl]
+nome  = GEGL
+dice  = GEGL 0.4.72: il motore di elaborazione delle immagini di GIMP
+prova = lib/libgegl-0.4.so.0
+vuole = babl
+vuole = json-glib
+vuole = glib
+vuole = cairo
+vuole = pango
+vuole = gdk-pixbuf
+vuole = libpng
+vuole = libjpeg
+vuole = libtiff
+vuole = lcms2
+mbyte = 26
+solo  = lib/gegl-0.4
+solo  = lib/libgegl-0.4.so
+solo  = lib/libgegl-0.4.so.0
+solo  = lib/libgegl-npd-0.4.so
+solo  = lib/libgegl-sc-0.4.so
+solo  = include/gegl-0.4
+solo  = i386-exos/include/gegl-0.4
+solo  = bin/gegl
+solo  = bin/gegl-imgcmp
+solo  = src/gegl
+
+
+[exiv2]
+nome  = Exiv2
+dice  = Exiv2 0.28.9: metadati Exif, IPTC e XMP delle immagini
+prova = lib/libexiv2.so.28
+vuole = expat
+vuole = zlib
+vuole = libintl
+mbyte = 64
+solo  = lib/libexiv2.so
+solo  = lib/libexiv2.so.28
+solo  = include/exiv2
+solo  = i386-exos/include/exiv2
+solo  = bin/exiv2
+solo  = src/exiv2
+
+
+[gexiv2]
+nome  = gexiv2
+dice  = gexiv2 0.14.7: Exiv2 con GObject (GIMP)
+prova = lib/libgexiv2.so.2
+vuole = exiv2
+vuole = glib
+mbyte = 3
+solo  = lib/libgexiv2.a
+solo  = lib/libgexiv2.so
+solo  = lib/libgexiv2.so.2
+solo  = include/gexiv2
+solo  = i386-exos/include/gexiv2
+solo  = src/gexiv2
+
+
+[libmypaint]
+nome  = libmypaint
+dice  = libmypaint 1.6.1: i pennelli di MyPaint (GIMP)
+prova = lib/libmypaint.so.0
+vuole = json-c
+vuole = glib
+mbyte = 4
+solo  = lib/libmypaint.a
+solo  = lib/libmypaint.so
+solo  = lib/libmypaint.so.0
+solo  = include/libmypaint
+solo  = i386-exos/include/libmypaint
+solo  = src/libmypaint
+
+
+[mypaint-brushes]
+nome  = Pennelli MyPaint
+dice  = mypaint-brushes 2.0.2: i pennelli per libmypaint
+prova = share/mypaint-data
+vuole = libmypaint
+mbyte = 7
+solo  = share/mypaint-data
+solo  = src/mypaint-brushes
+
+
+[libarchive]
+nome  = libarchive
+dice  = libarchive 3.8.11: tar, zip, 7z e gli altri archivi
+prova = lib/libarchive.so.13
+vuole = ssl
+vuole = libxml2
+vuole = zlib
+vuole = bzip2
+vuole = xz
+vuole = lz4
+vuole = zstd
+mbyte = 9
+solo  = lib/libarchive.so
+solo  = lib/libarchive.so.13
+solo  = include/archive.h
+solo  = include/archive_entry.h
+solo  = i386-exos/include/archive.h
+solo  = i386-exos/include/archive_entry.h
+solo  = src/libarchive
+
+
+[curl]
+nome  = curl
+dice  = curl 8.23.0: libcurl e il programma curl (HTTPS, HTTP/2)
+prova = lib/libcurl.so.4
+vuole = ssl
+vuole = zlib
+vuole = zstd
+vuole = brotli
+vuole = nghttp2
+mbyte = 6
+solo  = lib/libcurl.so
+solo  = lib/libcurl.so.4
+solo  = include/curl
+solo  = i386-exos/include/curl
+solo  = bin/curl
+solo  = src/curl
+
+
+[glib-networking]
+nome  = glib-networking
+dice  = glib-networking 2.90.1: TLS (OpenSSL) e proxy per GIO
+prova = lib/gio/modules/libgioenvironmentproxy.so
+vuole = glib
+vuole = ssl
+mbyte = 3
+solo  = lib/gio/modules/libgioenvironmentproxy.so
+solo  = lib/gio/modules/libgioopenssl.so
+solo  = src/glib-networking
+
+
+[libfyaml]
+nome  = libfyaml
+dice  = libfyaml 0.9.6: YAML (AppStream)
+prova = lib/libfyaml.so.0
+mbyte = 4
+solo  = lib/libfyaml.so
+solo  = lib/libfyaml.so.0
+solo  = include/libfyaml
+solo  = include/libfyaml.h
+solo  = i386-exos/include/libfyaml
+solo  = i386-exos/include/libfyaml.h
+solo  = src/libfyaml
+
+
+[libxmlb]
+nome  = libxmlb
+dice  = libxmlb 0.3.30: XML binario interrogabile (AppStream)
+prova = lib/libxmlb.so.2
+vuole = glib
+vuole = xz
+vuole = zstd
+mbyte = 2
+solo  = lib/libxmlb.so
+solo  = lib/libxmlb.so.2
+solo  = include/libxmlb-2
+solo  = i386-exos/include/libxmlb-2
+solo  = bin/xb-tool
+solo  = src/libxmlb
+
+
+[appstream]
+nome  = AppStream
+dice  = AppStream 1.2.3: i metadati delle applicazioni, appstreamcli
+prova = lib/libappstream.so.5
+vuole = glib
+vuole = curl
+vuole = libfyaml
+vuole = libxmlb
+vuole = libxml2
+vuole = zstd
+mbyte = 12
+solo  = lib/libappstream.so
+solo  = lib/libappstream.so.5
+solo  = include/appstream
+solo  = i386-exos/include/appstream
+solo  = share/appstream
+solo  = bin/appstreamcli
+solo  = src/appstream
+
+
+[gobject-introspection]
+nome  = GObject Introspection
+dice  = GObject Introspection 1.86.0: libgirepository e i typelib (GIMP)
+prova = lib/libgirepository-1.0.so.1
+vuole = glib
+vuole = libffi
+mbyte = 4
+solo  = lib/girepository-1.0/DBus-1.0.typelib
+solo  = lib/girepository-1.0/DBusGLib-1.0.typelib
+solo  = lib/girepository-1.0/GIRepository-2.0.typelib
+solo  = lib/girepository-1.0/GL-1.0.typelib
+solo  = lib/girepository-1.0/Vulkan-1.0.typelib
+solo  = lib/girepository-1.0/cairo-1.0.typelib
+solo  = lib/girepository-1.0/fontconfig-2.0.typelib
+solo  = lib/girepository-1.0/freetype2-2.0.typelib
+solo  = lib/girepository-1.0/libxml2-2.0.typelib
+solo  = lib/girepository-1.0/win32-1.0.typelib
+solo  = lib/girepository-1.0/xfixes-4.0.typelib
+solo  = lib/girepository-1.0/xft-2.0.typelib
+solo  = lib/girepository-1.0/xlib-2.0.typelib
+solo  = lib/girepository-1.0/xrandr-1.3.typelib
+solo  = lib/libgirepository-1.0.so
+solo  = lib/libgirepository-1.0.so.1
+solo  = lib/pkgconfig/gobject-introspection-1.0.pc
+solo  = lib/pkgconfig/gobject-introspection-no-export-1.0.pc
+solo  = include/gobject-introspection-1.0
+solo  = i386-exos/include/gobject-introspection-1.0
+solo  = share/gir-1.0/DBus-1.0.gir
+solo  = share/gir-1.0/DBusGLib-1.0.gir
+solo  = share/gir-1.0/GIRepository-2.0.gir
+solo  = share/gir-1.0/GL-1.0.gir
+solo  = share/gir-1.0/Vulkan-1.0.gir
+solo  = share/gir-1.0/cairo-1.0.gir
+solo  = share/gir-1.0/fontconfig-2.0.gir
+solo  = share/gir-1.0/freetype2-2.0.gir
+solo  = share/gir-1.0/gir-1.2.rnc
+solo  = share/gir-1.0/libxml2-2.0.gir
+solo  = share/gir-1.0/win32-1.0.gir
+solo  = share/gir-1.0/xfixes-4.0.gir
+solo  = share/gir-1.0/xft-2.0.gir
+solo  = share/gir-1.0/xlib-2.0.gir
+solo  = share/gir-1.0/xrandr-1.3.gir
+solo  = bin/g-ir-compiler
+solo  = bin/g-ir-generate
+solo  = bin/g-ir-inspect
+solo  = src/gobject-introspection
+nota  = g-ir-scanner non c'e': i .gir si fanno sulla macchina di costruzione (tools/exos-esegui)
+
+
+[openjpeg]
+nome  = OpenJPEG
+dice  = OpenJPEG 2.5.4: JPEG 2000 (Poppler, GIMP), opj_compress e opj_decompress
+prova = lib/libopenjp2.so.7
+vuole = libpng
+vuole = libtiff
+vuole = lcms2
+vuole = zlib
+mbyte = 5
+solo  = lib/cmake/openjpeg-2.5/OpenJPEGConfig.cmake
+solo  = lib/cmake/openjpeg-2.5/OpenJPEGConfigVersion.cmake
+solo  = lib/cmake/openjpeg-2.5/OpenJPEGTargets-release.cmake
+solo  = lib/cmake/openjpeg-2.5/OpenJPEGTargets.cmake
+solo  = lib/libopenjp2.so
+solo  = lib/libopenjp2.so.7
+solo  = lib/pkgconfig/libopenjp2.pc
+solo  = include/openjpeg-2.5
+solo  = i386-exos/include/openjpeg-2.5
+solo  = bin/opj_compress
+solo  = bin/opj_decompress
+solo  = bin/opj_dump
+solo  = src/openjpeg
+
+
+[poppler]
+nome  = Poppler
+dice  = Poppler 26.12.0: leggere e disegnare i PDF, pdftotext, pdftoppm..., poppler-data
+prova = lib/libpoppler-cpp.so.3
+vuole = glib
+vuole = cairo
+vuole = curl
+vuole = nss
+vuole = fontconfig
+vuole = freetype
+vuole = harfbuzz
+vuole = lcms2
+vuole = libjpeg
+vuole = libpng
+vuole = libtiff
+vuole = openjpeg
+vuole = brotli
+mbyte = 31
+solo  = lib/girepository-1.0/Poppler-0.18.typelib
+solo  = lib/libpoppler-cpp.so
+solo  = lib/libpoppler-cpp.so.3
+solo  = lib/libpoppler-glib.so
+solo  = lib/libpoppler-glib.so.8
+solo  = lib/libpoppler.so
+solo  = lib/libpoppler.so.167
+solo  = lib/pkgconfig/poppler-cpp.pc
+solo  = lib/pkgconfig/poppler-glib.pc
+solo  = lib/pkgconfig/poppler.pc
+solo  = include/poppler
+solo  = i386-exos/include/poppler
+solo  = share/gir-1.0/Poppler-0.18.gir
+solo  = share/poppler
+solo  = bin/pdfattach
+solo  = bin/pdfdetach
+solo  = bin/pdffonts
+solo  = bin/pdfimages
+solo  = bin/pdfinfo
+solo  = bin/pdfseparate
+solo  = bin/pdfsig
+solo  = bin/pdftocairo
+solo  = bin/pdftohtml
+solo  = bin/pdftoppm
+solo  = bin/pdftops
+solo  = bin/pdftotext
+solo  = bin/pdfunite
+solo  = src/poppler
+
+
+[librsvg]
+nome  = librsvg
+dice  = librsvg 2.63.4: disegnare gli SVG (solo 64 bit: e' in Rust)
+prova = lib/librsvg-2.so.2
+vuole = cairo
+vuole = pango
+vuole = gdk-pixbuf
+vuole = libxml2
+mbyte = 40
+solo  = lib/librsvg-2.so
+solo  = lib/librsvg-2.so.2
+solo  = lib/pkgconfig/librsvg-2.0.pc
+solo  = include/librsvg-2.0
+solo  = i386-exos/include/librsvg-2.0
+solo  = bin/rsvg-convert
+solo  = src/librsvg
+
+
+[gtk4]
+nome  = GTK 4
+dice  = GTK 4.24.2 con le finestre di ExWin
+prova = lib/libgtk-4.so.1
+vuole = glib
+vuole = cairo
+vuole = pango
+vuole = gdk-pixbuf
+vuole = graphene
+vuole = libepoxy
+vuole = harfbuzz
+vuole = fribidi
+vuole = libpng
+vuole = libjpeg
+vuole = libtiff
+mbyte = 52
+solo  = lib/libgtk-4.so
+solo  = lib/libgtk-4.so.1
+solo  = include/gtk-4.0
+solo  = i386-exos/include/gtk-4.0
+menu  = Sviluppo/GTK4 demo | /exos/bin/gtk4-demo | /exos/share/gtk-4.0/gtk4-demo_64.ico
+solo  = share/gtk-4.0
+solo  = bin/gtk4-builder-tool
+solo  = bin/gtk4-image-tool
+solo  = bin/gtk4-launch
+solo  = bin/gtk4-path-tool
+solo  = bin/gtk4-query-settings
+solo  = bin/gtk4-rendernode-tool
+solo  = bin/gtk4-update-icon-cache
+solo  = src/gtk4
+solo  = bin/gtk4-demo
+solo  = bin/gtk4-demo-application
+solo  = bin/gtk4-node-editor
+solo  = bin/gtk4-print-editor
+solo  = bin/gtk4-widget-factory
+
+
+[glade]
+nome  = Glade
+dice  = Glade 3.40.0: disegnare le finestre GTK 3
+prova = lib/libgladeui-2.so.13
+vuole = gtk3
+vuole = libxml2
+mbyte = 17
+solo  = lib/glade
+solo  = lib/libgladeui-2.so
+solo  = lib/libgladeui-2.so.13
+solo  = include/libgladeui-2.0
+solo  = i386-exos/include/libgladeui-2.0
+solo  = share/glade
+solo  = bin/glade
+solo  = bin/glade-previewer
+solo  = src/glade
+menu  = Sviluppo/Glade | /exos/bin/glade | /exos/share/glade/glade_64.ico

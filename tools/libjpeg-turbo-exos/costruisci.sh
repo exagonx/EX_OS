@@ -31,10 +31,13 @@ costruisci() {
     lib_per "$1"
     lib_sorgente
     lib_cmake_toolchain
+    # ! THE .so IS THE PACKAGE'S OWN (D36, December 2026): CMake links it
+    # with upstream's options and exports; rebuilt from the .a with
+    # lib_condivisa it exported every internal symbol.
     cmake -S "$SRC" -B "$B/obj" -DCMAKE_TOOLCHAIN_FILE="$B/exos.cmake" \
         -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/exos -DCMAKE_INSTALL_LIBDIR=lib \
         -DCMAKE_POSITION_INDEPENDENT_CODE=ON -DCMAKE_ASM_NASM_COMPILER=nasm \
-        -DENABLE_SHARED=OFF -DENABLE_STATIC=ON -DWITH_JPEG8=ON -DWITH_SIMD=ON \
+        -DENABLE_SHARED=ON -DENABLE_STATIC=ON -DWITH_JPEG8=ON -DWITH_SIMD=ON \
         -DWITH_TURBOJPEG=OFF -DWITH_JAVA=OFF -DWITH_TESTS=OFF -DWITH_TOOLS=OFF \
         > "$B/configura.log" 2>&1 || { tail -20 "$B/configura.log"; exit 1; }
     grep -q "SIMD extensions: .*(WITH_SIMD = 1)" "$B/configura.log" ||
@@ -43,7 +46,7 @@ costruisci() {
     make -C "$B/obj" install DESTDIR="$OUT" > "$B/installa.log" 2>&1 || { tail -20 "$B/installa.log"; exit 1; }
     rm -rf "$DEST/lib/cmake" "$DEST/lib/pkgconfig" "$DEST/share" "$DEST/bin"
     mkdir -p "$DEST/bin"
-    lib_condivisa jpeg 8 ""
+    lib_condivisa_sua jpeg 8 ""
     lib_fine
 }
 lib_tutte "$1"

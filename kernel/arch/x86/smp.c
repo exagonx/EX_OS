@@ -717,7 +717,7 @@ void bkl_esci(const void *frame)
 
     paging_wp_rimetti();            /* CR0.WP back, if a fault turned it off (0.313) */
     if ((f->cs & 3) != 3) return;
-    sched_fine_chiesta();           /* se c'e' da finire, non torna (one CPU too, voce 6) */
+    sched_uscita_ring3();           /* da_finire, a kill, a better one ready (0.386) */
     if (!g_smp_lavora) return;
     bkl_lascia();
 }
