@@ -257,6 +257,10 @@ int  vfs_open   (const char *abs, uint32_t flags);
 int  vfs_open_autorita(const char *abs, uint32_t flags);
 int  vfs_read   (int h, void *buf, uint32_t size, uint32_t offset);
 int  vfs_write  (int h, const void *buf, uint32_t size, uint32_t offset);
+/* the same without the shared mappings' pages (mm/filemap.c reads and
+ * writes the file with these) */
+int  vfs_read_grezza (int h, void *buf, uint32_t size, uint32_t offset);
+int  vfs_write_grezza(int h, const void *buf, uint32_t size, uint32_t offset);
 int  vfs_close  (int h);
 
 /* File locks (kernel 0.291, voce 38). `chi` is the owner: the descriptor table,

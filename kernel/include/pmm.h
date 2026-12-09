@@ -19,6 +19,7 @@
 void     pmm_init(BootInfo *info);
 paddr_t  pmm_alloc_page(void);
 paddr_t  pmm_alloc_pages(uint32_t count);
+paddr_t  pmm_alloc_pages_isa(uint32_t count);   /* contiguous, below 16 MB (ISA DMA) */
 
 /* Allocazione nella FASCIA KERNEL (sotto USER_SPACE_BASE): obbligatoria per
  * tutto cio' che il kernel raggiunge al proprio indirizzo FISICO — heap di

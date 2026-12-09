@@ -278,6 +278,12 @@ void     paging_marca_swap(PDE *pd, vaddr_t virt, uint32_t slot);
  * the page it took is still where it left it, and puts it back. */
 uintptr_t paging_pte_leggi(PDE *pd, vaddr_t virt);
 void     paging_pte_scrivi(PDE *pd, vaddr_t virt, uintptr_t valore);
+/* madvise(MADV_DONTNEED) (0.388, D29): the pages of [virt, +pagine) give
+ * their frames back. A private anonymous page becomes a promise again (zeros
+ * at the next touch, as Linux), a page of the program's file or of a file
+ * zone comes back from its file, one on the swap leaves its slot; shared
+ * pages (shm, MAP_SHARED) stay. 0, or -EINVAL. */
+int      paging_scarta(struct Process *p, vaddr_t virt, uint32_t pagine);
 void     paging_switch(PDE *pd);
 /* (kernel 0.385, voce 143: memory per process in Gestione risorse) the user
  * pages of a space: in RAM (`presenti`, shared ones included, as Linux's

@@ -2436,10 +2436,10 @@ index 0000000..d4c78d9
 +#endif /* __GDK_EXWIN_EVENT_SOURCE_H__ */
 diff --git a/gdk/exwin/gdkexwin-server.c b/gdk/exwin/gdkexwin-server.c
 new file mode 100644
-index 0000000..1bef978
+index 0000000..d2019db
 --- /dev/null
 +++ b/gdk/exwin/gdkexwin-server.c
-@@ -0,0 +1,1529 @@
+@@ -0,0 +1,1562 @@
 +/* GDK - The GIMP Drawing Kit
 + * gdkexwin-server.c: GDK's windows as windows of ExWin (see
 + * gdkexwin-server.h). The same protocol as Qt's "exwin" platform plugin
@@ -3153,8 +3153,20 @@ index 0000000..1bef978
 +                  f->h = f->chiesta_h = c.altezza;
 +                  configura (server, f);
 +                }
-+              else if (f->ultima)
-+                copia (server, f, f->ultima, NULL);
++              else
++                {
++                  if (f->ultima)
++                    copia (server, f, f->ultima, NULL);
++                  /* ! AND THE SIZE ASKED, WHEN IT CAME: a GtkWindow freezes
++                   * its drawing at every resize it asks until a configure
++                   * comes (gtkwindow.c, configure_request_count), as X11's
++                   * window manager sends one. Never told, Glade froze for
++                   * good the first time it grew on the .253's 1024x768
++                   * (8 December 2026) - at 800x600 it was always clamped,
++                   * so always told. Menus (temp) need none. */
++                  if (chiesta && f->in_volo == 0 && !f->temp)
++                    configura (server, f);
++                }
 +            }
 +        }
 +      break;
@@ -3896,7 +3908,7 @@ index 0000000..1bef978
 +                                      int width, int height)
 +{
 +  Finestra *f = trova (server, id);
-+  gboolean spostata = FALSE, cambiata;
++  gboolean spostata = FALSE, cambiata, ridotta = FALSE;
 +
 +  if (!f)
 +    return FALSE;
@@ -3909,12 +3921,33 @@ index 0000000..1bef978
 +    }
 +  width = MAX (1, width);
 +  height = MAX (1, height);
++  /* ! NO BIGGER THAN THE SCREEN, the server's own rule (ridimensiona): it
++   * kept the old zone and said NOTHING when the clamped size was the one
++   * the window had, so GDK believed in a size it never got - Glade with a
++   * GtkWindow in its project asked 938 on an 800 screen and stayed grey
++   * (the .253, 8 December 2026). Told back like a window manager's
++   * configure. */
++  {
++    int sw, sh;
++
++    _gdk_exwin_server_screen_size (&sw, &sh);
++    if (width > sw || height > sh)
++      {
++        width = MIN (width, sw);
++        height = MIN (height, sh);
++        ridotta = TRUE;
++      }
++  }
 +  cambiata = width != f->chiesta_w || height != f->chiesta_h;
 +  f->w = f->chiesta_w = width;
 +  f->h = f->chiesta_h = height;
 +  if (server->racconta)
 +    g_printerr ("gdk-exwin: sposta %u%s %d,%d %dx%d%s\n", id, with_move ? "" : " (solo misura)",
 +                f->x, f->y, width, height, f->sid ? "" : " - nascosta");
++  /* clamped, or nothing to ask the server (the same size again, or a
++   * window not shown yet): GTK waits for a configure all the same */
++  if (ridotta || (!cambiata && !f->temp) || (!f->sid && !f->temp))
++    configura (server, f);
 +  if (!f->sid)
 +    return TRUE;
 +  if (spostata)

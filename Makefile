@@ -6234,6 +6234,7 @@ KERNEL_C_SRC   := $(KERNEL_DIR)/arch/x86/gdt.c \
                   $(KERNEL_DIR)/mm/swap.c \
                   $(KERNEL_DIR)/mm/filecache.c \
                   $(KERNEL_DIR)/mm/zone.c \
+                  $(KERNEL_DIR)/mm/filemap.c \
                   $(KERNEL_DIR)/sched/sched.c \
                   $(KERNEL_DIR)/sched/segnali.c \
                   $(KERNEL_DIR)/ipc/ipc.c \

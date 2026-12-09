@@ -797,6 +797,33 @@ static paddr_t pmm_alloc_pages_dentro(uint32_t count)
     return page_to_addr(i);
 }
 
+/* ! BELOW 16 MB FOR THE ISA DMA CONTROLLER (kernel 0.388): the 8237 has 24
+ * address bits. Since 0.287 pmm_alloc_pages starts above the kernel band, so
+ * a Sound Blaster got its buffer at 66 MB and refused to play on every
+ * machine with the RAM for it ("sopra i 16 MB"). From the bottom: a 64-128
+ * KB buffer in the kernel band costs a stack or so, and there is no other
+ * place it may go. */
+#define PMM_PAGINE_16MB 0x1000u
+
+static paddr_t pmm_alloc_pages_isa_dentro(uint32_t count)
+{
+    uint32_t tetto = g_total_pages < PMM_PAGINE_16MB ? g_total_pages : PMM_PAGINE_16MB;
+    uint32_t i, j;
+
+    if (count == 0) return 0;
+    i = pmm_cerca_contigue(0, tetto, count);
+    if (i == tetto) {
+        klog(LOG_ERROR, "PMM: %u pagine contigue sotto i 16 MB non disponibili", count);
+        return 0;
+    }
+    for (j = i; j < i + count; j++) {
+        BITMAP_SET(j);
+        g_free_pages--;
+        g_used_pages++;
+    }
+    return page_to_addr(i);
+}
+
 /* =============================================================================
  * pmm_free_page — Libera una singola pagina fisica
  *
@@ -1280,6 +1307,17 @@ paddr_t pmm_alloc_pages(uint32_t count)
 
     interrupts_disable();
     r = pmm_alloc_pages_dentro(count);
+    if (fl & 0x200u) interrupts_enable();
+    return r;
+}
+
+paddr_t pmm_alloc_pages_isa(uint32_t count)
+{
+    uint32_t fl = read_eflags();
+    paddr_t r;
+
+    interrupts_disable();
+    r = pmm_alloc_pages_isa_dentro(count);
     if (fl & 0x200u) interrupts_enable();
     return r;
 }

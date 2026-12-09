@@ -54,16 +54,46 @@ static const AudioDorso *D;
 static AudioInfo      g_info;
 static AudioFormato   g_fmt;
 
-static AudioAnello   *g_anello = 0;     /* in cima alla zona condivisa */
-static unsigned char *g_dati   = 0;     /* i campioni, dentro la stessa zona */
-static void          *g_zona   = 0;     /* l'inizio della zona, per shm_chiudi */
+/* ! ONE RING PER PROGRAM, MIXED HERE (D20b, 9 December 2026): the card
+ * served one program and the second got -EBUSY - Exilla went mute while the
+ * desktop's sound or explayer played. Each program gets its own zone (a
+ * name nobody can guess, from the answer: every client reads e.zona) and
+ * writes the format it asked; riempi_meta adds them up in the card's
+ * format. The first program alone opens the card in ITS format and is
+ * copied as before, with no conversion. In the common half, not a mixer
+ * process: one hop less in the hot path, and every card gets it. */
+typedef struct {
+    unsigned int   prog;            /* the program (group leader); 0 = free */
+    void          *zona;
+    char           nome[16];        /* the zone's, told at every APRI */
+    AudioAnello   *anello;
+    unsigned char *dati;
+    AudioFormato   fmt;             /* what the program writes */
+    unsigned int   stato;           /* AUDIO_ST_* of this program */
+    unsigned int   via_ms;
+    unsigned int   acc;             /* resampling: < the card's rate */
+    int            cur[2], nxt[2];  /* the input frames around the output */
+    unsigned int   innescato;       /* nxt holds a real frame */
+} Cliente;
+
+#define PROG_DRIVER 0xFFFFFFFFu     /* the collaudo's own ring */
+
+static Cliente       *g_cli       = 0;
+static unsigned int   g_cli_posti = 0;
+static unsigned int   g_zona_n    = 0;  /* zone names: a counter after the random part */
+static unsigned int   g_mortivisti = 0; /* uptime of the last check for dead programs */
+static int           *g_mix       = 0;  /* one half of the card, as ints */
+static unsigned int   g_mix_posti = 0;
+
+/* the collaudo's generator writes here: the PROG_DRIVER ring */
+static AudioAnello   *g_anello = 0;
+static unsigned char *g_dati   = 0;
 
 static unsigned char *g_dma      = 0;   /* il buffer che legge la scheda */
 static unsigned int   g_dma_byte = 0;
 static unsigned int   g_meta     = 0;   /* g_dma_byte / 2 */
 
-static unsigned int   g_stato   = AUDIO_ST_CHIUSO;
-static unsigned int   g_client  = 0;    /* chi ha aperto l'anello: il PROGRAMMA */
+static unsigned int   g_stato   = AUDIO_ST_CHIUSO;  /* the card's */
 
 /* ! IL CLIENT E' UN PROGRAMMA, NON UN FILO. Un messaggio porta il pid del filo
  * che l'ha mandato, e un lettore vero apre l'anello da un filo e lo avvia da
@@ -149,34 +179,117 @@ static int silenzio(void)
 static void sint_genera(unsigned char *dst, unsigned int byte);
 static void sint_tutte_giu(void);
 
+static int silenzio_di(const AudioFormato *f)
+{
+    return (f->bit == 8) ? 0x80 : 0x00;
+}
+
+/* one frame of c's ring as 16-bit samples in the card's channels */
+static void leggi_frame(Cliente *c, int out[2])
+{
+    unsigned int m = c->anello->byte - 1, t = c->anello->suonato & m;
+    int s0, s1;
+
+    if (c->fmt.bit == 8) {
+        s0 = ((int)c->dati[t] - 128) << 8;
+        s1 = c->fmt.canali == 2 ? ((int)c->dati[(t + 1) & m] - 128) << 8 : s0;
+    } else {
+        s0 = (short)(c->dati[t] | (c->dati[(t + 1) & m] << 8));
+        s1 = c->fmt.canali == 2 ?
+             (short)(c->dati[(t + 2) & m] | (c->dati[(t + 3) & m] << 8)) : s0;
+    }
+    c->anello->suonato += (c->fmt.bit / 8) * c->fmt.canali;
+    if (g_fmt.canali == 1) out[0] = out[1] = (s0 + s1) / 2;
+    else { out[0] = s0; out[1] = s1; }
+}
+
+/* adds `frames` card frames of c into g_mix: linear interpolation with an
+ * integer accumulator (a driver has no 64-bit division: no libgcc) */
+static void mescola(Cliente *c, unsigned int frames)
+{
+    unsigned int r_in = c->fmt.rate, r_out = g_fmt.rate;
+    unsigned int bpf  = (c->fmt.bit / 8) * c->fmt.canali;
+    unsigned int inv  = (256u << 16) / r_out, i, k, ch = g_fmt.canali;
+    int         *m    = g_mix;
+
+    if (!c->innescato) {
+        if (AUDIO_PIENO(c->anello) < bpf) { c->anello->sottoflussi++; return; }
+        leggi_frame(c, c->nxt);
+        c->cur[0] = c->nxt[0]; c->cur[1] = c->nxt[1];
+        c->acc = 0; c->innescato = 1;
+    }
+    for (i = 0; i < frames; i++) {
+        int frac = (int)((c->acc * inv) >> 16);         /* 0..255 */
+
+        for (k = 0; k < ch; k++)
+            m[i * ch + k] += c->cur[k] + (((c->nxt[k] - c->cur[k]) * frac) >> 8);
+        c->acc += r_in;
+        while (c->acc >= r_out) {
+            c->acc -= r_out;
+            c->cur[0] = c->nxt[0]; c->cur[1] = c->nxt[1];
+            if (AUDIO_PIENO(c->anello) < bpf) {
+                /* the program fell behind: silence from here, counted */
+                c->anello->sottoflussi++;
+                c->innescato = 0;
+                return;
+            }
+            leggi_frame(c, c->nxt);
+        }
+    }
+}
+
 static void riempi_meta(unsigned int h)
 {
     unsigned char *dst = g_dma + h * g_meta;
     unsigned int   n   = g_meta;
-    unsigned int   pronti, primo, testa;
+    unsigned int   pronti, primo, testa, i, quanti = 0;
+    Cliente       *solo = 0;
 
     /* ! IL SINTETIZZATORE SCAVALCA L'ANELLO. Quando suona lui non c'e' un
      * client che riempie: le note diventano campioni qui, un pezzo per volta,
      * e l'anello non c'entra. Vedi il blocco del sintetizzatore piu' sopra. */
     if (g_sint_attivo) { sint_genera(dst, n); return; }
 
-    if (!g_anello) { memset(dst, silenzio(), n); return; }
+    for (i = 0; i < g_cli_posti; i++)
+        if (g_cli[i].prog && g_cli[i].stato == AUDIO_ST_SUONA) { quanti++; solo = &g_cli[i]; }
 
-    pronti = AUDIO_PIENO(g_anello);
+    if (quanti == 0) { memset(dst, silenzio(), n); return; }
+
+    if (quanti > 1 || solo->fmt.rate != g_fmt.rate || solo->fmt.canali != g_fmt.canali ||
+        solo->fmt.bit != g_fmt.bit) {
+        unsigned int bps = g_fmt.bit / 8, campioni = n / bps;
+        unsigned int frames = campioni / g_fmt.canali;
+
+        memset(g_mix, 0, campioni * sizeof(int));
+        for (i = 0; i < g_cli_posti; i++)
+            if (g_cli[i].prog && g_cli[i].stato == AUDIO_ST_SUONA) mescola(&g_cli[i], frames);
+        for (i = 0; i < frames * g_fmt.canali; i++) {
+            int v = g_mix[i];
+
+            if (v > 32767) v = 32767; else if (v < -32768) v = -32768;
+            if (bps == 1) dst[i] = (unsigned char)((v >> 8) + 128);
+            else { dst[2 * i] = (unsigned char)v; dst[2 * i + 1] = (unsigned char)(v >> 8); }
+        }
+        if (i * bps < n) memset(dst + i * bps, silenzio(), n - i * bps);
+        return;
+    }
+
+    /* one program in the card's format: copied as it always was */
+    pronti = AUDIO_PIENO(solo->anello);
     if (pronti > n) pronti = n;
 
     if (pronti > 0) {
-        testa = g_anello->suonato & (g_anello->byte - 1);
-        primo = g_anello->byte - testa;          /* fino alla fine dell'anello */
+        testa = solo->anello->suonato & (solo->anello->byte - 1);
+        primo = solo->anello->byte - testa;      /* fino alla fine dell'anello */
         if (primo > pronti) primo = pronti;
 
-        memcpy(dst, g_dati + testa, primo);
-        if (pronti > primo) memcpy(dst + primo, g_dati, pronti - primo);
+        memcpy(dst, solo->dati + testa, primo);
+        if (pronti > primo) memcpy(dst + primo, solo->dati, pronti - primo);
 
         /* ! SI ALZA DOPO AVER COPIATO. `suonato` e' il permesso che il driver
          * da' al client di riscrivere quei byte: alzarlo prima vorrebbe dire
          * autorizzarlo a sovrascrivere campioni che stiamo ancora leggendo. */
-        g_anello->suonato += pronti;
+        solo->anello->suonato += pronti;
     }
 
     if (pronti < n) {
@@ -184,104 +297,36 @@ static void riempi_meta(unsigned int h)
         /* Sottoflusso: il client non ha tenuto il passo. Si conta e si va
          * avanti — fermare il DMA farebbe uno schiocco e costringerebbe a
          * riavviarlo, che e' peggio di un buco di silenzio. */
-        if (g_stato == AUDIO_ST_SUONA) g_anello->sottoflussi++;
+        solo->anello->sottoflussi++;
     }
 }
 
 /* =============================================================================
- * La zona condivisa
+ * La scheda: aperta dal primo programma, chiusa dall'ultimo
  * ========================================================================== */
-static int zona_apri(void)
+static int carta_apri(const AudioFormato *f)
 {
-    ShmZona z;
-
-    if (g_anello) return 0;                     /* gia' aperta */
-
-    memset(&z, 0, sizeof(z));
-    strcpy(z.nome, AUDIO_ZONA);
-    z.byte = AUDIO_ZONA_BYTE;
-    /* ! 0666 (kernel 0.367): the driver is root's and the programs that play
-     * are the users'; who may play is decided by the IPC (voce 111, the
-     * console). A zone per client is debug/bug_SHM001 4.2, still to decide. */
-    z.flag = SHM_CREA | SHM_MODO(0666);
-
-    if (shm_apri(&z) < 0) return -1;
-
-    g_zona   = (void *)z.virt;
-    g_anello = (AudioAnello *)z.virt;
-    g_dati   = (unsigned char *)z.virt + AUDIO_DATI_OFF;
-
-    memset(g_anello, 0, sizeof(*g_anello));
-    g_anello->magia    = AUDIO_ANELLO_MAGIA;
-    g_anello->byte     = AUDIO_ANELLO_BYTE;
-    g_anello->dati_off = AUDIO_DATI_OFF;
-    memset(g_dati, 0x80, AUDIO_ANELLO_BYTE);
-    return 0;
-}
-
-static void zona_chiudi(void)
-{
-    if (!g_zona) return;
-    shm_chiudi(g_zona);
-    g_zona = 0; g_anello = 0; g_dati = 0;
-}
-
-/* =============================================================================
- * apri / via / ferma / chiudi — il ciclo di vita di una riproduzione
- * ========================================================================== */
-static int fai_apri(AudioFormato *f, AudioEsito *out)
-{
-    memset(out, 0, sizeof(*out));
-
-    /* ! IL SINTETIZZATORE MOLLA L'USCITA A CHI APRE DAVVERO. Senza questa
-     * riga un programma che chiede di suonare mentre una nota MIDI sta
-     * ancora spegnendosi otteneva l'anello, ci scriveva dentro, e non
-     * sentiva niente: riempi_meta continuava a generare le voci invece di
-     * copiare i suoi campioni. Il buffer era pieno di musica di qualcun
-     * altro, e nessun contatore lo diceva. */
-    if (g_sint_attivo) {
-        g_sint_attivo = 0;
-        sint_tutte_giu();
-    }
+    unsigned int servono;
 
     if (g_stato == AUDIO_ST_SUONA) D->ferma();
-
     g_fmt = *f;
-    if (D->apri(&g_fmt, &g_dma, &g_dma_byte) < 0) {
-        out->esito = -EINVAL;
-        return -1;
-    }
+    if (D->apri(&g_fmt, &g_dma, &g_dma_byte) < 0) { g_stato = AUDIO_ST_CHIUSO; return -1; }
     g_meta = g_dma_byte / 2;
+    servono = g_meta / (g_fmt.bit == 8 ? 1 : 2) + 2;
+    if (servono > g_mix_posti) {
+        int *nuovo = (int *)malloc(servono * sizeof(int));
 
-    if (zona_apri() < 0) {
-        out->esito = -ENOMEM;
-        return -1;
+        if (!nuovo) { D->chiudi(); g_stato = AUDIO_ST_CHIUSO; return -1; }
+        free(g_mix);
+        g_mix = nuovo; g_mix_posti = servono;
     }
-
-    /* I contatori ripartono: l'anello e' lo stesso, la riproduzione no. */
-    g_anello->scritto     = 0;
-    g_anello->suonato     = 0;
-    g_anello->sottoflussi = 0;
-    g_anello->rate        = g_fmt.rate;
-    g_anello->canali      = g_fmt.canali;
-    g_anello->bit         = g_fmt.bit;
-    g_anello->stato       = AUDIO_ST_PRONTO;
-    memset(g_dati, silenzio(), AUDIO_ANELLO_BYTE);
-    memset(g_dma,  silenzio(), g_dma_byte);
-
+    memset(g_dma, silenzio(), g_dma_byte);
     g_stato = AUDIO_ST_PRONTO;
     g_irq_n = 0;
-
-    out->esito       = 0;
-    out->formato     = g_fmt;
-    strcpy(out->zona, AUDIO_ZONA);
-    out->zona_byte   = AUDIO_ZONA_BYTE;
-    out->anello_byte = AUDIO_ANELLO_BYTE;
-    out->dati_off    = AUDIO_DATI_OFF;
     return 0;
 }
 
-static void fai_via(void)
+static void carta_via(void)
 {
     if (g_stato == AUDIO_ST_CHIUSO || g_stato == AUDIO_ST_SUONA) return;
 
@@ -295,27 +340,191 @@ static void fai_via(void)
     g_irq_n  = 0;
     g_via_ms = uptime_ms();
     g_stato  = AUDIO_ST_SUONA;
-    g_anello->stato = AUDIO_ST_SUONA;
     D->via();
 }
 
-static void fai_ferma(void)
+static void carta_ferma(void)
 {
     if (g_stato != AUDIO_ST_SUONA) return;
     D->ferma();
     g_stato = AUDIO_ST_FERMO;
-    if (g_anello) g_anello->stato = AUDIO_ST_FERMO;
 }
 
-static void fai_chiudi(void)
+static void carta_chiudi(void)
 {
-    fai_ferma();
+    if (g_stato == AUDIO_ST_CHIUSO) return;
+    carta_ferma();
     D->chiudi();
     g_stato = AUDIO_ST_CHIUSO;
-    if (g_anello) g_anello->stato = AUDIO_ST_CHIUSO;
-    g_client = 0;
 }
 
+/* =============================================================================
+ * I programmi
+ * ========================================================================== */
+static Cliente *cli_di(unsigned int prog)
+{
+    unsigned int i;
+
+    for (i = 0; i < g_cli_posti; i++) if (g_cli[i].prog == prog) return &g_cli[i];
+    return 0;
+}
+
+static unsigned int cli_aperti(const Cliente *tranne)
+{
+    unsigned int i, n = 0;
+
+    for (i = 0; i < g_cli_posti; i++) if (g_cli[i].prog && &g_cli[i] != tranne) n++;
+    return n;
+}
+
+static unsigned int cli_suonano(void)
+{
+    unsigned int i, n = 0;
+
+    for (i = 0; i < g_cli_posti; i++)
+        if (g_cli[i].prog && g_cli[i].stato == AUDIO_ST_SUONA) n++;
+    return n;
+}
+
+/* a free place, the table grows as programs come (no ceiling) */
+static Cliente *cli_nuovo(unsigned int prog)
+{
+    unsigned int i, posti;
+    Cliente     *t;
+
+    for (i = 0; i < g_cli_posti; i++)
+        if (!g_cli[i].prog) { memset(&g_cli[i], 0, sizeof(Cliente)); g_cli[i].prog = prog; return &g_cli[i]; }
+    posti = g_cli_posti ? g_cli_posti * 2 : 4;
+    t = (Cliente *)realloc(g_cli, posti * sizeof(Cliente));
+    if (!t) return 0;
+    memset(t + g_cli_posti, 0, (posti - g_cli_posti) * sizeof(Cliente));
+    g_cli = t;
+    i = g_cli_posti; g_cli_posti = posti;
+    g_cli[i].prog = prog;
+    return &g_cli[i];
+}
+
+/* the program's zone: "au" + 32 random bits + a counter, created here only */
+static int cli_zona(Cliente *c)
+{
+    ShmZona      z;
+    unsigned int caso = 0, giri;
+
+    if (getrandom(&caso, sizeof(caso), 0) != (ssize_t)sizeof(caso)) caso = uptime_ms() * 2654435761u;
+    for (giri = 0; giri < 8; giri++) {
+        memset(&z, 0, sizeof(z));
+        snprintf(z.nome, sizeof(z.nome), "au%08x%05x", caso, (g_zona_n++) & 0xFFFFFu);
+        z.byte = AUDIO_ZONA_BYTE;
+        /* ! 0666 as the one zone was (kernel 0.367): who may play is the IPC's
+         * console filter; the name is the program's only */
+        z.flag = SHM_CREA | SHM_ESCL | SHM_MODO(0666);
+        if (shm_apri(&z) == 0) break;
+    }
+    if (giri == 8) return -1;
+    c->zona   = (void *)z.virt;
+    c->anello = (AudioAnello *)z.virt;
+    c->dati   = (unsigned char *)z.virt + AUDIO_DATI_OFF;
+    memset(c->anello, 0, sizeof(*c->anello));
+    c->anello->magia    = AUDIO_ANELLO_MAGIA;
+    c->anello->byte     = AUDIO_ANELLO_BYTE;
+    c->anello->dati_off = AUDIO_DATI_OFF;
+    strcpy(c->nome, z.nome);
+    return 0;
+}
+
+static void cli_ferma(Cliente *c)
+{
+    if (c->stato != AUDIO_ST_SUONA) return;
+    c->stato = AUDIO_ST_FERMO;
+    c->anello->stato = AUDIO_ST_FERMO;
+    if (!cli_suonano()) carta_ferma();
+}
+
+static void cli_chiudi(Cliente *c)
+{
+    cli_ferma(c);
+    if (c->zona) { c->anello->stato = AUDIO_ST_CHIUSO; shm_chiudi(c->zona); }
+    memset(c, 0, sizeof(*c));
+    if (!cli_aperti(0) && !g_sint_attivo) carta_chiudi();
+}
+
+static int cli_apri(unsigned int prog, const AudioFormato *f, AudioEsito *out)
+{
+    Cliente *c;
+
+    memset(out, 0, sizeof(*out));
+
+    /* ! IL SINTETIZZATORE MOLLA L'USCITA A CHI APRE DAVVERO. Senza questa
+     * riga un programma che chiede di suonare mentre una nota MIDI sta
+     * ancora spegnendosi otteneva l'anello, ci scriveva dentro, e non
+     * sentiva niente: riempi_meta continuava a generare le voci invece di
+     * copiare i suoi campioni. */
+    if (g_sint_attivo) {
+        g_sint_attivo = 0;
+        sint_tutte_giu();
+    }
+
+    c = cli_di(prog);
+    if (!c && !(c = cli_nuovo(prog))) { out->esito = -ENOMEM; return -1; }
+    if (c->stato == AUDIO_ST_SUONA) cli_ferma(c);
+
+    /* ! THE PROGRAM GETS WHAT IT ASKS, the driver converts: an AC'97 has no
+     * 8 bit, and `audio` wrote an 8-bit mono WAV into the 16-bit stereo ring
+     * it was given - four times too fast. The card takes the format of the
+     * first program (or the nearest it has); who matches it is copied */
+    c->fmt.bit    = f->bit == 8 ? 8 : 16;
+    c->fmt.canali = f->canali == 1 ? 1 : 2;
+    c->fmt.rate   = f->rate < 1000 ? 1000 : f->rate > 192000 ? 192000 : f->rate;
+    if (!cli_aperti(c) && carta_apri(&c->fmt) < 0) {
+        memset(c, 0, sizeof(*c)); out->esito = -EINVAL; return -1;
+    }
+    if (prog == PROG_DRIVER) c->fmt = g_fmt;    /* the collaudo writes the card's */
+
+    if (!c->zona && cli_zona(c) < 0) { cli_chiudi(c); out->esito = -ENOMEM; return -1; }
+
+    /* I contatori ripartono: l'anello e' lo stesso, la riproduzione no. */
+    c->anello->scritto     = 0;
+    c->anello->suonato     = 0;
+    c->anello->sottoflussi = 0;
+    c->anello->rate        = c->fmt.rate;
+    c->anello->canali      = c->fmt.canali;
+    c->anello->bit         = c->fmt.bit;
+    c->anello->stato       = AUDIO_ST_PRONTO;
+    memset(c->dati, silenzio_di(&c->fmt), AUDIO_ANELLO_BYTE);
+    c->stato     = AUDIO_ST_PRONTO;
+    c->innescato = 0;
+
+    out->esito       = 0;
+    out->formato     = c->fmt;
+    strcpy(out->zona, c->nome);
+    out->zona_byte   = AUDIO_ZONA_BYTE;
+    out->anello_byte = AUDIO_ANELLO_BYTE;
+    out->dati_off    = AUDIO_DATI_OFF;
+    return 0;
+}
+
+static void cli_via(Cliente *c)
+{
+    if (c->stato == AUDIO_ST_CHIUSO || c->stato == AUDIO_ST_SUONA) return;
+    c->stato     = AUDIO_ST_SUONA;
+    c->via_ms    = uptime_ms();
+    c->innescato = 0;
+    c->anello->stato = AUDIO_ST_SUONA;
+    carta_via();
+}
+
+/* a program that died without CHIUDI must not keep the card going: looked
+ * for at most once a second, at a message or an interrupt */
+static void cli_togli_morti(void)
+{
+    unsigned int i, ora = uptime_ms();
+
+    if (ora - g_mortivisti < 1000) return;
+    g_mortivisti = ora;
+    for (i = 0; i < g_cli_posti; i++)
+        if (g_cli[i].prog && g_cli[i].prog != PROG_DRIVER && proc_gruppo((int)g_cli[i].prog) < 0)
+            cli_chiudi(&g_cli[i]);
+}
 /* =============================================================================
  * IL GENERATORE — i campioni della prova, senza virgola mobile
  *
@@ -577,22 +786,21 @@ static void sint_genera(unsigned char *dst, unsigned int byte)
 static int sint_accendi(void)
 {
     AudioFormato f;
-    AudioEsito   e;
 
     if (g_sint_attivo) return 0;
 
     /* ! UN PROGRAMMA CHE STA SUONANDO HA LA PRECEDENZA. La scheda ha un flusso
      * solo: il MIDI che si prende l'uscita interromperebbe cio' che si sente,
      * e chi ha mandato il file MIDI non lo saprebbe. */
-    if (g_client != 0 && g_stato != AUDIO_ST_CHIUSO) return -1;
+    if (cli_aperti(0)) return -1;
 
     f.rate = SINT_RATE; f.canali = 1; f.bit = 8;
-    if (fai_apri(&f, &e) < 0) return -1;
+    if (carta_apri(&f) < 0) return -1;
 
     sint_tutte_giu();
     g_sint_attivo = 1;
     g_sint_ultimo = uptime_ms();
-    fai_via();
+    carta_via();
     return 0;
 }
 
@@ -606,7 +814,7 @@ static void sint_spegni_se_finito(void)
     if (uptime_ms() - g_sint_ultimo < SINT_CODA_MS) return;
 
     g_sint_attivo = 0;
-    fai_chiudi();
+    carta_chiudi();
 }
 
 /* Il decodificatore MIDI comune: gli stessi messaggi che sb.c gira all'OPL,
@@ -687,6 +895,7 @@ static void servi_irq(unsigned int irq)
         if (g_stato == AUDIO_ST_SUONA) riempi_meta((unsigned int)h);
     }
     irq_done(irq);
+    cli_togli_morti();
 
     /* Il sintetizzatore si spegne da solo quando le note sono finite e la
      * coda e' passata: qui e' l'unico posto che viene attraversato di
@@ -716,18 +925,27 @@ static void prova_pcm(const AudioProva *p, AudioProvaEsito *e)
         f.rate = 22050; f.canali = 1; f.bit = 8;
     }
 
-    if (fai_apri(&f, &ap) < 0) {
+    /* the collaudo plays alone: with a program playing it would measure
+     * the mixer, not the card */
+    if (cli_aperti(0)) {
+        e->esito = -EBUSY;
+        strcpy(e->nota, "la scheda sta suonando per un programma");
+        return;
+    }
+    if (cli_apri(PROG_DRIVER, &f, &ap) < 0) {
         e->esito = ap.esito;
         strcpy(e->nota, "la scheda non accetta questo formato");
         return;
     }
+    g_anello = cli_di(PROG_DRIVER)->anello;
+    g_dati   = cli_di(PROG_DRIVER)->dati;
 
     gen_inizia(440, p->muta ? 0 : 60);
 
     /* ! L'ANELLO SI RIEMPIE PRIMA DI PARTIRE, tutto. Una prova che parte con
      * l'anello vuoto misura il ritardo del generatore invece della scheda. */
     gen_versa(g_anello->byte);
-    fai_via();
+    cli_via(cli_di(PROG_DRIVER));
 
     inizio    = uptime_ms();
     ultimo_av = D->avanzamento();
@@ -763,7 +981,7 @@ static void prova_pcm(const AudioProva *p, AudioProvaEsito *e)
     e->avanzato    = cambi;
     e->sottoflussi = g_anello->sottoflussi;
 
-    fai_ferma();
+    cli_ferma(cli_di(PROG_DRIVER));
 
     /* ! IL GIUDIZIO STA QUI, E NON NEL PROGRAMMA CHE CHIEDE. Chi ha scritto
      * nei registri e' l'unico che sa cosa doveva succedere; `audio` stampa
@@ -896,6 +1114,7 @@ int main(int argc, char **argv)
     IpcMessage    meta;
     unsigned char payload[IPC_MSG_MAX_DATA];
     int  rc, sonda_e_basta = 0, i;
+    Cliente      *chi;
 
     D = audio_dorso_questo();
 
@@ -1001,6 +1220,8 @@ int main(int argc, char **argv)
             servi_irq(irq);
             continue;
         }
+        cli_togli_morti();
+        chi = cli_di(programma_di(meta.sender_pid));
 
         switch (meta.tipo) {
 
@@ -1015,34 +1236,22 @@ int main(int argc, char **argv)
             memset(&f, 0, sizeof(f));
             if (meta.len >= sizeof(f)) memcpy(&f, payload, sizeof(f));
 
-            /* ! UN SOLO CLIENT ALLA VOLTA, e si dice invece di mescolare.
-             * Mescolare due flussi vorrebbe dire un mixer software: e' un
-             * lavoro vero, non una riga, e va fatto quando serve — non
-             * inventato di nascosto dentro il driver della scheda. */
-            if (g_client != 0 && g_client != programma_di(meta.sender_pid) &&
-                g_stato != AUDIO_ST_CHIUSO) {
-                memset(&e, 0, sizeof(e));
-                e.esito = -EBUSY;
-                ipc_send(meta.sender_pid, AUDIO_MSG_ESITO, &e, sizeof(e));
-                break;
-            }
-
-            fai_apri(&f, &e);
-            if (e.esito == 0) g_client = programma_di(meta.sender_pid);
+            /* every program gets its ring: more than one are mixed */
+            cli_apri(programma_di(meta.sender_pid), &f, &e);
             ipc_send(meta.sender_pid, AUDIO_MSG_ESITO, &e, sizeof(e));
             break;
         }
 
         case AUDIO_MSG_VIA:
-            if (programma_di(meta.sender_pid) == g_client) fai_via();
+            if (chi) cli_via(chi);
             break;
 
         case AUDIO_MSG_FERMA:
-            if (programma_di(meta.sender_pid) == g_client) fai_ferma();
+            if (chi) cli_ferma(chi);
             break;
 
         case AUDIO_MSG_CHIUDI:
-            if (programma_di(meta.sender_pid) == g_client) { fai_chiudi(); zona_chiudi(); }
+            if (chi) cli_chiudi(chi);
             break;
 
         case AUDIO_MSG_VOLUME: {
@@ -1095,13 +1304,17 @@ int main(int argc, char **argv)
         case AUDIO_MSG_STATO: {
             AudioStato s;
             memset(&s, 0, sizeof(s));
-            s.stato = g_stato;
-            if (g_anello) {
-                s.scritto     = g_anello->scritto;
-                s.suonato     = g_anello->suonato;
-                s.sottoflussi = g_anello->sottoflussi;
+            /* the asking program's ring; one without a ring hears the card */
+            if (chi) {
+                s.stato       = chi->stato;
+                s.scritto     = chi->anello->scritto;
+                s.suonato     = chi->anello->suonato;
+                s.sottoflussi = chi->anello->sottoflussi;
+                s.ms = chi->stato == AUDIO_ST_SUONA ? uptime_ms() - chi->via_ms : 0;
+            } else {
+                s.stato = g_stato;
+                s.ms = (g_stato == AUDIO_ST_SUONA) ? (uptime_ms() - g_via_ms) : 0;
             }
-            s.ms = (g_stato == AUDIO_ST_SUONA) ? (uptime_ms() - g_via_ms) : 0;
             ipc_send(meta.sender_pid, AUDIO_MSG_STATO_R, &s, sizeof(s));
             break;
         }
@@ -1117,9 +1330,11 @@ int main(int argc, char **argv)
             ipc_send(meta.sender_pid, AUDIO_MSG_PROVA_R, &e, sizeof(e));
 
             /* Dopo una prova il driver torna come era: l'anello era suo, non
-             * di un client, e lasciarlo aperto farebbe rispondere -EBUSY al
-             * primo programma che chiede di suonare. */
-            fai_chiudi();
+             * di un client. */
+            if (cli_di(PROG_DRIVER)) cli_chiudi(cli_di(PROG_DRIVER));
+            if (g_sint_attivo) { g_sint_attivo = 0; sint_tutte_giu(); }
+            if (!cli_aperti(0)) carta_chiudi();
+            g_anello = 0; g_dati = 0;
             break;
         }
 

@@ -67,7 +67,7 @@
 #include "rete.h"
 
 /* +0.001 a ogni modifica: `hwconfig -version` la stampa. Vedi EX_VERSIONE in libc.h. */
-EX_VERSIONE("hwconfig", "0.011");   /* 0.011: the catalogue without a cap (35 drivers, 32 were read) */
+EX_VERSIONE("hwconfig", "0.012");   /* 0.012: a driver for every model of network card (voce 101) */
 
 #define PERC_MAX    256
 #define RIGHE_MAX   64
@@ -94,6 +94,7 @@ typedef struct {
      * leggono sia questo programma sia netdetect. Vedi il commento la'. */
     char rete_modello[64];
     char rete_driver[64];           /* vuoto = nessun driver per questa scheda */
+    int  rete_modelli;              /* (voce 101) models with a driver, distinct */
 
     /* Partizioni con un filesystem riconosciuto, candidate al montaggio. */
     int  n_vol;
@@ -305,6 +306,23 @@ static int chiedi_pci(int pid, unsigned int ordinale, PciDispositivo *out)
     return -1;
 }
 
+
+/* (voce 101) 1 if no card before ordinal `fino` wants `driver` */
+static int rete_modello_nuovo(int pid, unsigned int fino, const char *driver)
+{
+    unsigned int k;
+
+    for (k = 0; k < fino; k++) {
+        PciDispositivo    d;
+        const ReteScheda *n;
+
+        if (chiedi_pci(pid, k, &d) <= 0) return 1;
+        n = rete_riconosci(d.venditore, d.dispositivo);
+        if (n && n->driver && strcmp(n->driver, driver) == 0) return 0;
+    }
+    return 1;
+}
+
 static void cerca_rete(void)
 {
     int            pid = ipc_lookup(PCI_SERVIZIO);
@@ -334,7 +352,8 @@ static void cerca_rete(void)
 
     if (pid <= 0) { g_t.rete_ignota = 1; return; }
 
-    for (ord = 0; ord < 16; ord++) {
+    /* every Ethernet card: no ceiling, the end of the list ends it */
+    for (ord = 0; ; ord++) {
         const ReteScheda *n;
         int               esito = chiedi_pci(pid, ord, &d);
 
@@ -343,18 +362,23 @@ static void cerca_rete(void)
 
         g_t.rete = 1;
 
-        /* ! LA PRIMA CHE SAPPIAMO GUIDARE, e le altre si lasciano stare: il
-         * sistema ha un solo servizio 'rete0', quindi due driver caricati si
-         * contenderebbero quel nome e il secondo morirebbe con un errore che
-         * nessuno andrebbe a leggere. */
-        if (g_t.rete_driver[0] != '\0') continue;
-
         n = rete_riconosci(d.venditore, d.dispositivo);
         if (n == NULL) continue;
 
-        strncpy(g_t.rete_modello, n->modello, sizeof(g_t.rete_modello) - 1);
-        if (n->driver != NULL)
-            strncpy(g_t.rete_driver, n->driver, sizeof(g_t.rete_driver) - 1);
+        /* ! VOCE 101 (9 December 2026): every card works now - a driver
+         * drives all the cards of its model and every one gets its reteN.
+         * The first model is still the one named in the summary; the
+         * others are counted, and with more than one avvio.sh starts them
+         * with `netdetect -c` (see scrivi_avvio). */
+        if (g_t.rete_driver[0] == '\0') {
+            strncpy(g_t.rete_modello, n->modello, sizeof(g_t.rete_modello) - 1);
+            if (n->driver != NULL) {
+                strncpy(g_t.rete_driver, n->driver, sizeof(g_t.rete_driver) - 1);
+                g_t.rete_modelli = 1;
+            }
+        } else if (n->driver != NULL && rete_modello_nuovo(pid, ord, n->driver)) {
+            g_t.rete_modelli++;
+        }
     }
 }
 
@@ -477,7 +501,10 @@ static void mostra(void)
                    g_t.vol_etichetta[i], g_t.vol_punto[i]);
     }
 
-    if (g_t.rete && g_t.rete_driver[0])
+    if (g_t.rete && g_t.rete_driver[0] && g_t.rete_modelli > 1)
+        printf("  rete       %s e altri modelli (%d in tutto)\n             tutti accesi da netdetect -c all'avvio\n",
+               g_t.rete_modello, g_t.rete_modelli);
+    else if (g_t.rete && g_t.rete_driver[0])
         printf("  rete       %s\n             %s - caricato all'avvio dal kernel\n",
                g_t.rete_modello, g_t.rete_driver);
     else if (g_t.rete && g_t.rete_modello[0])
@@ -1178,13 +1205,27 @@ static void componi_avvio(char *out, unsigned int max, const char *radice)
         "\n", max - 1 - strlen(out));
 
     if (g_t.rete && g_t.rete_driver[0]) {
+        /* (voce 101) one model: its driver, as always; more: netdetect -c
+         * starts them all, the cable card's first (it becomes rete0), each
+         * waited for - drivers started together with & would take rete0
+         * and rete1 in a different order at every boot */
+        char        accendi[96];
+        const char *solo = strrchr(g_t.rete_driver, '/') ? strrchr(g_t.rete_driver, '/') + 1
+                                                         : g_t.rete_driver;
+
+        if (g_t.rete_modelli > 1 && c_e_nel_bersaglio("/bin/netdetect"))
+            snprintf(accendi, sizeof(accendi),
+                     "# %d modelli di scheda: li accende tutti, prima quella col cavo.\n"
+                     "netdetect -c", g_t.rete_modelli);
+        else
+            snprintf(accendi, sizeof(accendi), "%s &", solo);
         snprintf(riga, sizeof(riga),
             "echo Accendo la rete...\n"
             "\n"
             "# L'ordine non e' modificabile: ogni passo serve al successivo, e\n"
             "# ognuno aspetta che il precedente abbia registrato il proprio\n"
             "# servizio. Il PCI e' gia' partito qui sopra.\n"
-            "%s &\n"
+            "%s\n"
             "ip.drv &\n"
             "\n"
             "# Un indirizzo dal DHCP, se c'e' un server. Senza, l'indirizzo si\n"
@@ -1207,8 +1248,7 @@ static void componi_avvio(char *out, unsigned int max, const char *radice)
             "# Fa qualcosa solo se /boot/netupdate.cnf dice \"automatico = si\",\n"
             "# e molla dopo cinque secondi se il server non risponde.\n"
             "netupdate -auto\n",
-            strrchr(g_t.rete_driver, '/') ? strrchr(g_t.rete_driver, '/') + 1
-                                          : g_t.rete_driver);
+            accendi);
 
         /* ! QUESTA RIGA STA ANCHE IN boot/avvio.sh, che e' il gemello di
          * questa funzione: il file ha due scrittori, e chi ne cambia uno

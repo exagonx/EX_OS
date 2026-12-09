@@ -35,10 +35,11 @@
 #include "libc.h"
 #include "exwin.h"
 #include "exuser.h"
+#include "exos_ambiente.h"
 #include "ip_proto.h"
 
 /* +0.001 a ogni modifica: `accesso -version` la stampa. */
-#define VERSIONE_APP "0.004"   /* 0.004: the services box (voce 163); 0.003: the card and its controls drawn again (0.002 left them out); 0.002: no white flash at a repaint (the .253) */
+#define VERSIONE_APP "0.005"   /* 0.005: /boot/ambiente.cfg and ~/.ambiente for pm and all it starts (voce 170); 0.004: the services box (voce 163); 0.003: the card and its controls drawn again (0.002 left them out); 0.002: no white flash at a repaint (the .253) */
 EX_VERSIONE("accesso", VERSIONE_APP);
 
 #define FONDO        0x00060A18     /* the night blue of the logo */
@@ -566,6 +567,7 @@ static void sessione(const char *server, const char *pm, const char *c_arg, unsi
     }
     console_switch(con);
     pv[0] = (char *)pm; pv[1] = 0;
+    ambiente_sessione(casa, (long)g_uid);   /* voce 170: pm and its programs */
     p = spawn_utente(pv[0], pv, environ, g_uid, g_gid);
     aspetta_fine(g_uid, vero, 0);       /* Esci: the session's server ends */
     if (p >= 0 && waitpid(p, &st, WNOHANG) != p) {

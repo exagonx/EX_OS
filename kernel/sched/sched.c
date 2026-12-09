@@ -1910,6 +1910,47 @@ static void sched_battito_comune(void)
  * che ha il PIT) e non sveglia chi dorme: quello lo fa una volta sola l'IRQ0.
  * Qui si consuma il quanto di chi gira su questo processore e si sceglie.
  * ========================================================================== */
+/* =============================================================================
+ * THE LOAD AVERAGE (0.388, D29: getloadavg, sysinfo, /proc/loadavg)
+ *
+ * As Linux: every 5 s the threads ready or running (the idle tasks out), and
+ * three exponential averages over 1, 5 and 15 minutes in fixed point with 11
+ * bits after the point (EXP_1 = 2048 / e^(5/60)...). Blocked threads are not
+ * counted: Linux counts the ones waiting for the disk too, EX-OS cannot tell
+ * them from the ones waiting for a key.
+ * ========================================================================== */
+#define CARICO_OGNI   500u              /* 5 s of 10 ms ticks */
+#define CARICO_UNO    (1u << 11)
+static uint32_t g_carico[3];
+static uint32_t g_carico_pronti, g_carico_tutti;
+
+static void carico_calcola(void)
+{
+    static const uint32_t esp[3] = { 1884u, 2014u, 2037u };
+    uint32_t i, pronti = 0, tutti = 0, k;
+
+    for (i = 0; i < g_proc_posti; i++) {
+        const Process *q = PROC_POSTO(i);
+
+        if (q->state == PROC_UNUSED || q->priority == PRIO_IDLE) continue;
+        tutti++;
+        if (q->state == PROC_READY || q->state == PROC_RUNNING) pronti++;
+    }
+    for (k = 0; k < 3; k++)
+        g_carico[k] = (uint32_t)(((uint64_t)g_carico[k] * esp[k] +
+                                  (uint64_t)pronti * CARICO_UNO * (CARICO_UNO - esp[k])) >> 11);
+    g_carico_pronti = pronti;
+    g_carico_tutti  = tutti;
+}
+
+void sched_carico(uint32_t carico[3], uint32_t *pronti, uint32_t *tutti, uint32_t *ultimo_pid)
+{
+    carico[0] = g_carico[0]; carico[1] = g_carico[1]; carico[2] = g_carico[2];
+    if (pronti)     *pronti     = g_carico_pronti;
+    if (tutti)      *tutti      = g_carico_tutti;
+    if (ultimo_pid) *ultimo_pid = g_next_pid - 1u;
+}
+
 void sched_battito_cpu(void)
 {
     if (g_sched_stopped || !g_smp_lavora || g_current == NULL) return;
@@ -2150,6 +2191,8 @@ static void sched_irq0_handler(InterruptFrame *frame)
                 scadenza_nota(p->block_until);
         }
     }
+
+    if (g_ticks % CARICO_OGNI == 0) carico_calcola();
 
     /* Aggiorna contatori processo corrente */
     g_current->ticks_total++;

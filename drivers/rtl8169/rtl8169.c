@@ -44,7 +44,7 @@
 #include "net_anelli.h"
 
 /* +0.001 a ogni modifica: `rtl8169.drv -version` la stampa. */
-EX_VERSIONE("rtl8169.drv", "0.007");   /* 0.007: says so when the card is held (kernel 0.374) */
+EX_VERSIONE("rtl8169.drv", "0.008");   /* 0.008: every RTL8169 of the bus, rete0..N (voce 101) */
 
 #define RTL_MMIO_BYTE     0x100u
 
@@ -166,6 +166,9 @@ static const struct { unsigned short ven, dev; const char *nome; } g_modelli[] =
  * --------------------------------------------------------------------------- */
 static unsigned int   g_base = 0, g_mmio_fis = 0, g_irq = 0;
 static unsigned int   g_bus = 0xFFFFFFFF, g_slot = 0, g_funzione = 0;
+/* voce 101: this process's card of the model, how many there are */
+static int g_scheda = 0, g_quante = 0;
+static char g_servizio[NET_NOME_MAX];
 static unsigned short g_venditore = 0, g_dispositivo = 0;
 static char           g_modello[48] = "Realtek RTL8169";
 static unsigned char  g_mac[6];
@@ -523,6 +526,9 @@ static int chiedi_pci(int pid, unsigned int ordinale, PciDispositivo *out)
     for (t = 0; t < 8; t++) {
         if (ipc_recv_timeout(&meta, buf, sizeof(buf), 2000) < 0) return -1;
         if ((int)meta.sender_pid != pid) continue;
+        /* the PCI_MSG_ABILITA answer left unread for the card before
+         * (voce 101: the search now goes on after it) */
+        if (meta.tipo == PCI_MSG_ESITO) continue;
         if (meta.tipo == PCI_MSG_FINE) return 0;
         if (meta.tipo == PCI_MSG_DISPOSITIVO && meta.len >= sizeof(*out)) {
             memcpy(out, buf, sizeof(*out));
@@ -537,7 +543,7 @@ static int cerca_su_pci(void)
 {
     PciDispositivo d;
     unsigned int   ord;
-    int            pid, n, i, b;
+    int            pid, n, i, b, trovate = 0, presa = 0;
 
     pid = ipc_attendi(PCI_SERVIZIO, 5000);
     if (pid <= 0) {
@@ -545,11 +551,13 @@ static int cerca_su_pci(void)
         return -1;
     }
 
-    for (ord = 0; ord < 16; ord++) {
+    /* every Ethernet card on the bus: no ceiling, PCI_MSG_FINE ends it */
+    for (ord = 0; ; ord++) {
         n = chiedi_pci(pid, ord, &d);
         if (n <= 0) break;
         i = conosciuta(d.venditore, d.dispositivo);
         if (i < 0) continue;
+        if (trovate++ != g_scheda) continue;          /* another process's */
 
         /* ! IL PRIMO BAR E' DI PORTE, IL SECONDO DI MEMORIA: gli stessi
          * registri visti in due modi. Qui si usa la memoria. */
@@ -582,10 +590,13 @@ static int cerca_su_pci(void)
             a.bit = PCI_ABIL_IO | PCI_ABIL_MEMORIA | PCI_ABIL_BUSMASTER;
             ipc_send(pid, PCI_MSG_ABILITA, &a, sizeof(a));
         }
-        return 0;
+        presa = 1;
     }
+    g_quante = trovate;
+    if (presa) return 0;
 
-    printf("rtl8169: nessuna scheda Realtek RTL8169 sul bus PCI.\n");
+    if (g_scheda > 0) printf("rtl8169: la scheda %d non c'e' (%d sul bus).\n", g_scheda, trovate);
+    else printf("rtl8169: nessuna scheda Realtek RTL8169 sul bus PCI.\n");
     return -1;
 }
 
@@ -727,6 +738,8 @@ static void uso(void)
     printf("uso: /dev/rtl8169.drv [-i] [-d] [-v]\n");
     printf("  (nessuna opzione)  si aggancia alla scheda e resta in servizio\n");
     printf("  -i                 la sonda: dice se c'e' e basta\n");
+    printf("  -scheda K          la K-esima RTL8169 del bus (da 0): il primo processo\n");
+    printf("                     la lancia da solo per ogni altra scheda\n");
     printf("  -d                 registri, PHY e conteggi com'e' adesso: e' la\n");
     printf("                     schermata da mandare quando la rete non va\n");
     printf("  -rx N / -tx N      descrittori di ricezione / invio (di serie netrx e\n");
@@ -753,6 +766,8 @@ int main(int argc, char **argv)
         else if (strcmp(argv[i], "-d") == 0) registri = 1;
         else if (strcmp(argv[i], "-v") == 0) g_verboso = 1;
         else if (strcmp(argv[i], "-l") == 0) solo_link = 1;
+        else if (strcmp(argv[i], "-scheda") == 0 && i + 1 < argc)
+            g_scheda = atoi(argv[++i]);
         else if (net_anelli_opzione(argc, argv, &i, &riga_rx, &riga_tx)) ;
         else if (strcmp(argv[i], "-h") == 0) { uso(); return 0; }
         else { uso(); return 2; }
@@ -766,6 +781,7 @@ int main(int argc, char **argv)
         printf("rtl8169: %s in %02x:%02x.%u\n", g_modello, g_bus, g_slot, g_funzione);
         return 0;
     }
+
 
     m.fisico = g_mmio_fis;
     m.byte   = RTL_MMIO_BYTE;
@@ -805,7 +821,7 @@ int main(int argc, char **argv)
         return 1;
     }
 
-    if (net_gia_servito("rtl8169")) return 1;   /* someone drives the card */
+    if (net_scheda_servita("rtl8169", g_bus, g_slot, g_base)) return 1;
 
     /* The rings (net_anelli.h), and if the contiguous memory is not there
      * the larger one halves until it is, or both are at the minimum. */
@@ -834,11 +850,14 @@ int main(int argc, char **argv)
     stampa_stato();
     if (g_verboso) { stampa_registri(); stampa_phy(); }
 
-    if (ipc_register(NET_SERVIZIO_0) < 0) {
-        printf("rtl8169: non riesco a registrare il servizio '%s'\n", NET_SERVIZIO_0);
+    if (net_registra(g_servizio) < 0) {
+        printf("rtl8169: nessun nome reteN registrabile\n");
         return 1;
     }
-    printf("rtl8169: servizio '%s' attivo\n", NET_SERVIZIO_0);
+    printf("rtl8169: servizio '%s' attivo\n", g_servizio);
+
+    /* the copies for the model's other cards, now that this one has its name */
+    if (g_scheda == 0) net_altre_schede("rtl8169", "/dev/rtl8169.drv", g_quante);
 
     servi();
     return 0;

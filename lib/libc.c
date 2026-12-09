@@ -8432,9 +8432,10 @@ int driver_installa_rete(const char *nome, int togli)
     char comando[64], senza[640];
 
     snprintf(comando, sizeof(comando), "%s &", nome);
-    /* ! ONE CARD AT A TIME, TODAY: every card registers "rete0" and ip.drv
-     * has one link. A second card's driver says the name is taken and exits;
-     * several cards together are voce 101. */
+    /* (voce 101) a driver drives every card of its model, each with its
+     * reteN, and ip.drv uses them all. Two models installed this way start
+     * together and may swap rete0 and rete1 between boots: hwconfig writes
+     * `netdetect -c` instead, which starts them in a fixed order. */
     snprintf(senza, sizeof(senza),
              "# La rete su questa scheda: il driver, lo stack, l'indirizzo dal\n"
              "# DHCP. `%s -remove` toglie questo blocco.\n"
@@ -9351,8 +9352,12 @@ void *mmap(void *addr, size_t lung, int prot, int flags, int fd, long off)
     /* ! A FILE MAPPED WITHOUT WRITING THE KERNEL MAPS ITSELF (0.370,
      * debug/bug_FIREFOX001): the same pages in every process, instead of a
      * copy of the whole file in each. ENODEV = a kernel before 0.370, or a
-     * mapping it does not do (PROT_NONE): the copy below, as before. */
-    if (fd != -1 && !(flags & MAP_ANONYMOUS) && !(prot & PROT_WRITE)) {
+     * mapping it does not do (PROT_NONE): the copy below, as before.
+     * ! EVERY FILE MAPPING since kernel 0.388: MAP_SHARED for writing is the
+     * file's own pages, the same in every process (D20a), MAP_PRIVATE for
+     * writing the cache's pages copy-on-write (D29); an older kernel says
+     * ENODEV and gets the copy below. */
+    if (fd != -1 && !(flags & MAP_ANONYMOUS)) {
         p.addr   = (uint32_t)(uintptr_t)addr;
         p.length = (uint32_t)lung;
         p.prot   = (uint32_t)prot;
@@ -10059,10 +10064,23 @@ int umount(const char *punto)
     return (int)_syscall1(SYS_UMOUNT, (uintptr_t)punto);
 }
 
+/* ! AS MANY AS ASKED, NOT AS MANY AS ONE SYSCALL GIVES (9 December 2026):
+ * the kernel answers at most 4 per call (a batch on its stack), and pm took
+ * fewer than asked for the end of the table - the desktop never showed a
+ * fifth mount (/disk after /, /rdboot, /proc, /tmp); toolinst and hwconfig
+ * asked 16 at once and looked at 4. Fewer than max now means: no more. */
 int mountinfo(MountInfo *buf, unsigned int max, unsigned int start)
 {
-    return _syscall4(SYS_MOUNTINFO, (uintptr_t)buf, max, start,
-                     (uint32_t)sizeof(MountInfo));
+    unsigned int presi = 0;
+
+    while (presi < max) {
+        int n = _syscall4(SYS_MOUNTINFO, (uintptr_t)(buf + presi), max - presi,
+                          start + presi, (uint32_t)sizeof(MountInfo));
+        if (n < 0) return presi ? (int)presi : n;
+        if (n == 0) break;
+        presi += (unsigned int)n;
+    }
+    return (int)presi;
 }
 
 int bootinstall(const char *punto, BootInstallInfo *info)
@@ -11450,16 +11468,39 @@ int timespec_get(struct timespec *ts, int base)
  * MONOTONIC conta da uptime_ms(); i due «CPUTIME» non si misurano, e rendono
  * il monotono: un tempo che scorre e' meglio di un errore per chi misura
  * quanto ci mette un pezzo di codice. */
+/* ! THE CPU CLOCKS ARE PROCESSOR TIME (0.388, D29): until then 2 and 3 read
+ * the monotonic clock, and a JVM measuring a thread got the wall time.
+ * SYS_TEMPO_CPU 299: the ticks a thread (or its process) ran, 10 ms each.
+ * A clock of clock_getcpuclockid or pthread_getcpuclockid is Linux's
+ * encoding: (~pid << 3) | 2, and | 4 for one thread. An older kernel: -1
+ * ENOSYS, never a lie. */
+static int tempo_cpu(int pid, int gruppo, struct timespec *ts)
+{
+    unsigned int t[2] = { 0, 0 };          /* seconds, nanoseconds */
+    long r = _syscall3(299, (uintptr_t)(unsigned int)pid, (uintptr_t)gruppo, (uintptr_t)t);
+
+    if (r < 0) { errno = r == -ESRCH ? EINVAL : (int)-r; return -1; }
+    ts->tv_sec  = (time_t)t[0];
+    ts->tv_nsec = (long)t[1];
+    return 0;
+}
+
 int clock_gettime(int orologio, struct timespec *ts)
 {
     unsigned int ms;
 
     if (ts == NULL) { errno = EINVAL; return -1; }
+    if (orologio < 0) {
+        if ((orologio & 3) == 3) { errno = EINVAL; return -1; }
+        return tempo_cpu((int)~(orologio >> 3), !(orologio & 4), ts);
+    }
     switch (orologio) {
     case 0: case 5:                                     /* REALTIME */
         if (timespec_get(ts, TIME_UTC) != TIME_UTC) { errno = EINVAL; return -1; }
         return 0;
-    case 1: case 2: case 3: case 4: case 6: case 7:     /* il resto: monotono */
+    case 2: return tempo_cpu(0, 1, ts);                 /* PROCESS_CPUTIME_ID */
+    case 3: return tempo_cpu(0, 0, ts);                 /* THREAD_CPUTIME_ID */
+    case 1: case 4: case 6: case 7:                     /* il resto: monotono */
         ms = uptime_ms();
         ts->tv_sec  = (time_t)(ms / 1000u);
         ts->tv_nsec = (long)((ms % 1000u) * 1000000u);
@@ -11472,6 +11513,13 @@ int clock_gettime(int orologio, struct timespec *ts)
 
 int clock_getres(int orologio, struct timespec *ts)
 {
+    if (orologio < 0 && (orologio & 3) != 3) {
+        struct timespec t;
+
+        if (tempo_cpu((int)~(orologio >> 3), !(orologio & 4), &t) != 0) return -1;
+        if (ts) { ts->tv_sec = 0; ts->tv_nsec = 10000000; }
+        return 0;
+    }
     if (orologio < 0 || orologio > 7) { errno = EINVAL; return -1; }
     if (ts) { ts->tv_sec = 0; ts->tv_nsec = 10000000; }   /* il tick: 10 ms */
     return 0;
@@ -15383,24 +15431,34 @@ char *tzname[2] = { "CET", "CEST" };
 
 void tzset(void) { g_fuso_letto = 0; fuso_aggiorna(); }
 
-/* ! UN CONSIGLIO, E SI PUO' NON SEGUIRE: le pagine restano come sono. Chi
- * chiede MADV_DONTNEED per restituire memoria (il GC) la ritrova com'era, che
- * POSIX permette; il costo e' che la RAM non torna al sistema finche' il
- * programma non la libera con munmap. */
+/* ! MADV_DONTNEED AND MADV_FREE GIVE THE RAM BACK (kernel 0.388, SYS_SCARTA
+ * 300, D29): a private anonymous page reads zeros at the next touch, as on
+ * Linux; until then madvise did nothing and the GC's freed memory stayed
+ * taken. The other advice (NORMAL, RANDOM, SEQUENTIAL, WILLNEED...) is a
+ * hint the kernel has no use for: 0, as POSIX allows. An older kernel
+ * (ENOSYS) keeps the pages as they are, which POSIX allows for DONTNEED. */
 int madvise(void *addr, size_t lung, int consiglio)
 {
-    (void)addr; (void)lung; (void)consiglio;
+    long r;
+
+    if ((uintptr_t)addr & 4095u) { errno = EINVAL; return -1; }
+    if (consiglio != 4 && consiglio != 8) return 0;        /* DONTNEED, FREE */
+    r = _syscall2(300, (uintptr_t)addr, (uintptr_t)lung);
+    if (r == -EINVAL) { errno = EINVAL; return -1; }
     return 0;
 }
 
+/* the kernel's shared mappings first (0.388, D20a: SYS_MSYNC 298); an older
+ * kernel has no such syscall and no such mapping - then only the libc's own
+ * copies, written back here */
 int msync(void *addr, size_t lung, int flag)
 {
-    (void)flag;
+    long r = _syscall3(298, (uintptr_t)addr, (uintptr_t)lung, (uintptr_t)flag);
+
 #ifndef EXOS_LIBC_SO
     (void)mappe_riscrivi(addr, lung, 0);
-#else
-    (void)addr; (void)lung;
 #endif
+    if (r == -EIO || r == -ENOMEM) { errno = (int)-r; return -1; }
     return 0;
 }
 
@@ -17513,6 +17571,7 @@ size_t wcsrtombs(char *dst, const wchar_t **src, size_t n, mbstate_t *stato)
 #define S_MSG_PEEK      0x2
 #define S_MSG_DONTWAIT  0x40
 #define S_MSG_WAITALL   0x100
+#define S_MSG_TRUNC     0x20
 #define S_O_NONBLOCK    0x800
 #define S_F_GETFD       1
 #define S_F_SETFD       2
@@ -17684,6 +17743,7 @@ typedef struct {
     void         *libera_dopo;   /* the next closed one (g_prese_libere) */
     int           rif;           /* descriptors on it: dup (voce 35) */
     unsigned int  giro;          /* prese_al_figlio already sent it */
+    void         *nl;            /* a netlink socket's Netlink (D20c) */
 } Presa;
 
 /* ! A CLOSED Presa IS NOT FREED, it goes on a list and the next socket
@@ -17927,17 +17987,39 @@ static int g_ritira_no = 0;
  * THE INTERFACES (0.373, Qt's QNetworkInterface): getifaddrs, if_nameindex
  * and family, SIOCGIFCONF and the SIOCGIF* by name. Until then none had a
  * name and every list was empty.
- * ip.drv drives one card and the loopback: lo (index 1, 127.0.0.1/8) and
- * eth0 (index 2), with the card's address, mask and MAC from IP_MSG_STATO.
- * ! IFF_RUNNING ON eth0 MEANS "IT HAS AN ADDRESS": the stack does not say
- * whether the cable is in. No stack running: no interface at all (with no
- * stack the loopback does not answer either).
+ * The loopback is lo (index 1, 127.0.0.1/8); every card of ip.drv is ethK
+ * (index K + 2), K its place in the stack's list (IP_MSG_INTERFACCE, ip.drv
+ * 0.031, voce 101: rete0 is eth0, rete1 eth1...). An older stack drives one
+ * card: eth0 from IP_MSG_STATO, as before.
+ * ! IFF_RUNNING MEANS "ITS DRIVER IS ALIVE AND IT HAS AN ADDRESS": the stack
+ * does not say whether the cable is in. No stack running: no interface at
+ * all (with no stack the loopback does not answer either).
  * ============================================================================= */
+#define P_IP_MSG_ARP          4
+#define P_IP_MSG_ARP_R      131
+#define P_IP_MSG_INTERFACCE  28
+#define P_IP_MSG_INTERFACCE_R 138
+#define P_ASPETTA_RETE      0xFFFFFFFEu     /* see IP_ASPETTA_RETE */
+#define P_IF_PER_MSG         30
+#define P_ARP_VOCI           16
 typedef struct {
-    const char    *nome;
+    char          nome[16];
+    unsigned char mac[6], attiva, predefinita;
+    PIpConfig     cfg;
+} PInterfaccia;
+typedef struct {
+    unsigned int totale, da, n, gen;
+    PInterfaccia v[P_IF_PER_MSG];
+} PInterfacce;
+typedef struct { unsigned char ip[4], mac[6]; unsigned int scade_fra_ms; } PArpVoce;
+typedef struct { unsigned int n; PArpVoce voce[P_ARP_VOCI]; } PArpTabella;
+
+typedef struct {
+    char           nome[16];
+    char           servizio[16];   /* the stack's name of the card (rete0...) */
     unsigned int   indice, flag, mtu;
-    unsigned char  ip[4], maschera[4], bcast[4], mac[6];
-    int            ha_ip;
+    unsigned char  ip[4], maschera[4], bcast[4], mac[6], gateway[4];
+    int            ha_ip, attiva, predefinita;
 } Intf;
 
 /* the layouts of <net/if.h> and <netpacket/packet.h>: one struct ifreq is
@@ -17960,26 +18042,75 @@ typedef struct {
     unsigned char  sll_pkttype, sll_halen, sll_addr[8];
 } SockLl;
 
-/* the interfaces now: 2, or 0 with no stack */
-static int intf_elenco(Intf v[2])
+/* one card of the stack as an interface */
+static void intf_scheda(Intf *e, unsigned int k, const PIpConfig *c, const unsigned char mac[6],
+                        int attiva, int pred, const char *servizio)
 {
-    unsigned char buf[IPC_MSG_MAX_DATA];
-    unsigned int  t = 0, i;
-    int           n = ip_chiedi(P_IP_MSG_STATO, NULL, 0, P_IP_MSG_STATO_R, buf, sizeof(buf), &t);
-    PIpConfig     c;
+    unsigned int i;
 
-    if (n < (int)(sizeof(PIpConfig) + 6) || t != P_IP_MSG_STATO_R) return 0;
-    memcpy(&c, buf, sizeof(c));
-    memset(v, 0, 2 * sizeof(Intf));
-    v[0].nome = "lo"; v[0].indice = 1; v[0].mtu = 65536; v[0].ha_ip = 1;
+    memset(e, 0, sizeof(*e));
+    snprintf(e->nome, sizeof(e->nome), "eth%u", k);
+    strncpy(e->servizio, servizio, sizeof(e->servizio) - 1);
+    e->indice = k + 2u; e->mtu = 1500;
+    memcpy(e->ip, c->ip, 4); memcpy(e->maschera, c->maschera, 4);
+    memcpy(e->gateway, c->gateway, 4); memcpy(e->mac, mac, 6);
+    e->ha_ip = (c->ip[0] | c->ip[1] | c->ip[2] | c->ip[3]) != 0;
+    e->attiva = attiva; e->predefinita = pred;
+    for (i = 0; i < 4; i++) e->bcast[i] = (unsigned char)(c->ip[i] | ~c->maschera[i]);
+    /* BROADCAST MULTICAST, UP with its driver, RUNNING with an address too */
+    e->flag = 0x2 | 0x1000 | (attiva ? 0x1u : 0u) | (attiva && e->ha_ip ? 0x40u : 0u);
+}
+
+/* the interfaces now, in *out (malloc'ed, the caller frees it): how many,
+ * 0 with no stack (*out NULL). *gen: the stack's generation (see
+ * IP_ASPETTA_RETE), 0 from a stack that does not count it. */
+static int intf_elenco(Intf **out, unsigned int *gen)
+{
+    PInterfacce   l;
+    unsigned char buf[IPC_MSG_MAX_DATA];
+    unsigned int  t = 0, da = 0, k;
+    int           n, quanti = 1, posti = 8;
+    Intf         *v = (Intf *)malloc((size_t)posti * sizeof(Intf));
+
+    *out = NULL;
+    if (gen) *gen = 0;
+    if (v == NULL) return 0;
+    memset(&v[0], 0, sizeof(Intf));
+    strcpy(v[0].nome, "lo"); strcpy(v[0].servizio, "lo");
+    v[0].indice = 1; v[0].mtu = 65536; v[0].ha_ip = 1; v[0].attiva = 1;
     v[0].flag = 0x1 | 0x8 | 0x40;               /* UP LOOPBACK RUNNING */
     v[0].ip[0] = 127; v[0].ip[3] = 1; v[0].maschera[0] = 255;
-    v[1].nome = "eth0"; v[1].indice = 2; v[1].mtu = 1500;
-    memcpy(v[1].ip, c.ip, 4); memcpy(v[1].maschera, c.maschera, 4);
-    memcpy(v[1].mac, buf + sizeof(PIpConfig), 6);
-    v[1].ha_ip = (c.ip[0] | c.ip[1] | c.ip[2] | c.ip[3]) != 0;
-    for (i = 0; i < 4; i++) v[1].bcast[i] = (unsigned char)(c.ip[i] | ~c.maschera[i]);
-    v[1].flag = 0x1 | 0x2 | 0x1000 | (v[1].ha_ip ? 0x40u : 0u);   /* UP BROADCAST MULTICAST */
+    for (;;) {
+        unsigned int q = da;
+
+        n = ip_chiedi(P_IP_MSG_INTERFACCE, &q, sizeof(q), P_IP_MSG_INTERFACCE_R,
+                      &l, sizeof(l), &t);
+        if (n < 0) { free(v); return 0; }
+        if (t != P_IP_MSG_INTERFACCE_R || n < 16) break;    /* an older stack */
+        if (gen) *gen = l.gen;
+        for (k = 0; k < l.n && k < P_IF_PER_MSG; k++) {
+            if (quanti == posti) {
+                Intf *w = (Intf *)realloc(v, (size_t)(posti *= 2) * sizeof(Intf));
+
+                if (w == NULL) { free(v); return 0; }
+                v = w;
+            }
+            intf_scheda(&v[quanti++], l.da + k, &l.v[k].cfg, l.v[k].mac,
+                        l.v[k].attiva, l.v[k].predefinita, l.v[k].nome);
+        }
+        if (l.n == 0 || l.da + l.n >= l.totale) { *out = v; return quanti; }
+        da = l.da + l.n;
+    }
+    /* ip.drv before 0.031: one card, IP_MSG_STATO */
+    n = ip_chiedi(P_IP_MSG_STATO, NULL, 0, P_IP_MSG_STATO_R, buf, sizeof(buf), &t);
+    if (n < (int)(sizeof(PIpConfig) + 6) || t != P_IP_MSG_STATO_R) { free(v); return 0; }
+    {
+        PIpConfig c;
+
+        memcpy(&c, buf, sizeof(c));
+        intf_scheda(&v[1], 0, &c, buf + sizeof(PIpConfig), 1, 1, "rete0");
+    }
+    *out = v;
     return 2;
 }
 
@@ -17992,18 +18123,30 @@ static void intf_ind(struct sockaddr *a, const unsigned char ip[4])
     memcpy(&x->sin_addr, ip, 4);
 }
 
-static int intf_per_nome(const char *nome, Intf v[2], Intf **e)
+/* *v: the list (the caller frees it), *e the one called nome */
+static int intf_per_nome(const char *nome, Intf **v, Intf **e)
 {
-    int n = intf_elenco(v), i;
+    int n = intf_elenco(v, NULL), i;
 
     for (i = 0; i < n; i++)
-        if (strncmp(nome, v[i].nome, 16) == 0) { *e = &v[i]; return 0; }
+        if (strncmp(nome, (*v)[i].nome, 16) == 0) { *e = &(*v)[i]; return 0; }
     return -ENODEV;
 }
 
+static int intf_ioctl_v(unsigned long req, void *arg, Intf **pv);
+
 static int intf_ioctl(unsigned long req, void *arg)
 {
-    Intf   v[2], *e = NULL;
+    Intf *v = NULL;
+    int   r = intf_ioctl_v(req, arg, &v);
+
+    free(v);
+    return r;
+}
+
+static int intf_ioctl_v(unsigned long req, void *arg, Intf **pv)
+{
+    Intf  *v, *e = NULL;
     IfReq *q = (IfReq *)arg;
     int    n, i, r;
 
@@ -18011,7 +18154,8 @@ static int intf_ioctl(unsigned long req, void *arg)
         struct { int len; char *buf; } *c = arg;
         int quanti = 0;
 
-        n = intf_elenco(v);
+        n = intf_elenco(pv, NULL);
+        v = *pv;
         for (i = 0; i < n; i++) {
             if (!v[i].ha_ip) continue;
             if (c->buf) {
@@ -18027,14 +18171,15 @@ static int intf_ioctl(unsigned long req, void *arg)
         return 0;
     }
     if (req == 0x8910) {                        /* SIOCGIFNAME: by index */
-        n = intf_elenco(v);
+        n = intf_elenco(pv, NULL);
+        v = *pv;
         for (i = 0; i < n; i++)
             if ((int)v[i].indice == q->u.valore) {
                 memset(q->nome, 0, 16); strncpy(q->nome, v[i].nome, 15); return 0;
             }
         return -ENODEV;
     }
-    if ((r = intf_per_nome(q->nome, v, &e)) != 0) return r;
+    if ((r = intf_per_nome(q->nome, pv, &e)) != 0) return r;
     switch (req) {
     case 0x8913: q->u.flag = (short)e->flag; return 0;                  /* FLAGS */
     case 0x8915: if (!e->ha_ip) return -E_ADDRNOTAVAIL;
@@ -18054,19 +18199,27 @@ static int intf_ioctl(unsigned long req, void *arg)
 
 unsigned int if_nametoindex(const char *nome)
 {
-    Intf v[2], *e;
+    Intf        *v = NULL, *e;
+    unsigned int k;
 
-    if (!nome || intf_per_nome(nome, v, &e) != 0) { errno = ENXIO; return 0; }
-    return e->indice;
+    if (!nome || intf_per_nome(nome, &v, &e) != 0) { free(v); errno = ENXIO; return 0; }
+    k = e->indice;
+    free(v);
+    return k;
 }
 
 char *if_indextoname(unsigned int indice, char *nome)
 {
-    Intf v[2];
-    int  n = intf_elenco(v), i;
+    Intf *v = NULL;
+    int   n = intf_elenco(&v, NULL), i;
 
     for (i = 0; i < n; i++)
-        if (v[i].indice == indice) { strncpy(nome, v[i].nome, 15); nome[15] = 0; return nome; }
+        if (v[i].indice == indice) {
+            strncpy(nome, v[i].nome, 15); nome[15] = 0;
+            free(v);
+            return nome;
+        }
+    free(v);
     errno = ENXIO;
     return NULL;
 }
@@ -18074,18 +18227,19 @@ char *if_indextoname(unsigned int indice, char *nome)
 /* one block: the entries, then the names */
 struct if_nameindex *if_nameindex(void)
 {
-    Intf                 v[2];
-    int                  n = intf_elenco(v), i;
+    Intf                *v = NULL;
+    int                  n = intf_elenco(&v, NULL), i;
     struct if_nameindex *e = calloc(1, (size_t)(n + 1) * sizeof(*e) + (size_t)n * 16u);
     char                *nomi;
 
-    if (!e) { errno = ENOMEM; return NULL; }
+    if (!e) { free(v); errno = ENOMEM; return NULL; }
     nomi = (char *)(e + n + 1);
     for (i = 0; i < n; i++) {
         e[i].if_index = v[i].indice;
         e[i].if_name  = nomi + i * 16;
         strncpy(e[i].if_name, v[i].nome, 15);
     }
+    free(v);
     return e;
 }
 void if_freenameindex(struct if_nameindex *e) { free(e); }
@@ -18109,14 +18263,14 @@ typedef struct {
 
 int getifaddrs(struct ifaddrs **out)
 {
-    Intf     v[2];
+    Intf    *v = NULL;
     int      n, i, k = 0;
     IfaVoce *b;
 
     if (!out) { errno = EFAULT; return -1; }
-    n = intf_elenco(v);
+    n = intf_elenco(&v, NULL);
     b = calloc((size_t)(2 * n + 1), sizeof(IfaVoce));
-    if (!b) { errno = ENOMEM; return -1; }
+    if (!b) { free(v); errno = ENOMEM; return -1; }
     for (i = 0; i < n; i++) {
         IfaVoce *e = &b[k++];
 
@@ -18143,6 +18297,7 @@ int getifaddrs(struct ifaddrs **out)
             e->ifa.ifa_ifu = (struct sockaddr *)&e->bcast;
         }
     }
+    free(v);
     for (i = 0; i + 1 < k; i++) b[i].ifa.ifa_next = &b[i + 1].ifa;
     *out = k ? &b[0].ifa : NULL;
     if (!k) free(b);
@@ -18352,11 +18507,863 @@ static int unix_esito(long r, int fd)
     return (int)r;
 }
 
+/* =============================================================================
+ * NETLINK (D20c, 9 December 2026: "si fai la B nella libc")
+ *
+ * socket(AF_NETLINK, SOCK_RAW or SOCK_DGRAM, NETLINK_ROUTE) as on Linux, for
+ * whoever watches the network: Firefox (a cable pulled, the address changed
+ * by DHCP: it tries the pages again and drops the dead connections), GLib's
+ * GNetworkMonitor (GTK, GIMP), iproute-like tools. The network is not in the
+ * kernel but in ip.drv, so the socket is the libc's, as the TCP ones are:
+ *   - a request (RTM_GETLINK, GETADDR, GETROUTE, GETNEIGH, dump or not) is
+ *     answered here, from the stack's list of cards (IP_MSG_INTERFACCE) and
+ *     their ARP tables, and the answer queues in the socket as datagrams;
+ *   - the groups (RTMGRP_LINK, IPV4_IFADDR, IPV4_ROUTE) get RTM_NEW and
+ *     RTM_DEL notices: ip.drv counts a generation of its cards, the socket
+ *     keeps the state it last saw, and when the generation moves the two
+ *     are compared - what changed becomes the notices Linux would send;
+ *   - poll waits for the generation in ip.drv (IP_ASPETTA_RETE), as for a
+ *     TCP connection: nothing is asked while nothing changes.
+ * Links are lo (1) and ethK (K + 2) as getifaddrs has them. Routes are what
+ * the stack does: per card its network (main table, scope link) and its
+ * address (local table), the loopback's two local routes, one default route
+ * by the default card's gateway.
+ * ! CHANGING THE NETWORK BY NETLINK is root's (EPERM otherwise, as without
+ * CAP_NET_ADMIN): RTM_NEWADDR/DELADDR set a card's one address (the stack
+ * keeps ONE per card: a new one replaces it), RTM_NEWROUTE/DELROUTE with
+ * dst_len 0 its gateway; other routes do not exist in the stack: EOPNOTSUPP.
+ * ! NEIGHBOURS ARE DUMPED, NOT ANNOUNCED: an ARP entry comes and goes every
+ * few seconds, and every change would wake every watcher.
+ * ! NOT IN EPOLL (EPERM, as other libc sockets that ip.drv cannot wait for).
+ * ============================================================================= */
+#define S_AF_NETLINK      16
+#define S_SOCK_RAW        3
+#define S_SOL_NETLINK     270
+#define P_TIPO_NL         0x4E4C        /* Presa.tipo of a netlink socket */
+#define NL_DATAGRAMMA     4096          /* a dump's datagram, NLMSG_GOODSIZE of 4 KB pages */
+#define NL_ALLINEA(x)     (((x) + 3u) & ~3u)
+
+#define N_NLMSG_NOOP      1
+#define N_NLMSG_ERROR     2
+#define N_NLMSG_DONE      3
+#define N_NLM_F_REQUEST   0x01
+#define N_NLM_F_MULTI     0x02
+#define N_NLM_F_ACK       0x04
+#define N_NLM_F_DUMP      0x300
+#define N_NLM_F_CAPPED    0x100
+#define N_RTM_NEWLINK     16
+#define N_RTM_DELLINK     17
+#define N_RTM_GETLINK     18
+#define N_RTM_NEWADDR     20
+#define N_RTM_DELADDR     21
+#define N_RTM_GETADDR     22
+#define N_RTM_NEWROUTE    24
+#define N_RTM_DELROUTE    25
+#define N_RTM_GETROUTE    26
+#define N_RTM_NEWNEIGH    28
+#define N_RTM_GETNEIGH    30
+#define N_GRP_LINK        0x01
+#define N_GRP_IFADDR      0x10
+#define N_GRP_ROUTE       0x40
+#define N_RT_MAIN         254
+#define N_RT_LOCALE       255
+#define N_RTM_F_CLONED    0x200
+#define N_RTM_F_FIB_MATCH 0x2000
+
+typedef struct NlPacco {
+    struct NlPacco *dopo;
+    unsigned int    len, gruppo;    /* gruppo: the mask it was sent to, 0 = an answer */
+    unsigned char   d[NL_DATAGRAMMA];
+} NlPacco;
+
+typedef struct {
+    volatile int  m;
+    unsigned int  porta;            /* nl_pid, 0 = not bound yet */
+    unsigned int  gruppi;           /* RTMGRP_* */
+    unsigned int  gen;              /* the stack's generation of `visto` */
+    Intf         *visto;
+    int           n_visto;
+    NlPacco      *testa, *coda;
+    int           tipo;             /* SOCK_RAW or SOCK_DGRAM, for SO_TYPE */
+    int           cap_ack, stretto;
+    unsigned int  dest;             /* connect: the peer's nl_pid (only 0 exists) */
+} Netlink;
+
+/* one message being written */
+typedef struct { unsigned char b[512]; unsigned int len; } NlMsg;
+
+static void nm_inizia(NlMsg *m, unsigned int tipo, unsigned int flag,
+                      unsigned int seq, unsigned int pid)
+{
+    unsigned short t = (unsigned short)tipo, f = (unsigned short)flag;
+
+    memset(m->b, 0, 16);
+    memcpy(m->b + 4, &t, 2); memcpy(m->b + 6, &f, 2);
+    memcpy(m->b + 8, &seq, 4); memcpy(m->b + 12, &pid, 4);
+    m->len = 16;
+}
+static void nm_dati(NlMsg *m, const void *d, unsigned int n)
+{
+    if (m->len + NL_ALLINEA(n) > sizeof(m->b)) return;
+    memset(m->b + m->len, 0, NL_ALLINEA(n));
+    memcpy(m->b + m->len, d, n);
+    m->len += NL_ALLINEA(n);
+}
+static void nm_attr(NlMsg *m, unsigned int tipo, const void *d, unsigned int n)
+{
+    unsigned short l = (unsigned short)(4u + n), t = (unsigned short)tipo;
+
+    if (m->len + 4u + NL_ALLINEA(n) > sizeof(m->b)) return;
+    memset(m->b + m->len, 0, 4u + NL_ALLINEA(n));
+    memcpy(m->b + m->len, &l, 2); memcpy(m->b + m->len + 2, &t, 2);
+    memcpy(m->b + m->len + 4, d, n);
+    m->len += 4u + NL_ALLINEA(n);
+}
+static void nm_attr32(NlMsg *m, unsigned int tipo, unsigned int v) { nm_attr(m, tipo, &v, 4); }
+static void nm_fine(NlMsg *m) { memcpy(m->b, &m->len, 4); }
+
+/* the datagram being filled goes into the queue */
+static void nl_accoda(Netlink *nl, NlPacco **c)
+{
+    if (*c == NULL) return;
+    (*c)->dopo = NULL;
+    if (nl->coda) nl->coda->dopo = *c; else nl->testa = *c;
+    nl->coda = *c;
+    *c = NULL;
+}
+/* m into the datagram *c: a new one when it does not fit (or none yet) */
+static void nl_metti(Netlink *nl, NlPacco **c, const NlMsg *m, unsigned int gruppo)
+{
+    if (*c && (*c)->len + m->len > NL_DATAGRAMMA) nl_accoda(nl, c);
+    if (*c == NULL) {
+        *c = (NlPacco *)malloc(sizeof(NlPacco));
+        if (*c == NULL) return;             /* no memory: lost, as an overrun */
+        (*c)->len = 0;
+        (*c)->gruppo = gruppo;
+    }
+    memcpy((*c)->d + (*c)->len, m->b, m->len);
+    (*c)->len += m->len;
+}
+
+static unsigned int nl_prefisso(const unsigned char m[4])
+{
+    unsigned int n = 0, i;
+
+    for (i = 0; i < 4; i++) { unsigned char b = m[i]; while (b & 0x80) { n++; b = (unsigned char)(b << 1); } }
+    return n;
+}
+static void nl_maschera(unsigned int pref, unsigned char m[4])
+{
+    unsigned int i;
+
+    for (i = 0; i < 4; i++) {
+        unsigned int q = pref >= 8 ? 8 : pref;
+
+        m[i] = (unsigned char)(q ? 0xFF << (8 - q) : 0);
+        pref -= q;
+    }
+}
+
+/* --- what the stack is, as netlink says it ------------------------------------- */
+static void nl_link(NlMsg *m, const Intf *e, unsigned int tipo, unsigned int flag,
+                    unsigned int seq, unsigned int pid, unsigned int cambiati)
+{
+    struct { unsigned char fam, pad; unsigned short tipo; int indice; unsigned int flag, cambio; } i;
+    unsigned char bc[6], stato;
+    unsigned int  f = e->flag | ((e->flag & 0x40) ? 0x10000u : 0u);    /* IFF_LOWER_UP */
+
+    nm_inizia(m, tipo, flag, seq, pid);
+    memset(&i, 0, sizeof(i));
+    i.tipo   = (unsigned short)(e->indice == 1 ? 772 : 1);   /* ARPHRD_LOOPBACK, _ETHER */
+    i.indice = (int)e->indice;
+    i.flag   = f;
+    i.cambio = cambiati;
+    nm_dati(m, &i, sizeof(i));
+    nm_attr(m, 3 /* IFLA_IFNAME */, e->nome, (unsigned int)strlen(e->nome) + 1u);
+    nm_attr32(m, 4 /* IFLA_MTU */, e->mtu);
+    nm_attr(m, 1 /* IFLA_ADDRESS */, e->mac, 6);
+    memset(bc, e->indice == 1 ? 0 : 0xFF, 6);
+    nm_attr(m, 2 /* IFLA_BROADCAST */, bc, 6);
+    /* IF_OPER_UNKNOWN for lo (Linux says so), UP or DOWN */
+    stato = (unsigned char)(e->indice == 1 ? 0 : ((f & 0x10000u) ? 6 : 2));
+    nm_attr(m, 16 /* IFLA_OPERSTATE */, &stato, 1);
+    stato = 0;
+    nm_attr(m, 17 /* IFLA_LINKMODE */, &stato, 1);
+    nm_attr32(m, 13 /* IFLA_TXQLEN */, 1000);
+    nm_fine(m);
+}
+
+static void nl_ind(NlMsg *m, const Intf *e, unsigned int tipo, unsigned int flag,
+                   unsigned int seq, unsigned int pid)
+{
+    struct { unsigned char fam, pref, flag, scope; unsigned int indice; } a;
+
+    nm_inizia(m, tipo, flag, seq, pid);
+    a.fam    = 2;
+    a.pref   = (unsigned char)nl_prefisso(e->maschera);
+    a.flag   = 0x80;                                    /* IFA_F_PERMANENT */
+    a.scope  = (unsigned char)(e->indice == 1 ? 254 : 0); /* host, universe */
+    a.indice = e->indice;
+    nm_dati(m, &a, sizeof(a));
+    nm_attr(m, 1 /* IFA_ADDRESS */, e->ip, 4);
+    nm_attr(m, 2 /* IFA_LOCAL */, e->ip, 4);
+    if (e->indice != 1) nm_attr(m, 4 /* IFA_BROADCAST */, e->bcast, 4);
+    nm_attr(m, 3 /* IFA_LABEL */, e->nome, (unsigned int)strlen(e->nome) + 1u);
+    nm_attr32(m, 8 /* IFA_FLAGS */, 0x80);
+    nm_fine(m);
+}
+
+typedef struct {
+    unsigned char tabella, tipo, scope, proto, dst_len, ha_gw, ha_src;
+    unsigned char dst[4], gw[4], src[4];
+    unsigned int  oif;
+} NlRotta;
+
+/* the routes of the list v: how many into r (room for 3 per interface + 1) */
+static int nl_rotte(const Intf *v, int n, NlRotta *r)
+{
+    int i, k = 0, j;
+
+    for (i = 0; i < n; i++) {
+        const Intf *e = &v[i];
+
+        if (!e->ha_ip || !(e->flag & 0x1)) continue;
+        if (e->indice == 1) {
+            /* local 127.0.0.0/8 and 127.0.0.1 dev lo */
+            for (j = 0; j < 2; j++) {
+                NlRotta *x = &r[k++];
+
+                memset(x, 0, sizeof(*x));
+                x->tabella = N_RT_LOCALE; x->tipo = 2; x->scope = 254; x->proto = 2;
+                x->dst[0] = 127; x->dst_len = 8;
+                if (j) { x->dst[3] = 1; x->dst_len = 32; }
+                memcpy(x->src, e->ip, 4); x->ha_src = 1; x->oif = 1;
+            }
+            continue;
+        }
+        r[k].tabella = N_RT_MAIN; r[k].tipo = 1; r[k].scope = 253; r[k].proto = 2;
+        for (j = 0; j < 4; j++) r[k].dst[j] = (unsigned char)(e->ip[j] & e->maschera[j]);
+        r[k].dst_len = (unsigned char)nl_prefisso(e->maschera);
+        r[k].ha_gw = 0; memcpy(r[k].src, e->ip, 4); r[k].ha_src = 1; r[k].oif = e->indice;
+        memset(r[k].gw, 0, 4);
+        k++;
+        memset(&r[k], 0, sizeof(r[k]));
+        r[k].tabella = N_RT_LOCALE; r[k].tipo = 2; r[k].scope = 254; r[k].proto = 2;
+        memcpy(r[k].dst, e->ip, 4); r[k].dst_len = 32;
+        memcpy(r[k].src, e->ip, 4); r[k].ha_src = 1; r[k].oif = e->indice;
+        k++;
+        if (e->predefinita && (e->gateway[0] | e->gateway[1] | e->gateway[2] | e->gateway[3])) {
+            memset(&r[k], 0, sizeof(r[k]));
+            r[k].tabella = N_RT_MAIN; r[k].tipo = 1; r[k].scope = 0; r[k].proto = 3;  /* boot */
+            memcpy(r[k].gw, e->gateway, 4); r[k].ha_gw = 1; r[k].oif = e->indice;
+            k++;
+        }
+    }
+    return k;
+}
+
+static void nl_rotta(NlMsg *m, const NlRotta *x, unsigned int tipo, unsigned int flag,
+                     unsigned int seq, unsigned int pid, unsigned int rflag)
+{
+    struct {
+        unsigned char fam, dst_len, src_len, tos, tabella, proto, scope, tipo;
+        unsigned int  flag;
+    } t;
+
+    nm_inizia(m, tipo, flag, seq, pid);
+    memset(&t, 0, sizeof(t));
+    t.fam = 2; t.dst_len = x->dst_len; t.tabella = x->tabella; t.proto = x->proto;
+    t.scope = x->scope; t.tipo = x->tipo; t.flag = rflag;
+    nm_dati(m, &t, sizeof(t));
+    nm_attr32(m, 15 /* RTA_TABLE */, x->tabella);
+    if (x->dst_len) nm_attr(m, 1 /* RTA_DST */, x->dst, 4);
+    if (x->ha_gw)   nm_attr(m, 5 /* RTA_GATEWAY */, x->gw, 4);
+    if (x->ha_src)  nm_attr(m, 7 /* RTA_PREFSRC */, x->src, 4);
+    nm_attr32(m, 4 /* RTA_OIF */, x->oif);
+    nm_fine(m);
+}
+
+/* --- the notices: what changed since the socket last looked ---------------------- */
+static const Intf *nl_trova(const Intf *v, int n, unsigned int indice)
+{
+    int i;
+
+    for (i = 0; i < n; i++) if (v[i].indice == indice) return &v[i];
+    return NULL;
+}
+
+/* the generation moved: the notices of the groups, each its own datagram as
+ * Linux sends them. Called with nl->m held. */
+static void nl_aggiorna(Netlink *nl)
+{
+    Intf        *v = NULL;
+    unsigned int gen = 0;
+    int          n = intf_elenco(&v, &gen), i, j, nr0, nr1;
+    NlPacco     *c = NULL;
+    NlMsg        m;
+    NlRotta     *r0, *r1;
+
+    if (v == NULL) return;                  /* no stack: nothing new to say */
+    if (gen == nl->gen) { free(v); return; }
+    if (nl->gruppi & N_GRP_LINK) {
+        for (i = 0; i < n; i++) {
+            const Intf *o = nl_trova(nl->visto, nl->n_visto, v[i].indice);
+
+            if (o && o->flag == v[i].flag && memcmp(o->mac, v[i].mac, 6) == 0 &&
+                strcmp(o->nome, v[i].nome) == 0) continue;
+            nl_link(&m, &v[i], N_RTM_NEWLINK, 0, 0, 0, o ? (o->flag ^ v[i].flag) : 0xFFFFFFFFu);
+            nl_metti(nl, &c, &m, N_GRP_LINK); nl_accoda(nl, &c);
+        }
+        for (i = 0; i < nl->n_visto; i++)
+            if (!nl_trova(v, n, nl->visto[i].indice)) {
+                nl_link(&m, &nl->visto[i], N_RTM_DELLINK, 0, 0, 0, 0);
+                nl_metti(nl, &c, &m, N_GRP_LINK); nl_accoda(nl, &c);
+            }
+    }
+    if (nl->gruppi & N_GRP_IFADDR) {
+        for (i = 0; i < nl->n_visto; i++) {
+            const Intf *o = &nl->visto[i], *e = nl_trova(v, n, o->indice);
+
+            if (!o->ha_ip) continue;
+            if (e && e->ha_ip && memcmp(e->ip, o->ip, 4) == 0 && memcmp(e->maschera, o->maschera, 4) == 0)
+                continue;
+            nl_ind(&m, o, N_RTM_DELADDR, 0, 0, 0);
+            nl_metti(nl, &c, &m, N_GRP_IFADDR); nl_accoda(nl, &c);
+        }
+        for (i = 0; i < n; i++) {
+            const Intf *e = &v[i], *o = nl_trova(nl->visto, nl->n_visto, e->indice);
+
+            if (!e->ha_ip) continue;
+            if (o && o->ha_ip && memcmp(e->ip, o->ip, 4) == 0 && memcmp(e->maschera, o->maschera, 4) == 0)
+                continue;
+            nl_ind(&m, e, N_RTM_NEWADDR, 0, 0, 0);
+            nl_metti(nl, &c, &m, N_GRP_IFADDR); nl_accoda(nl, &c);
+        }
+    }
+    if (nl->gruppi & N_GRP_ROUTE) {
+        r0 = (NlRotta *)malloc((size_t)(3 * nl->n_visto + 4) * sizeof(NlRotta));
+        r1 = (NlRotta *)malloc((size_t)(3 * n + 4) * sizeof(NlRotta));
+        if (r0 && r1) {
+            nr0 = nl_rotte(nl->visto, nl->n_visto, r0);
+            nr1 = nl_rotte(v, n, r1);
+            for (i = 0; i < nr0; i++) {
+                for (j = 0; j < nr1; j++) if (memcmp(&r0[i], &r1[j], sizeof(NlRotta)) == 0) break;
+                if (j < nr1) continue;
+                nl_rotta(&m, &r0[i], N_RTM_DELROUTE, 0, 0, 0, 0);
+                nl_metti(nl, &c, &m, N_GRP_ROUTE); nl_accoda(nl, &c);
+            }
+            for (i = 0; i < nr1; i++) {
+                for (j = 0; j < nr0; j++) if (memcmp(&r1[i], &r0[j], sizeof(NlRotta)) == 0) break;
+                if (j < nr0) continue;
+                nl_rotta(&m, &r1[i], N_RTM_NEWROUTE, 0, 0, 0, 0);
+                nl_metti(nl, &c, &m, N_GRP_ROUTE); nl_accoda(nl, &c);
+            }
+        }
+        free(r0); free(r1);
+    }
+    free(nl->visto);
+    nl->visto = v; nl->n_visto = n; nl->gen = gen;
+}
+
+/* the state the notices start from: the groups were just chosen */
+static void nl_base(Netlink *nl)
+{
+    free(nl->visto);
+    nl->visto = NULL; nl->n_visto = 0;
+    nl->n_visto = intf_elenco(&nl->visto, &nl->gen);
+}
+
+/* --- the requests ---------------------------------------------------------------- */
+static void nl_errore(Netlink *nl, const unsigned char *rich, unsigned int rlen, int err)
+{
+    NlPacco     *c = NULL;
+    NlMsg        m;
+    unsigned int seq, q;
+
+    memcpy(&seq, rich + 8, 4);
+    /* the request whole, or its header only (an ack, NETLINK_CAP_ACK) */
+    q = (err == 0 || nl->cap_ack) ? 16u : rlen;
+    if (q > sizeof(m.b) - 20u) q = 16u;
+    nm_inizia(&m, N_NLMSG_ERROR, q == 16u ? N_NLM_F_CAPPED : 0, seq, nl->porta);
+    memcpy(m.b + 16, &err, 4);
+    memcpy(m.b + 20, rich, q);
+    m.len = NL_ALLINEA(20u + q);
+    nm_fine(&m);
+    nl_metti(nl, &c, &m, 0);
+    nl_accoda(nl, &c);
+}
+
+static void nl_fatto(Netlink *nl, NlPacco **c, unsigned int seq)
+{
+    NlMsg m;
+    int   zero = 0;
+
+    nm_inizia(&m, N_NLMSG_DONE, N_NLM_F_MULTI, seq, nl->porta);
+    nm_dati(&m, &zero, 4);
+    nm_fine(&m);
+    nl_metti(nl, c, &m, 0);
+    nl_accoda(nl, c);
+}
+
+/* the attribute `tipo` of a request after `testa` bytes of its own header */
+static const unsigned char *nl_attr_di(const unsigned char *rich, unsigned int rlen,
+                                       unsigned int testa, unsigned int tipo, unsigned int *n)
+{
+    unsigned int o = 16u + NL_ALLINEA(testa);
+
+    while (o + 4u <= rlen) {
+        unsigned short l, t;
+
+        memcpy(&l, rich + o, 2); memcpy(&t, rich + o + 2, 2);
+        if (l < 4u || o + l > rlen) break;
+        if ((t & 0x3FFFu) == tipo) { *n = l - 4u; return rich + o + 4; }
+        o += NL_ALLINEA(l);
+    }
+    return NULL;
+}
+
+/* the route the stack takes to dst (if_per of ip.drv): its index in r, -1 */
+static int nl_cerca_rotta(const NlRotta *r, int nr, const unsigned char dst[4])
+{
+    int i, migliore = -1;
+
+    for (i = 0; i < nr; i++) {
+        unsigned char m[4];
+        int           j, ok = 1;
+
+        nl_maschera(r[i].dst_len, m);
+        for (j = 0; j < 4; j++) if ((dst[j] & m[j]) != (r[i].dst[j] & m[j])) ok = 0;
+        if (!ok) continue;
+        /* the longest prefix; the local table first on a tie */
+        if (migliore < 0 || r[i].dst_len > r[migliore].dst_len ||
+            (r[i].dst_len == r[migliore].dst_len && r[i].tabella == N_RT_LOCALE))
+            migliore = i;
+    }
+    return migliore;
+}
+
+/* a change of the network (root's): through IP_MSG_CONFIG_IF */
+#define P_IP_MSG_CONFIG_IF 29
+typedef struct { char nome[16]; PIpConfig cfg; } PConfigIf;
+
+static int nl_cambia(unsigned int tipo, const unsigned char *rich, unsigned int rlen)
+{
+    Intf        *v = NULL, *e = NULL;
+    int          n, i, r;
+    PConfigIf    ci;
+    unsigned int al;
+    const unsigned char *a;
+
+    if (getuid() != 0) return -EPERM;
+    n = intf_elenco(&v, NULL);
+    if (tipo == N_RTM_NEWADDR || tipo == N_RTM_DELADDR) {
+        unsigned int indice;
+
+        if (rlen < 16u + 8u) { free(v); return -EINVAL; }
+        memcpy(&indice, rich + 16 + 4, 4);
+        for (i = 0; i < n; i++) if (v[i].indice == indice) e = &v[i];
+        if (!e) { free(v); return -ENODEV; }
+        if (e->indice == 1) { free(v); return -E_OPNOTSUPP; }  /* lo is the stack's own */
+        memset(&ci, 0, sizeof(ci));
+        strncpy(ci.nome, e->servizio, 15);
+        memcpy(ci.cfg.ip, e->ip, 4); memcpy(ci.cfg.maschera, e->maschera, 4);
+        memcpy(ci.cfg.gateway, e->gateway, 4);
+        a = nl_attr_di(rich, rlen, 8, 2 /* IFA_LOCAL */, &al);
+        if (!a) a = nl_attr_di(rich, rlen, 8, 1 /* IFA_ADDRESS */, &al);
+        if (tipo == N_RTM_NEWADDR) {
+            if (!a || al != 4 || rich[16] != 2) { free(v); return -EINVAL; }
+            memcpy(ci.cfg.ip, a, 4);
+            nl_maschera(rich[17], ci.cfg.maschera);
+        } else {
+            if (a && al == 4 && memcmp(a, e->ip, 4) != 0) { free(v); return -E_ADDRNOTAVAIL; }
+            memset(ci.cfg.ip, 0, 4);
+        }
+    } else {
+        unsigned int oif = 0;
+
+        if (rlen < 16u + 12u || rich[16] != 2) { free(v); return -EINVAL; }
+        if (rich[17] != 0) { free(v); return -E_OPNOTSUPP; }     /* only the default route */
+        a = nl_attr_di(rich, rlen, 12, 4 /* RTA_OIF */, &al);
+        if (a && al == 4) memcpy(&oif, a, 4);
+        for (i = 0; i < n; i++) {
+            if (v[i].indice == 1) continue;
+            if (oif ? v[i].indice == oif : (tipo == N_RTM_DELROUTE ? v[i].predefinita : 0)) e = &v[i];
+        }
+        a = nl_attr_di(rich, rlen, 12, 5 /* RTA_GATEWAY */, &al);
+        if (!e && a && al == 4)                  /* the card whose network holds it */
+            for (i = 0; i < n; i++) {
+                int j, ok = v[i].indice != 1 && v[i].ha_ip;
+
+                for (j = 0; j < 4 && ok; j++)
+                    if ((a[j] & v[i].maschera[j]) != (v[i].ip[j] & v[i].maschera[j])) ok = 0;
+                if (ok) { e = &v[i]; break; }
+            }
+        if (!e) { free(v); return tipo == N_RTM_NEWROUTE ? -E_NETUNREACH : -ESRCH; }
+        memset(&ci, 0, sizeof(ci));
+        strncpy(ci.nome, e->servizio, 15);
+        memcpy(ci.cfg.ip, e->ip, 4); memcpy(ci.cfg.maschera, e->maschera, 4);
+        if (tipo == N_RTM_NEWROUTE) {
+            if (!a || al != 4) { free(v); return -EINVAL; }
+            memcpy(ci.cfg.gateway, a, 4);
+        }
+    }
+    free(v);
+    r = ip_esito(P_IP_MSG_CONFIG_IF, &ci, sizeof(ci));
+    return r == -EINVAL ? -E_OPNOTSUPP : r;      /* a stack before 0.031 */
+}
+
+/* a dump of addresses or routes for family f: ours unless it is a family
+ * Linux has its own handler for (IPv6, MPLS, the multicast tables) - any
+ * other, AF_PACKET as Firefox asks, falls back to all of them as on Linux */
+static int nl_famiglia_nostra(unsigned char f)
+{
+    return f != 10 && f != 28 && f != 128 && f != 129;
+}
+
+/* one request: its answers go into the queue */
+static void nl_richiesta(Netlink *nl, const unsigned char *rich, unsigned int rlen)
+{
+    unsigned short tipo, flag;
+    unsigned int   seq, i;
+    Intf          *v = NULL;
+    int            n, k, err = 0;
+    NlPacco       *c = NULL;
+    NlMsg          m;
+    unsigned char  fam = rlen > 16 ? rich[16] : 0;
+    int            dump;
+
+    memcpy(&tipo, rich + 4, 2); memcpy(&flag, rich + 6, 2); memcpy(&seq, rich + 8, 4);
+    if (!(flag & N_NLM_F_REQUEST) || tipo < 16) return;     /* NOOP, ERROR, DONE... */
+    dump = (flag & N_NLM_F_DUMP) == N_NLM_F_DUMP;
+    switch (tipo) {
+    case N_RTM_GETLINK:
+        n = intf_elenco(&v, NULL);
+        if (dump) {
+            for (k = 0; k < n; k++) {
+                nl_link(&m, &v[k], N_RTM_NEWLINK, N_NLM_F_MULTI, seq, nl->porta, 0);
+                nl_metti(nl, &c, &m, 0);
+            }
+            nl_fatto(nl, &c, seq);
+        } else {
+            int            indice = 0;
+            unsigned int   al;
+            const unsigned char *nome = nl_attr_di(rich, rlen, 16, 3 /* IFLA_IFNAME */, &al);
+
+            if (rlen >= 16u + 16u) memcpy(&indice, rich + 16 + 4, 4);
+            err = -ENODEV;
+            for (k = 0; k < n; k++)
+                if ((indice > 0 && v[k].indice == (unsigned int)indice) ||
+                    (indice <= 0 && nome && strncmp((const char *)nome, v[k].nome, al) == 0)) {
+                    nl_link(&m, &v[k], N_RTM_NEWLINK, 0, seq, nl->porta, 0);
+                    nl_metti(nl, &c, &m, 0); nl_accoda(nl, &c);
+                    err = 0;
+                    break;
+                }
+            if (indice <= 0 && !nome) err = -EINVAL;
+        }
+        break;
+    case N_RTM_GETADDR:
+        if (!dump) { err = -E_OPNOTSUPP; break; }           /* as Linux for IPv4 */
+        if (nl_famiglia_nostra(fam)) {
+            n = intf_elenco(&v, NULL);
+            for (k = 0; k < n; k++) {
+                if (!v[k].ha_ip) continue;
+                nl_ind(&m, &v[k], N_RTM_NEWADDR, N_NLM_F_MULTI, seq, nl->porta);
+                nl_metti(nl, &c, &m, 0);
+            }
+        }
+        nl_fatto(nl, &c, seq);
+        break;
+    case N_RTM_GETROUTE: {
+        NlRotta *r;
+        int      nr;
+
+        n = intf_elenco(&v, NULL);
+        r = (NlRotta *)malloc((size_t)(3 * n + 4) * sizeof(NlRotta));
+        if (!r) { err = -ENOMEM; break; }
+        nr = nl_rotte(v, n, r);
+        if (dump) {
+            if (nl_famiglia_nostra(fam))
+                for (k = 0; k < nr; k++) {
+                    nl_rotta(&m, &r[k], N_RTM_NEWROUTE, N_NLM_F_MULTI, seq, nl->porta, 0);
+                    nl_metti(nl, &c, &m, 0);
+                }
+            nl_fatto(nl, &c, seq);
+        } else {
+            unsigned char  dst[4] = { 0, 0, 0, 0 };
+            unsigned int   al, rflag = 0;
+            const unsigned char *a = nl_attr_di(rich, rlen, 12, 1 /* RTA_DST */, &al);
+            int            q;
+
+            if (fam != 2) { free(r); err = fam == 10 ? -E_NETUNREACH : -E_AFNOSUPPORT; break; }
+            if (a && al == 4) memcpy(dst, a, 4);
+            if (rlen >= 16u + 12u) memcpy(&rflag, rich + 16 + 8, 4);
+            q = nl_cerca_rotta(r, nr, dst);
+            if (q < 0) { free(r); err = -E_NETUNREACH; break; }
+            if (!(rflag & N_RTM_F_FIB_MATCH)) {
+                /* the route to that one address, as Linux clones it */
+                NlRotta x = r[q];
+
+                memcpy(x.dst, dst, 4); x.dst_len = 32;
+                if (x.tabella == N_RT_LOCALE) x.oif = 1;    /* an own address: dev lo */
+                else x.tabella = N_RT_MAIN;
+                if (x.tipo == 1) x.scope = 0;
+                if (!x.ha_src)                               /* the default: its card's address */
+                    for (k = 0; k < n; k++)
+                        if (v[k].indice == x.oif) { memcpy(x.src, v[k].ip, 4); x.ha_src = 1; }
+                nl_rotta(&m, &x, N_RTM_NEWROUTE, 0, seq, nl->porta, N_RTM_F_CLONED);
+            } else nl_rotta(&m, &r[q], N_RTM_NEWROUTE, 0, seq, nl->porta, 0);
+            nl_metti(nl, &c, &m, 0); nl_accoda(nl, &c);
+        }
+        free(r);
+        break;
+    }
+    case N_RTM_GETNEIGH: {
+        int indice = 0;
+        unsigned int al = 0;
+        const unsigned char *a = dump ? NULL : nl_attr_di(rich, rlen, 12, 1 /* NDA_DST */, &al);
+
+        if (rlen >= 16u + 8u) memcpy(&indice, rich + 16 + 4, 4);
+        if (!dump && (!a || al != 4)) { err = -EINVAL; break; }
+        if (!dump || fam == 0 || fam == 2) {
+            n = intf_elenco(&v, NULL);
+            err = dump ? 0 : -ENOENT;
+            for (k = 0; k < n; k++) {
+                PArpTabella  t;
+                char         nome[16];
+                unsigned int tt = 0;
+
+                if (v[k].indice == 1 || !(v[k].flag & 0x1)) continue;
+                if (indice > 0 && v[k].indice != (unsigned int)indice) continue;
+                memset(nome, 0, sizeof(nome));
+                strncpy(nome, v[k].servizio, 15);
+                if (ip_chiedi(P_IP_MSG_ARP, nome, sizeof(nome), P_IP_MSG_ARP_R, &t, sizeof(t), &tt) < 4 ||
+                    tt != P_IP_MSG_ARP_R) continue;
+                for (i = 0; i < t.n && i < P_ARP_VOCI; i++) {
+                    struct {
+                        unsigned char fam, p1; unsigned short p2; int indice;
+                        unsigned short stato; unsigned char flag, tipo;
+                    } d;
+
+                    if (a && memcmp(a, t.voce[i].ip, 4) != 0) continue;
+                    nm_inizia(&m, N_RTM_NEWNEIGH, dump ? N_NLM_F_MULTI : 0, seq, nl->porta);
+                    memset(&d, 0, sizeof(d));
+                    d.fam = 2; d.indice = (int)v[k].indice; d.stato = 0x02;  /* NUD_REACHABLE */
+                    d.tipo = 1;
+                    nm_dati(&m, &d, sizeof(d));
+                    nm_attr(&m, 1 /* NDA_DST */, t.voce[i].ip, 4);
+                    nm_attr(&m, 2 /* NDA_LLADDR */, t.voce[i].mac, 6);
+                    nm_fine(&m);
+                    nl_metti(nl, &c, &m, 0);
+                    if (!dump) { nl_accoda(nl, &c); err = 0; break; }
+                }
+                if (!dump && err == 0) break;
+            }
+        }
+        if (dump) nl_fatto(nl, &c, seq);
+        break;
+    }
+    case N_RTM_NEWADDR: case N_RTM_DELADDR: case N_RTM_NEWROUTE: case N_RTM_DELROUTE:
+        err = nl_cambia(tipo, rich, rlen);
+        break;
+    default:
+        err = -E_OPNOTSUPP;
+    }
+    free(v);
+    nl_accoda(nl, &c);
+    if (err != 0 || ((flag & N_NLM_F_ACK) && !dump)) nl_errore(nl, rich, rlen, err);
+}
+
+/* the socket's port: the process id for the first of each process (a child
+ * of fork too: Firefox tells its answers by nlmsg_pid == getpid()), then
+ * numbers no process has */
+static void nl_porta(Netlink *nl)
+{
+    static int          pid_dato = 0;
+    static unsigned int prossima = 0xFFFFF000u;
+    int                 io = getpid();
+
+    if (nl->porta) return;
+    if (pid_dato != io) { pid_dato = io; nl->porta = (unsigned int)io; return; }
+    nl->porta = prossima--;
+}
+
+
+static Netlink *nl_di(Presa *p) { return p && p->tipo == P_TIPO_NL ? (Netlink *)p->nl : NULL; }
+
+/* poll can wait for it in the stack */
+static int nl_aspettabile(const Presa *p)
+{
+    const Netlink *nl = p->tipo == P_TIPO_NL ? (const Netlink *)p->nl : NULL;
+
+    return nl && nl->gruppi && nl->gen != 0;
+}
+
+static int  nl_lega(Presa *p, const struct sockaddr *a, unsigned int len);
+static ssize_t nl_manda(Presa *p, const void *buf, size_t n, const struct sockaddr *a, unsigned int len);
+static long nl_prendi(Presa *p, void *buf, size_t n, int flag, struct sockaddr *a,
+                      unsigned int *alen, int *tronco);
+static void nl_chiudi(Presa *p);
+
+/* ! BY POINTERS, SET BY THE FIRST socket(AF_NETLINK): read, poll, close and
+ * the others reach netlink only through these, so a program that never
+ * opens one does not carry it (17 KB in every static program, the floppy
+ * did not hold them). As g_shm_* and g_prese_padre. */
+typedef struct {
+    int     (*lega)(Presa *, const struct sockaddr *, unsigned int);
+    ssize_t (*manda)(Presa *, const void *, size_t, const struct sockaddr *, unsigned int);
+    long    (*prendi)(Presa *, void *, size_t, int, struct sockaddr *, unsigned int *, int *);
+    void    (*chiudi)(Presa *);
+    void    (*aggiorna)(Netlink *);
+    void    (*base)(Netlink *);
+} NlOps;
+static const NlOps *g_nl;
+
+static int nl_crea(int tipo, int protocollo)
+{
+    static const NlOps ops = { nl_lega, nl_manda, nl_prendi, nl_chiudi, nl_aggiorna, nl_base };
+    Netlink *nl;
+    Presa   *p;
+    int      base = tipo & ~(S_SOCK_NONBLOCK | 02000000), fd;
+
+    if (base != S_SOCK_RAW && base != S_SOCK_DGRAM) return presa_errore(E_PROTONOSUPP);
+    if (protocollo != 0 /* NETLINK_ROUTE */) return presa_errore(E_PROTONOSUPP);
+    nl = (Netlink *)calloc(1, sizeof(Netlink));
+    if (!nl) return presa_errore(ENOMEM);
+    g_nl = &ops;
+    fd = presa_nuova(P_TIPO_NL);
+    if (fd < 0) { free(nl); return presa_errore(fd); }
+    p = presa_di(fd);
+    nl->tipo    = base;
+    p->nl       = nl;
+    p->id       = P_ASPETTA_RETE;           /* what poll asks the stack for */
+    p->nonblocc = (tipo & S_SOCK_NONBLOCK) != 0;
+    p->cloexec  = (tipo & 02000000) != 0;
+    return fd;
+}
+
+struct sockaddr_nl_ { unsigned short fam, pad; unsigned int pid, gruppi; };
+
+static int nl_lega(Presa *p, const struct sockaddr *a, unsigned int len)
+{
+    Netlink             *nl = nl_di(p);
+    struct sockaddr_nl_  s;
+
+    if (!a || len < sizeof(s)) return presa_errore(EINVAL);
+    memcpy(&s, a, sizeof(s));
+    if (s.fam != S_AF_NETLINK) return presa_errore(EINVAL);
+    mutex_prendi(&nl->m);
+    if (s.pid && nl->porta && s.pid != nl->porta) { mutex_lascia(&nl->m); return presa_errore(EINVAL); }
+    if (s.pid) nl->porta = s.pid; else nl_porta(nl);
+    if (s.gruppi && !nl->gruppi) { nl->gruppi = s.gruppi; nl_base(nl); }
+    nl->gruppi = s.gruppi;
+    mutex_lascia(&nl->m);
+    return 0;
+}
+
+static void nl_nome(struct sockaddr *a, unsigned int *len, unsigned int pid, unsigned int gruppi)
+{
+    struct sockaddr_nl_ s;
+
+    s.fam = S_AF_NETLINK; s.pad = 0; s.pid = pid; s.gruppi = gruppi;
+    if (a && len) memcpy(a, &s, *len < sizeof(s) ? *len : sizeof(s));
+    if (len) *len = sizeof(s);
+}
+
+static ssize_t nl_manda(Presa *p, const void *buf, size_t n, const struct sockaddr *a, unsigned int len)
+{
+    Netlink             *nl = nl_di(p);
+    const unsigned char *b = (const unsigned char *)buf;
+    size_t               o = 0;
+
+    if (a) {
+        struct sockaddr_nl_ s;
+
+        if (len < sizeof(s)) return presa_errore(EINVAL);
+        memcpy(&s, a, sizeof(s));
+        if (s.fam != S_AF_NETLINK) return presa_errore(EINVAL);
+        if (s.gruppi) return getuid() == 0 ? (ssize_t)n : presa_errore(EPERM);  /* nobody listens */
+        if (s.pid != 0) return presa_errore(E_CONNREFUSED);   /* no other socket is ours */
+    } else if (nl->dest != 0) return presa_errore(E_CONNREFUSED);
+    mutex_prendi(&nl->m);
+    nl_porta(nl);
+    while (o + 16u <= n) {
+        unsigned int l;
+
+        memcpy(&l, b + o, 4);
+        if (l < 16u || o + l > n) break;
+        nl_richiesta(nl, b + o, l);
+        o += NL_ALLINEA(l);
+    }
+    mutex_lascia(&nl->m);
+    return (ssize_t)n;
+}
+
+/* the next datagram into buf (n bytes); *tronco = 1 when it was longer.
+ * Returns its whole length, or -errno. */
+static long nl_prendi(Presa *p, void *buf, size_t n, int flag, struct sockaddr *a,
+                      unsigned int *alen, int *tronco)
+{
+    Netlink     *nl = nl_di(p);
+    unsigned int inizio = uptime_ms();
+    int          nb = p->nonblocc || (flag & S_MSG_DONTWAIT);
+
+    *tronco = 0;
+    for (;;) {
+        unsigned int voluto, ev = 0, ms;
+        Presa       *uno = p;
+        int          r;
+
+        mutex_prendi(&nl->m);
+        if (!nl->testa && nl->gruppi && nl->gen) nl_aggiorna(nl);
+        if (nl->testa) {
+            NlPacco     *c = nl->testa;
+            unsigned int l = c->len;
+
+            memcpy(buf, c->d, l < n ? l : n);
+            if (l > n) *tronco = 1;
+            nl_nome(a, alen, 0, c->gruppo);
+            if (!(flag & S_MSG_PEEK)) {
+                nl->testa = c->dopo;
+                if (!nl->testa) nl->coda = NULL;
+                free(c);
+            }
+            mutex_lascia(&nl->m);
+            return (long)l;
+        }
+        voluto = nl->gen;
+        mutex_lascia(&nl->m);
+        if (nb) return -EAGAIN;
+        if (p->rcv_ms) {
+            unsigned int passati = uptime_ms() - inizio;
+
+            if (passati >= p->rcv_ms) return -EAGAIN;
+            ms = p->rcv_ms - passati;
+        } else ms = 0;
+        /* nothing queued: wait until the stack's cards change */
+        r = g_aspetta_no ? -EINVAL : tcp_aspetta(&uno, &voluto, &ev, 1, ms, SYS_IPC_RECV_SEG_R);
+        if (r == -EINTR) return -EINTR;
+        if (r < 0) dormi_ms(ms && ms < 100 ? ms : 100);   /* an old stack: nothing will come */
+    }
+}
+
+static void nl_chiudi(Presa *p)
+{
+    Netlink *nl = nl_di(p);
+
+    if (!nl) return;
+    while (nl->testa) { NlPacco *c = nl->testa; nl->testa = c->dopo; free(c); }
+    free(nl->visto);
+    free(nl);
+    p->nl = NULL;
+}
+
 int socket(int dominio, int tipo, int protocollo)
 {
     int base = tipo & ~(S_SOCK_NONBLOCK | 02000000);
     int fd;
 
+    if (dominio == S_AF_NETLINK) return nl_crea(tipo, protocollo);
     (void)protocollo;
     if (dominio == 1 /* AF_UNIX */) {
         long r;
@@ -18481,6 +19488,7 @@ int bind(int fd, const struct sockaddr *a, unsigned int len)
         }
         return unix_esito(unix_k(1 /* UNIXP_LEGA */, fd, (uintptr_t)nome, l), fd);
     }
+    if (p->tipo == P_TIPO_NL) return g_nl->lega(p, a, len);
     r = indirizzo_in(a, len, ip, &porta);
     if (r < 0) return presa_errore(r);
     if (p->porta_loc != 0 || p->udp_aperta) return presa_errore(EINVAL);
@@ -18533,6 +19541,19 @@ static int connect_corpo(int fd, const struct sockaddr *a, unsigned int len)
     int           r, giri;
 
     if (!p) return presa_errore(presa_non(fd));
+    if (p->tipo == P_TIPO_NL) {             /* netlink: the default peer */
+        struct sockaddr_nl_ s;
+        Netlink            *nl = nl_di(p);
+
+        if (!a || len < sizeof(s)) return presa_errore(EINVAL);
+        memcpy(&s, a, sizeof(s));
+        if (s.fam != S_AF_NETLINK) return presa_errore(EINVAL);
+        mutex_prendi(&nl->m);
+        nl->dest = s.pid;
+        nl_porta(nl);
+        mutex_lascia(&nl->m);
+        return 0;
+    }
     r = indirizzo_in(a, len, ip, &porta);
     if (r < 0) return presa_errore(r);
 
@@ -18764,6 +19785,7 @@ static ssize_t sendto_corpo(int fd, const void *buf, size_t n, int flag,
         return (ssize_t)err_posix(r);
     }
     if (p->tipo == S_SOCK_STREAM) return tcp_manda(p, (const unsigned char *)buf, n, flag);
+    if (p->tipo == P_TIPO_NL) return g_nl->manda(p, buf, n, a, len);
     if (a) {
         int r = indirizzo_in(a, len, ip, &porta);
 
@@ -18979,6 +20001,14 @@ static ssize_t recvfrom_corpo(int fd, void *buf, size_t n, int flag,
         return (ssize_t)err_posix(r);
     }
     if (p->tipo == S_SOCK_DGRAM) return udp_prendi(p, buf, n, flag, a, len);
+    if (p->tipo == P_TIPO_NL) {
+        int  tronco;
+        long k = g_nl->prendi(p, buf, n, flag, a, len, &tronco);
+
+        if (k < 0) return presa_errore((int)-k);
+        /* MSG_TRUNC: the datagram's whole length, as Linux */
+        return (ssize_t)((flag & S_MSG_TRUNC) || (size_t)k <= n ? k : (long)n);
+    }
     if (a && len) scrivi_in(a, len, p->ip_rem, p->porta_rem);
     return tcp_prendi(p, (unsigned char *)buf, n, flag);
 }
@@ -19104,6 +20134,24 @@ ssize_t recvmsg(int fd, struct msghdr *m, int flag)
     for (i = 0; i < m->msg_iovlen; i++) tot += m->msg_iov[i].iov_len;
     tutto = (unsigned char *)malloc(tot ? tot : 1);
     if (!tutto) return presa_errore(ENOMEM);
+    if (presa_di(fd)->tipo == P_TIPO_NL) {  /* MSG_TRUNC in msg_flags (GLib asks it) */
+        int  tronco = 0;
+        long k = g_nl->prendi(presa_di(fd), tutto, tot, flag, (struct sockaddr *)m->msg_name,
+                           m->msg_name ? &m->msg_namelen : NULL, &tronco);
+
+        for (i = 0; k > 0 && i < m->msg_iovlen && o < (size_t)k && o < tot; i++) {
+            size_t q = m->msg_iov[i].iov_len;
+
+            if (q > (size_t)k - o) q = (size_t)k - o;
+            memcpy(m->msg_iov[i].iov_base, tutto + o, q);
+            o += q;
+        }
+        free(tutto);
+        if (k < 0) return presa_errore((int)-k);
+        m->msg_controllen = 0;
+        m->msg_flags = tronco ? S_MSG_TRUNC : 0;
+        return (ssize_t)((flag & S_MSG_TRUNC) || (size_t)k <= tot ? k : (long)tot);
+    }
     r = recvfrom(fd, tutto, tot, flag, (struct sockaddr *)m->msg_name,
                  m->msg_name ? &m->msg_namelen : NULL);
     for (i = 0; r > 0 && i < m->msg_iovlen && o < (size_t)r; i++) {
@@ -19194,6 +20242,7 @@ static int presa_chiudi(int fd)
         /* Un datagramma gia' consegnato per una prenotazione non servita
          * arrivera' a nessuno: udp_smista lo buttera' quando lo trova. */
     }
+    if (p->tipo == P_TIPO_NL) g_nl->chiudi(p);
     free(p->avanzo);
     free(p->udp_dato);
     p->avanzo = NULL;
@@ -19270,6 +20319,28 @@ int getsockopt(int fd, int livello, int nome, void *val, unsigned int *len)
         return 0;
     }
     if (!val || !len) return presa_errore(EFAULT);
+    if (p->tipo == P_TIPO_NL && livello == S_SOL_NETLINK) {
+        Netlink *nl = nl_di(p);
+
+        switch (nome) {
+        case 9:  v = (int)nl->gruppi; break;           /* NETLINK_LIST_MEMBERSHIPS */
+        case 10: v = nl->cap_ack;     break;           /* NETLINK_CAP_ACK */
+        case 12: v = nl->stretto;     break;           /* NETLINK_GET_STRICT_CHK */
+        case 3: case 4: case 5: case 8: case 11: v = 0; break;
+        default: return presa_errore(E_NOPROTOOPT);
+        }
+        if (*len > sizeof(v)) *len = sizeof(v);
+        memcpy(val, &v, *len);
+        return 0;
+    }
+    if (p->tipo == P_TIPO_NL && livello == S_SOL_SOCKET &&
+        (nome == 3 || nome == 38 || nome == 39 || nome == 7 || nome == 8)) {
+        v = nome == 3 ? nl_di(p)->tipo : nome == 38 ? 0 /* NETLINK_ROUTE */ :
+            nome == 39 ? S_AF_NETLINK : 212992;      /* Linux's default buffer */
+        if (*len > sizeof(v)) *len = sizeof(v);
+        memcpy(val, &v, *len);
+        return 0;
+    }
     if (livello == S_SOL_SOCKET && (nome == 20 || nome == 21)) {
         struct timeval tv;
         unsigned int   ms = nome == 20 ? p->rcv_ms : p->snd_ms;
@@ -19282,6 +20353,8 @@ int getsockopt(int fd, int livello, int nome, void *val, unsigned int *len)
     if (livello == S_SOL_SOCKET) {
         switch (nome) {
         case 3:  v = p->tipo; break;                  /* SO_TYPE */
+        case 39: v = S_AF_INET; break;                /* SO_DOMAIN (libc.h names it, D20c) */
+        case 38: v = p->tipo == S_SOCK_STREAM ? S_IPPROTO_TCP : S_IPPROTO_UDP; break;
         case 4:  v = 0; break;                        /* SO_ERROR: connect e' sincrono */
         case 7: case 8: v = 8192; break;              /* SO_SNDBUF, SO_RCVBUF */
         case 2: case 6: case 9: case 13: case 15: v = 0; break;
@@ -19302,6 +20375,28 @@ int setsockopt(int fd, int livello, int nome, const void *val, unsigned int len)
     Presa *p = presa_di(fd);
 
     if (!p) return presa_errore(presa_non(fd));
+    if (p->tipo == P_TIPO_NL && livello == S_SOL_NETLINK) {
+        Netlink *nl = nl_di(p);
+        int      v;
+
+        if (!val || len < sizeof(int)) return presa_errore(EINVAL);
+        memcpy(&v, val, sizeof(v));
+        switch (nome) {
+        case 1: case 2:                 /* NETLINK_ADD_MEMBERSHIP, _DROP_MEMBERSHIP */
+            if (v <= 0) return presa_errore(EINVAL);
+            if (v > 32) return 0;       /* groups we never send to */
+            mutex_prendi(&nl->m);
+            if (nome == 1) {
+                if (!nl->gruppi) { nl->gruppi = 1u << (v - 1); g_nl->base(nl); }
+                else nl->gruppi |= 1u << (v - 1);
+            } else nl->gruppi &= ~(1u << (v - 1));
+            mutex_lascia(&nl->m);
+            return 0;
+        case 10: nl->cap_ack = v != 0; return 0;
+        case 12: nl->stretto = v != 0; return 0;
+        default: return 0;              /* PKTINFO, NO_ENOBUFS, EXT_ACK...: nothing to change */
+        }
+    }
     if (livello == S_SOL_SOCKET && (nome == 20 || nome == 21)) {
         struct timeval tv;
         unsigned int   ms;
@@ -19347,6 +20442,15 @@ int getsockname(int fd, struct sockaddr *a, unsigned int *len)
         unix_scrivi(a, len, nome, (unsigned int)r);
         return 0;
     }
+    if (p->tipo == P_TIPO_NL) {
+        Netlink *nl = nl_di(p);
+
+        mutex_prendi(&nl->m);
+        nl_porta(nl);                   /* the autobind of Linux */
+        mutex_lascia(&nl->m);
+        nl_nome(a, len, nl->porta, nl->gruppi);
+        return 0;
+    }
     /* connected: to 127.x the stack used that same address as the source
      * (ip.drv 0.013), elsewhere the machine's; not connected: what bind
      * was given (0.0.0.0, 127.0.0.1...) */
@@ -19368,6 +20472,7 @@ int getpeername(int fd, struct sockaddr *a, unsigned int *len)
         unix_scrivi(a, len, "", 0);     /* the peer's name is not kept */
         return 0;
     }
+    if (p->tipo == P_TIPO_NL) { nl_nome(a, len, nl_di(p)->dest, 0); return 0; }
     if (!p->connesso) return presa_errore(E_NOTCONN);
     scrivi_in(a, len, p->ip_rem, p->porta_rem);
     return 0;
@@ -19404,6 +20509,14 @@ static int presa_ioctl(int fd, unsigned int req, void *arg)
         int n = (int)(p->a_fine - p->a_pos);
 
         if (!arg) return presa_errore(EFAULT);
+        if (p->tipo == P_TIPO_NL) {     /* the next datagram */
+            Netlink *nl = nl_di(p);
+
+            mutex_prendi(&nl->m);
+            *(int *)arg = nl->testa ? (int)nl->testa->len : 0;
+            mutex_lascia(&nl->m);
+            return 0;
+        }
         if (p->tipo == S_SOCK_STREAM && p->connesso) {
             PTcpInfo info;
 
@@ -19436,6 +20549,15 @@ static short presa_pronta(Presa *p, short voluti)
     short    r = 0;
     PTcpInfo info;
 
+    if (p->tipo == P_TIPO_NL) {         /* always writable; readable with a datagram */
+        Netlink *nl = nl_di(p);
+
+        mutex_prendi(&nl->m);
+        if (!nl->testa && nl->gruppi && nl->gen && g_aspetta_no) g_nl->aggiorna(nl);
+        r = (short)(S_POLLOUT | (nl->testa ? S_POLLIN : 0));
+        mutex_lascia(&nl->m);
+        return (short)(r & voluti);
+    }
     if (p->tipo == S_SOCK_DGRAM) {
         r |= S_POLLOUT;
         /* ! UN DATAGRAMMA C'E' SE E' GIA' NELLA CASELLA, o se arriva adesso: si
@@ -19553,13 +20675,15 @@ static int poll_misto_giro(struct pollfd *fds, unsigned int nfds, int timeout,
 
         if (!E_PRESA(fds[i].fd)) { locali[nk] = fds[i]; mappa[nk] = i; nk++; continue; }
         p = presa_di(fds[i].fd);
-        if (p != NULL && presa_aspettabile(p) && !g_aspetta_no) {
+        if (p != NULL && (presa_aspettabile(p) || nl_aspettabile(p)) && !g_aspetta_no) {
             tcp[nt]    = p;
             tmappa[nt] = i;
             voluti[nt] = ((fds[i].events & S_POLLIN) ? P_EV_IN : 0u) |
                          ((fds[i].events & S_POLLOUT) ? P_EV_OUT : 0u);
             nt++;
-        } else nu++;
+        } else if (p == NULL || p->tipo != P_TIPO_NL) nu++;
+        /* a netlink socket without groups gets datagrams only from its own
+         * requests: nothing to wait for (looked at every round all the same) */
     }
 
     for (;;) {
@@ -19601,6 +20725,9 @@ static int poll_misto_giro(struct pollfd *fds, unsigned int nfds, int timeout,
                 else if (passati < (unsigned int)timeout) ms = (unsigned int)timeout - passati;
                 attesa = ms != P_ASPETTA_SUBITO;
             }
+            /* a netlink socket waits for the generation it has seen */
+            for (k = 0; k < nt; k++)
+                if (tcp[k]->tipo == P_TIPO_NL) voluti[k] = ((Netlink *)tcp[k]->nl)->gen;
             for (da = 0; da < nt; da += P_ASPETTA_MAX) {
                 unsigned int quanti = nt - da < P_ASPETTA_MAX ? nt - da : P_ASPETTA_MAX;
 
@@ -19610,6 +20737,17 @@ static int poll_misto_giro(struct pollfd *fds, unsigned int nfds, int timeout,
                 if (r >= 0) {
                     for (k = da; k < da + quanti; k++) {
                         short e = da_eventi(ev[k], fds[tmappa[k]].events);
+
+                        /* the cards changed: notices, if any came of it */
+                        if (tcp[k]->tipo == P_TIPO_NL) {
+                            Netlink *nl = (Netlink *)tcp[k]->nl;
+
+                            e = 0;
+                            mutex_prendi(&nl->m);
+                            if (ev[k]) g_nl->aggiorna(nl);
+                            if (nl->testa) e = (short)(fds[tmappa[k]].events & S_POLLIN);
+                            mutex_lascia(&nl->m);
+                        }
 
                         if (e && !fds[tmappa[k]].revents) pronti++;
                         fds[tmappa[k]].revents |= e;
@@ -19848,6 +20986,57 @@ char *inet_ntoa(struct in_addr a)
 
     inet_ntop(S_AF_INET, &a.s_addr, t, sizeof(t));
     return t;
+}
+
+/* <netinet/ether.h> (D20c: Firefox's netlink includes it): MAC addresses
+ * as text, "0:1:2:a:b:c" as glibc writes them; aton takes one or two hex
+ * digits per byte, ':' between */
+struct ether_addr { unsigned char ether_addr_octet[6]; };
+
+char *ether_ntoa_r(const struct ether_addr *a, char *buf)
+{
+    const unsigned char *o = a->ether_addr_octet;
+
+    sprintf(buf, "%x:%x:%x:%x:%x:%x", o[0], o[1], o[2], o[3], o[4], o[5]);
+    return buf;
+}
+
+char *ether_ntoa(const struct ether_addr *a)
+{
+    static char t[18];
+
+    return ether_ntoa_r(a, t);
+}
+
+struct ether_addr *ether_aton_r(const char *s, struct ether_addr *a)
+{
+    int i;
+
+    for (i = 0; i < 6; i++) {
+        unsigned int v = 0, cifre = 0;
+
+        while (cifre < 2) {
+            char c = *s;
+
+            if (c >= '0' && c <= '9')      v = v * 16u + (unsigned int)(c - '0');
+            else if (c >= 'a' && c <= 'f') v = v * 16u + (unsigned int)(c - 'a' + 10);
+            else if (c >= 'A' && c <= 'F') v = v * 16u + (unsigned int)(c - 'A' + 10);
+            else break;
+            s++; cifre++;
+        }
+        if (cifre == 0) return NULL;
+        a->ether_addr_octet[i] = (unsigned char)v;
+        if (i < 5) { if (*s != ':') return NULL; s++; }
+    }
+    while (*s == ' ' || *s == '\t') s++;
+    return *s ? NULL : a;
+}
+
+struct ether_addr *ether_aton(const char *s)
+{
+    static struct ether_addr a;
+
+    return ether_aton_r(s, &a);
 }
 
 int gethostname(char *nome, size_t n)
@@ -22068,6 +23257,7 @@ int posix_spawnp(int *pid, const char *file, const AzioniSp *az, const AttrSp *a
 }
 #include "libc_gnu.c"        /* what Mesa asks (voce 88): static libc only */
 #include "libc_glib.c"       /* what GLib asks (voce 160): static libc only */
+#include "libc_jdk.c"        /* what OpenJDK asks (D29): static libc only */
 #include "libc_avvio.c"
 #endif
 

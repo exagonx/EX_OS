@@ -51,7 +51,21 @@ SALTA = ("gcc/", "coreutils/", "rust/", "FreeBASIC", "openssl/", "quickjs/",
          "mesa/",
          # build-64/ is compiled output like build/: its tools tree holds
          # third-party headers (fmt, MariaDB's authors.h, 26 October 2026).
-         "build-64/")
+         "build-64/",
+         # Exbird's sources, like firefox-main/ (8 December 2026)
+         "thunderbird-main/", "librsvg/", "terze_browser/",
+         # git's own store is no source
+         ".git/")
+# ! EVERY CLONE OF tools/cloni.txt IS A THIRD-PARTY TREE (8 December 2026):
+# gtk3/ and gtk4/ stopped `make` on their typographic quotes, and this list
+# got one line per port. The clones are read from there, so a new one is out
+# the day it is added.
+try:
+    with open(os.path.join(RADICE, "tools", "cloni.txt"), encoding="utf-8") as _f:
+        SALTA += tuple(r.split("|")[0].strip().rstrip("/") + "/" for r in _f
+                       if r.strip() and not r.startswith("#") and "|" in r)
+except OSError:
+    pass
 
 def spoglia(testo):
     """Toglie commenti e caratteri, lascia le stringhe al loro posto."""

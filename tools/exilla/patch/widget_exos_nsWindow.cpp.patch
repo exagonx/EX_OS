@@ -1,6 +1,6 @@
 --- a/widget/exos/nsWindow.cpp
 +++ b/widget/exos/nsWindow.cpp
-@@ -0,0 +1,913 @@
+@@ -0,0 +1,919 @@
 +/* This Source Code Form is subject to the terms of the Mozilla Public
 + * License, v. 2.0. If a copy of the MPL was not distributed with this
 + * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
@@ -847,8 +847,14 @@
 +    static int sDetti = 0;
 +    if (sDetti < 60) {
 +      sDetti++;
-+      DIARIO("evento %u su %p a %d,%d tasto 0x%x (server %u ms)", e->tipo,
-+             this, x, y, e->tasto, e->tempo);
++      // ! NEVER THE KEY (30 November 2026): the diary is a file in the
++      // user's home, and the codes of the keys are what was typed - an
++      // address, a password. Only that a key came.
++      bool chiave = e->tipo == WIN_EV_TASTO || e->tipo == WIN_EV_PREMUTO ||
++                    e->tipo == WIN_EV_RILASCIATO;
++      DIARIO("evento %u su %p a %d,%d tasto %s0x%x (server %u ms)", e->tipo,
++             this, x, y, chiave ? "(nascosto) " : "", chiave ? 0u : e->tasto,
++             e->tempo);
 +    }
 +  }
 +

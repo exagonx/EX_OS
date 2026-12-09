@@ -643,6 +643,15 @@ e cattura lo dice. Senza ExWin non c'e' niente da fotografare.
 Da un'altra macchina: se Apache gira, http://indirizzo/schermate/ mostra
 /root/Images, solo agli indirizzi privati.
 
+Da telnet come root lo schermo di un altro utente (cattura 0.002): il nome
+del suo server in EXWIN_DISPLAY, poi senderror -da per portarla via a pezzi
+di 64 KB:
+
+  export EXWIN_DISPLAY=1000:wserver
+  cattura /tmp/schermo.png
+  senderror -da 0 -n s-00 http://server/report/ /tmp/schermo.png
+  senderror -da 65536 -n s-01 http://server/report/ /tmp/schermo.png
+
 [mkdir]
 crea directory
 
@@ -2217,9 +2226,18 @@ contatore del DMA e' avanzato. Se non suona, in kernel.cfg non ci va.
 
 Un driver audio alla volta. Le schede PCI vogliono anche /dev/pci.drv.
 
-Un programma alla volta suona: il secondo riceve "occupato". Il driver
-riconosce chi suona dal PROGRAMMA, non dal filo: un lettore che apre il
-suono da un filo e lo avvia da un altro (VLC, Firefox) e' servito.
+Piu' programmi suonano insieme (ac97 0.006, hdaudio 0.009, sb 0.005,
+es1371 0.005): il driver li mescola. Ognuno scrive nel formato che chiede
+(8 o 16 bit, mono o stereo, la sua frequenza) e il driver lo converte in
+quello della scheda; prima un AC'97 suonava un WAV a 8 bit quattro volte
+troppo veloce. Un programma che muore senza chiudere viene tolto entro
+un secondo. Prima suonava un programma alla volta e il secondo riceveva
+"occupato". Il driver riconosce chi suona dal PROGRAMMA, non dal filo: un
+lettore che apre il suono da un filo e lo avvia da un altro (VLC,
+Firefox) e' servito.
+La Sound Blaster vuole il kernel 0.388: il suo buffer deve stare sotto i
+16 MB, e dal kernel 0.287 capitava sopra ("sopra i 16 MB che il bus ISA
+sa indirizzare. La scheda non si puo' usare").
 Driver dal 3 novembre 2026: ac97 0.003, hdaudio 0.006, sb 0.002,
 es1371 0.002 (`ac97.drv -version`). Con un driver piu' vecchio VLC e
 Firefox restano muti e fermi.
@@ -2299,15 +2317,38 @@ il FLAC non si sentiva.
 [netdetect]
 elenca le schede di rete e il driver che vogliono
 
+  netdetect                        le schede e il loro driver
+  netdetect -c                     accende la rete: prima il driver della
+                                   scheda col cavo (sara' rete0), poi
+                                   quello di ogni altro modello trovato
+  netdetect -c X                   solo il driver che ha X nel nome
+
+Ogni driver di rete guida TUTTE le schede del suo modello: per ognuna dopo
+la prima lancia una copia di se' (ne2k.drv -scheda 1...). Le schede si
+chiamano rete0, rete1... nell'ordine in cui i driver partono, e quelle
+dello stesso modello nell'ordine del bus.
+
 [ipcfg]
 indirizzo IP e contatori dell'interfaccia
 
-  ipcfg                            come sta adesso
+  ipcfg                            come sta adesso (con piu' schede,
+                                   anche ognuna col suo indirizzo)
+  ipcfg -a IND -m MASC -g GW       l'indirizzo a mano
+  ipcfg -s rete1 -a IND ...        quello di una scheda sola
   ipcfg -tcp                       le connessioni TCP: quante, di chi,
                                    in che stato, e il tetto (tcpmax)
 
+Con piu' schede ognuna ha il suo indirizzo: quello che esce va dalla
+scheda della cui rete fa parte la destinazione, il resto dalla prima che
+ha un gateway (la "predefinita").
+
 [dhcp]
 chiede un indirizzo alla rete e lo applica
+
+  dhcp                             per la prima scheda; per ogni altra
+                                   parte una copia in sottofondo
+  dhcp -i rete1                    solo quella scheda
+  dhcp -r                          e resta acceso a rinnovarlo (con &)
 
 [ping]
 prova se un host risponde
@@ -2793,6 +2834,25 @@ programma in esecuzione sulla macchina.
 
 `exit` dalla shell torna al prompt d'accesso.
 
+[ambiente ambiente.cfg .ambiente variabili]
+le variabili d'ambiente di ogni accesso
+
+  /boot/ambiente.cfg               per tutti gli utenti (lo scrive root)
+  ~/.ambiente                      solo per te, letto dopo: vince lui
+
+Li leggono login (console, telnet, ssh) e la scrivania prima del primo
+programma dell'utente: la shell, pm e quello che parte dal menu Avvio.
+Una riga per variabile, le righe con # sono commenti:
+
+  LANG=it_IT.UTF-8
+  PATH=$PATH:/exos/bin             $NOME e ${NOME}: il valore che c'e' gia'
+  EDITORE="/exwin/bin/exeditor"    le virgolette si tolgono
+  export FONTCONFIG_PATH=/exos/fontconfig      export si puo' scrivere
+
+Non si esegue niente: $(...) resta testo, e' un elenco, non uno script.
+~/.ambiente vale solo se e' un file tuo (non un collegamento). Vale dal
+prossimo accesso.
+
 [reboot]
 riavvia il sistema
 
@@ -2810,6 +2870,18 @@ ferma e spegne dopo tre secondi; smonta le unita' come reboot
   shutdown                         spegne
   shutdown -r                      riavvia (come reboot)
   shutdown -h                      ferma senza spegnere (come halt)
+  shutdown -f                      subito, senza i 3 secondi per annullare
+
+Prima chiede (voce 169): a un terminale "Spegnimento tra 3 secondi", poi
+3... 2... 1...; Invio per subito, Esc, n o Ctrl+C per annullare. Lo stesso
+per reboot, halt e poweroff, anche scritti nella shell. Da uno script
+(niente terminale) o con -f non aspetta.
+
+Dalla scrivania Spegni, Riavvia ed Esci aprono una finestra: senza
+programmi aperti conta 3 secondi e poi va da sola (Invio per subito, Esc o
+Annulla per restare); con programmi aperti li elenca e non va da sola:
+"Chiudi i programmi e spegni" chiede a ognuno di chiudersi, e ognuno
+domanda se salvare le modifiche.
 
 Su un PC vero si spegne con ACPI (S5). Se la macchina resta accesa compare
 `ACPI: S5 non riuscito` con i registri PM1a: fotografarli e segnalarli

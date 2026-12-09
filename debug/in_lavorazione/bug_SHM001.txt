@@ -264,7 +264,10 @@ FATTO (kernel 0.367, wserver 0.018):
     suo modo al kernel.
   - Prova: tools/prove/shmperm.c (da mettere in prova_permessi al giro
     dopo la notte).
-DA DECIDERE: 4.2 una zona audio per cliente (oggi 0666 come prima),
+FATTO 9/12/2026 (D20b, il mixer): una zona audio per programma, nome casuale
+  "au" + 8 cifre esadecimali + contatore, creata con SHM_ESCL dal driver,
+  ancora 0666 (chi suona lo decide il filtro IPC della console).
+DA DECIDERE:
   4.4 appunti via IPC del server, 4.5 tetto per utente (legato a LIM001).
 DA GUARDARE: gli appunti "exappunti" sono di chi li crea per primo
   (0600): se il primo e' un programma di root, gli altri utenti restano

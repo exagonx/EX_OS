@@ -271,7 +271,7 @@ typedef struct {
  * cioe' sopra qualunque cosa il compilatore avesse messo dopo. Il sintomo era
  * «video_info non risponde», che non somiglia per niente a una scrittura fuori
  * limite. Chi aggiunge una syscall aggiorna anche questo. */
-#define SYSCALL_COUNT   298     /* la piu' alta e' SYS_EVENTFD = 297 */
+#define SYSCALL_COUNT   301     /* la piu' alta e' SYS_SCARTA = 300 */
 
 /* =============================================================================
  * Codici errno
@@ -557,6 +557,23 @@ typedef struct {
  * (EFD_SEMAPHORE 1, O_NONBLOCK, O_CLOEXEC). Returns an FD_EVENTFD
  * descriptor: kernel/include/eventfd.h. */
 #define SYS_EVENTFD        297
+/* SYS_MSYNC (0.388, D20a): ebx = address, ecx = length, edx = flags. The
+ * dirty pages of the MAP_SHARED writable mappings in the range go back to
+ * their files (mm/filemap.c); 0, or -EIO. A range with no such mapping is
+ * 0: the libc's own copies (older kernels) it writes back itself. */
+#define SYS_MSYNC          298
+/* SYS_TEMPO_CPU (0.388, D29): ebx = pid of a thread (0 = the caller),
+ * ecx = 0 that thread / 1 its whole process, edx = uint32_t[2] for the
+ * processor time, seconds and nanoseconds (the ticks it ran, 10 ms each:
+ * divided here, a driver's libc has no 64-bit division). 0, or -ESRCH.
+ * clock_gettime's CLOCK_PROCESS/THREAD_CPUTIME_ID and the clocks of
+ * clock_getcpuclockid and pthread_getcpuclockid read it. */
+#define SYS_TEMPO_CPU      299
+/* SYS_SCARTA (0.388, D29): madvise MADV_DONTNEED / MADV_FREE. ebx = address
+ * (page aligned), ecx = length. The pages give their frames back
+ * (paging_scarta): private anonymous ones read zeros at the next touch, the
+ * program's file and file zones come back from the file. 0 or -EINVAL. */
+#define SYS_SCARTA         300
 #define COLL_READLINK   0
 #define COLL_SYMLINK    1
 #define COLL_LINK       2
@@ -766,6 +783,8 @@ typedef struct {
  * vero — sapere se la scheda ha smesso davvero di scriverci dentro.
  * ============================================================================= */
 #define SYS_DMA_ALLOC     239   /* ebx = DmaZona*; memoria per un bus master */
+/* in DmaZona.byte: below 16 MB, for the ISA DMA controller (kernel 0.388) */
+#define DMA_ISA           0x80000000u
 
 /* =============================================================================
  * SYS_RANDOM — byte imprevedibili
@@ -2261,6 +2280,9 @@ int32_t sys_shm_chiudi(InterruptFrame *f);
 /* Gli stessi, col lucchetto dello spazio del gruppo (syscall_impl.c, 0.230). */
 int32_t sys_mmap_gruppo(InterruptFrame *f);
 int32_t sys_munmap_gruppo(InterruptFrame *f);
+int32_t sys_msync_gruppo(InterruptFrame *f);                 /* 0.388 */
+int32_t sys_tempo_cpu(InterruptFrame *f);                    /* 0.388 */
+int32_t sys_scarta_gruppo(InterruptFrame *f);                /* 0.388 */
 int32_t sys_sbrk_gruppo(InterruptFrame *f);
 int32_t sys_shm_apri_gruppo(InterruptFrame *f);
 int32_t sys_shm_chiudi_gruppo(InterruptFrame *f);

@@ -124,7 +124,7 @@ static int ip_ricevi(IpcMessage *meta, void *buf, unsigned int len, unsigned int
 
 /* +0.001 a ogni modifica: `ip.drv -version` la stampa. Vedi
  * EX_VERSIONE in libc.h. */
-EX_VERSIONE("ip.drv", "0.030");
+EX_VERSIONE("ip.drv", "0.031");   /* 0.031: every card an interface (voce 101) */
 
 /* =============================================================================
  * Costanti di protocollo
@@ -161,12 +161,7 @@ EX_VERSIONE("ip.drv", "0.030");
 /* =============================================================================
  * Stato
  * ============================================================================= */
-static IpConfig     g_cfg;
 static IpStato      g_st;
-static unsigned char g_mac[6];
-static int          g_pid_rete = 0;
-static int          g_ricevi_armato = 0;
-static unsigned int g_ricevi_quando = 0;   /* uptime_ms of the last NET_MSG_RICEVI */
 static unsigned int g_id_ip = 1;        /* campo identificazione dei datagrammi */
 static unsigned int g_id_icmp;          /* identificatore delle nostre echo */
 
@@ -178,7 +173,86 @@ typedef struct {
     int           usata;
 } VoceArp;
 
-static VoceArp g_arp[IP_ARP_VOCI];
+/* =============================================================================
+ * THE INTERFACES (0.031, 9 December 2026, voce 101)
+ *
+ * One per card service (rete0, rete1...), each with its address, mask,
+ * gateway, MAC and ARP table; the array grows, no ceiling. Interface 0 is
+ * the one of -l (rete0 unless told), the one IP_MSG_CONFIG and IP_MSG_LINK
+ * speak of, as when there was only one.
+ *
+ * ! ONE OF THEM IS "CURRENT" (g_ifi), and the code written for one card
+ * keeps its names: g_cfg, g_mac, g_pid_rete, g_arp are the current one's. A
+ * frame that arrives makes its card current; what goes out picks it by
+ * the destination (if_per: the interface whose network holds it, else the
+ * first with a gateway - one default gateway) before the first byte of the
+ * frame is written. A UDP port bound to a card (IP_MSG_UDP_APRI_IF: DHCP)
+ * forces it.
+ * ============================================================================= */
+typedef struct {
+    char          nome[IPC_NAME_LEN];
+    int           pid;                  /* the card's driver, 0 = none */
+    unsigned char mac[6];
+    IpConfig      cfg;
+    VoceArp       arp[IP_ARP_VOCI];
+    int           ricevi_armato;
+    unsigned int  ricevi_quando;        /* uptime_ms of the last NET_MSG_RICEVI */
+    int           era_attiva;           /* its driver was alive at the last look */
+} Interfaccia;
+
+static Interfaccia  *g_ifs = NULL;
+static unsigned int  g_ifs_n = 0, g_ifs_posti = 0;
+static unsigned int  g_ifi = 0;         /* the current one */
+static unsigned int  g_rete_gen = 1;    /* see IP_ASPETTA_RETE */
+static void          rete_cambiata(void);
+static unsigned int  g_if_forza = 0;    /* index + 1: a bound UDP port's */
+
+#define g_cfg            (g_ifs[g_ifi].cfg)
+#define g_mac            (g_ifs[g_ifi].mac)
+#define g_pid_rete       (g_ifs[g_ifi].pid)
+#define g_arp            (g_ifs[g_ifi].arp)
+#define g_ricevi_armato  (g_ifs[g_ifi].ricevi_armato)
+#define g_ricevi_quando  (g_ifs[g_ifi].ricevi_quando)
+
+/* a new interface for the card service `nome`; its index, or -1 */
+static int if_nuova(const char *nome)
+{
+    Interfaccia *v;
+
+    if (g_ifs_n == g_ifs_posti) {
+        unsigned int n = g_ifs_posti ? g_ifs_posti * 2u : 4u;
+
+        v = (Interfaccia *)realloc(g_ifs, n * sizeof(Interfaccia));
+        if (v == NULL) return -1;
+        g_ifs = v;
+        g_ifs_posti = n;
+    }
+    v = &g_ifs[g_ifs_n];
+    memset(v, 0, sizeof(*v));
+    strncpy(v->nome, nome, sizeof(v->nome) - 1);
+    /* no address and no gateway until someone gives them (see main) */
+    v->cfg.maschera[0] = 255; v->cfg.maschera[1] = 255;
+    v->cfg.maschera[2] = 255; v->cfg.maschera[3] = 0;
+    return (int)g_ifs_n++;
+}
+
+static int if_da_pid(int pid)
+{
+    unsigned int i;
+
+    if (pid <= 0) return -1;
+    for (i = 0; i < g_ifs_n; i++) if (g_ifs[i].pid == pid) return (int)i;
+    return -1;
+}
+
+static int if_da_nome(const char *nome)
+{
+    unsigned int i;
+
+    for (i = 0; i < g_ifs_n; i++)
+        if (strncmp(g_ifs[i].nome, nome, IPC_NAME_LEN) == 0) return (int)i;
+    return -1;
+}
 
 /* --- Porte UDP aperte ------------------------------------------------------ */
 /* Vedi ip_proto.h: non sono prese, sono porte. Quattro bastano a un client
@@ -308,6 +382,8 @@ typedef struct {
     Altri        altri;          /* the other owners (fork, 0.021) */
     Altri        lettori;        /* who waits for a datagram, first first */
     int          usata;
+    int          iface;          /* -1 any card, else the one it is bound to
+                                    (IP_MSG_UDP_APRI_IF, voce 101) */
 } UdpPorta;
 
 static UdpPorta    *g_udp = NULL;
@@ -431,13 +507,52 @@ static int e_loopback(const unsigned char *ip)
 /* 127.x.x.x, or the address this machine has */
 static int e_nostro(const unsigned char *ip)
 {
-    return e_loopback(ip) || (!ip_nullo(g_cfg.ip) && ip_uguali(ip, g_cfg.ip));
+    unsigned int i;
+
+    if (e_loopback(ip)) return 1;
+    for (i = 0; i < g_ifs_n; i++)     /* any card's (voce 101) */
+        if (!ip_nullo(g_ifs[i].cfg.ip) && ip_uguali(ip, g_ifs[i].cfg.ip)) return 1;
+    return 0;
 }
 
-/* the source address of what goes to dest */
+/* the default interface: the first with a gateway, else the first with an
+ * address, else 0 (IP_MSG_STATO tells this one) */
+static unsigned int if_predefinita(void)
+{
+    unsigned int i;
+
+    for (i = 0; i < g_ifs_n; i++)
+        if (!ip_nullo(g_ifs[i].cfg.ip) && !ip_nullo(g_ifs[i].cfg.gateway)) return i;
+    for (i = 0; i < g_ifs_n; i++)
+        if (!ip_nullo(g_ifs[i].cfg.ip)) return i;
+    return 0;
+}
+
+/* makes current the interface what goes to dest leaves by */
+static void if_per(const unsigned char *dest)
+{
+    unsigned int i;
+    int          k;
+
+    if (g_if_forza) { g_ifi = g_if_forza - 1; return; }
+    if (e_loopback(dest)) return;
+    for (i = 0; i < g_ifs_n; i++) {
+        const IpConfig *c = &g_ifs[i].cfg;
+
+        if (ip_nullo(c->ip)) continue;
+        for (k = 0; k < 4; k++)
+            if ((dest[k] & c->maschera[k]) != (c->ip[k] & c->maschera[k])) break;
+        if (k == 4) { g_ifi = i; return; }
+    }
+    g_ifi = if_predefinita();
+}
+
+/* the source address of what goes to dest (and its interface made current) */
 static const unsigned char *sorgente_per(const unsigned char *dest)
 {
-    return e_loopback(dest) ? dest : g_cfg.ip;
+    if (e_loopback(dest)) return dest;
+    if_per(dest);
+    return g_cfg.ip;
 }
 
 static void metti16(unsigned char *p, unsigned int v)
@@ -686,6 +801,7 @@ static unsigned int componi_ip(unsigned char *f, const unsigned char *mac_dest,
 
     if (ETH_INTEST + tot > NET_FRAME_MAX) return 0;
 
+    if_per(ip_dest);                  /* its card's MAC, before any byte */
     memcpy(f, mac_dest, 6);
     memcpy(f + 6, g_mac, 6);
     metti16(f + 12, ETH_TIPO_IP);
@@ -714,8 +830,11 @@ static void manda_echo(void)
 {
     unsigned char f[NET_FRAME_MAX];
     unsigned char icmp[8 + 1024];
-    VoceArp      *v = arp_cerca(g_att.hop);
+    VoceArp      *v;
     unsigned int  n, len, i;
+
+    if_per(g_att.ip);
+    v = arp_cerca(g_att.hop);
 
     if (v == NULL) { g_att.stato = ATT_ARP; return; }
 
@@ -801,6 +920,41 @@ static int udp_cerca(unsigned int porta)
 
     for (i = 0; i < (int)g_udp_n; i++)
         if (g_udp[i].usata && g_udp[i].porta == porta) return i;
+    return -1;
+}
+
+/* (voce 101) a port may be open once per card: the one of group g */
+static int udp_cerca_di(unsigned int porta, unsigned int g)
+{
+    int i;
+
+    for (i = 0; i < (int)g_udp_n; i++)
+        if (g_udp[i].usata && g_udp[i].porta == porta &&
+            padrone_di(g_udp[i].proprietario, &g_udp[i].altri, g)) return i;
+    return udp_cerca(porta);
+}
+
+/* what arrived on the current card: the port bound to it, else the free one */
+static int udp_cerca_rx(unsigned int porta)
+{
+    int i, libera = -1;
+
+    for (i = 0; i < (int)g_udp_n; i++) {
+        if (!g_udp[i].usata || g_udp[i].porta != porta) continue;
+        if (g_udp[i].iface == (int)g_ifi) return i;
+        if (g_udp[i].iface < 0 && libera < 0) libera = i;
+    }
+    return libera;
+}
+
+/* a port that would clash with `porta` bound to iface (-1 any) */
+static int udp_cerca_scontro(unsigned int porta, int iface)
+{
+    int i;
+
+    for (i = 0; i < (int)g_udp_n; i++)
+        if (g_udp[i].usata && g_udp[i].porta == porta &&
+            (iface < 0 || g_udp[i].iface < 0 || g_udp[i].iface == iface)) return i;
     return -1;
 }
 
@@ -954,7 +1108,7 @@ static void tratta_udp(const unsigned char *f, unsigned int ihl, unsigned int to
         return;
     }
 
-    i = udp_cerca(porta_dest);
+    i = udp_cerca_rx(porta_dest);
     if (i < 0) { g_st.udp_senza_porta++; return; }
 
     g_st.udp_ricevuti++;
@@ -2566,6 +2720,7 @@ typedef struct {
     unsigned int testa_j, coda_j;    /* ... and the membership (0.023) */
     unsigned int sveglia;        /* epoll: IP_MSG_INS_SVEGLIA with nobody waiting */
     unsigned int orfana;         /* poll: some connection points elsewhere */
+    unsigned int rete;           /* poll: waits for IP_ASPETTA_RETE too */
     unsigned int n;              /* poll: its connections */
     IpTcpVoce    voce[IP_ASPETTA_MAX];
 } Insieme;
@@ -2778,7 +2933,9 @@ static void aspetta_rispondi(unsigned int k, int anche_vuota)
         Conn        *c = tcp_num(s->voce[i].id);
         unsigned int ev;
 
-        if (c == NULL || c->stato == S_LIBERA ||
+        if (s->voce[i].id == IP_ASPETTA_RETE)
+            ev = s->voce[i].eventi != g_rete_gen ? IP_EV_IN : 0u;
+        else if (c == NULL || c->stato == S_LIBERA ||
             !padrone_di(c->proprietario, &c->altri, s->proprietario))
             ev = IP_EV_ERR | IP_EV_HUP;     /* closed meanwhile */
         else
@@ -2938,6 +3095,10 @@ static void tcp_aspetta(unsigned int cliente, const unsigned char *payload,
     for (i = 0; i < a.n; i++) {
         Conn *c = tcp_num(a.voce[i].id);
 
+        if (a.voce[i].id == IP_ASPETTA_RETE) {
+            if (a.voce[i].eventi != g_rete_gen) break;
+            continue;
+        }
         if (c == NULL || c->stato == S_LIBERA ||
             !padrone_di(c->proprietario, &c->altri, s->proprietario) ||
             (tcp_pronto(c) & (a.voce[i].eventi | IP_EV_ERR | IP_EV_HUP)))
@@ -2949,11 +3110,26 @@ static void tcp_aspetta(unsigned int cliente, const unsigned char *payload,
     }
     s->attesa_scade = scadenza_da(a.timeout_ms);
     for (i = 0; i < a.n; i++) {
-        Conn *c = tcp_num(a.voce[i].id);
+        Conn *c;
 
+        if (a.voce[i].id == IP_ASPETTA_RETE) { s->rete = 1; continue; }
+        c = tcp_num(a.voce[i].id);
         if (c->att == 0) c->att = (unsigned int)k + 1u;
         else             s->orfana = 1;
     }
+}
+
+/* The interfaces changed: the generation moves and the polls waiting for
+ * it hear it now. */
+static void rete_cambiata(void)
+{
+    unsigned int k;
+
+    if (++g_rete_gen == 0) g_rete_gen = 1;
+    for (k = 0; k < g_ins_n; k++)
+        if (g_insp[k] != NULL && g_ins(k).tipo == INS_POLL && g_ins(k).rete &&
+            g_ins(k).attesa_pid != 0)
+            aspetta_rispondi(k, 0);
 }
 
 /* IP_MSG_RITIRA (voce 37): see ip_proto.h. One thread waits in one place. */
@@ -3840,6 +4016,8 @@ static int prossimo_salto(const unsigned char *dest, unsigned char *hop)
 {
     int i, locale = 1;
 
+    if_per(dest);
+
     for (i = 0; i < 4; i++)
         if ((dest[i] & g_cfg.maschera[i]) != (g_cfg.ip[i] & g_cfg.maschera[i]))
             locale = 0;
@@ -3880,7 +4058,10 @@ static void chiudi_attesa(int codice)
 /* L'ARP e' arrivato: si fa quello per cui lo si stava aspettando. */
 static void esegui_operazione(void)
 {
-    VoceArp *v = arp_cerca(g_att.hop);
+    VoceArp *v;
+
+    if_per(g_att.ip);
+    v = arp_cerca(g_att.hop);
 
     if (v == NULL) return;              /* non ancora: si riprova al giro dopo */
 
@@ -3914,6 +4095,7 @@ static void controlla_scadenze(void)
     }
 
     if (g_att.stato == ATT_ARP && (int)(ora - g_att.arp_prossimo) >= 0) {
+        if_per(g_att.ip);
         arp_chiedi(g_att.hop);
         g_att.arp_prossimo = ora + ARP_RITENTA_MS;
         return;
@@ -3979,9 +4161,15 @@ static void rispondi_esito(unsigned int client, int codice)
     ipc_send(client, IP_MSG_ESITO, &e, sizeof(e));
 }
 
+static void udp_apri_su(unsigned int client, unsigned int porta, int iface);
+
 static void udp_apri(unsigned int client, const IpUdpApri *a)
 {
-    unsigned int porta = a->porta;
+    udp_apri_su(client, a->porta, -1);
+}
+
+static void udp_apri_su(unsigned int client, unsigned int porta, int iface)
+{
     int i, libero = -1;
 
     /* Porta 0 = «scegline una tu». Si prende dalla fascia effimera, che
@@ -4001,12 +4189,13 @@ static void udp_apri(unsigned int client, const IpUdpApri *a)
         }
     }
 
+
     if (porta == 0 || porta > 65535) { rispondi_esito(client, -EINVAL); return; }
 
     /* ! UNA PORTA GIA' APERTA NON SI CONSEGNA DUE VOLTE. Senza questo
      * controllo due client si dividerebbero i datagrammi a caso, e il
      * secondo sembrerebbe funzionare a intermittenza. */
-    if ((i = udp_cerca(porta)) >= 0) {
+    if ((i = udp_cerca_scontro(porta, iface)) >= 0) {
         /* (0.011) ...unless its owner is dead: then the port is free again.
          * `dhcp` never closed port 68, and a second `dhcp` after the boot
          * one always failed with EADDRINUSE - found while wifid had to get
@@ -4043,6 +4232,7 @@ static void udp_apri(unsigned int client, const IpUdpApri *a)
     g_udp[libero].porta        = porta;
     g_udp[libero].proprietario = gruppo_di(client);
     g_udp[libero].usata        = 1;
+    g_udp[libero].iface        = iface;
 
     /* Si risponde con il NUMERO di porta assegnato, non con uno zero: chi
      * ha chiesto «una qualunque» deve sapere quale gli e' toccata. */
@@ -4051,7 +4241,7 @@ static void udp_apri(unsigned int client, const IpUdpApri *a)
 
 static void udp_chiudi(unsigned int client, const IpUdpApri *a)
 {
-    int i = udp_cerca(a->porta);
+    int i = udp_cerca_di(a->porta, gruppo_di(client));
 
     if (i < 0) { rispondi_esito(client, -ENOENT); return; }
     if (!padrone_di(g_udp[i].proprietario, &g_udp[i].altri, gruppo_di(client))) {
@@ -4076,8 +4266,28 @@ static void udp_chiudi(unsigned int client, const IpUdpApri *a)
     rispondi_esito(client, 0);
 }
 
+static void udp_invia_su(unsigned int client, const unsigned char *payload,
+                         unsigned int len_msg);
+
+/* (voce 101) from a port bound to a card, everything leaves by that card */
 static void udp_invia(unsigned int client, const unsigned char *payload,
                       unsigned int len_msg)
+{
+    if (len_msg >= sizeof(IpUdpInvia)) {
+        IpUdpInvia inv;
+        int        i;
+
+        memcpy(&inv, payload, sizeof(inv));
+        i = udp_cerca_di(inv.porta_locale, gruppo_di(client));
+        if (i >= 0 && g_udp[i].iface >= 0 && (unsigned int)g_udp[i].iface < g_ifs_n)
+            g_if_forza = (unsigned int)g_udp[i].iface + 1;
+    }
+    udp_invia_su(client, payload, len_msg);
+    g_if_forza = 0;
+}
+
+static void udp_invia_su(unsigned int client, const unsigned char *payload,
+                         unsigned int len_msg)
 {
     IpUdpInvia    inv;
     unsigned int  n;
@@ -4091,11 +4301,12 @@ static void udp_invia(unsigned int client, const unsigned char *payload,
 
     if (n > UDP_CARICO_MAX) { rispondi_esito(client, -EMSGSIZE); return; }
 
-    i = udp_cerca(inv.porta_locale);
+    i = udp_cerca_di(inv.porta_locale, gruppo_di(client));
     if (i < 0 || !padrone_di(g_udp[i].proprietario, &g_udp[i].altri, gruppo_di(client))) {
         rispondi_esito(client, -EPERM);
         return;
     }
+    if_per(inv.ip);           /* its card: e_broadcast and the MAC are its */
 
     /* A «tutti» non si chiede il MAC: lo si sa. E' il caso del client
      * DHCP, che deve poter parlare prima di avere un indirizzo — se
@@ -4158,7 +4369,7 @@ static void udp_invia(unsigned int client, const unsigned char *payload,
 
 static void udp_ricevi(unsigned int client, const IpUdpApri *a)
 {
-    int i = udp_cerca(a->porta);
+    int i = udp_cerca_di(a->porta, gruppo_di(client));
 
     if (i < 0 || !padrone_di(g_udp[i].proprietario, &g_udp[i].altri, gruppo_di(client))) {
         rispondi_esito(client, -EPERM);
@@ -4189,7 +4400,7 @@ static void eredita(unsigned int cliente, const IpEredita *q)
 
         r = c ? padrone_aggiungi(c->proprietario, &c->altri, g) : -EBADF;
     } else if (q->tipo == IP_EREDITA_UDP) {
-        int i = udp_cerca(q->id);
+        int i = udp_cerca_di(q->id, gruppo_di(cliente));
 
         if (i < 0 || !padrone_di(g_udp[i].proprietario, &g_udp[i].altri, gruppo_di(cliente)))
             r = -EBADF;
@@ -4247,6 +4458,84 @@ static void manda_tabella_arp(unsigned int client)
  * machine whose only card is a WiFi radio starts on IP_LINK_WIFI). */
 static char g_link[IPC_NAME_LEN] = NET_SERVIZIO_0;
 
+/* every card's receive request in flight (see riarma_ricezione) */
+static void if_riarma_tutte(void)
+{
+    unsigned int k, prima = g_ifi;
+
+    for (k = 0; k < g_ifs_n; k++) { g_ifi = k; riarma_ricezione(); }
+    g_ifi = prima;
+}
+
+/* (voce 101) the card services that came, and drivers started again: every
+ * live reteN (holes up to 16, a dead driver's name) not yet an interface
+ * becomes one - asked who it is, its NET_MSG_STATO comes in servi(). */
+#define IF_BUCHI      16
+#define IF_GIRO_MS    2000
+static unsigned int g_if_visto = 0;
+
+static void if_scopri(void)
+{
+    unsigned int n, buchi = 0, prima = g_ifi;
+
+    for (n = 0; buchi < IF_BUCHI; n++) {
+        char nome[IPC_NAME_LEN];
+        int  pid, k;
+
+        snprintf(nome, sizeof(nome), "rete%u", n);
+        pid = ipc_lookup(nome);
+        if (pid <= 0) { buchi++; continue; }
+        buchi = 0;
+        k = if_da_nome(nome);
+        if (k < 0) {
+            k = if_nuova(nome);
+            if (k < 0) break;
+            printf("ip: scheda '%s' aggiunta\n", nome);
+        }
+        if (g_ifs[k].pid == pid) continue;
+        rete_cambiata();
+        /* new, or its driver started again: a new receive request */
+        g_ifi = (unsigned int)k;
+        g_pid_rete      = pid;
+        g_ricevi_armato = 0;
+        ipc_send((unsigned int)pid, NET_MSG_INFO, NULL, 0);
+        riarma_ricezione();
+    }
+    g_ifi = prima;
+    g_if_visto = uptime_ms();
+    /* a driver that stopped (or came back under the same pid) */
+    for (n = 0; n < g_ifs_n; n++) {
+        int viva = g_ifs[n].pid > 0 && pid_vivo((unsigned int)g_ifs[n].pid);
+
+        if (viva != g_ifs[n].era_attiva) { g_ifs[n].era_attiva = viva; rete_cambiata(); }
+    }
+}
+
+/* IP_MSG_INTERFACCE */
+static void manda_interfacce(unsigned int client, const unsigned char *p, unsigned int len)
+{
+    static IpInterfacce r;
+    IpInterfacceChiedi  q;
+    unsigned int        i, pred = if_predefinita();
+
+    q.da = 0;
+    if (len >= sizeof(q)) memcpy(&q, p, sizeof(q));
+    memset(&r, 0, sizeof(r));
+    r.totale = g_ifs_n;
+    r.da     = q.da;
+    for (i = q.da; i < g_ifs_n && r.n < IP_INTERFACCE_PER_MSG; i++) {
+        IpInterfaccia *v = &r.v[r.n++];
+
+        strncpy(v->nome, g_ifs[i].nome, sizeof(v->nome) - 1);
+        memcpy(v->mac, g_ifs[i].mac, 6);
+        v->attiva      = g_ifs[i].pid > 0 && pid_vivo((unsigned int)g_ifs[i].pid);
+        v->predefinita = (i == pred);
+        v->cfg         = g_ifs[i].cfg;
+    }
+    r.gen = g_rete_gen;
+    ipc_send(client, IP_MSG_INTERFACCE_R, &r, IP_INTERFACCE_TESTA + r.n * sizeof(IpInterfaccia));
+}
+
 static int aggancia_driver(void)
 {
     IpcMessage    meta;
@@ -4288,13 +4577,17 @@ static void servi(void)
     IpcMessage    meta;
     unsigned char payload[IPC_MSG_MAX_DATA];
 
-    riarma_ricezione();
+    if_scopri();
+    if_riarma_tutte();
 
     for (;;) {
         int r = ipc_recv_timeout(&meta, payload, sizeof(payload), GIRO_MS);
+        int k;
 
         if (r == 0) {
-            if (g_pid_rete > 0 && (int)meta.sender_pid == g_pid_rete) {
+            /* (voce 101) a frame makes its card the current one */
+            if ((k = if_da_pid((int)meta.sender_pid)) >= 0) {
+                g_ifi = (unsigned int)k;
                 if (meta.tipo == NET_MSG_FRAME) {
                     /* Prima si riarma, poi si guarda: vedi il commento di
                      * testa sul perché l'ordine conta. */
@@ -4315,8 +4608,11 @@ static void servi(void)
                     NetStato s;
 
                     memcpy(&s, payload, sizeof(s));
-                    memcpy(g_mac, s.mac, 6);
-                    memcpy(g_st.mac, s.mac, 6);
+                    if (memcmp(g_mac, s.mac, 6) != 0) {
+                        memcpy(g_mac, s.mac, 6);
+                        rete_cambiata();
+                    }
+                    if (g_ifi == 0) memcpy(g_st.mac, s.mac, 6);
                 }
             } else {
                 switch (meta.tipo) {
@@ -4336,15 +4632,18 @@ static void servi(void)
                     memcpy(nome, payload, meta.len < sizeof(nome) - 1 ? meta.len : sizeof(nome) - 1);
                     pid = ipc_lookup(nome);
                     es.codice = -ENOENT;
+                    g_ifi = 0;            /* the card of interface 0 (voce 101) */
                     if (pid > 0) {
                         if (g_ricevi_armato) ipc_send(g_pid_rete, NET_MSG_ANNULLA, NULL, 0);
                         g_ricevi_armato = 0;
                         g_pid_rete = pid;
                         strcpy(g_link, nome);
+                        strncpy(g_ifs[0].nome, nome, sizeof(g_ifs[0].nome) - 1);
                         for (k = 0; k < IP_ARP_VOCI; k++) g_arp[k].usata = 0;
                         ipc_send(g_pid_rete, NET_MSG_INFO, NULL, 0);
                         riarma_ricezione();
                         printf("ip: ora sulla scheda '%s'\n", nome);
+                        rete_cambiata();
                         es.codice = 0;
                     }
                     ipc_send(meta.sender_pid, IP_MSG_ESITO, &es, sizeof(es));
@@ -4358,16 +4657,56 @@ static void servi(void)
                     es.codice = -EINVAL;
                     if (meta.len >= sizeof(c)) {
                         memcpy(&c, payload, sizeof(c));
-                        g_cfg = c;
+                        g_ifs[0].cfg = c;     /* interface 0, as always */
                         g_st.cfg = c;
+                        rete_cambiata();
                         es.codice = 0;
                     }
                     ipc_send(meta.sender_pid, IP_MSG_ESITO, &es, sizeof(es));
                     break;
                 }
 
+                case IP_MSG_CONFIG_IF: {
+                    IpEsito    es;
+                    IpConfigIf c;
+                    int        i;
+
+                    es.codice = -EINVAL;
+                    if (meta.len >= sizeof(c)) {
+                        memcpy(&c, payload, sizeof(c));
+                        c.nome[sizeof(c.nome) - 1] = '\0';
+                        if (if_da_nome(c.nome) < 0) if_scopri();
+                        i = if_da_nome(c.nome);
+                        es.codice = -ENOENT;
+                        if (i >= 0) { g_ifs[i].cfg = c.cfg; rete_cambiata(); es.codice = 0; }
+                    }
+                    ipc_send(meta.sender_pid, IP_MSG_ESITO, &es, sizeof(es));
+                    break;
+                }
+
+                case IP_MSG_INTERFACCE:
+                    if_scopri();
+                    manda_interfacce(meta.sender_pid, payload, meta.len);
+                    break;
+
+                case IP_MSG_UDP_APRI_IF: {
+                    IpUdpApriIf a;
+                    int         i;
+
+                    if (meta.len < sizeof(a)) { rispondi_esito(meta.sender_pid, -EINVAL); break; }
+                    memcpy(&a, payload, sizeof(a));
+                    a.nome[sizeof(a.nome) - 1] = '\0';
+                    if (if_da_nome(a.nome) < 0) if_scopri();
+                    i = if_da_nome(a.nome);
+                    if (i < 0) { rispondi_esito(meta.sender_pid, -ENODEV); break; }
+                    udp_apri_su(meta.sender_pid, a.porta, i);
+                    break;
+                }
+
                 case IP_MSG_STATO:
-                    g_st.cfg = g_cfg;
+                    /* the default interface: the one old clients mean */
+                    g_st.cfg = g_ifs[if_predefinita()].cfg;
+                    memcpy(g_st.mac, g_ifs[if_predefinita()].mac, 6);
                     g_st.tcp_code_grandi = g_tx_grandi;
                     ipc_send(meta.sender_pid, IP_MSG_STATO_R, &g_st, sizeof(g_st));
                     break;
@@ -4382,9 +4721,20 @@ static void servi(void)
                     break;
                 }
 
-                case IP_MSG_ARP:
+                case IP_MSG_ARP: {
+                    /* (D20c) with a card's name, that card's table */
+                    IpArpChiedi q;
+                    int         i = -1;
+
+                    if (meta.len >= sizeof(q)) {
+                        memcpy(&q, payload, sizeof(q));
+                        q.nome[sizeof(q.nome) - 1] = '\0';
+                        i = if_da_nome(q.nome);
+                    }
+                    g_ifi = i >= 0 ? (unsigned int)i : if_predefinita();
                     manda_tabella_arp(meta.sender_pid);
                     break;
+                }
 
                 case IP_MSG_UDP_APRI: {
                     IpUdpApri a;
@@ -4545,8 +4895,10 @@ static void servi(void)
         /* Se per qualsiasi motivo la richiesta di ricezione non è in volo
          * — il driver era occupato, l'invio è fallito — si riprova. Senza,
          * una singola ipc_send fallita spegnerebbe la ricezione per
-         * sempre. */
-        riarma_ricezione();
+         * sempre. (voce 101) Per ogni scheda, e ogni tanto si guarda se
+         * ne sono arrivate altre. */
+        if (uptime_ms() - g_if_visto >= IF_GIRO_MS) if_scopri();
+        if_riarma_tutte();
     }
 }
 
@@ -4659,6 +5011,9 @@ int main(int argc, char **argv)
      * Uno stack senza indirizzo lo dice. E' scomodo e vero, che e' meglio di
      * comodo e falso. `-q` rimette i valori di QEMU per chi lavora senza un
      * server DHCP. */
+    /* interface 0 before anything says g_cfg (voce 101) */
+    if (if_nuova(NET_SERVIZIO_0) < 0) { printf("ip: niente memoria\n"); return 1; }
+    g_ifi = 0;
     memset(g_cfg.ip, 0, 4);
     g_cfg.maschera[0] = 255; g_cfg.maschera[1] = 255;
     g_cfg.maschera[2] = 255; g_cfg.maschera[3] = 0;
@@ -4736,6 +5091,8 @@ int main(int argc, char **argv)
         } else { uso(); return 1; }
     }
 
+    strncpy(g_ifs[0].nome, g_link, sizeof(g_ifs[0].nome) - 1);   /* -l */
+    g_ifi = 0;
     if (aggancia_driver() != 0) return 1;
 
     /* L'identificatore delle nostre richieste echo: il PID. Deve solo

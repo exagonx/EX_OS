@@ -480,7 +480,7 @@ LIV  ETICHETTA        IL COMPITO, IN UNA RIGA
   1  @SIS            l'Acer: video, USB e rete fatti; restano il 2D e il WiFi
   1  @VISTA           i legami sono tagliati: resta da passare quattordici variabili
   1  @SUONO-REG       la registrazione non c'e': nessun driver accende AUDIO_CAP_REGISTRA
-  1  @SUONO-MIX       un client alla volta: il secondo che suona riceve -EBUSY
+  1  @SUONO-MIX       FATTO 9/12/2026: il driver mescola piu' programmi
   1  @SUONO-CAMPIONI  la tavola d'onde e' otto seni: servono campioni da file
   1  @NAV-CJK         cinese, giapponese e coreano: mancano i font
   1  @NAV-UNITA       FATTO em rem % pt vw; la % dei margini e' sulla finestra
@@ -718,7 +718,9 @@ DUE REGOLE IMPARATE QUI, CHE VALGONO OLTRE I FILI
    Il motore DMA per l'ingresso e' lo stesso, quindi il lavoro e' quasi tutto
    nella meta' comune -- un secondo anello che va nel verso opposto.
 
-4. @SUONO-MIX UN CLIENT ALLA VOLTA. Il secondo programma che chiede di suonare riceve
+4. @SUONO-MIX UN CLIENT ALLA VOLTA. FATTO IL 9/12/2026 (D20b): il mixer sta nella
+   meta' comune dei driver, una zona per programma (vedi la voce D20b).
+   Il secondo programma che chiede di suonare riceveva
    -EBUSY. Mescolare due flussi vuol dire un mixer software, che e' un lavoro
    vero e non una riga, e va fatto quando serve invece che inventato di
    nascosto dentro il driver della scheda.
@@ -10658,19 +10660,118 @@ tools/netinst/velocita tolto da netinst.
   0.386 e la prova di Glade dal menu (voce 165):
       0. voce 168: le finestre GTK senza la doppia barra (come su X11).
       0b. voce 169: l'arresto con conferma, 3 s e Annulla, file aperti.
+      0c. voce 172 (ripubblicare con i nomi codificati), poi 170 (il file
+         d'ambiente per tutti) e 171 (i temi di icone).
       1. D11: controllare in QEMU selezione e doppio clic sulla scrivania
          (l'utente: "sembra risolto ... se puoi controllare e' meglio").
       2. D23: __unix__ nel GCC di EX-OS ("si, anche prima se necessario").
       3. D16 / voce 101: piu' schede di rete (rete0, rete1...), ip.drv con
          piu' interfacce, DHCP su tutte le schede col cavo (risposta 1).
       4. D20c: AF_NETLINK nella libc verso ip.drv (risposta B), sopra la 3.
+         FATTA (9/12/2026 notte): socket(AF_NETLINK, NETLINK_ROUTE) nella
+         libc - RTM_GETLINK/ADDR/ROUTE/NEIGH (elenchi e risposte singole,
+         la rotta verso un indirizzo come la chiede GLib), avvisi
+         RTM_NEW/DEL dei gruppi LINK, IPV4_IFADDR, IPV4_ROUTE confrontando
+         lo stato visto quando la generazione di ip.drv avanza; poll aspetta
+         nello stack (IP_ASPETTA_RETE), svegliato al cambio. ip.drv 0.031
+         conta la generazione; getifaddrs e if_nameindex vedono tutte le
+         schede (lo, eth0, eth1...). Intestazioni <linux/netlink.h>,
+         <linux/rtnetlink.h> e compagne, <netinet/ether.h>. Il codice
+         netlink per puntatori (come shm): collegato diretto metteva 17 KB in
+         ogni programma statico e il dischetto sforava di 98 KB.
+         tools/prova_netlink.sh 32/64 (tools/prove/netlinkprova.c): tre
+         schede, elenchi, rotte, ricerca di una rotta, PEEK|TRUNC, errori e
+         ack, figlio di fork, poll svegliato da `ipcfg -s rete1 -a ...` con
+         NEWADDR/DELADDR e le rotte locali. Gecko: patch per costruire
+         nsNetworkLinkService/NetlinkService con OS_ARCH EXOS (Exilla ed
+         Exbird). GLib ricostruita: GNetworkMonitorNetlink (sotto il
+         Systemd di 2.90), tools/glib-exos/prova-rete.sh 8/8 a 32 e 64.
+         RESTA: ricostruire Gecko (Exilla, Exbird) e provarli.
       5. D20b: le funzioni spente di Exilla/Exbird, nell'ordine audio
          (cubeb su exsuono), parental controls, sandbox, webrtc,
          accessibilita'.
+         AUDIO (9/12 notte): il backend cubeb_exos c'era gia' (da novembre,
+         compilato per OS_TARGET EXOS: --disable-audio-backends spegne solo
+         pulse/alsa/jack); mancava il MIXER (@SUONO-MIX): FATTO nella meta'
+         comune dei driver (drivers/audio/audio_comune.c): una zona e un
+         anello per programma (nome casuale "au...", letto da e.zona come
+         gia' facevano tutti i client), ognuno nel formato che chiede, il
+         driver converte (interpolazione lineare, interi) e somma; un
+         programma solo nel formato della scheda si copia come prima; un
+         programma morto senza CHIUDI tolto entro un secondo. Corregge anche
+         `audio x.wav` a 8 bit su AC'97 (suonava 4 volte troppo veloce).
+         Trovato provando: sb.drv non partiva piu' (buffer DMA a 66 MB, dal
+         kernel 0.287): kernel 0.388 dma_alloc con DMA_ISA sotto i 16 MB.
+         ac97 0.006, hdaudio 0.009, sb 0.005, es1371 0.005.
+         tools/prova_mixer.sh 32/64 [ac97|hda|sb16] (tools/prove/mixmorto.c).
       6. D20a: page cache nel kernel come Linux, MAP_SHARED vero (risposta
          A); prove con e2fsck a ogni giro.
+         FATTO (9/12): kernel 0.388 mm/filemap.c, un oggetto per file mappato
+         MAP_SHARED in scrittura, stessi frame in ogni processo; read/write
+         passano dalle sue pagine; le mappe in sola lettura dello stesso file
+         prendono i suoi frame; riscrittura a msync (SYS_MSYNC 298), munmap,
+         ultima mappa, uscita, sync() e ogni 30 s a fine syscall (il kernel
+         non ha fili suoi: 30 s come dirty_expire di Linux, non 5); la libc
+         chiede il kernel anche per MAP_SHARED scrivibile (ENODEV = copia).
+         Resta: le pagine prese da filecache.c PRIMA che l'oggetto nascesse
+         restano come lette (due cache dove Linux ne ha una).
+         tools/prova_mapcondivisa.sh 32/64, tools/prova_sqlite_due.sh 32/64.
+         PIANO (9/12 mattina, letto il codice): oggi mmap in sola lettura
+         = zone al primo tocco (mm/zone.c) con i frame di mm/filecache.c
+         (chiave ident+dim+mtime: ogni scrittura fa una voce nuova);
+         MAP_SHARED in scrittura = ENODEV e la libc fa una copia privata
+         che torna nel file a msync/munmap (mappa_ricorda, libc.c ~9389).
+         Passi:
+         a) kernel/mm/filemap.c: un oggetto per FILE (chiave: solo ident),
+            frame per pagina (vettore che cresce), pagine sporche, handle
+            tenuto aperto per riscrivere; preso da ogni zona scrivibile,
+            lasciato all'ultima (riscrive tutto, poi i frame vanno).
+         b) mmap MAP_SHARED|PROT_WRITE di un FD_FILE (O_RDWR, se no EACCES)
+            = zona con l'oggetto: il fault mappa il frame dell'oggetto
+            scrivibile e PG_CONDIVISA (mai copia), la pagina segnata sporca;
+            fork copia la zona (+1), exit/exec/munmap la lasciano.
+         c) coerenza: read() sovrappone le pagine dell'oggetto a cio' che
+            legge dal disco, write() aggiorna i frame presenti (solo se
+            esiste almeno un oggetto: un controllo, poi nulla).
+         d) msync nel kernel (SYS nuovo): riscrive le sporche del tratto;
+            la libc chiama il kernel e ricade sulla copia di oggi con un
+            kernel vecchio (ENODEV); le mappe in sola lettura di un file
+            che ha l'oggetto prendono i suoi frame (vedono le scritture).
+         e) riscrittura periodica delle sporche (ogni 5 s, come il
+            dirty_writeback di Linux) e a sync().
+         Prove: due processi sullo stesso file (scritture viste nei due
+         sensi), write() vista nella mappa e viceversa, msync e lettura dal
+         disco con debugfs, sqlite3 in WAL da due processi
+         (tools/prove/sqliteio.c), e2fsck dopo ogni giro; 32 e 64 bit.
       7. D29: OpenJDK 27, JIT a 64 bit e Zero a 32 (risposta 1).
-      Poi GIMP 3.2.8 e la voce 164 (CD a 32 bit a 2,88, tre dischetti).
+         PASSO 1, IL SISTEMA (9/12, kernel 0.388, libc):
+         FATTO: orologi della CPU veri (SYS_TEMPO_CPU 299: clock_gettime
+         PROCESS/THREAD_CPUTIME_ID davano il tempo a muro;
+         pthread_getcpuclockid di ogni filo, clock_getcpuclockid, codifica
+         di Linux); madvise MADV_DONTNEED/FREE vero (SYS_SCARTA 300,
+         paging_scarta: anonime = zeri, file = di nuovo dal file);
+         MAP_PRIVATE scrivibile di un file = zona copy-on-write (l'archivio
+         CDS di HotSpot), mprotect aggiorna i permessi delle zone; il carico
+         medio nel kernel e /proc/loadavg; lib/libc_jdk.c: strsep,
+         confstr, sendfile, getloadavg, sysinfo, get_nprocs..., getcpu,
+         mallinfo/mallinfo2, malloc_trim (madvise delle pagine libere),
+         dlvsym; header net/if_arp.h, net/ethernet.h, linux/if_ether.h,
+         netinet/if_ether.h, sys/sysinfo.h, sys/sendfile.h.
+         tools/prova_memcpu.sh 32/64 (tools/prove/memcpu.c, passa anche su
+         Linux).
+         RESTA PER IL PASSO 1: timer_create/timer_settime/timer_delete
+         (SIGEV_SIGNAL nel kernel, SIGEV_THREAD con un filo), sigqueue
+         (si_value nel kernel), mincore (syscall: pagina presente),
+         *xattr (ext2: attributi estesi), mknod/mkfifo (FIFO nel VFS:
+         oggi ENOSYS), getutxent & C. (login e telnetd non scrivono
+         /var/run/utmp: prima chi scrive, poi chi legge), dlinfo e
+         dl_iterate_phdr veri (libc_dl.c ha i moduli; link.h dice ancora
+         "programmi statici"), /proc/self/maps (HotSpot lo legge).
+         PASSO 2: il port os_exos di HotSpot (src/hotspot/os/exos, da
+         linux+posix), make/autoconf per OPENJDK_TARGET_OS=exos.
+      Poi GIMP 3.2.8 (l'utente, 8/12/2026: "Gimp verra' destinato al gruppo
+         Grafica": la sua riga di menu in Grafica, pacchetto a parte) e la
+         voce 164 (CD a 32 bit a 2,88, tre dischetti).
       Poi la voce 166 (exirc, client IRC stile mIRC; risposte 7/12).
 
   167. IL CLIENT TELNET, PER UNIX E PER LE BBS (l'utente, 7/12/2026:
@@ -10823,6 +10924,139 @@ tools/netinst/velocita tolto da netinst.
       help, verifica sistema.sh, netupdate; prova tools/prova_irc.sh 32/64
       con un server IRC locale (ngircd del host), senza reti esterne.
 
+  168 - FATTO IN PARTE (8/12/2026): wserver 0.030 WIN_MSG_MUOVI (il server
+      trascina o ridimensiona su richiesta della finestra, come
+      _NET_WM_MOVERESIZE; la pressione del client finisce con un
+      WIN_EV_MOUSE_SU), una finestra WIN_TELAIO_NUDO resta nella barra delle
+      applicazioni (prima spariva: niente voce e il riquadro di attesa non
+      si chiudeva). GTK 3 e GTK 4: la finestra si crea CON la cornice e la
+      perde subito dopo WIN_MSG_CREATA se GTK disegna la sua; begin_move e
+      begin_resize mandano WIN_MSG_MUOVI (l'emulazione di Broadway non
+      vedeva il puntatore fuori dalla finestra); GTK 4: decorated=FALSE
+      toglie la cornice, il display dice niente alpha/compositore/ombre
+      (solid-csd, niente margine grigio). prova_sviluppo.sh: una barra
+      sola, nella barra delle applicazioni, trascinata 110 px su 120.
+      ANCORA: doppio clic sulla headerbar (massimizza), riduci e massimizza
+      dei bottoni di GTK attraverso il server, da provare.
+      GLADE GRIGIO CON UNA GtkWindow NEL PROGETTO (la .253, 8/12: "quando
+      cerco di creare una GtkWindow si blocca l'interfaccia"): GDK chiedeva
+      una misura piu' grande dello schermo (938 su 800), wserver la teneva
+      alla misura che aveva e non rispondeva (ridimensiona: uguale, return),
+      GDK credeva ai 938 e non disegnava piu'. Ora il backend limita allo
+      schermo e lo dice a GDK con un configure, come un window manager.
+      tools/glade-exos/prova.sh GPROVA_UI=1 (Glade apre /disk/finestra.ui).
+      Manca librsvg: "Could not load a pixbuf from ...bullet-symbolic.svg"
+      (D37).
+      E POI SI BLOCCAVA AL PRIMO WIDGET (la .253 a 1024x768, 8/12: "crea il
+      gtkwindow ma non crea i container"): la foto (cattura da telnet)
+      mostrava il popover ancora disegnato e "*Unsaved 1" nella barra delle
+      applicazioni - il widget c'era, Glade non ridisegnava. GTK 3 congela
+      il disegno di una GtkWindow a ogni misura che chiede finche' non
+      arriva un configure (configure_request_count); il backend lo mandava
+      solo per una misura decisa dal server. A 800x600 Glade era sempre
+      limitato (configure), a 1024x768 cresceva e aspettava per sempre.
+      Ora il configure parte anche per la misura chiesta e quando non c'e'
+      niente da chiedere al server. VERIFICATO sulla .253: "riavviato e
+      funziona". Per vederlo: cattura 0.002 (EXWIN_DISPLAY, la zona 0666 per
+      il server di un altro utente) e senderror 0.002 (-da N: un file oltre
+      64 KB a pezzi), help cattura.
+
+  172. I NOMI CON # E % NEGLI INDIRIZZI (trovato l'8/12/2026 dalla verifica
+      di repo-update: 9 DIVERSO e 2 MANCA (400), tutti pennelli di mypaint,
+      "Dieterle/8B_Pencil#1.myb", "ramon/100%_Opaque.myb"). Nessuno metteva
+      il nome nell'URL con la codifica percento: curl -T tagliava al # e i
+      nove pennelli sono finiti uno sopra l'altro come "Dieterle/8B_Pencil"
+      sul server (8B_Pencil%231.myb 404, 8B_Pencil 200); verifica.sh e
+      netupdate chiedevano lo stesso nome tagliato (un altro file) o con il
+      % nudo (400). FATTO: exagonx/comune.sh url_di (pubblica.sh carica,
+      verifica.sh controlla), netupdate 0.063 url_codifica (CODA_MAX, i
+      buffer degli indirizzi a 3 volte). DA FARE: ripubblicare (32 col
+      -ritenta, poi 64), poi togliere dal server il file spurio
+      Dieterle/8B_Pencil (chiedere all'utente).
+      ANCHE: tools/solo_ascii.py (make verifica-ascii) salta ogni clone di
+      tools/cloni.txt, .git/, thunderbird-main/, librsvg/, terze_browser/:
+      gtk3/ e gtk4/ fermavano `make` sulle virgolette tipografiche.
+      ! .git/objects/7e/file/ (1,6 GB, 29/11 14:14): un albero netinst intero
+      dentro .git, uscito da uno script partito nella cartella sbagliata.
+      Da cancellare solo col si' dell'utente.
+      CHIUSA (notte 8-9/12): ripubblicato con repo-update -tutti; a 64 bit
+      i 20 nomi con # % e spazi tutti a posto, a 32 bit 9 pennelli "#1"
+      ancora 404 - il controllo delle dimensioni di pubblica.sh faceva la
+      HEAD col nome NON codificato, curl tagliava al # e "8B_Pencil" (lo
+      spurio, stessa misura) rispondeva 200: ora la HEAD usa url_di.
+      Ricaricati con repo-update -32 -ritenta (9 uguali), poi tolti dal
+      server a 32 bit i 9 spuri Dieterle/<nome> (non dichiarati da nessun
+      elenco; a 64 non c'erano). E xargs -r nello stesso controllo: senza
+      niente da chiedere faceva una HEAD della radice e caricava un nome
+      vuoto ("curl: (3) Uploading to a URL without a filename").
+
+  171. I TEMI DI ICONE PER GTK (8/12/2026, glade-previewer sulla .253: "Could
+      not find the icon 'system-help-symbolic'. The 'hicolor' theme was not
+      found either"; l'utente: "e' un errore simile che accade anche in
+      ambiente Linux ma non ho mai capito perche' non fosse stato fixato" -
+      su Linux i temi sono pacchetti "consigliati", GTK lascia il compito
+      alla distribuzione; qui la distribuzione siamo noi). DA FARE:
+      hicolor-icon-theme (index.theme e cartelle) nel sistema base con GTK;
+      adwaita-icon-theme, ultima versione, pacchetto voluto da gtk3 e gtk4;
+      gtk-update-icon-cache su tutti e due all'installazione; prova.sh di
+      gtk3, gtk4 e glade: nessun "Could not find the icon". Le -symbolic
+      sono SVG: a 64 bit librsvg c'e' (D37), controllare che gdk-pixbuf ne
+      registri il caricatore (bullet-symbolic.svg non si carica); a 32 bit
+      aspetta Rust (voce 159).
+      FATTO (notte 8-9/12): tools/hicolor-icon-theme-exos (0.18, solo
+      index.theme: le cartelle vuote non viaggiano e GTK salta quelle che
+      mancano) e tools/adwaita-icon-theme-exos (51.0, l'ultima; 777 file,
+      3,5 MB: senza i cursori X11, i collegamenti fatti copie,
+      icon-theme.cache fatta con gtk-update-icon-cache del host come
+      gschemas.compiled), pacchetti [icone-hicolor] e [icone-adwaita] PRIMA
+      di [gtk3] nel catalogo (vince il primo "solo"), gtk3 e gtk4 vogliono
+      icone-adwaita; su-cd.sh li porta. librsvg: il caricatore di
+      gdk-pixbuf (il crate pixbufloader-svg; io-svg.c accanto e' morto) in
+      lib/gdk-pixbuf-2.0/2.10.0/loaders con la sua loaders.cache scritta a
+      mano (le righe di gdk-pixbuf-query-loaders, uguali a quelle di
+      Debian), nel pacchetto [librsvg]. gdk-pixbuf legge la cache e poi
+      aggiunge i caricatori interni (PNG, JPEG, GIF, TIFF).
+      ! Nella prova un PNG diceva "Unrecognized image file format": il
+      formato lo riconosce GIO col database MIME (GDK_PIXBUF_USE_GIO_MIME) e
+      XDG_DATA_DIRS=/disk/share nascondeva /exos/share/mime. Sulla macchina
+      c'e' (shared-mime-info, gruppo glib); le prove ora lo copiano.
+      GTK 4.24 disegna gli SVG da se' (gtk/svg): niente librsvg nemmeno a
+      32 bit. GTK 3 a 32 bit: le -symbolic arrivano dalle .symbolic.png
+      dentro libgtk-3; gli SVG veri del tema aspettano Rust (voce 159).
+      PROVATO: tools/gtk3-exos/prova.sh 13/13 a 64 (un PNG e una -symbolic
+      SVG di Adwaita da 16 px, nessun "Could not find the icon") e 12/12 a
+      32. DOMANDA D38: chi porta [librsvg] installando gtk3 a 64 bit.
+
+  170. UN FILE D'AMBIENTE PER TUTTI GLI UTENTI (l'utente, 7/12/2026: "non si
+      puo' creare l'environment variable nel file di configurazione di
+      ex_os quello che carica all'avvio di ogni utente ?" - Glade dal menu
+      non aveva le variabili che gli servivano). Risposta: si'. DA FARE:
+      un file di sistema (come /etc/environment) letto a ogni accesso, dal
+      login della console, da telnetd/sshd e da accesso (la scrivania), e
+      da li' passato a pm e ai programmi del menu; poi il file
+      dell'utente sopra. Le righe NOME=valore, senza esecuzione di comandi.
+      FATTO (notte 8-9/12): lib/include/exos_ambiente.h - /boot/ambiente.cfg
+      (di root, per tutti) poi ~/.ambiente (vince); NOME=valore, # commenti,
+      "export " ammesso, virgolette tolte, '...' letterale, $NOME e ${NOME}
+      espansi, niente $(...) (resta testo), righe sbagliate saltate, CR LF
+      ammessi, nessun tetto alla lunghezza di un valore (si misura, poi si
+      alloca). Il file dell'utente lo legge root: solo un file regolare suo,
+      non un collegamento (lstat e poi fstat sul file aperto). login 0.010
+      (console, telnetd e sshd passano da login) e accesso 0.005 (pm e cio'
+      che parte dal menu). /boot/ambiente.cfg NON e' nei pacchetti: lo
+      scrive l'amministratore. help [ambiente]; verifica sistema.sh: login
+      prima della 0.010.
+      ! login sta anche nel rdboot (/rdboot/bin/login, quello che il kernel
+      lancia): la prima prova passo' sulla scrivania e falli' alla console.
+      Il login nuovo e' 13 KB piu' grande (statico): il dischetto a 32 bit
+      ha ancora 33 KB liberi.
+      PROVATO: tools/prova_ambiente.sh 32 e 64, 12/12 (scrivania: il Terminale
+      del menu ha le variabili, ~/.ambiente vince, $PATH espanso, '...' e
+      $(...) restano testo; console: ~/.ambiente collegato a un file 0600
+      di root NON letto). La prova rimette nel rdboot del disco il login
+      nuovo negli STESSI blocchi (Stage 2 lo legge dalla mappa dei settori)
+      e per farcelo stare toglie fdprova, stack e testo da quella copia.
+
   169. L'ARRESTO CHIEDE CONFERMA E PENSA AI FILE APERTI (l'utente, 7/12/2026,
       spegnendo la .253 con Glade aperto: "l'arresto se trova applicazioni
       utente attive con file aperti deve chiedere se deve procedere al
@@ -10849,6 +11083,24 @@ tools/netinst/velocita tolto da netinst.
       finestra li elenca e chiede "Chiudi i programmi e spegni" (ognuno
       chiede da se' "salvare?", com'e' successo) / Annulla; senza programmi
       aperti il conto alla rovescia di 3 s con Annulla e "Spegni ora".
+      FATTO (8/12): pm, la finestra di conferma per Spegni, Riavvia ed Esci
+      (conferma(): conto alla rovescia di 3 s, Invio/Esc, "Spegni ora" e
+      Annulla; con programmi aperti l'elenco, niente partenza da sola,
+      "Chiudi i programmi e spegni"; un programma che si apre durante il
+      conto lo ferma); shutdown 0.002 (3 s a un terminale, Invio/Esc/n/
+      Ctrl+C, -f, gli script senza domanda; ISIG spento: Ctrl+C e' un byte e
+      il terminale torna a posto); la shell manda reboot/halt/poweroff/
+      shutdown a /bin quando c'e' (gli interni restano per la shell di
+      ripristino); a 64 bit tools/costruisci-utente64.sh fa le copie
+      poweroff/reboot/halt (mancavano: reboot era quello interno, subito);
+      help shutdown; verifica sistema.sh: shutdown 0.001. PROVATO:
+      tools/prova_arresto.sh 32 e 64, 10 su 10 (console: Esc e n annullano;
+      scrivania: Esc annulla, con Prova font aperto l'elenco e Annulla, Esci
+      chiude Prova font e la scrivania, al secondo avvio Spegni non toccato
+      si spegne da solo). ! Nelle prove: ogni comando di qemu_drive finisce
+      con 2 s di drain, un tasto "dopo" arrivava a conto finito e sembrava
+      un guasto di kbd.drv (non lo era: misurato, il KBC era vuoto).
+      DA FARE: sulla .253.
 
   168. LE FINESTRE GTK COME FINESTRE DI EXWIN (l'utente, 7/12/2026: "gtk4-demo
       sembra una finestra della shell con all'interno una finestra gtk, e'
@@ -14031,6 +14283,19 @@ tools/netinst/velocita tolto da netinst.
       SCELTE DELL'UTENTE (3/12/2026, domande-per-domani.txt): D11 l'utente: "sembra che il problema sia stato
       risolto tramite altre modifiche, selezione e click funzionano, ma se puoi
       controllare e' meglio": si misura in QEMU.
+      MISURATA (9/12/2026, notte): tools/prova_scrivania_tempi.sh 32/64, 3 su 3
+      a 32 e a 64 bit - un clic accende nota.txt, un doppio clic apre
+      l'editor (un .lnk) e il file manager (l'unita') entro la prima foto,
+      0,4 s dopo il primo clic (i clic e 40 foto in una raffica sola del
+      monitor, un decimo di secondo l'una). La lentezza non c'e' piu': pm
+      non si tocca. TROVATO STRADA FACENDO (tools/prova_desktop.sh): la
+      scrivania non mostrava un quinto montaggio (/disk dopo /, /rdboot,
+      /proc, /tmp) - il kernel da' al piu' 4 montaggi per chiamata e pm
+      prendeva la risposta corta per la fine; ora mountinfo() della libc
+      chiede finche' ha quanti richiesti (anche toolinst e hwconfig ne
+      vedevano 4 su 16). prova_desktop.sh 8 su 8 a 32.
+      RESTA (non cominciato, nessuna lentezza a spingerlo): filemgr con vista
+      a icone, trascinare fra cartelle e scrivania (voce 145).
 
   107. IL NUOVO NETUPDATE: UN ARCHIVIO NUOVO, PER APPLICAZIONE (l'utente, 20/11
       mattina: "netupdate non leggera' piu il vecchio archivio ma ne cerchera'
@@ -14806,6 +15071,59 @@ tools/netinst/velocita tolto da netinst.
       scrive nella catena, ma il suo driver trova "rete0" preso ed esce.
       SCELTE DELL'UTENTE (3/12/2026, domande-per-domani.txt): D16 si comincia nell'ordine della voce, in QEMU con
       due ne2k e una e1000; DHCP su tutte le schede col cavo.
+      PASSO 1 FATTO (9/12/2026 notte): ne2k 0.007, e1000 0.008, pcnet 0.007,
+      rtl8169 0.008, nforce 0.019, sis900 0.023 - il driver trova TUTTE le
+      schede del suo modello (la ricerca sul bus senza il tetto di 16), guida
+      la prima e, registrato il suo nome, lancia una copia di se' per ogni
+      altra (-scheda K), aspettando che ognuna prenda il nome prima della
+      successiva: rete0, rete1... nell'ordine del bus. Nome = primo reteN
+      libero (prima avevo provato il posto sul bus: una scheda sola dietro un
+      altro modello diventava rete1 e ip.drv, che aspetta rete0, restava
+      senza rete). drivers/net/net_anelli.h: net_registra, net_altre_schede,
+      net_scheda_servita (chiede NetStato a ogni reteN vivo e confronta bus e
+      slot, una ISA le porte) al posto di net_gia_servito. TROVATI: (1) i
+      driver rispondevano -EINVAL anche a una RISPOSTA: la copia chiedeva
+      NET_MSG_INFO al padre (fermo ad aspettarla), la risposta tardiva
+      arrivava alla copia gia' in servizio, che rispondeva -EINVAL, e i due
+      si rimbalzavano il messaggio per sempre - l'avvio si fermava in dhcp;
+      ora nessun driver risponde a un tipo >= 128, e la copia non chiede al
+      padre; (2) e1000, rtl8169 e nforce lasciavano non letta la risposta a
+      PCI_MSG_ABILITA e la domanda dopo la prendeva per sua: la ricerca
+      finiva alla prima scheda. Provato in QEMU a 32 e 64 bit: due ne2k + una
+      e1000 (rete0 e rete1 le ne2k, rete2 la e1000 lanciata a mano), due
+      e1000 + una ne2k (rete0/rete1 padre e copia, rete2 la ne2k); un
+      secondo ne2k.drv vede la scheda guidata ed esce; dhcp su rete0 come
+      prima. netdetect -c carica ancora UN driver e ip.drv usa solo rete0:
+      e' il passo 2, poi netdetect carica tutti i driver.
+      PASSI 2 E 3 FATTI (9/12/2026 notte): ip.drv 0.031 - una tabella di
+      interfacce che cresce (nome, pid, MAC, indirizzo, ARP), una "corrente"
+      con i nomi di prima (g_cfg, g_mac, g_pid_rete, g_arp sono macro): un
+      frame rende corrente la sua scheda, cio' che esce la sceglie dalla
+      destinazione (if_per: la rete che la contiene, se no la prima con un
+      gateway - un solo gateway predefinito); le schede nuove (rete1...) le
+      trova da solo ogni 2 s, anche un driver ripartito. Messaggi nuovi:
+      IP_MSG_INTERFACCE (l'elenco, a pagine), IP_MSG_CONFIG_IF,
+      IP_MSG_UDP_APRI_IF (una porta legata a una scheda: la stessa porta una
+      volta per scheda). IP_MSG_CONFIG resta l'interfaccia 0, IP_MSG_STATO
+      dice la predefinita. dhcp 0.005: senza opzioni rete0 come prima e una
+      copia `dhcp -i reteN` in sottofondo per ogni altra (risposta D16:
+      DHCP su tutte); la porta 68 legata alla sua scheda (non legata si
+      scontrava con le copie: EADDRINUSE). ipcfg 0.009: elenca le schede,
+      -s SCHEDA. netdetect 0.003: -c carica prima il driver della scheda col
+      cavo (rete0), poi quello di ogni altro modello (aspettando il nome di
+      ognuno); l'elenco senza il tetto di 8. help netdetect/ipcfg/dhcp;
+      sistema.sh: ip.drv prima della 0.031. PROVATO in QEMU a 32 e 64 bit:
+      tre schede su tre reti (10.0.2, 10.0.3, 10.0.4): tre DHCP, ipcfg le
+      elenca, il ping a ciascun gateway 4 su 4 dalla sua scheda.
+      PASSO 4 FATTO: hwconfig 0.012 conta i modelli di scheda con un driver
+      (la ricerca senza il tetto di 16); con uno solo scrive "DRIVER &" come
+      prima, con piu' di uno scrive `netdetect -c` in avvio.sh (driver
+      partiti insieme con & si prenderebbero rete0 e rete1 in ordine diverso
+      a ogni avvio). Provato: CD con due ne2k e una e1000, `hwconfig /disk`
+      ha scritto "# 2 modelli di scheda ... netdetect -c". Regressione con
+      una scheda: tools/prova_telnet_client.sh 63 su 63 a 32 e 64 bit.
+      RESTA: la prova sul .253 (una scheda nforce: nessun cambiamento
+      atteso) - domanda D41.
 
   100. I NIPOTI DI UNA SESSIONE TELNET RESTANO VIVI (17/11, sul .253): chiusa
       la connessione di dmesg-pc.py, telnetd ferma la sua shell ma dmesg -segui,

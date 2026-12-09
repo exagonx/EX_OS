@@ -41,6 +41,7 @@
 extern "C" {
 #endif
 size_t strnlen(const char *s, size_t n);
+char  *strsep(char **s, const char *sep);       /* D29 */
 #ifdef __cplusplus
 }
 #endif

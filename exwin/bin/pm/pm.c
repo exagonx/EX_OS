@@ -1036,6 +1036,128 @@ static void arresta(int cosa)
     ex_set_timer(g_arr, 1000);
 }
 
+/* =============================================================================
+ * ASKED FIRST (voce 169, the user, 7 December 2026: "comunque e' necessaria
+ * una conferma e almeno 3 secondi di attesa con un tasto annulla")
+ *
+ * Spegni, Riavvia and Esci no longer start at the click. With no program of
+ * the user open: "Spegnimento tra 3 secondi..." counting down, Annulla and
+ * "Spegni ora" (Invio / Esc); untouched, it goes by itself (the user's
+ * choice: a countdown, not a second click). With programs open, they are
+ * listed and nothing starts by itself: "Chiudi i programmi e spegni" sends
+ * them the close of their X button, and each one asks "save?" itself (Glade
+ * did, 7 December) - then arresta() waits for them as before.
+ *
+ * ! NOT "FILES OPEN": the kernel cannot tell (/proc/PID/fd has no path) and
+ * it would not help - an editor does not keep its file open; only the
+ * program knows what is unsaved, so the program is asked.
+ * ============================================================================= */
+#define CONF_W        460
+#define CONF_H        150
+#define CONF_SECONDI  3
+#define CONF_ESCI     (-2)          /* the session, not the machine */
+#define ID_CONF_VAI   122
+#define ID_CONF_NO    123
+
+static ExWindow g_conf = 0, g_conf_testo = 0;
+static int      g_conf_cosa  = -1;  /* EXOS_RB_* or CONF_ESCI, -1 = none */
+static int      g_conf_conto = 0;   /* seconds left; 0 = programs open, wait */
+
+static void conf_fine(void)
+{
+    if (g_conf) ex_destroy(g_conf);
+    g_conf = g_conf_testo = 0;
+    g_conf_cosa = -1;
+}
+
+static void conf_vai(void)
+{
+    int cosa = g_conf_cosa;
+
+    conf_fine();
+    if (cosa == CONF_ESCI) {
+        log_seriale("pm: spegnimento della scrivania chiesto dal menu");
+        ex_shutdown_desktop();
+    } else if (cosa >= 0) arresta(cosa);
+}
+
+static void conf_dico(void)
+{
+    char        t[320], nomi[160];
+    const char *cosa = g_conf_cosa == EXOS_RB_RESTART ? "Riavvio"
+                     : g_conf_cosa == CONF_ESCI ? "Uscita dalla sessione" : "Spegnimento";
+
+    if (!g_conf) return;
+    if (g_conf_conto > 0)
+        snprintf(t, sizeof(t), "%s tra %d second%s...\n\nInvio per subito, Esc per annullare.",
+                 cosa, g_conf_conto, g_conf_conto == 1 ? "o" : "i");
+    else {
+        (void)arr_restano(nomi, sizeof(nomi));
+        snprintf(t, sizeof(t), "Programmi aperti: %s.\n\nVerranno chiusi: ognuno chiede se "
+                 "salvare le modifiche.", nomi);
+    }
+    ex_set_text(g_conf_testo, t);
+    ex_default_proc(g_conf, EXM_PAINT, 0, 0);
+    ex_update(g_conf);
+}
+
+static long conf_proc(ExWindow f, unsigned int msg, unsigned int wp, long lp)
+{
+    if (msg == EXM_TIMER) {
+        char nomi[160];
+
+        if (g_conf_conto <= 0) return 0;
+        /* a program opened during the countdown: no longer by itself */
+        if (arr_restano(nomi, sizeof(nomi)) > 0) g_conf_conto = 0;
+        else if (--g_conf_conto == 0) { conf_vai(); return 0; }
+        conf_dico();
+        return 0;
+    }
+    if ((msg == EXM_COMMAND && wp == ID_CONF_VAI) || (msg == EXM_KEY && ((wp & KBD_KEY_MASK) == '\r' || (wp & KBD_KEY_MASK) == '\n'))) {
+        conf_vai();
+        return 0;
+    }
+    if ((msg == EXM_COMMAND && wp == ID_CONF_NO) || (msg == EXM_KEY && (wp & KBD_KEY_MASK) == 27u) ||
+        msg == EXM_CLOSE) {
+        conf_fine();
+        log_seriale("pm: arresto annullato");
+        return 0;
+    }
+    return ex_default_proc(f, msg, wp, lp);
+}
+
+static void conferma(int cosa)
+{
+    char        nomi[160];
+    int         aperti;
+    const char *titolo = cosa == EXOS_RB_RESTART ? "Riavvio"
+                       : cosa == CONF_ESCI ? "Uscita" : "Spegnimento";
+    const char *vai;
+
+    if (g_conf || g_arr_cosa >= 0) return;          /* one at a time */
+    aperti = arr_restano(nomi, sizeof(nomi));
+    if (aperti)
+        vai = cosa == EXOS_RB_RESTART ? "Chiudi i programmi e riavvia"
+            : cosa == CONF_ESCI ? "Chiudi i programmi ed esci" : "Chiudi i programmi e spegni";
+    else
+        vai = cosa == EXOS_RB_RESTART ? "Riavvia ora" : cosa == CONF_ESCI ? "Esci ora" : "Spegni ora";
+
+    g_conf = ex_create("window", titolo, EX_CAPTION | EX_BORDER | EX_CLOSEBOX | EX_TOPMOST,
+                     ((int)g_sw - CONF_W) / 2, ((int)g_sh - CONF_H) / 2,
+                     CONF_W, CONF_H, 0, 0, conf_proc);
+    if (!g_conf) return;    /* no window, no question: nothing happens */
+    g_conf_cosa  = cosa;
+    g_conf_conto = aperti ? 0 : CONF_SECONDI;
+    g_conf_testo = ex_create("label", "", EX_CHILD, 16, 16, CONF_W - 32, 64, g_conf, 0, 0);
+    ex_create("button", vai, EX_CHILD, CONF_W - 380, CONF_H - 40, 240, 28, g_conf, ID_CONF_VAI, 0);
+    ex_create("button", "Annulla", EX_CHILD, CONF_W - 130, CONF_H - 40, 114, 28, g_conf, ID_CONF_NO, 0);
+    conf_dico();
+    ex_set_timer(g_conf, 1000);
+    log_seriale(cosa == EXOS_RB_RESTART ? "pm: riavvio chiesto, attendo conferma"
+              : cosa == CONF_ESCI ? "pm: uscita chiesta, attendo conferma"
+              : "pm: spegnimento chiesto, attendo conferma");
+}
+
 /* ! THE MENU'S ICONS ARE A CHOICE (pm 0.028, voce 80, the user, 7 November
  * 2026): «in a certain context» the plain list is right, so a checkbox in
  * Impostazioni > Scrivania turns them off; ON by default, a fresh install
@@ -2458,11 +2580,7 @@ static long menu_proc(ExWindow f, unsigned int msg, unsigned int wp, long lp)
          * vorrebbe dire sparire prima di aver ricevuto il messaggio che si e'
          * appena chiesto di ricevere.
          * ================================================================= */
-        if (wp == ID_ESCI) {
-            log_seriale("pm: spegnimento della scrivania chiesto dal menu");
-            ex_shutdown_desktop();
-            return 0;
-        }
+        if (wp == ID_ESCI) { conferma(CONF_ESCI); return 0; }      /* voce 169 */
 
         /* =================================================================
          * ! RIAVVIA E' «ESCI» PIU' UNA COSA, E L'ORDINE E' TUTTO.
@@ -2489,13 +2607,13 @@ static long menu_proc(ExWindow f, unsigned int msg, unsigned int wp, long lp)
         /* ! SINCE 26 SEPTEMBER 2026 THE GRAPHICS STAYS ON UNTIL THE END: see
          * arresta(). What is written above about «Esci» first and reboot
          * after was the reason the reboot scrolled text (@GRAFICA-MODALE). */
-        if (wp == ID_RIAVVIA) { arresta(EXOS_RB_RESTART); return 0; }
+        if (wp == ID_RIAVVIA) { conferma(EXOS_RB_RESTART); return 0; }
 
         /* ! SPEGNERE SINCRONIZZA I DISCHI, e lo fa il kernel: qui si chiede e
          * basta. Se rende, vuol dire che ha rifiutato — e allora si dice,
          * invece di lasciare una scrivania che sembra aver ignorato il
          * comando. */
-        if (wp == ID_SPEGNI) { arresta(EXOS_RB_POWEROFF); return 0; }
+        if (wp == ID_SPEGNI) { conferma(EXOS_RB_POWEROFF); return 0; }
 
         if (wp == ID_REGISTRO) { registro_apri(); return 0; }
 

@@ -1,0 +1,11 @@
+--- a/netwerk/build/components.conf
++++ b/netwerk/build/components.conf
+@@ -874,7 +874,7 @@
+         'headers': ['/netwerk/system/android/nsAndroidNetworkLinkService.h'],
+         'init_method': 'Init',
+     }
+-elif buildconfig.substs['OS_ARCH'] == 'Linux':
++elif buildconfig.substs['OS_ARCH'] in ('Linux', 'EXOS'):
+     link_service = {
+         'type': 'nsNetworkLinkService',
+         'headers': ['/netwerk/system/linux/nsNetworkLinkService.h'],

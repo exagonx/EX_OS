@@ -71,7 +71,7 @@
 #include "rete.h"
 
 /* +0.001 a ogni modifica: `netdetect -version` la stampa. Vedi EX_VERSIONE in libc.h. */
-EX_VERSIONE("netdetect", "0.002");
+EX_VERSIONE("netdetect", "0.003");   /* 0.003: -c loads every model (voce 101) */
 
 /* -----------------------------------------------------------------------------
  * ! LA TABELLA DEI MODELLI NON STA PIU' QUI, dal 24 agosto 2026: sta in
@@ -228,6 +228,42 @@ static int carica(const char *driver)
     return 0;
 }
 
+/* (voce 101) how many card services are alive: rete0, rete1... (holes up to
+ * 16: a driver that died leaves one) */
+static int conta_reti(void)
+{
+    int n, buchi = 0, vive = 0;
+
+    for (n = 0; buchi < 16; n++) {
+        char nome[16];
+
+        snprintf(nome, sizeof(nome), "rete%d", n);
+        if (ipc_lookup(nome) > 0) { vive++; buchi = 0; }
+        else buchi++;
+    }
+    return vive;
+}
+
+/* (voce 101) another model's driver, after the first: it takes the next
+ * free reteN (and starts its own copies for its other cards). Waited for
+ * until one more card service shows, or it exits, so the names keep the
+ * order the drivers were started in. */
+static void carica_anche(const char *driver)
+{
+    const char *vero = dove_sta(driver);
+    char *const argv[] = { (char *)vero, NULL };
+    int   prima = conta_reti(), pid, t, st;
+
+    if (vero == NULL) return;
+    pid = spawn(vero, argv);
+    if (pid < 0) { printf("netdetect: impossibile avviare %s (%d)\n", vero, pid); return; }
+    for (t = 0; t < ATTESA_AVVIO_MS; t += PASSO_MS) {
+        if (conta_reti() > prima) { printf("%s attivo.\n", driver); return; }
+        if (waitpid(pid, &st, WNOHANG) == pid) return;      /* it said why */
+        usleep(PASSO_MS * 1000);
+    }
+}
+
 /* Il cavo c'e'? Lo si chiede al driver, con la sua opzione -l, che guarda il
  * link ed esce senza mettersi in servizio. 1 si', 0 no, -1 non si sa: solo i
  * driver di questo elenco la conoscono, e a uno che non la conosce non si
@@ -300,7 +336,8 @@ int main(int argc, char **argv)
     int            pid_pci, esito, gestibili = 0, carica_dopo = 0;
     const char    *da_caricare = NULL, *voluta = NULL;
     int            scelta_forte = 0;    /* 1 = aggiunta, 2 = chiesta per nome */
-    const char    *candidate[8];
+    const char   **candidate = NULL;   /* grows: no ceiling on cards */
+    int            cand_posti = 0;
     int            n_cand = 0;
 
     if (argc > 1 && strcmp(argv[1], "-t") == 0) { stampa_tabella(); return 0; }
@@ -359,7 +396,13 @@ int main(int argc, char **argv)
                     int forza = (voluta && strstr(s->driver, voluta)) ? 2
                               : (d.bus != 0) ? 1 : 0;
 
-                    if (n_cand < 8) candidate[n_cand++] = s->driver;
+                    if (n_cand == cand_posti) {
+                        int          np = cand_posti ? cand_posti * 2 : 8;
+                        const char **nv = (const char **)realloc((void *)candidate, (unsigned int)np * sizeof(*nv));
+
+                        if (nv) { candidate = nv; cand_posti = np; }
+                    }
+                    if (n_cand < cand_posti) candidate[n_cand++] = s->driver;
                     if (da_caricare == NULL || forza > scelta_forte) {
                         da_caricare  = s->driver;
                         scelta_forte = forza;
@@ -401,7 +444,22 @@ int main(int argc, char **argv)
                 }
             }
         }
-        return carica(da_caricare);
+        /* (voce 101, D16) every card works: the chosen driver first - its
+         * card is rete0, where the boot's dhcp goes - then each other model
+         * found. Each driver drives all the cards of its model itself. Asked
+         * for by name (-c X): that one only, as before. */
+        if (carica(da_caricare) != 0) return 1;
+        if (scelta_forte < 2) {
+            int k, j;
+
+            for (k = 0; k < n_cand; k++) {
+                if (strcmp(candidate[k], da_caricare) == 0) continue;
+                for (j = 0; j < k; j++) if (strcmp(candidate[j], candidate[k]) == 0) break;
+                if (j < k) continue;                  /* that model already */
+                carica_anche(candidate[k]);
+            }
+        }
+        return 0;
     }
 
     return (gestibili > 0) ? 0 : 1;

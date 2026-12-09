@@ -241,6 +241,12 @@ for n in $QUALI; do
         fi
     fi
     if [ $ok -eq 1 ]; then bene=$((bene + 1)); else male="$male $n"; rm -f "$BIND/$n"; fi
+    # shutdown takes what to do from its name, as the 32-bit Makefile's
+    # copies: without them the shell's built-in reboot went at once
+    # (voce 169: the 3 s to cancel are /bin/shutdown's)
+    if [ "$n" = shutdown ] && [ $ok -eq 1 ]; then
+        for c in poweroff reboot halt; do cp "$BIND/shutdown" "$BIND/$c"; done
+    fi
 done
 echo "comandi: $bene costruiti in $BIND"
 [ -z "$male" ] || echo "  NON costruiti:$male   (registri in $REG/)"

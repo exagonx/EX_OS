@@ -43,6 +43,8 @@
 #include "libc.h"
 #include "net_proto.h"
 
+int getppid(void);       /* unistd.h; drivers include libc.h only */
+
 /* The queue may hold this many rings of frames (see above). */
 #define NET_CODA_PER_ANELLO  4u
 #define NET_CODA_INIZIO      64
@@ -221,6 +223,66 @@ static inline void net_coda_togli(NetCoda *c)
 }
 
 /* =============================================================================
+ * EVERY CARD OF THE MODEL, ONE PROCESS EACH (9 December 2026, voce 101)
+ *
+ * The user: "se 3 schede sono uguali il driver le deve riconoscere tutte e 3
+ * e renderle operative". The driver started by avvio.sh finds all the cards
+ * of its model, drives the first and starts one copy of itself for each of
+ * the others (-scheda K): one card, one process, one IRQ, one mailbox, as
+ * before - nothing inside a driver had to learn about a second card.
+ *
+ * ! THE FIRST FREE NAME, AND THE COPIES ONLY AFTER: the first process takes
+ * rete0 as it always did, then starts the copies one at a time and waits
+ * for each to take its name - so the cards of a model get rete0, rete1...
+ * in bus order. A name from the bus place instead (tried first) gave the
+ * only card of a machine "rete1" when another model sat before it on the
+ * bus, and ip.drv, netdetect and the rest wait for rete0: no network.
+ * ============================================================================= */
+#define NET_NOME_MAX     16
+#define NET_ATTESA_COPIA 20000   /* ms: a real card negotiating its link */
+
+/* Registers this process as the first free reteN; 0 and the name, or <0. */
+static inline int net_registra(char *nome)
+{
+    int n, rc;
+
+    for (n = 0; ; n++) {
+        snprintf(nome, NET_NOME_MAX, "rete%d", n);
+        rc = ipc_register(nome);
+        if (rc != -EEXIST) return rc;
+    }
+}
+
+/* 1 if pid holds some reteN (holes up to NET_BUCHI, see below) */
+static inline int net_ha_nome(int pid);
+
+/* The copies for cards 1 .. quante-1, after this process has its name. */
+static inline void net_altre_schede(const char *drv, const char *percorso, int quante)
+{
+    int k;
+
+    for (k = 1; k < quante; k++) {
+        char  num[12];
+        char *av[4];
+        int   pid, t, st;
+
+        snprintf(num, sizeof(num), "%d", k);
+        av[0] = (char *)percorso; av[1] = (char *)"-scheda"; av[2] = num; av[3] = 0;
+        pid = spawn(percorso, av);
+        if (pid < 0) {
+            printf("%s: la copia per la scheda %d non parte (%d)\n", drv, k, pid);
+            continue;
+        }
+        /* its name before the next one starts: the order is the bus's */
+        for (t = 0; t < NET_ATTESA_COPIA; t += 50) {
+            if (net_ha_nome(pid)) break;
+            if (waitpid(pid, &st, WNOHANG) == pid) break;   /* it said why */
+            usleep(50000);
+        }
+    }
+}
+
+/* =============================================================================
  * A SECOND DRIVER MUST NOT TOUCH A CARD ALREADY DRIVEN (30/11/2026, voce 133)
  *
  * ioport_bind and mmio_map are not exclusive. A second e1000.drv (netdetect
@@ -230,13 +292,68 @@ static inline void net_coda_togli(NetCoda *c)
  * memory given back to the kernel, and the running driver received nothing
  * more. Called right before the first step that changes the card; the
  * read-only modes (-i, -l, registers) stay usable alongside.
+ *
+ * ! WITH MANY CARDS (voce 101) "rete0 exists" no longer says "my card is
+ * driven": every live reteN is asked its NetStato and the card is told by
+ * its PCI place (bus, slot), an ISA card by its ports. NET_BUCHI names
+ * missing in a row end the search: a driver that died leaves a hole, it does
+ * not cap how many cards there are.
  * ============================================================================= */
-static inline int net_gia_servito(const char *drv)
+#define NET_BUCHI  16
+
+static inline int net_ha_nome(int pid)
 {
-    if (ipc_lookup(NET_SERVIZIO_0) < 0) return 0;
-    printf("%s: il servizio '%s' c'e' gia': un altro driver guida la scheda,\n"
-           "       esco senza toccarla.\n", drv, NET_SERVIZIO_0);
-    return 1;
+    int n, buchi = 0;
+
+    for (n = 0; buchi < NET_BUCHI; n++) {
+        char nome[NET_NOME_MAX];
+        int  p;
+
+        snprintf(nome, sizeof(nome), "rete%d", n);
+        p = ipc_lookup(nome);
+        if (p < 0) { buchi++; continue; }
+        buchi = 0;
+        if (p == pid) return 1;
+    }
+    return 0;
+}
+
+static inline int net_scheda_servita(const char *drv, unsigned int bus,
+                                     unsigned int slot, unsigned int base)
+{
+    int n, buchi = 0, io = getpid(), padre = getppid();
+
+    for (n = 0; buchi < NET_BUCHI; n++) {
+        char          nome[NET_NOME_MAX];
+        unsigned char buf[IPC_MSG_MAX_DATA];
+        IpcMessage    meta;
+        NetStato      st;
+        int           pid, t;
+
+        snprintf(nome, sizeof(nome), "rete%d", n);
+        pid = ipc_lookup(nome);
+        if (pid < 0) { buchi++; continue; }
+        buchi = 0;
+        /* not myself, nor the first process that started this copy: it
+         * drives another card and is busy waiting for this one's name */
+        if (pid == io || pid == padre) continue;
+        memset(&meta, 0, sizeof(meta));
+        if (ipc_send((unsigned int)pid, NET_MSG_INFO, 0, 0) < 0) continue;
+        for (t = 0; t < 8; t++) {
+            if (ipc_recv_timeout(&meta, buf, sizeof(buf), 1000) < 0) break;
+            if ((int)meta.sender_pid == pid) break;
+        }
+        if ((int)meta.sender_pid != pid || meta.tipo != NET_MSG_STATO ||
+            meta.len < sizeof(st)) continue;
+        memcpy(&st, buf, sizeof(st));
+        if (bus != 0xFFFFFFFFu ? (st.bus == bus && st.slot == slot)
+                               : (st.bus == 0xFFFFFFFFu && st.porta_base == base)) {
+            printf("%s: la scheda e' gia' guidata ('%s'): esco senza toccarla.\n",
+                   drv, nome);
+            return 1;
+        }
+    }
+    return 0;
 }
 
 #endif /* NET_ANELLI_H */

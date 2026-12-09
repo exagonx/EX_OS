@@ -10,6 +10,7 @@
  * ============================================================================= */
 
 #include "kernel.h"
+#include "filemap.h"     /* fm_periodica (0.388) */
 #include "idt.h"
 #include "syscall.h"
 #include "extaskbar_abi.h"
@@ -168,6 +169,8 @@ void syscall_handler(InterruptFrame *frame)
     /* voce 6: a thread whose group is ending finishes in bkl_esci, a few
      * instructions from here; not as a fault, and with no signal. */
     if (proc_get_current() != NULL && proc_get_current()->da_finire) return;
+
+    fm_periodica();     /* 0.388: the shared mappings' pages, every 30 s */
 
     if (proc_interrotto()) {
         Process *p = proc_get_current();
@@ -373,6 +376,9 @@ void syscall_init(void)
     syscall_table[SYS_TRACCIA]        = sys_traccia;        /* 0.382 */
     syscall_table[SYS_COLLEGAMENTO]   = sys_collegamento;   /* 0.382 */
     syscall_table[SYS_EVENTFD]        = sys_eventfd;        /* 0.386 */
+    syscall_table[SYS_MSYNC]          = sys_msync_gruppo;   /* 0.388 */
+    syscall_table[SYS_TEMPO_CPU]      = sys_tempo_cpu;      /* 0.388 */
+    syscall_table[SYS_SCARTA]         = sys_scarta_gruppo;  /* 0.388 */
     syscall_table[SYS_CONSOLE_CTRLC]  = sys_console_ctrlc;
     syscall_table[SYS_CONSOLE_PRONTO] = sys_console_pronto;
 

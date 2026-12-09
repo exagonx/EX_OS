@@ -14,7 +14,7 @@
  * self/cwd; gcc self/exe; plus what a person or a monitor wants: a CPU counter
  * for each thread in task/<tid>/stat, meminfo, cpuinfo, stat, uptime, mounts.
  *
- *     /proc/{meminfo,cpuinfo,stat,uptime,mounts,version}
+ *     /proc/{meminfo,cpuinfo,stat,uptime,mounts,version,loadavg}
  *     /proc/self -> the caller's own group, /proc/<pid>/
  *     /proc/<pid>/{stat,status,cmdline,exe,cwd,limits,fd/N,task/<tid>/{stat,status}}
  *
@@ -99,7 +99,7 @@ static void voce(Usc *u, const char *a, uint64_t v, const char *b)
 /* --- the path ------------------------------------------------------------ */
 enum {
     Q_RADICE, Q_MEMINFO, Q_CPUINFO, Q_STAT, Q_UPTIME, Q_MOUNTS, Q_VERSION, Q_DISCO,
-    Q_INTERRUPTS, Q_PILE,
+    Q_INTERRUPTS, Q_PILE, Q_LOADAVG,
     Q_PID, Q_P_STAT, Q_P_STATUS, Q_P_CMDLINE, Q_P_EXE, Q_P_CWD, Q_P_LIMITS,
     Q_P_FD, Q_P_FD_N, Q_P_TASK, Q_T, Q_T_STAT, Q_T_STATUS, Q_T_SYSCALL, Q_T_WCHAN
 };
@@ -117,6 +117,7 @@ static const struct { const char *nome; int cosa; } g_cima[] = {
     { "disco", Q_DISCO },
     { "interrupts", Q_INTERRUPTS },
     { "pile", Q_PILE },
+    { "loadavg", Q_LOADAVG },
 };
 #define N_CIMA  (sizeof(g_cima) / sizeof(g_cima[0]))
 
@@ -444,6 +445,21 @@ static void f_uptime(Usc *u)
     voce(u, "", q, "."); voce(u, r < 10u ? "0" : "", r, "\n");
 }
 
+/* "0.52 0.58 0.59 2/123 4567": Linux's format (0.388) */
+static void f_loadavg(Usc *u)
+{
+    uint32_t c[3], pronti, tutti, ultimo, k;
+
+    sched_carico(c, &pronti, &tutti, &ultimo);
+    for (k = 0; k < 3; k++) {
+        uint32_t cent = ((c[k] & 2047u) * 100u + 1024u) >> 11, intero = c[k] >> 11;
+
+        if (cent >= 100u) { intero++; cent -= 100u; }
+        voce(u, "", intero, "."); voce(u, cent < 10u ? "0" : "", cent, " ");
+    }
+    voce(u, "", pronti, "/"); voce(u, "", tutti, " "); voce(u, "", ultimo, "\n");
+}
+
 static void f_mounts(Usc *u)
 {
     int i;
@@ -688,7 +704,7 @@ int procfs_stat(const char *interno, VfsStat *st)
     case Q_P_TASK:
     case Q_T:       st->is_dir = 1; st->modo = 0500; break;
     case Q_MEMINFO: case Q_CPUINFO: case Q_STAT: case Q_UPTIME:
-    case Q_INTERRUPTS: case Q_PILE:
+    case Q_INTERRUPTS: case Q_PILE: case Q_LOADAVG:
     case Q_MOUNTS:  case Q_VERSION: case Q_DISCO: st->is_dir = 0; st->modo = 0444; break;
     default:        st->is_dir = 0; st->modo = 0400; break;
     }
@@ -713,6 +729,7 @@ int procfs_read(const char *interno, void *buf, uint32_t size, uint32_t offset)
     case Q_DISCO:     f_disco(&u); break;
     case Q_INTERRUPTS: f_interrupts(&u); break;
     case Q_PILE:      f_pile(&u); break;
+    case Q_LOADAVG:   f_loadavg(&u); break;
     case Q_VERSION:   testo(&u, "EX-OS version " EXOS_VERSION "\n"); break;
     case Q_P_STAT:    f_p_stat(&u, d.p, 1); break;
     case Q_P_STATUS:  f_p_status(&u, d.p); break;

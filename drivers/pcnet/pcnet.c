@@ -112,7 +112,7 @@
 
 /* +0.001 a ogni modifica: `pcnet.drv -version` la stampa. Vedi
  * EX_VERSIONE in libc.h. */
-EX_VERSIONE("pcnet.drv", "0.006");
+EX_VERSIONE("pcnet.drv", "0.007");   /* 0.007: every PCnet of the bus, rete0..N (voce 101) */
 
 /* =============================================================================
  * Registri
@@ -199,6 +199,9 @@ static unsigned int g_rx_log = 0, g_tx_log = 0;
 static unsigned int  g_base = 0;
 static unsigned int  g_irq  = 0;
 static unsigned int  g_bus = 0xFFFFFFFF, g_slot = 0, g_funzione = 0;
+/* voce 101: this process's card of the model, how many there are */
+static int g_scheda = 0, g_quante = 0;
+static char g_servizio[NET_NOME_MAX];
 static char          g_modello[48] = "AMD PCnet-PCI";
 static unsigned char g_mac[6];
 
@@ -567,6 +570,7 @@ static int cerca_su_pci(void)
 {
     int pid = ipc_attendi(PCI_SERVIZIO, ATTESA_PCI_MS);
     unsigned int n;
+    int trovate = 0;
 
     if (pid <= 0) {
         printf("pcnet: il servizio '%s' non e' attivo.\n", PCI_SERVIZIO);
@@ -574,7 +578,8 @@ static int cerca_su_pci(void)
         return -1;
     }
 
-    for (n = 0; n < 16; n++) {
+    /* every Ethernet card on the bus: no ceiling, PCI_MSG_FINE ends it */
+    for (n = 0; ; n++) {
         PciRichiesta   r;
         PciDispositivo d;
         IpcMessage     meta;
@@ -609,6 +614,7 @@ static int cerca_su_pci(void)
             if (d.bar_io[i] && d.bar[i] != 0) {
                 PciAzione a;
 
+                if (trovate++ != g_scheda) break;     /* another process's */
                 g_base     = d.bar[i];
                 g_irq      = d.irq_linea;
                 g_bus      = d.bus;
@@ -631,11 +637,12 @@ static int cerca_su_pci(void)
                     if (ipc_recv_timeout(&meta, buf, sizeof(buf), 2000) < 0) break;
                     if ((int)meta.sender_pid == pid) break;
                 }
-                return 1;
+                break;
             }
         }
     }
-    return 0;
+    g_quante = trovate;
+    return g_scheda < trovate ? 1 : 0;
 }
 
 /* =============================================================================
@@ -731,6 +738,10 @@ static void servi(void)
         default: {
             NetEsito e;
 
+            /* ! never to an answer (voce 101): two drivers would answer
+             * each other's -EINVAL forever, and serve nobody else */
+            if (meta.tipo >= NET_MSG_STATO) break;
+
             e.codice = -EINVAL;
             ipc_send(meta.sender_pid, NET_MSG_ESITO, &e, sizeof(e));
             break;
@@ -754,6 +765,8 @@ static void uso(void)
     printf("  -l        sinonimo di -i, il nome di prima\n");
     printf("  -p PORTA  indirizzo I/O dichiarato a mano\n");
     printf("  -q IRQ    linea di interrupt dichiarata a mano\n");
+    printf("  -scheda K la K-esima PCnet del bus (da 0): il primo processo la\n");
+    printf("            lancia da solo per ogni altra scheda\n");
     printf("  -rx N / -tx N  descrittori di ricezione / invio, potenze di due (di\n");
     printf("            serie netrx e nettx di kernel.cfg, o dalla RAM)\n\n");
     printf("Senza argomenti cerca la scheda sul bus PCI, si registra come\n");
@@ -833,6 +846,8 @@ int main(int argc, char **argv)
         else if (strcmp(argv[i], "-l") == 0) solo_elenco = 1;
         else if (net_anelli_opzione(argc, argv, &i, &riga_rx, &riga_tx)) ;
         else if (strcmp(argv[i], "-h") == 0) { uso(); return 0; }
+        else if (strcmp(argv[i], "-scheda") == 0 && i + 1 < argc)
+            g_scheda = atoi(argv[++i]);
         else if (strcmp(argv[i], "-p") == 0 && i + 1 < argc)
             g_base = (unsigned int)strtoul(argv[++i], NULL, 0);
         else if (strcmp(argv[i], "-q") == 0 && i + 1 < argc)
@@ -855,18 +870,12 @@ int main(int argc, char **argv)
      * l'installatore metteva sul disco un driver per una scheda AMD che
      * quella macchina non ha. La domanda su cosa c'e' sul bus va fatta
      * al bus. */
-    if (!sonda) {
+    /* ! voce 101: a live rete0 no longer means "the card is driven" - there
+     * may be one per card; net_scheda_servita() below asks by bus place. */
+    if (!sonda && solo_elenco) {
         int altro = ipc_lookup(NET_SERVIZIO_0);
 
-        if (altro > 0) {
-            if (solo_elenco) return stato_dal_servizio(altro) == 0 ? 0 : 1;
-
-            printf("pcnet: il servizio '%s' e' gia' attivo (PID %d).\n",
-                   NET_SERVIZIO_0, altro);
-            printf("       Un secondo driver resetterebbe la scheda sotto al\n");
-            printf("       primo, e la rete si fermerebbe senza dire perche'.\n");
-            return 1;
-        }
+        if (altro > 0) return stato_dal_servizio(altro) == 0 ? 0 : 1;
     }
 
     if (g_base == 0) {
@@ -898,7 +907,8 @@ int main(int argc, char **argv)
      * /dev/pci.drv, non un accesso alla periferica. */
     if (sonda) return 0;
 
-    if (net_gia_servito("pcnet")) return 1;   /* someone drives the card */
+
+    if (net_scheda_servita("pcnet", g_bus, g_slot, g_base)) return 1;
 
     rc = ioport_bind(g_base, PCN_PORTE);
     if (rc < 0) {
@@ -954,10 +964,9 @@ int main(int argc, char **argv)
         return 1;
     }
 
-    rc = ipc_register(NET_SERVIZIO_0);
+    rc = net_registra(g_servizio);
     if (rc < 0) {
-        printf("pcnet: ipc_register('%s') fallita (%d) - c'e' gia' un driver "
-               "di rete?\n", NET_SERVIZIO_0, rc);
+        printf("pcnet: nessun nome reteN registrabile (%d)\n", rc);
         return 1;
     }
 
@@ -966,7 +975,10 @@ int main(int argc, char **argv)
            g_modello, g_bus, g_slot, g_funzione, g_irq,
            g_mac[0], g_mac[1], g_mac[2], g_mac[3], g_mac[4], g_mac[5]);
     printf("pcnet: anelli %u RX, %u TX, DMA %u byte\n", RX_N, TX_N, DMA_BYTE);
-    printf("pcnet: servizio '%s' attivo\n", NET_SERVIZIO_0);
+    printf("pcnet: servizio '%s' attivo\n", g_servizio);
+
+    /* the copies for the model's other cards, now that this one has its name */
+    if (g_scheda == 0 && g_bus != 0xFFFFFFFF) net_altre_schede("pcnet", "/dev/pcnet.drv", g_quante);
 
     servi();
     return 0;

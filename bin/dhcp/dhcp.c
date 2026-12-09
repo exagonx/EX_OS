@@ -65,7 +65,7 @@
 #include "rete.h"
 
 /* +0.001 a ogni modifica: `dhcp -version` la stampa. Vedi EX_VERSIONE in libc.h. */
-EX_VERSIONE("dhcp", "0.004");
+EX_VERSIONE("dhcp", "0.005");   /* 0.005: every card (-i, voce 101) */
 
 /* Porte fissate dalla specifica: non si scelgono. */
 #define PORTA_CLIENT   68
@@ -101,6 +101,15 @@ EX_VERSIONE("dhcp", "0.004");
 static int pid_ip = 0;
 static unsigned char g_mac[6];
 static unsigned int  g_xid;
+
+/* (0.005, voce 101) the card this dhcp works on: "" = interface 0 through the
+ * old messages, as before; -i reteN = that one (IP_MSG_CONFIG_IF, a port 68
+ * bound to it). The messages say which one. */
+static char g_if[IP_NOME_IF] = "";
+static char g_chi[8 + IP_NOME_IF] = "dhcp";
+/* interface 0's name, when the stack lists cards: port 68 is bound to it too,
+ * or it would clash with the copies' (an unbound port clashes with all) */
+static char g_if0[IP_NOME_IF] = "";
 
 /* --------------------------------------------------------------------------
  * Dialogo con lo stack
@@ -146,8 +155,84 @@ static int leggi_stato(IpStato *s)
 
 static int applica(const IpConfig *c)
 {
+    if (g_if[0]) {
+        IpConfigIf ci;
+
+        memset(&ci, 0, sizeof(ci));
+        strncpy(ci.nome, g_if, sizeof(ci.nome) - 1);
+        ci.cfg = *c;
+        if (ipc_send(pid_ip, IP_MSG_CONFIG_IF, &ci, sizeof(ci)) < 0) return -1;
+        return (esito_stack(2000) == 0) ? 0 : -1;
+    }
     if (ipc_send(pid_ip, IP_MSG_CONFIG, c, sizeof(*c)) < 0) return -1;
     return (esito_stack(2000) == 0) ? 0 : -1;
+}
+
+/* The page of interfaces from `da`: 0, -1 when the stack does not know the
+ * message (ip.drv before 0.031 answers ESITO). */
+static int leggi_interfacce(unsigned int da, IpInterfacce *out)
+{
+    static unsigned char buf[IPC_MSG_MAX_DATA];
+    IpInterfacceChiedi   q;
+    IpcMessage           meta;
+    int                  i;
+
+    q.da = da;
+    if (ipc_send(pid_ip, IP_MSG_INTERFACCE, &q, sizeof(q)) < 0) return -1;
+    for (i = 0; i < 32; i++) {
+        if (ipc_recv_timeout(&meta, buf, IPC_MSG_MAX_DATA, 2000) < 0) return -1;
+        if ((int)meta.sender_pid != pid_ip) continue;
+        if (meta.tipo == IP_MSG_ESITO) return -1;
+        if (meta.tipo != IP_MSG_INTERFACCE_R || meta.len < IP_INTERFACCE_TESTA) continue;
+        memset(out, 0, sizeof(*out));
+        memcpy(out, buf, meta.len < sizeof(*out) ? meta.len : sizeof(*out));
+        return 0;
+    }
+    return -1;
+}
+
+/* the interface called nome: 0, or -1 */
+static int trova_interfaccia(const char *nome, IpInterfaccia *out)
+{
+    static IpInterfacce l;
+    unsigned int        da = 0, k;
+
+    for (;;) {
+        if (leggi_interfacce(da, &l) != 0) return -1;
+        for (k = 0; k < l.n; k++)
+            if (strncmp(l.v[k].nome, nome, IP_NOME_IF) == 0) { *out = l.v[k]; return 0; }
+        if (l.n == 0 || l.da + l.n >= l.totale) return -1;
+        da = l.da + l.n;
+    }
+}
+
+/* (voce 101, the user's choice D16: DHCP on every card with a cable) a copy
+ * of this dhcp for every card past the first, in the background: the boot
+ * waits for rete0 as always, a card without a cable only says so later. */
+static void copie_per_le_altre(int resta)
+{
+    static IpInterfacce l;
+    unsigned int        da = 0, k;
+
+    for (;;) {
+        if (leggi_interfacce(da, &l) != 0) return;
+        for (k = 0; k < l.n; k++) {
+            char *av[5];
+            int   n = 0;
+
+            if (l.da + k == 0) strncpy(g_if0, l.v[k].nome, sizeof(g_if0) - 1);
+            if (l.da + k == 0 || !l.v[k].attiva) continue;
+            av[n++] = (char *)"/bin/dhcp";
+            av[n++] = (char *)"-i";
+            av[n++] = l.v[k].nome;
+            if (resta) av[n++] = (char *)"-r";
+            av[n] = 0;
+            if (spawn("/bin/dhcp", av) < 0)
+                printf("dhcp: la copia per %s non parte\n", l.v[k].nome);
+        }
+        if (l.n == 0 || l.da + l.n >= l.totale) return;
+        da = l.da + l.n;
+    }
 }
 
 /* --------------------------------------------------------------------------
@@ -429,7 +514,7 @@ static int leggi_config(const unsigned char *risposta, unsigned int len,
         fuori->maschera[0] = 255;
         if (fuori->ip[0] >= 128) fuori->maschera[1] = 255;
         if (fuori->ip[0] >= 192) fuori->maschera[2] = 255;
-        printf("dhcp: il server non ha mandato la maschera, uso ");
+        printf("%s: il server non ha mandato la maschera, uso ", g_chi);
         stampa_ip(fuori->maschera); printf("\n");
     }
 
@@ -483,7 +568,7 @@ static void sorveglia(const unsigned char *server, IpConfig *attuale)
     unsigned int  len;
     int           falliti = 0;
 
-    printf("dhcp: resto acceso e rinnovo fra %u s.\n", meta_concessione());
+    printf("%s: resto acceso e rinnovo fra %u s.\n", g_chi, meta_concessione());
 
     for (;;) {
         IpConfig nuova;
@@ -508,13 +593,13 @@ static void sorveglia(const unsigned char *server, IpConfig *attuale)
         if (scambio(DHCP_REQUEST, DHCP_ACK, server, attuale->ip,
                     risposta, &len) != 0) {
             falliti++;
-            printf("dhcp: il rinnovo non e' riuscito (%d di fila).\n", falliti);
+            printf("%s: il rinnovo non e' riuscito (%d di fila).\n", g_chi, falliti);
 
             /* ! DOPO TRE FALLIMENTI SI RICOMINCIA DA CAPO. Il server puo'
              * essere cambiato — un altro router, un'altra rete — e insistere
              * con chi non c'e' piu' non porta da nessuna parte. */
             if (falliti >= 3) {
-                printf("dhcp: ricomincio la ricerca da zero.\n");
+                printf("%s: ricomincio la ricerca da zero.\n", g_chi);
                 return;
             }
             continue;
@@ -524,7 +609,7 @@ static void sorveglia(const unsigned char *server, IpConfig *attuale)
 
         if (leggi_config(risposta, len, &nuova) == 0 &&
             memcmp(nuova.ip, attuale->ip, 4) != 0) {
-            printf("dhcp: l'indirizzo e' cambiato: ");
+            printf("%s: l'indirizzo e' cambiato: ", g_chi);
             stampa_ip(nuova.ip);
             printf("\n");
             applica(&nuova);
@@ -558,7 +643,14 @@ int main(int argc, char **argv)
     for (i = 1; i < argc; i++) {
         if (strcmp(argv[i], "-n") == 0) { solo_prova = 1; continue; }
         if (strcmp(argv[i], "-r") == 0) { resta = 1; continue; }
-        printf("uso: dhcp        chiede un indirizzo e lo applica\n");
+        if (strcmp(argv[i], "-i") == 0 && i + 1 < argc) {
+            strncpy(g_if, argv[++i], sizeof(g_if) - 1);
+            snprintf(g_chi, sizeof(g_chi), "dhcp %s", g_if);
+            continue;
+        }
+        printf("uso: dhcp        chiede un indirizzo e lo applica: per la prima\n");
+        printf("                 scheda, e una copia in sottofondo per ogni altra\n");
+        printf("     dhcp -i SCHEDA   solo quella (rete0, rete1... - vedi ipcfg)\n");
         printf("     dhcp -r     e poi resta acceso a rinnovarlo (con '&')\n");
         printf("     dhcp -n     chiede e stampa, senza applicare\n\n");
         printf("! LA CONCESSIONE SCADE. Il server assegna l'indirizzo per un\n");
@@ -580,24 +672,48 @@ int main(int argc, char **argv)
     }
 
     if (leggi_stato(&s) != 0) {
-        printf("dhcp: lo stack non risponde.\n");
+        printf("%s: lo stack non risponde.\n", g_chi);
         return 1;
     }
     memcpy(g_mac, s.mac, 6);
     precedente = s.cfg;
+    if (g_if[0]) {
+        IpInterfaccia v;
+
+        if (trova_interfaccia(g_if, &v) != 0) {
+            printf("%s: la scheda non c'e' (ipcfg le elenca).\n", g_chi);
+            return 1;
+        }
+        memcpy(g_mac, v.mac, 6);
+        precedente = v.cfg;
+    } else if (!solo_prova) {
+        copie_per_le_altre(resta);
+    }
 
     /* Un identificativo che non collida con quello di un altro client
      * sulla stessa rete: il tempo trascorso mescolato al nostro PID. */
     g_xid = (uptime_ms() << 8) ^ ((unsigned int)getpid() << 20) ^ 0x45584F53u;
 
-    {
+    if (g_if[0] || g_if0[0]) {
+        IpUdpApriIf a;
+
+        memset(&a, 0, sizeof(a));
+        a.porta = PORTA_CLIENT;
+        strncpy(a.nome, g_if[0] ? g_if : g_if0, sizeof(a.nome) - 1);
+        if (ipc_send(pid_ip, IP_MSG_UDP_APRI_IF, &a, sizeof(a)) < 0) return 1;
+        rc = esito_stack(2000);
+        if (rc != (int)PORTA_CLIENT) {
+            printf("%s: non si puo' aprire la porta %d (%d).\n", g_chi, PORTA_CLIENT, rc);
+            return 1;
+        }
+    } else {
         IpUdpApri a;
 
         a.porta = PORTA_CLIENT;
         if (ipc_send(pid_ip, IP_MSG_UDP_APRI, &a, sizeof(a)) < 0) return 1;
         rc = esito_stack(2000);
         if (rc != (int)PORTA_CLIENT) {
-            printf("dhcp: non si puo' aprire la porta %d (%d).\n", PORTA_CLIENT, rc);
+            printf("%s: non si puo' aprire la porta %d (%d).\n", g_chi, PORTA_CLIENT, rc);
             printf("      Un altro dhcp e' gia' in esecuzione?\n");
             return 1;
         }
@@ -610,17 +726,17 @@ int main(int argc, char **argv)
     /* Indirizzo a zero: vedi il commento di testa. */
     memset(&vuota, 0, sizeof(vuota));
     if (applica(&vuota) != 0) {
-        printf("dhcp: lo stack ha rifiutato la configurazione vuota.\n");
+        printf("%s: lo stack ha rifiutato la configurazione vuota.\n", g_chi);
         return 1;
     }
 
-    printf("dhcp: cerco un server (");
+    printf("%s: cerco un server (", g_chi);
     printf("%02x:%02x:%02x:%02x:%02x:%02x)...\n",
            g_mac[0], g_mac[1], g_mac[2], g_mac[3], g_mac[4], g_mac[5]);
 
     rc = scambio(DHCP_DISCOVER, DHCP_OFFER, NULL, NULL, risposta, &len);
     if (rc != 0) {
-        printf("dhcp: nessuna offerta.\n");
+        printf("%s: nessuna offerta.\n", g_chi);
         printf("      La rete funziona? Provala con  ping\n");
         applica(&precedente);
         return 1;
@@ -629,7 +745,7 @@ int main(int argc, char **argv)
     memset(server, 0, 4);
     if (opzione(risposta, len, OPZ_SERVER, &v) == 4) memcpy(server, v, 4);
 
-    printf("dhcp: offerta di ");
+    printf("%s: offerta di ", g_chi);
     stampa_ip(server); printf(": ");
     stampa_ip(risposta + 16); printf("\n");
 
@@ -644,12 +760,12 @@ int main(int argc, char **argv)
     }
 
     if (rc == -2) {
-        printf("dhcp: il server ha rifiutato la richiesta (NAK).\n");
+        printf("%s: il server ha rifiutato la richiesta (NAK).\n", g_chi);
         applica(&precedente);
         return 1;
     }
     if (rc != 0) {
-        printf("dhcp: nessuna conferma alla richiesta.\n");
+        printf("%s: nessuna conferma alla richiesta.\n", g_chi);
         applica(&precedente);
         return 1;
     }
@@ -665,18 +781,18 @@ int main(int argc, char **argv)
     printf("\n\n");
 
     if (solo_prova) {
-        printf("dhcp: -n, non applico. Rimetto la configurazione di prima.\n");
+        printf("%s: -n, non applico. Rimetto la configurazione di prima.\n", g_chi);
         applica(&precedente);
         return 0;
     }
 
     if (applica(&nuova) != 0) {
-        printf("dhcp: lo stack ha rifiutato la configurazione.\n");
+        printf("%s: lo stack ha rifiutato la configurazione.\n", g_chi);
         applica(&precedente);
         return 1;
     }
 
-    printf("dhcp: configurato.\n");
+    printf("%s: configurato.\n", g_chi);
 
     if (!resta) {
         printf("      la concessione dura %u s e NON viene rinnovata.\n",
@@ -691,10 +807,10 @@ int main(int argc, char **argv)
     for (;;) {
         sorveglia(server, &nuova);
 
-        printf("dhcp: cerco di nuovo un server...\n");
+        printf("%s: cerco di nuovo un server...\n", g_chi);
         if (scambio(DHCP_DISCOVER, DHCP_OFFER, NULL, NULL,
                     risposta, &len) != 0) {
-            printf("dhcp: nessun server. Riprovo fra un minuto.\n");
+            printf("%s: nessun server. Riprovo fra un minuto.\n", g_chi);
             usleep(60000000u);
             continue;
         }
@@ -702,7 +818,7 @@ int main(int argc, char **argv)
 
         if (scambio(DHCP_REQUEST, DHCP_ACK, risposta + 16, server,
                     risposta, &len) != 0) {
-            printf("dhcp: il server ha offerto e non ha confermato.\n");
+            printf("%s: il server ha offerto e non ha confermato.\n", g_chi);
             usleep(60000000u);
             continue;
         }
@@ -710,7 +826,7 @@ int main(int argc, char **argv)
         leggi_config(risposta, len, &nuova);
         g_scadenza_s = g_scadenza_letta;
         applica(&nuova);
-        printf("dhcp: nuovo indirizzo ");
+        printf("%s: nuovo indirizzo ", g_chi);
         stampa_ip(nuova.ip);
         printf("\n");
     }

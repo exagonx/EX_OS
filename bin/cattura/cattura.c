@@ -12,6 +12,10 @@
  * Stamp key starts this program (pm), Alt+Stamp with -f; from telnet it is
  * the way to see the desktop of a machine without being in front of it.
  *
+ * EXWIN_DISPLAY=1000:wserver (0.002, as GTK's backend reads it): another
+ * user's desktop - root from telnet looked for its own server and found
+ * none, while a hang on the .253 had to be seen (8 December 2026).
+ *
  * The protocol is in win_proto.h, at WIN_MSG_FOTO. The server only copies the
  * pixels: compressing is done here.
  * ============================================================================= */
@@ -19,7 +23,7 @@
 #include "win_proto.h"
 #include "scrivi.h"
 
-EX_VERSIONE("cattura", "0.001");
+EX_VERSIONE("cattura", "0.002");   /* 0.002: EXWIN_DISPLAY names another user's server (root from telnet) */
 
 static int chiedi(int server, unsigned int passo, unsigned int flag, WinFotata *r)
 {
@@ -101,7 +105,10 @@ int main(int argc, char **argv)
         } else dove = argv[i];
     }
 
-    win_nome_servizio(servizio, sizeof(servizio));
+    if (getenv("EXWIN_DISPLAY") && getenv("EXWIN_DISPLAY")[0]) {
+        strncpy(servizio, getenv("EXWIN_DISPLAY"), sizeof(servizio) - 1);
+        servizio[sizeof(servizio) - 1] = '\0';
+    } else win_nome_servizio(servizio, sizeof(servizio));
     server = ipc_lookup(servizio);
     if (server < 0) {
         printf("cattura: la grafica non e' attiva (si fotografa solo ExWin)\n");
@@ -117,6 +124,8 @@ int main(int argc, char **argv)
     memcpy(z.nome, nome, sizeof(z.nome));
     z.byte = r.w * r.h * 4u;
     z.flag = SHM_CREA;
+    /* another user's server must open our zone: a new one is 0600, ours */
+    if (getenv("EXWIN_DISPLAY") && getenv("EXWIN_DISPLAY")[0]) z.flag |= SHM_MODO(0666);
     if (shm_apri(&z) != 0) {
         printf("cattura: niente memoria per %ux%u\n", r.w, r.h);
         return 1;

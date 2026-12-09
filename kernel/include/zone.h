@@ -26,12 +26,27 @@ typedef struct ProcZona {
     uint32_t pg_flags;          /* PG_PRESENT | PG_USER, never PG_WRITABLE */
     int      handle;            /* the file, held open (vfs_dup) */
     FcChiave chiave;            /* its key in filecache.c, read at mmap */
+    struct FmFile *fm;          /* MAP_SHARED for writing: mm/filemap.c (0.388), else NULL */
 } ProcZona;
 
 /* `pagine` pages at `va`, from offset `off` of the file open on `h` (kept with
  * a vfs_dup of its own). 0, or -ENOMEM. Any zone already there is replaced. */
 int  zona_aggiungi(struct Process *p, uint32_t va, uint32_t pagine, int h,
                    uint32_t off, uint32_t pg_flags);
+/* The same for MAP_SHARED with writing (0.388, D20a): its pages are the
+ * file's object's (mm/filemap.c), mapped writable and shared. */
+int  zona_aggiungi_scrivibile(struct Process *p, uint32_t va, uint32_t pagine, int h,
+                              uint32_t off, uint32_t pg_flags);
+/* msync: the dirty pages of the writable zones over [va, va + pagine pages)
+ * back to their files. 0 or a negative error. */
+int  zona_riscrivi(struct Process *p, uint32_t va, uint32_t pagine);
+/* 1 if va is inside one of p's file zones (madvise: such a page comes back
+ * from its file, not as zeros). */
+int  zona_contiene(struct Process *p, uint32_t va);
+/* mprotect: the zones over [va, +pagine) take the new permissions for the
+ * pages they still have to give (split at the edges). writable: a private
+ * zone becomes copy-on-write, a shared one writable. 0 or -ENOMEM. */
+int  zona_permessi(struct Process *p, uint32_t va, uint32_t pagine, int leggibile, int scrivibile);
 
 /* The zones over [va, va + pagine pages) go, those across the edges are cut. */
 void zona_togli(struct Process *p, uint32_t va, uint32_t pagine);

@@ -70,6 +70,17 @@ rm -rf "${D:?}"; mkdir -p "$S/casa" "$S/tmp/fc" "$S/lib" "$S/fonts" "$D/foto"
     -o "$S/appuntiprova" -L"$LC" -Wl,--dynamic-linker=/disk/lib/ld-exos.so \
     || { echo "  [NO] appuntiprova non si compila"; exit 1; }
 
+# --- the icon themes (voce 171) ------------------------------------------------
+# hicolor and Adwaita in /disk/share/icons (XDG_DATA_DIRS), with GIO's MIME
+# database (/exos/share/mime on a machine, hidden by XDG_DATA_DIRS)
+for t in hicolor-icon-theme adwaita-icon-theme; do
+    [ -d "$TC/$t-exos$BIT/exos/share/icons" ] || { echo "manca $t a $BIT bit: tools/$t-exos/costruisci.sh $BIT" >&2; exit 1; }
+    mkdir -p "$S/share"; cp -r "$TC/$t-exos$BIT/exos/share/icons" "$S/share/"
+done
+M=$TC/shared-mime-info-exos$BIT/exos/share/mime
+[ -f "$M/mime.cache" ] || { echo "manca $M/mime.cache: tools/shared-mime-info-exos/costruisci.sh $BIT" >&2; exit 1; }
+cp -r "$M" "$S/share/"
+
 # --- what it needs ------------------------------------------------------------
 # GPROVA_PRIMA="dir dir...": folders looked at before the sysroot (a library
 # built for a try, not installed)
@@ -130,6 +141,7 @@ F=/tmp/exos/foto-gtk4-$BIT; rm -rf "$F"; mkdir -p "$F"
     echo "export LD_LIBRARY_PATH=/disk/lib@1"
     echo "export FONTCONFIG_FILE=/disk/fonts.conf@1"
     echo "export LANG=C.UTF-8@1"
+    echo "export XDG_DATA_DIRS=/disk/share@1"
     echo "export GDK_EXWIN_DEBUG=${GDK_EXWIN_DEBUG:-0}@1"   # 1: the events, on the serial line
     for v in ${GTK_AMBIENTE:-}; do echo "export $v@1"; done
     echo "exwin@14"
@@ -204,6 +216,18 @@ grep -aq "GTK-TESTO dafuorix" "$D/seriale.txt" && si "incolla da un altro proces
 grep -aq "APPU TESTO dafuorix" "$D/seriale.txt" && si "copia verso il server (APPU TESTO dafuorix)" \
     || no "la copia non arriva agli appunti del server ($(grep -a "APPU" "$D/seriale.txt" | tail -1))"
 grep -aq "GTK-ESCI" "$D/seriale.txt" && si "la voce Esci del menu chiude il programma (GTK-ESCI)" || no "GTK-ESCI non c'e'"
+# the icon themes (voce 171): both from Adwaita and drawn; GTK 4 needs no
+# librsvg for the -symbolic SVG (gtk/svg), at 32 bit as well
+for ic in edit-find-symbolic.svg folder.png; do
+    l=$(grep -a "GTK-ICONA ${ic%.*} " "$D/seriale.txt" | head -1)
+    case "$l" in
+        *"/disk/share/icons/Adwaita/"*"/$ic nodo"*) si "un'icona di Adwaita disegnata ($ic)" ;;
+        *) no "l'icona $ic non viene da Adwaita o non si disegna (${l:-nessuna riga GTK-ICONA})" ;;
+    esac
+done
+grep -aq "Could not find the icon\|was not found either\|Failed to load" "$D/seriale.txt" "$D/qemu.log" 2>/dev/null \
+    && no "GTK non carica un'icona: $(grep -ah "Could not find the icon\|was not found either\|Failed to load" "$D/seriale.txt" "$D/qemu.log" | head -1)" \
+    || si "nessun \"Could not find the icon\" ne' \"Failed to load\""
 grep -aq "\[FAULT\]\|PANIC" "$SER" && no "[FAULT] o PANIC sulla seriale" || si "nessun FAULT"
 # a g_return_if_fail that fails says CRITICAL and returns: the step after
 # it silently does nothing (the copy of GTK 4, 6/12/2026)

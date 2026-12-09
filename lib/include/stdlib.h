@@ -41,4 +41,13 @@
 #include <sys/types.h>
 #endif
 
+/* the load average over 1, 5 and 15 minutes (kernel 0.388, /proc/loadavg) */
+#ifdef __cplusplus
+extern "C" {
+#endif
+int getloadavg(double carico[], int n);
+#ifdef __cplusplus
+}
+#endif
+
 #endif /* EXOS_STDLIB_H */

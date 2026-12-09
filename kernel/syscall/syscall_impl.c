@@ -12,6 +12,7 @@
 #include "kernel.h"
 #include "filecache.h"   /* mmap of a file: fc_pagina (0.370) */
 #include "zone.h"        /* ... at the first touch (0.371) */
+#include "filemap.h"
 #include "idt.h"
 #include "syscall.h"
 #include "entropia.h"
@@ -1972,6 +1973,7 @@ int32_t sys_fsync(InterruptFrame *frame)
 int32_t sys_sync(InterruptFrame *frame)
 {
     (void)frame;
+    fm_riscrivi_tutti();        /* the shared mappings' pages first (0.388) */
     vfs_sync();
     return 0;
 }
@@ -3037,26 +3039,58 @@ int32_t sys_mmap(InterruptFrame *frame)
      * all the pages came here: Firefox's first process read the two omni.ja
      * whole before it could do anything.
      *
-     * Writable mappings stay ENODEV: MAP_SHARED must write back to the file
-     * (the libc does it, mappa_ricorda), MAP_PRIVATE writable would want
-     * copy-on-write from the start - the libc copy, as before.
+     * ! MAP_PRIVATE WRITABLE TOO SINCE 0.388 (D29: HotSpot maps its CDS
+     * archive so): the same zone, its pages copy-on-write - the cache's
+     * frame until the first write, then the process's own copy (the fork
+     * machinery, pf_copia_su_scrittura). Until 0.387 ENODEV and the libc
+     * read the whole file into a copy. MAP_SHARED writable is below.
      * ===================================================================== */
     if (!(p->flags & MAP_ANONYMOUS) && p->fd >= 0 && p->fd < FD_N(proc) &&
-        FDV(proc, p->fd).type == FD_FILE && !(p->prot & PROT_WRITE) &&
-        (p->prot & (PROT_READ | PROT_EXEC))) {
+        FDV(proc, p->fd).type == FD_FILE &&
+        (!(p->prot & PROT_WRITE) || !(p->flags & MAP_SHARED)) &&
+        (p->prot & (PROT_READ | PROT_WRITE | PROT_EXEC))) {
         int h = (int)FDV(proc, p->fd).inode;
 
         if (p->offset & (PAGE_SIZE - 1)) return ERR(EINVAL);
         if ((FDV(proc, p->fd).flags & 3u) == O_WRONLY) return ERR(EACCES);
         {
             int32_t r = zona_aggiungi(proc, vaddr, pages, h, p->offset,
-                                      pg_flags & ~(uint32_t)PG_WRITABLE);
+                                      (pg_flags & ~(uint32_t)PG_WRITABLE) |
+                                      ((p->prot & PROT_WRITE) ? PG_COW : 0u));
 
             if (r != 0) {
                 klog(LOG_WARN, "SYSCALL mmap: PID %u, file fd %d: zona di %u pagine "
                      "non data (%d)", proc->pid, p->fd, pages, r);
                 return r == -EBADF ? ERR(EBADF) : ERR(ENOMEM);
             }
+        }
+        if (vaddr + pages * PAGE_SIZE > proc->heap_end)
+            proc->heap_end = vaddr + pages * PAGE_SIZE;
+        return (int32_t)vaddr;
+    }
+    /* =====================================================================
+     * ! MAP_SHARED FOR WRITING IS THE FILE'S OWN PAGES (0.388, D20a): one
+     * object per file (mm/filemap.c), the same frames in every process that
+     * maps it, read() and write() through them; msync, munmap, exit and
+     * sync() write them back. Until 0.387 ENODEV, and each process had the
+     * libc's private copy: two programs on one SQLite WAL database did not
+     * see each other. The descriptor must be open for reading and writing
+     * (EACCES, as POSIX).
+     * ===================================================================== */
+    if (!(p->flags & MAP_ANONYMOUS) && p->fd >= 0 && p->fd < FD_N(proc) &&
+        FDV(proc, p->fd).type == FD_FILE && (p->flags & MAP_SHARED) &&
+        (p->prot & PROT_WRITE)) {
+        int     h = (int)FDV(proc, p->fd).inode;
+        int32_t r;
+
+        if (p->offset & (PAGE_SIZE - 1)) return ERR(EINVAL);
+        if ((FDV(proc, p->fd).flags & 3u) != O_RDWR) return ERR(EACCES);
+        r = zona_aggiungi_scrivibile(proc, vaddr, pages, h, p->offset,
+                                     pg_flags | PG_WRITABLE);
+        if (r != 0) {
+            klog(LOG_WARN, "SYSCALL mmap: PID %u, file fd %d scrivibile: zona di %u "
+                 "pagine non data (%d)", proc->pid, p->fd, pages, r);
+            return r == -EBADF ? ERR(EBADF) : ERR(ENOMEM);
         }
         if (vaddr + pages * PAGE_SIZE > proc->heap_end)
             proc->heap_end = vaddr + pages * PAGE_SIZE;
@@ -3162,7 +3196,15 @@ int32_t sys_mprotect(InterruptFrame *frame)
     pages = ALIGN_UP(len, PAGE_SIZE) / PAGE_SIZE;
     if (pages > (USER_SPACE_END - addr) / PAGE_SIZE) return ERR(ENOMEM);
 
-    return (int32_t)paging_proteggi(proc, addr, pages, prot);
+    {
+        int32_t r = (int32_t)paging_proteggi(proc, addr, pages, prot);
+
+        /* the pages a file zone has still to give get them too (0.388) */
+        if (r == 0 && zona_permessi(proc, addr, pages, (prot & (PROT_READ | PROT_EXEC)) != 0,
+                                    (prot & PROT_WRITE) != 0) != 0)
+            return ERR(ENOMEM);
+        return r;
+    }
 }
 
 /* =============================================================================
@@ -8101,14 +8143,15 @@ int32_t sys_dma_alloc(InterruptFrame *frame)
 {
     DmaZona  *z    = (DmaZona *)FR_A1(frame);
     Process  *proc = proc_get_current();
-    uint32_t  pagine, fisico, vaddr, i;
+    uint32_t  pagine, fisico, vaddr, i, isa;
 
     if (!syscall_verify_ptr(z, sizeof(DmaZona))) return ERR(EFAULT);
-    if (z->byte == 0) return ERR(EINVAL);
+    isa = z->byte & DMA_ISA;
+    if ((z->byte & ~DMA_ISA) == 0) return ERR(EINVAL);
 
     if (!e_un_driver(proc, "dma_alloc")) return ERR(EPERM);
 
-    pagine = ALIGN_UP(z->byte, PAGE_SIZE) / PAGE_SIZE;
+    pagine = ALIGN_UP(z->byte & ~DMA_ISA, PAGE_SIZE) / PAGE_SIZE;
     if (pagine > dma_tetto()) return ERR(ENOMEM);
 
     /* ! pmm_alloc_pages E NON pmm_alloc_page IN CICLO. Sono le uniche
@@ -8117,7 +8160,7 @@ int32_t sys_dma_alloc(InterruptFrame *frame)
      * partenza, senza tabelle di pagine di mezzo. Allocarle una per una
      * darebbe pagine sparse, e la scheda scriverebbe nella RAM di
      * qualcun altro a partire dalla seconda. */
-    fisico = pmm_alloc_pages(pagine);
+    fisico = isa ? pmm_alloc_pages_isa(pagine) : pmm_alloc_pages(pagine);
     if (fisico == 0) return ERR(ENOMEM);
 
     if (proc->heap_max == 0) { pmm_free_pages(fisico, pagine); return ERR(ENOMEM); }
@@ -9449,6 +9492,69 @@ static int32_t con_lo_spazio(int32_t (*fai)(InterruptFrame *), InterruptFrame *f
 
 int32_t sys_mmap_gruppo(InterruptFrame *f)       { return con_lo_spazio(sys_mmap, f); }
 int32_t sys_munmap_gruppo(InterruptFrame *f)     { return con_lo_spazio(sys_munmap, f); }
+
+static int32_t sys_msync(InterruptFrame *frame)
+{
+    uint32_t addr   = FR_A1(frame) & 0xFFFFF000u;
+    uint32_t length = FR_A2(frame) + (FR_A1(frame) & 0xFFFu);
+    uint32_t pages  = ALIGN_UP(length, PAGE_SIZE) / PAGE_SIZE;
+    int      r;
+
+    if (addr < USER_SPACE_BASE || addr >= USER_SPACE_END) return ERR(ENOMEM);
+    if (pages > (USER_SPACE_END - addr) / PAGE_SIZE) return ERR(ENOMEM);
+    if (pages == 0) return 0;
+    r = zona_riscrivi(proc_get_current(), addr, pages);
+    return r < 0 ? ERR(EIO) : 0;
+}
+
+int32_t sys_msync_gruppo(InterruptFrame *f)      { return con_lo_spazio(sys_msync, f); }
+
+static int32_t sys_scarta(InterruptFrame *frame)
+{
+    uint32_t addr   = FR_A1(frame);
+    uint32_t length = FR_A2(frame);
+    uint32_t pages  = ALIGN_UP(length, PAGE_SIZE) / PAGE_SIZE;
+
+    if (addr & (PAGE_SIZE - 1)) return ERR(EINVAL);
+    if (pages == 0) return 0;
+    if (addr < USER_SPACE_BASE || addr >= USER_SPACE_END ||
+        pages > (USER_SPACE_END - addr) / PAGE_SIZE) return ERR(EINVAL);
+    return paging_scarta(proc_get_current(), addr, pages) == 0 ? 0 : ERR(EINVAL);
+}
+
+int32_t sys_scarta_gruppo(InterruptFrame *f)     { return con_lo_spazio(sys_scarta, f); }
+
+/* the processor time of a thread or of its process: the ticks it ran (the
+ * timer counts them on whoever runs, ticks_total), 10 ms each */
+int32_t sys_tempo_cpu(InterruptFrame *frame)
+{
+    uint32_t  pid    = FR_A1(frame);
+    uint32_t  gruppo = FR_A2(frame);
+    uint32_t *out    = (uint32_t *)(uintptr_t)FR_A3(frame);
+    Process  *p      = pid ? proc_get_by_pid(pid) : proc_get_current();
+    uint64_t  t = 0;
+    uint32_t  i, capo, hi, lo, r;
+
+    if (!syscall_verify_ptr(out, 2 * sizeof(uint32_t))) return ERR(EFAULT);
+    if (p == NULL) return ERR(ESRCH);
+    if (!gruppo) t = p->ticks_total;
+    else {
+        capo = p->tgid ? p->tgid : p->pid;
+        for (i = 0; i < g_proc_posti; i++) {
+            const Process *q = PROC_POSTO(i);
+
+            if (q->state != PROC_UNUSED && (q->pid == capo || q->tgid == capo)) t += q->ticks_total;
+        }
+    }
+    /* t / 100 in two 32-bit steps (no __udivdi3 here): the remainder of
+     * the high half is < 100, so the second quotient fits in 32 bits */
+    hi = (uint32_t)(t >> 32); lo = (uint32_t)t;
+    r  = hi % 100u;
+    __asm__ ("divl %4" : "=a"(lo), "=d"(r) : "0"(lo), "1"(r), "rm"(100u));
+    out[0] = hi / 100u ? 0xFFFFFFFFu : lo;          /* past 136 years: the top */
+    out[1] = r * 10000000u;
+    return 0;
+}
 int32_t sys_sbrk_gruppo(InterruptFrame *f)       { return con_lo_spazio(sys_sbrk, f); }
 int32_t sys_shm_apri_gruppo(InterruptFrame *f)   { return con_lo_spazio(sys_shm_apri, f); }
 int32_t sys_shm_chiudi_gruppo(InterruptFrame *f) { return con_lo_spazio(sys_shm_chiudi, f); }

@@ -95,7 +95,7 @@
 #include "audio_dorso.h"
 
 /* +0.001 a ogni modifica: `sb.drv -version` la stampa. Vedi EX_VERSIONE in libc.h. */
-EX_VERSIONE("sb.drv", "0.004");
+EX_VERSIONE("sb.drv", "0.005");
 
 /* =============================================================================
  * I registri della scheda, come spiazzamenti dalla base
@@ -385,7 +385,8 @@ static int buffer_prendi(void)
     if (g_buf) return 0;
 
     memset(&g_zona, 0, sizeof(g_zona));
-    g_zona.byte = BUF_CHIESTO;
+    /* below 16 MB: the 8237 has 24 address bits (kernel 0.388) */
+    g_zona.byte = BUF_CHIESTO | DMA_ISA;
     if (dma_alloc(&g_zona) < 0) {
         printf("sb: dma_alloc(%u) fallita\n", BUF_CHIESTO);
         return -1;
@@ -401,7 +402,9 @@ static int buffer_prendi(void)
      * buffer capita sempre in basso. «Capita sempre» non e' una garanzia:
      * il giorno che l'allocatore cambia politica, il sintomo sarebbe una
      * scheda che scrive a un indirizzo troncato — cioe' memoria di
-     * qualcun altro rovinata a caso, senza un messaggio. */
+     * qualcun altro rovinata a caso, senza un messaggio.
+     * It happened: kernel 0.287 searched above the kernel band and the
+     * buffer came at 66 MB (seen 9 December 2026); DMA_ISA since 0.388. */
     if (g_buf_fis + BUF_ALLINEA > 0x01000000u) {
         printf("sb: il buffer DMA e' finito a 0x%x, sopra i 16 MB che il\n",
                g_buf_fis);

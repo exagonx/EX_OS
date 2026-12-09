@@ -34,4 +34,22 @@
 
 #include "stdlib.h"
 
+/* the heap as glibc tells it (D29: HotSpot's NMT; libc_jdk.c). mallinfo's
+ * int fields wrap past 2 GB, as glibc's: mallinfo2 is the one to use. */
+struct mallinfo {
+    int arena, ordblks, smblks, hblks, hblkhd, usmblks, fsmblks, uordblks, fordblks, keepcost;
+};
+struct mallinfo2 {
+    size_t arena, ordblks, smblks, hblks, hblkhd, usmblks, fsmblks, uordblks, fordblks, keepcost;
+};
+#ifdef __cplusplus
+extern "C" {
+#endif
+struct mallinfo  mallinfo(void);
+struct mallinfo2 mallinfo2(void);
+int              malloc_trim(size_t resto);   /* free pages back to the system */
+#ifdef __cplusplus
+}
+#endif
+
 #endif /* EXOS_MALLOC_H */

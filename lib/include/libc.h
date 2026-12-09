@@ -1204,6 +1204,7 @@ typedef int clockid_t;
 #define CLOCK_BOOTTIME            7
 int        clock_gettime(clockid_t orologio, struct timespec *ts);
 int        clock_getres(clockid_t orologio, struct timespec *ts);
+int        clock_getcpuclockid(int pid, clockid_t *orologio);   /* 0.388 */
 /* (19/11/2026, voce 105) POSIX: returns the error, not -1. TIMER_ABSTIME
  * waits for that time on that clock; the CPU clocks are ENOTSUP. */
 #define TIMER_ABSTIME 1
@@ -3652,6 +3653,10 @@ typedef struct {
 } DmaZona;
 
 int     dma_alloc(DmaZona *z);
+/* or'ed into DmaZona.byte: the block below 16 MB, where the ISA DMA
+ * controller (8237: Sound Blaster, floppy) reaches; kernel 0.388 - an older
+ * kernel answers EINVAL or ENOMEM (the size looks like 2 GB) */
+#define DMA_ISA         0x80000000u
 
 /* =============================================================================
  * mmio_map — i registri di un dispositivo, dentro il proprio processo
@@ -4478,6 +4483,11 @@ typedef unsigned int    in_addr_t;
 /* (0.373) the family of getifaddrs' hardware entries (<netpacket/packet.h>);
  * no socket of it can be opened */
 #define AF_PACKET       17
+/* (D20c) NETLINK_ROUTE sockets, the libc's: see NETLINK in lib/libc.c and
+ * <linux/netlink.h>, <linux/rtnetlink.h> */
+#define AF_NETLINK      16
+#define PF_NETLINK      AF_NETLINK
+#define SOL_NETLINK     270
 #define PF_UNSPEC       AF_UNSPEC
 #define PF_UNIX         AF_UNIX
 #define PF_INET         AF_INET
@@ -4510,6 +4520,8 @@ typedef unsigned int    in_addr_t;
 #define SO_KEEPALIVE    9
 #define SO_OOBINLINE    10      /* accettata e ignorata: EX-OS non ha dati urgenti */
 #define SO_ACCEPTCONN   30
+#define SO_PROTOCOL     38
+#define SO_DOMAIN       39
 #define SO_LINGER       13
 #define SO_REUSEPORT    15
 #define SO_RCVTIMEO     20

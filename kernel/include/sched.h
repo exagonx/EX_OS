@@ -1280,6 +1280,11 @@ extern void context_switch(vaddr_t *old_esp, vaddr_t new_esp,
 extern void sched_enter_usermode(vaddr_t entry, vaddr_t user_esp);
 extern void pit_configure(uint32_t frequency_hz);
 
+/* The load average (0.388): three averages over 1, 5 and 15 minutes with 11
+ * bits after the point, as Linux; the threads ready now and all of them, the
+ * last pid given. Updated every 5 s by IRQ0. */
+void sched_carico(uint32_t carico[3], uint32_t *pronti, uint32_t *tutti, uint32_t *ultimo_pid);
+
 /* Tick counter globale (incrementato da IRQ0) */
 extern volatile uint32_t g_ticks;
 

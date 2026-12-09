@@ -1290,7 +1290,15 @@
  * Latin-15 letters where the double frames, half blocks and Greek go (a
  * BBS's frame came out "OUUI"); the 75 glyphs it lacks are in
  * font8x16_cp437.h, for the console only (exwin.so draws Latin-1 with them). */
-#define EXOS_VERSION    "0.387"
+/* 0.387 -> 0.388 (D20b, the sound mixer): dma_alloc with DMA_ISA in byte
+ * gives contiguous pages below 16 MB (pmm_alloc_pages_isa); since 0.287 the
+ * search started above the kernel band and a Sound Blaster's buffer landed
+ * at 66 MB - the card refused to play on every machine with the RAM.
+ * And D20a: MAP_SHARED writable of a file is the file's own pages, one
+ * object per file in mm/filemap.c, the same frames in every process,
+ * read()/write() through them, SYS_MSYNC 298; it was ENODEV and a libc copy
+ * per process. */
+#define EXOS_VERSION    "0.388"
 
 /* Autore e contatto */
 #define EXOS_AUTHOR     "Graziano Falcone"

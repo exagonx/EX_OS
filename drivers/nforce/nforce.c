@@ -59,7 +59,7 @@
 #include "net_anelli.h"
 
 /* +0.001 a ogni modifica: `nforce.drv -version` la stampa. */
-EX_VERSIONE("nforce.drv", "0.018");   /* 0.018: says so when the card is held (kernel 0.374) */
+EX_VERSIONE("nforce.drv", "0.019");   /* 0.019: every nForce card of the bus, rete0..N (voce 101) */
 
 #define NV_VENDITORE      0x10DE
 #define NV_MMIO_BYTE      0x1000u
@@ -267,6 +267,9 @@ static const struct { unsigned short dev; const char *nome; } g_modelli[] = {
  * --------------------------------------------------------------------------- */
 static unsigned int   g_base = 0, g_mmio_fis = 0, g_irq = 0;
 static unsigned int   g_bus = 0xFFFFFFFF, g_slot = 0, g_funzione = 0;
+/* voce 101: this process's card of the model, how many there are */
+static int g_scheda = 0, g_quante = 0;
+static char g_servizio[NET_NOME_MAX];
 static unsigned short g_dispositivo = 0;
 static char           g_modello[48] = "NVIDIA nForce Ethernet";
 static unsigned char  g_mac[6];
@@ -896,6 +899,9 @@ static int chiedi_pci(int pid, unsigned int ordinale, PciDispositivo *out)
     for (t = 0; t < 8; t++) {
         if (ipc_recv_timeout(&meta, buf, sizeof(buf), 2000) < 0) return -1;
         if ((int)meta.sender_pid != pid) continue;
+        /* the PCI_MSG_ABILITA answer left unread for the card before
+         * (voce 101: the search now goes on after it) */
+        if (meta.tipo == PCI_MSG_ESITO) continue;
         if (meta.tipo == PCI_MSG_FINE) return 0;
         if (meta.tipo == PCI_MSG_DISPOSITIVO && meta.len >= sizeof(*out)) {
             memcpy(out, buf, sizeof(*out));
@@ -910,7 +916,7 @@ static int cerca_su_pci(void)
 {
     PciDispositivo d;
     unsigned int   ord;
-    int            pid, n, i, b;
+    int            pid, n, i, b, trovate = 0, presa = 0;
 
     pid = ipc_attendi(PCI_SERVIZIO, 5000);
     if (pid <= 0) {
@@ -918,10 +924,12 @@ static int cerca_su_pci(void)
         return -1;
     }
 
-    for (ord = 0; ord < 16; ord++) {
+    /* every Ethernet card on the bus: no ceiling, PCI_MSG_FINE ends it */
+    for (ord = 0; ; ord++) {
         n = chiedi_pci(pid, ord, &d);
         if (n <= 0) break;
         if (d.venditore != NV_VENDITORE) continue;
+        if (trovate++ != g_scheda) continue;          /* another process's */
         i = conosciuta(d.dispositivo);
         if (i < 0) {
             printf("nforce: Ethernet NVIDIA %04x:%04x non in elenco: la provo "
@@ -958,10 +966,13 @@ static int cerca_su_pci(void)
             a.bit = PCI_ABIL_IO | PCI_ABIL_MEMORIA | PCI_ABIL_BUSMASTER;
             ipc_send(pid, PCI_MSG_ABILITA, &a, sizeof(a));
         }
-        return 0;
+        presa = 1;
     }
+    g_quante = trovate;
+    if (presa) return 0;
 
-    printf("nforce: nessuna Ethernet NVIDIA nForce sul bus PCI.\n");
+    if (g_scheda > 0) printf("nforce: la scheda %d non c'e' (%d sul bus).\n", g_scheda, trovate);
+    else printf("nforce: nessuna Ethernet NVIDIA nForce sul bus PCI.\n");
     return -1;
 }
 
@@ -1243,6 +1254,8 @@ static void uso(void)
     printf("uso: /dev/nforce.drv [-i] [-d] [-v]\n");
     printf("  (nessuna opzione)  si aggancia alla scheda e resta in servizio\n");
     printf("  -i                 la sonda: dice se c'e' e basta\n");
+    printf("  -scheda K          la K-esima scheda nForce del bus (da 0): il primo\n");
+    printf("                     processo la lancia da solo per ogni altra scheda\n");
     printf("  -d                 registri, PHY e conteggi com'e' adesso: e' la\n");
     printf("                     schermata da mandare quando la rete non va\n");
     printf("  -v                 racconta ogni passo dell'accensione\n");
@@ -1319,6 +1332,8 @@ int main(int argc, char **argv)
             }
             i++;
         }
+        else if (strcmp(argv[i], "-scheda") == 0 && i + 1 < argc)
+            g_scheda = atoi(argv[++i]);
         else if (strcmp(argv[i], "-h") == 0) { uso(); return 0; }
         else { uso(); return 2; }
     }
@@ -1331,6 +1346,7 @@ int main(int argc, char **argv)
         printf("nforce: %s in %02x:%02x.%u\n", g_modello, g_bus, g_slot, g_funzione);
         return 0;
     }
+
 
     m.fisico = g_mmio_fis;
     m.byte   = NV_MMIO_BYTE;
@@ -1407,7 +1423,7 @@ int main(int argc, char **argv)
         }
     }
 
-    if (net_gia_servito("nforce")) return 1;   /* someone drives the card */
+    if (net_scheda_servita("nforce", g_bus, g_slot, g_base)) return 1;
 
     /* The rings (net_anelli.h), and if the contiguous memory is not there
      * the larger one halves until it is, or both are at the minimum. */
@@ -1446,11 +1462,11 @@ int main(int argc, char **argv)
         return 0;
     }
 
-    if (ipc_register(NET_SERVIZIO_0) < 0) {
-        printf("nforce: non riesco a registrare il servizio '%s'\n", NET_SERVIZIO_0);
+    if (net_registra(g_servizio) < 0) {
+        printf("nforce: nessun nome reteN registrabile\n");
         return 1;
     }
-    printf("nforce: servizio '%s' attivo\n", NET_SERVIZIO_0);
+    printf("nforce: servizio '%s' attivo\n", g_servizio);
 
     /* Gli interrupt per ultimi, a servizio registrato: una notifica che
      * arrivasse prima troverebbe un driver che non la legge. */
@@ -1466,6 +1482,9 @@ int main(int argc, char **argv)
                    g_irq, rc, PERIODO_MS);
         }
     }
+
+    /* the copies for the model's other cards, now that this one has its name */
+    if (g_scheda == 0) net_altre_schede("nforce", "/dev/nforce.drv", g_quante);
 
     servi();
     return 0;

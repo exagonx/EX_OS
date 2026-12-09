@@ -2319,10 +2319,10 @@ index 0000000..e609673
 +
 diff --git a/gdk/exwin/gdkexwin-server.c b/gdk/exwin/gdkexwin-server.c
 new file mode 100644
-index 0000000..cd581e4
+index 0000000..58ae9e9
 --- /dev/null
 +++ b/gdk/exwin/gdkexwin-server.c
-@@ -0,0 +1,1568 @@
+@@ -0,0 +1,1587 @@
 +/* GDK - The GIMP Drawing Kit
 + * gdkexwin-server.c: GDK's windows as windows of ExWin (see
 + * gdkexwin-server.h). The same protocol as Qt's "exwin" platform plugin
@@ -3818,7 +3818,7 @@ index 0000000..cd581e4
 +                                      int width, int height)
 +{
 +  Finestra *f = trova (server, id);
-+  gboolean spostata = FALSE, cambiata;
++  gboolean spostata = FALSE, cambiata, ridotta = FALSE;
 +
 +  if (!f)
 +    return FALSE;
@@ -3831,12 +3831,31 @@ index 0000000..cd581e4
 +    }
 +  width = MAX (1, width);
 +  height = MAX (1, height);
++  /* ! NO BIGGER THAN THE SCREEN, the server's own rule (ridimensiona): it
++   * kept the old zone and said NOTHING when the clamped size was the one
++   * the window had, so GDK believed in a size it never got - Glade with a
++   * GtkWindow in its project asked 938 on an 800 screen and stayed grey
++   * (the .253, 8 December 2026). Told back like a window manager's
++   * configure. */
++  {
++    int sw, sh;
++
++    _gdk_exwin_server_screen_size (&sw, &sh);
++    if (width > sw || height > sh)
++      {
++        width = MIN (width, sw);
++        height = MIN (height, sh);
++        ridotta = TRUE;
++      }
++  }
 +  cambiata = width != f->chiesta_w || height != f->chiesta_h;
 +  f->w = f->chiesta_w = width;
 +  f->h = f->chiesta_h = height;
 +  if (server->racconta)
 +    g_printerr ("gdk-exwin: sposta %u%s %d,%d %dx%d%s\n", id, with_move ? "" : " (solo misura)",
 +                f->x, f->y, width, height, f->sid ? "" : " - nascosta");
++  if (ridotta)
++    configura (server, f);
 +  if (!f->sid)
 +    return TRUE;
 +  if (spostata)

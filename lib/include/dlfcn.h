@@ -18,4 +18,13 @@
 
 #include "libc.h"
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+/* D29: EX-OS's objects have no symbol versions, so any version matches */
+void *dlvsym(void *h, const char *nome, const char *versione);
+#ifdef __cplusplus
+}
+#endif
+
 #endif /* EXOS_DLFCN_H */

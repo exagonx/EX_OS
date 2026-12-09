@@ -4,21 +4,6 @@ Rispondi accanto a ogni domanda (basta il numero dell'opzione, o "consiglio").
 Le voci che posso fare da solo sono in fondo, con quello che faro'.
 
 -----------------------------------------------------------------------
-VOCE 108 - ICONE DELLA SCRIVANIA LENTE AL CLIC
----------------------------------------------------------------------------
-D11. Prima misuro dove va il tempo (lo faccio da solo in QEMU). Se il tempo e'
-    nell'avvio di filemgr:
-    1) La scrivania la disegna filemgr (un processo solo, come Explorer): un
-       doppio clic apre una finestra nello stesso processo, subito.
-       PRO: veloce, trascinare fra scrivania e cartelle viene da se'.
-       CONTRO: se filemgr si chiude male, sparisce anche la scrivania (va
-       rilanciato da pm come fa Windows con Explorer).
-    2) pm tiene la scrivania e filemgr resta un programma a parte, piu'
-       leggero all'avvio.
-    CONSIGLIO: 1, dopo la vista a icone (voce 145, D1 opzione 1).
-    Risposta: Sembra che il problema sia stato risolto tramite altre modifiche e correzioni attualmente selezione e click funzionano ma se puoi controllare è meglio
-
----------------------------------------------------------------------------
 VOCE 101 - PIU' SCHEDE DI RETE INSIEME
 ---------------------------------------------------------------------------
 D16. Posso cominciare (in QEMU con due ne2k e una e1000) nell'ordine scritto
@@ -109,6 +94,32 @@ D23. __unix__ nel GCC di EX-OS dopo LibreOffice (voce 144): procedo quando
     LibreOffice converte un documento?
     Risposta:si ma anche prima se è necessario
     
+    D40 (9/12 notte, dopo la tua risposta): mi sono fermato prima di
+    ricostruire, per un dubbio. Esempio: il GCC a 32 bit installato
+    (cross_build/exos-cross, cc1 e cc1plus del 3 agosto) NON viene da
+    nessuna cartella di costruzione che c'e' oggi: gcc-build-cxx (16/11, C e
+    C++) ha un cc1 diverso e non e' mai stato installato; gcc-build ha solo
+    il C. Il 64 bit invece e' quello di gcc-build-64 (16/11). Ricostruire il
+    32 bit vuol dire quindi cambiare compilatore, non solo aggiungere tre
+    nomi.
+    1) Aggiungo __unix__, __unix e unix a exos.h ed exos64.h, ricostruisco
+       e installo da gcc-build-cxx (32) e gcc-build-64 (64), copia dei
+       vecchi cc1/cc1plus/xgcc tenuta a parte; poi tolgo la patch di boost e
+       riprovo i porting (prove di gtk3, gtk4, glade, python, exoffice...).
+       PRO: un GCC solo, fatto da una cartella che si conosce.
+       CONTRO: il 32 bit cambia da agosto a novembre in un colpo: se un
+       porting si rompe non si sa se per __unix__ o per il compilatore.
+    2) Prima solo il 64 bit (stessa cartella, nessun altro cambiamento),
+       riprovo i porting a 64; il 32 dopo, con te sveglio.
+       PRO: un cambiamento alla volta, il guasto ha un nome.
+       CONTRO: per un po' 32 e 64 vedono __unix__ in modo diverso.
+    3) Rifaccio da capo il GCC a 32 bit con uno script come cross64.sh
+       (cross32.sh), cosi' si sa sempre da dove viene.
+       PRO: riproducibile, come chiedi per tutto (da GitHub a tutto).
+       CONTRO: qualche ora di macchina, poi tutti i porting da riprovare.
+    CONSIGLIO: 2 subito, poi 3 per il 32 bit.
+    Risposta:
+
 
 ---------------------------------------------------------------------------
 VOCE 161 - JAVA A 32 BIT (5/12/2026 sera)
@@ -157,6 +168,36 @@ D37. LIBRSVG (LE IMMAGINI SVG: GIMP LE VUOLE, E ANCHE LE ICONE DI GTK) E' IN RUS
     CONSIGLIO: 1 (a 64 bit subito, a 32 con Rust a 32 bit).
     Risposta: 1
 
+D38. VOCE 171: CHI PORTA IL LETTORE SVG QUANDO SI INSTALLA GTK 3 (8/12/2026 notte)
+    IL PROBLEMA: le icone dei bottoni di GTK (tema Adwaita, nuovo pacchetto
+    [icone-adwaita], voluto da gtk3 e gtk4) sono SVG. GTK 4 li disegna da
+    solo; GTK 3 li legge con il caricatore di librsvg (ora costruito:
+    lib/gdk-pixbuf-2.0/.../libpixbufloader_svg.so, nel pacchetto [librsvg]).
+    Ma librsvg c'e' solo a 64 bit (Rust a 32: voce 159) e oggi nessun
+    pacchetto la vuole.
+    Esempio: sulla .253 (64 bit) si installa Glade -> arriva gtk3 e
+    Adwaita ma non librsvg -> le frecce e le X dei campi restano il
+    quadrato "immagine mancante" finche' non si installa anche GIMP.
+    1. [icone-adwaita] vuole [librsvg] in tutti e due i cataloghi.
+       PRO: a 64 bit tutto arriva da solo. CONTRO: a 32 bit vuole un
+       pacchetto vuoto (gia' oggi "PACCHETTI SENZA NESSUN FILE: librsvg"):
+       netupdate -check lo darebbe sempre per mancante.
+    2. mknetinst toglie, per la sola architettura, i "vuole" verso un
+       pacchetto senza file (a 32 bit: librsvg, rust, git), e li dice nel
+       riassunto.
+       PRO: il 64 completo e il 32 pulito, vale anche per i casi futuri.
+       CONTRO: una regola in piu' in mknetinst.sh (mezz'ora con la prova).
+    3. Niente "vuole": librsvg la porta chi la installa (GIMP, a mano).
+       PRO: nessun cambio. CONTRO: Glade/gtk3-demo a 64 bit senza icone SVG.
+    CONSIGLIO: 2 (poi 1 senza il contro).
+    Risposta:2
+
+D39. VOCE 169 SULLA .253: la prova dell'arresto dal vero (Spegni con un
+    programma aperto, reboot da telnet con Esc) aspetta che la .253 sia
+    accesa. Quando la riaccendi, la faccio io via telnet: dimmi solo
+    "accesa". Non e' una scelta, solo un promemoria.
+    Risposta:ok
+
 ---------------------------------------------------------------------------
 QUELLO CHE FACCIO DA SOLO (niente domande)
 ---------------------------------------------------------------------------
@@ -167,3 +208,76 @@ QUELLO CHE FACCIO DA SOLO (niente domande)
   (lo stesso errore corretto in mktools64.sh): lo correggo nel Makefile.
 - 137, 113, 110: aspettano te (accesso Google dal .253, la segnalazione a
   Mozilla da inviare, piu' agenti rimandata da te).
+
+---------------------------------------------------------------------------
+VOCE 101 - PIU' SCHEDE DI RETE (fatta stanotte, 4 passi)
+---------------------------------------------------------------------------
+D41. Tutti e 4 i passi sono fatti e provati in QEMU a 32 e 64 bit (tre
+    schede su tre reti: tre DHCP, ogni ping dalla sua scheda; le prove
+    telnet 63 su 63 con una scheda sola). Sul ferro non l'ho provata: il
+    .253 era spento. Cambia lo stack (ip.drv 0.031), dhcp, ipcfg, netdetect,
+    hwconfig e i sei driver di rete.
+    1) Prima la provo sul .253 con te (netupdate dal server locale,
+       ipcfg, telnet, Exilla), POI repo-update.
+       PRO: sul ferro si vede subito se l'nforce o il portatile (sis900)
+       si comportano come in QEMU. CONTRO: un giro in piu'.
+    2) repo-update subito con il resto.
+       PRO: veloce. CONTRO: se lo stack nuovo ha un guasto sul ferro, lo
+       scopre chi aggiorna.
+    CONSIGLIO: 1 (niente regressioni sul ferro).
+    Risposta:1
+
+---------------------------------------------------------------------------
+D20b - LE FUNZIONI SPENTE DI EXILLA ED EXBIRD (stanotte audio e parental)
+---------------------------------------------------------------------------
+Fatto stanotte (in QEMU, 32 e 64 bit): l'AUDIO c'era gia' (cubeb_exos.c,
+da novembre); mancava il MIXER: ora il driver audio mescola piu' programmi
+(Exilla non resta muto se suona la scrivania), e la Sound Blaster torna a
+funzionare (kernel 0.388). PARENTAL CONTROLS: accesi come su Linux (il
+servizio "non attivo"). Gecko a 64 bit si sta ricostruendo (netlink +
+parental), poi lo provo.
+
+D42. LA SANDBOX DI EXILLA (il punto dopo, nel tuo ordine)
+    Il problema, con un esempio: una pagina con un difetto sfruttabile nel
+    motore JavaScript. Su Linux il processo della pagina e' chiuso in una
+    sandbox (seccomp-bpf): anche preso, non puo' aprire ~/.ssh ne' lanciare
+    programmi. Su EX-OS oggi puo' fare tutto quello che puo' fare l'utente.
+    La sandbox di Firefox (security/sandbox/linux, 262 syscall nominate)
+    e' scritta con i NUMERI delle syscall di Linux, che su EX-OS sono
+    diversi: non basta togliere --disable-sandbox.
+    A) Nel kernel un filtro seccomp che ragiona in numeri di LINUX: ogni
+       syscall di EX-OS ha nella tabella il numero Linux che fa (open,
+       mmap, socket...), quelle senza un equivalente (IPC, shm, driver)
+       un numero nostro; prctl(PR_SET_NO_NEW_PRIVS), SECCOMP_SET_MODE_FILTER
+       con un interprete BPF nel kernel, SIGSYS come Linux. Firefox usa la
+       SUA politica di Linux senza modifiche (piu' le nostre syscall).
+       PRO: la regola "si adatta il sistema", vale anche per i prossimi
+       (Chromium, Electron, Flatpak). CONTRO: grosso (BPF nel kernel, la
+       tabella, i casi che Linux da' per scontati: namespace, chroot del
+       broker); circa una-due settimane.
+    B) Una politica scritta per EX-OS dentro Gecko (security/sandbox/exos)
+       sui numeri nostri, e nel kernel solo un filtro semplice.
+       PRO: meno kernel. CONTRO: e' adattare l'applicazione; ogni versione
+       nuova di Firefox va riletta a mano.
+    C) Lasciarla spenta per ora.
+    CONSIGLIO: A, dopo D20a (la page cache), che e' gia' approvata e
+    tocca le stesse parti del kernel.
+    Risposta:A
+
+D43. WEBRTC E ACCESSIBILITA' (gli ultimi due di D20b)
+    WEBRTC (videochiamate in Exilla) vuole tre cose che EX-OS non ha:
+    1) registrare dal microfono: nessun driver audio registra oggi
+       (@SUONO-REG); 2) la webcam: un driver USB Video Class e
+       un'interfaccia tipo V4L2 (Firefox su Linux usa /dev/video0);
+       3) libwebrtc costruito con GN (tools/exilla/gn-exos.sh c'e').
+    ACCESSIBILITA' (lettori di schermo): Firefox su Linux parla ad AT-SPI
+    via D-Bus; servono D-Bus, at-spi2-core e un lettore (Orca, con la
+    sintesi vocale espeak-ng). Tutto da portare.
+    A) In quest'ordine: registrazione nei driver audio (serve anche a
+       VoIP e a chi registra), webcam UVC, webrtc; poi D-Bus e AT-SPI.
+    B) Prima l'accessibilita' (D-Bus serve anche a GTK e GIMP).
+    C) Rimandarli dopo GIMP, voce 164 e 166.
+    CONSIGLIO: C - sono settimane ciascuno e GIMP e' vicino (le librerie
+    ci sono); la registrazione audio pero' la farei subito dopo D20a,
+    perche' e' piccola e sblocca il microfono.
+    Risposta:C

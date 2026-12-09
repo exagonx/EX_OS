@@ -233,6 +233,30 @@ typedef struct {
 #define IP_MSG_RITIRA      27
 typedef struct { unsigned int tipo, id, pid; } IpEredita;
 
+/* =============================================================================
+ * MORE THAN ONE CARD (ip.drv 0.031, 9 December 2026, voce 101)
+ *
+ * ip.drv drives every card service it finds (rete0, rete1... - see
+ * drivers/net/net_anelli.h), each an interface with its own address, mask
+ * and ARP table. What goes out leaves by the interface whose network holds
+ * the destination, else by the first interface that has a gateway (one
+ * default gateway). The old messages still speak of one interface:
+ * IP_MSG_CONFIG sets interface 0, IP_MSG_STATO tells the default one.
+ *
+ * IP_MSG_INTERFACCE: IpInterfacceChiedi (from which one) -> IP_MSG_INTERFACCE_R,
+ *   IpInterfacce: as many as fit in a message from `da`, and how many there
+ *   are - a long list is asked again from where the answer stopped.
+ * IP_MSG_CONFIG_IF: IpConfigIf -> IP_MSG_ESITO (0, -ENOENT no such interface)
+ * IP_MSG_UDP_APRI_IF: IpUdpApriIf -> IP_MSG_ESITO (the port, as UDP_APRI):
+ *   a port bound to one interface - what it sends leaves there (a broadcast
+ *   too), and it hears only what arrived there. The same port may be open
+ *   once per interface: a DHCP client per card, all on port 68.
+ * ============================================================================= */
+#define IP_MSG_INTERFACCE   28
+#define IP_MSG_CONFIG_IF    29
+#define IP_MSG_UDP_APRI_IF  30
+#define IP_NOME_IF          16
+
 #define IP_EV_IN       0x001u
 #define IP_EV_OUT      0x004u
 #define IP_EV_ERR      0x008u
@@ -297,6 +321,7 @@ typedef struct {
 #define IP_MSG_TCP_TABELLA_R 135 /* IpTcpTabella */
 #define IP_MSG_TCP_PRONTE 136  /* IpTcpAspetta: the ready connections */
 #define IP_MSG_INS_EVENTI 137  /* IpInsEventi */
+#define IP_MSG_INTERFACCE_R 138 /* IpInterfacce */
 
 /* Quante voci tiene la tabella ARP. Sedici bastano a una rete locale
  * piccola; oltre, si butta la più vecchia. Una tabella che cresce senza
@@ -314,6 +339,49 @@ typedef struct {
      * scriverà il risolutore a rifare tutto il giro per riaverlo. */
     unsigned char dns[4];
 } IpConfig;
+
+/* voce 101: see IP_MSG_INTERFACCE above */
+typedef struct {
+    char          nome[IP_NOME_IF];   /* the card service: rete0, rete1... */
+    unsigned char mac[6];
+    unsigned char attiva;             /* its driver is alive */
+    unsigned char predefinita;        /* the default route goes out here */
+    IpConfig      cfg;
+} IpInterfaccia;
+
+typedef struct { unsigned int da; } IpInterfacceChiedi;
+
+#define IP_INTERFACCE_PER_MSG 30
+typedef struct {
+    unsigned int  totale;             /* how many interfaces there are */
+    unsigned int  da, n;              /* this answer: n of them from `da` */
+    unsigned int  gen;                /* the generation, see IP_ASPETTA_RETE */
+    IpInterfaccia v[IP_INTERFACCE_PER_MSG];
+} IpInterfacce;
+/* the bytes before v[]: an answer is that plus n entries */
+#define IP_INTERFACCE_TESTA ((unsigned int)__builtin_offsetof(IpInterfacce, v))
+
+/* (D20c, netlink in the libc) THE INTERFACES CHANGED: ip.drv counts a
+ * generation that moves whenever a card comes, its driver stops or starts
+ * again, its address or MAC changes. An IP_MSG_TCP_ASPETTA entry with id
+ * IP_ASPETTA_RETE and `eventi` = the generation the caller has seen is ready
+ * (IP_EV_IN) as soon as the generation is another one: a netlink socket
+ * waits in poll as a TCP connection does, without asking every round. */
+#define IP_ASPETTA_RETE 0xFFFFFFFEu
+
+/* IP_MSG_ARP with this payload: that card's table (without: the default
+ * card's, as before) */
+typedef struct { char nome[IP_NOME_IF]; } IpArpChiedi;
+
+typedef struct {
+    char     nome[IP_NOME_IF];
+    IpConfig cfg;
+} IpConfigIf;
+
+typedef struct {
+    unsigned int porta;               /* 0 = one of ours, as IpUdpApri */
+    char         nome[IP_NOME_IF];
+} IpUdpApriIf;
 
 /* Richiesta di echo (il "ping").
  *

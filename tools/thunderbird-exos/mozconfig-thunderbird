@@ -23,11 +23,14 @@ ac_add_options --disable-updater
 ac_add_options --disable-webrtc
 ac_add_options --disable-sandbox
 ac_add_options --disable-accessibility
-ac_add_options --disable-parental-controls
+# parental controls as on Linux (D20b, 9 December 2026): the default
+# service, which says "not enabled" - EX-OS has no system-wide one
 # negotiateauth stays on (unlike Exilla): the mail protocols call
 # nsIAuthModule for NTLM and GSSAPI logins on IMAP, SMTP, POP3 and NNTP
 ac_add_options --disable-geckodriver
 ac_add_options --disable-default-browser-agent
+# ! NOT "no sound": it turns off Linux's backends (pulse, alsa, jack); EX-OS's,
+# media/libcubeb/src/cubeb_exos.c, is built for OS_TARGET EXOS anyway
 ac_add_options --disable-audio-backends
 # bindgen (Stylo e altri crate) legge gli header C++ con una libclang
 # dell'host. ! NON QUELLA DI DEBIAN 12 (clang 14): non capisce la libstdc++ di

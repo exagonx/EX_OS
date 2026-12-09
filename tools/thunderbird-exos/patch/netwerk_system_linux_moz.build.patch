@@ -1,0 +1,11 @@
+--- a/netwerk/system/linux/moz.build
++++ b/netwerk/system/linux/moz.build
+@@ -5,7 +5,7 @@
+ with Files("**"):
+     SCHEDULES.exclusive = ["linux", "android"]
+ 
+-if CONFIG["OS_ARCH"] == "Linux":
++if CONFIG["OS_ARCH"] in ("Linux", "EXOS"):
+     SOURCES += [
+         "nsNetworkLinkService.cpp",
+     ]

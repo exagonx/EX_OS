@@ -159,7 +159,8 @@ printf 'label: dos\nunit: sectors\n\nstart=2048, type=83, bootable\n' | /sbin/sf
 dd if="$PART" of="$IMG" bs=1M seek=1 conv=notrunc status=none; rm -f "$PART"
 KVM=""; [ -w /dev/kvm ] && KVM="-enable-kvm"
 export EXOS_ISTANZA=glade-$BIT EXOS_NO_FLOPPY=1 EXOS_CDROM="$CD" EXOS_RAM="${EXOS_RAM:-2048M}"
-export EXOS_QEMU_EXTRA="$KVM $CPU -drive file=$IMG,format=raw,if=ide"
+# GPROVA_CPU=4: as many processors as the .253
+export EXOS_QEMU_EXTRA="$KVM $CPU -smp ${GPROVA_CPU:-1} -drive file=$IMG,format=raw,if=ide"
 SER=/tmp/exos/serial$EXOS_ISTANZA.txt; rm -f "$SER"   # qemu_drive names it after the instance
 F=/tmp/exos/foto-glade-$BIT; rm -rf "$F"; mkdir -p "$F"
 {
@@ -190,6 +191,11 @@ F=/tmp/exos/foto-glade-$BIT; rm -rf "$F"; mkdir -p "$F"
     echo "key:alt-f5@3"
     echo "key:ctrl-n@6"
     echo "foto:$F/nuovo.ppm@2"
+    # GPROVA_PASSI="step|step...": more qemu_drive steps here (clicks)
+    if [ -n "${GPROVA_PASSI:-}" ]; then
+        IFS='|' read -ra P <<< "$GPROVA_PASSI"
+        for x in "${P[@]}"; do echo "${x//@F@/$F}"; done
+    fi
     echo "key:ctrl-q@6"
     echo "foto:$F/dopo.ppm@2"
     echo "key:alt-f1@2"
@@ -222,9 +228,9 @@ c=$(diversi "$F/fondo.ppm" "$F/finestra.ppm")
 lamenti=$(grep -av "export\|ex-os:" "$D/seriale.txt" | grep -ai -m1 "catalog\|module.*load\|unable to load\|could not load")
 [ -n "$lamenti" ] && no "cataloghi o moduli: $lamenti" \
     || si "cataloghi e modulo GTK caricati (nessun lamento)"
-grep -aEq "^[0-9]+ +[0-9]+ .*(pronto|attesa|dorme|corre).* /disk/glade/glade" "$D/seriale.txt" \
+grep -aEq "^[0-9]+ +[0-9]+ .*(pronto|attesa|dorme|corre|blocc\.).* /disk/glade/glade" "$D/seriale.txt" \
     && si "Glade gira ancora dopo ${PAUSA_AVVIO:-60} s (ps)" || no "Glade non c'e' in ps"
-grep -aq "terminato: /disk/glade/glade (codice 0)" "$D/seriale.txt" && si "Ctrl+N poi Ctrl+Q: Glade esce con codice 0" \
+grep -aEq "terminato: /disk/glade/glade( /disk/finestra.ui)? \(codice 0\)" "$D/seriale.txt" && si "Ctrl+N poi Ctrl+Q: Glade esce con codice 0" \
     || no "Glade non esce con codice 0 ($(grep -a "terminato: /disk/glade" "$D/seriale.txt" | tail -1))"
 grep -aq "\[FAULT\]\|PANIC" "$SER" && no "[FAULT] o PANIC sulla seriale" || si "nessun FAULT"
 c=$(grep -a "CRITICAL" "$SER" "$D/qemu.log" 2>/dev/null | sed 's/\x1b\[[0-9;]*m//g' | head -1)

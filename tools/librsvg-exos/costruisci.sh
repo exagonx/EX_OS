@@ -141,6 +141,43 @@ PY
     cp "$O/rsvg-convert" "$DEST/bin/"; "$CROSS/bin/$STRIP" "$DEST/bin/rsvg-convert"
     lib_condivisa_sua rsvg-2 2 "-lcairo-gobject -lcairo -lgio-2.0 -lglib-2.0 -lgobject-2.0 -lxml2 -lpangocairo-1.0 -lpango-1.0 -lgdk_pixbuf-2.0 -lgcc_s"
 
+    # ! THE SVG LOADER OF GDK-PIXBUF (voce 171, 8 December 2026): without it
+    # GTK 3 loads no SVG icon ("Could not load a pixbuf from
+    # ...bullet-symbolic.svg") - the library alone was never enough. It is
+    # the crate pixbufloader-svg (gdk-pixbuf-loader/src/lib.rs; io-svg.c next
+    # to it is dead, meson does not build it), a cdylib that calls
+    # librsvg-2.so.2, found by system-deps through librsvg-2.0.pc.
+    lib_pc "$B/pc" librsvg-2.0 $VER "-I$SRC/include" "-L$DEST/lib -lrsvg-2"
+    (cd "$SRC" && "$CARGO" +nightly build "${ARGS[@]}" -p pixbufloader-svg) || exit 1
+    local PL=$DEST/lib/gdk-pixbuf-2.0/2.10.0
+    mkdir -p "$PL/loaders"
+    cp "$O/libpixbufloader_svg.so" "$PL/loaders/"
+    "$CROSS/bin/$STRIP" --strip-unneeded "$PL/loaders/libpixbufloader_svg.so"
+    "$CROSS/bin/$T-readelf" -d "$PL/loaders/libpixbufloader_svg.so" | grep -q 'Shared library: \[librsvg-2.so.2\]' \
+        || { echo "libpixbufloader_svg.so non usa librsvg-2.so.2"; exit 1; }
+    # loaders.cache is written by gdk-pixbuf-query-loaders, a program of
+    # EX-OS that cannot run here: the same lines it prints for this module
+    # (Debian's cache for 2.63 has them word for word: fill_info in
+    # src/lib.rs). gdk-pixbuf reads it, then adds its built-in loaders
+    # (builtin_loaders=all): PNG, JPEG, GIF, TIFF need no line.
+    cat > "$PL/loaders.cache" <<FINE
+# GdkPixbuf Image Loader Modules file
+# Written by tools/librsvg-exos/costruisci.sh (EX-OS), as gdk-pixbuf-query-loaders would
+# LoaderDir = /exos/lib/gdk-pixbuf-2.0/2.10.0/loaders
+#
+"/exos/lib/gdk-pixbuf-2.0/2.10.0/loaders/libpixbufloader_svg.so"
+"svg" 6 "gdk-pixbuf" "Scalable Vector Graphics" "LGPL"
+"image/svg+xml" "image/svg" "image/svg-xml" "image/vnd.adobe.svg+xml" "text/xml-svg" "image/svg+xml-compressed" ""
+"svg" "svgz" "svg.gz" ""
+" <svg" "*    " 100
+" <!DOCTYPE svg" "*             " 100
+
+FINE
+    # a newer librsvg with other types or extensions: the lines above go stale
+    grep -q 'const MIME_TYPES: \[\*const c_char; 7\]' "$SRC/gdk-pixbuf-loader/src/lib.rs" \
+        && grep -q 'const EXTENSIONS: \[\*const c_char; 4\]' "$SRC/gdk-pixbuf-loader/src/lib.rs" \
+        || { echo "pixbufloader-svg: fill_info e' cambiata, riscrivere loaders.cache"; exit 1; }
+
     # the headers, the two .h.in as meson fills them
     local MA=${VER%%.*} MI=${VER#*.}; MI=${MI%%.*}; local MC=${VER##*.}
     mkdir -p "$DEST/include/librsvg-2.0/librsvg"

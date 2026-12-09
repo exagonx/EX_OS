@@ -43,7 +43,7 @@
 #include "rete.h"
 
 /* +0.001 a ogni modifica: `ipcfg -version` la stampa. Vedi EX_VERSIONE in libc.h. */
-EX_VERSIONE("ipcfg", "0.008");
+EX_VERSIONE("ipcfg", "0.009");   /* 0.009: every card, -s (voce 101) */
 
 static int pid_ip = 0;
 
@@ -77,6 +77,79 @@ static int attendi(unsigned int tipo, unsigned char *buf, unsigned int *len)
     return -1;
 }
 
+/* (voce 101) one page of the interfaces from `da`; -1 when the stack does
+ * not know the message (ip.drv before 0.031 answers ESITO) */
+static int leggi_interfacce(unsigned int da, IpInterfacce *out)
+{
+    static unsigned char buf[IPC_MSG_MAX_DATA];
+    IpInterfacceChiedi   q;
+    IpcMessage           meta;
+    int                  i;
+
+    q.da = da;
+    if (manda(IP_MSG_INTERFACCE, &q, sizeof(q)) < 0) return -1;
+    for (i = 0; i < 16; i++) {
+        if (ipc_recv_timeout(&meta, buf, IPC_MSG_MAX_DATA, 2000) < 0) return -1;
+        if ((int)meta.sender_pid != pid_ip) continue;
+        if (meta.tipo == IP_MSG_ESITO) return -1;
+        if (meta.tipo != IP_MSG_INTERFACCE_R || meta.len < IP_INTERFACCE_TESTA) continue;
+        memset(out, 0, sizeof(*out));
+        memcpy(out, buf, meta.len < sizeof(*out) ? meta.len : sizeof(*out));
+        return 0;
+    }
+    return -1;
+}
+
+/* the interface nome: 0 and its data, -1 */
+static int trova_interfaccia(const char *nome, IpInterfaccia *v)
+{
+    static IpInterfacce l;
+    unsigned int        da = 0, k;
+
+    for (;;) {
+        if (leggi_interfacce(da, &l) != 0) return -1;
+        for (k = 0; k < l.n; k++)
+            if (strncmp(l.v[k].nome, nome, IP_NOME_IF) == 0) { *v = l.v[k]; return 0; }
+        if (l.n == 0 || l.da + l.n >= l.totale) return -1;
+        da = l.da + l.n;
+    }
+}
+
+/* every card, when there is more than one */
+static void mostra_interfacce(void)
+{
+    static IpInterfacce l;
+    unsigned int        da = 0, k;
+
+    for (;;) {
+        if (leggi_interfacce(da, &l) != 0) return;
+        if (da == 0) {
+            if (l.totale < 2) return;
+            printf("schede      (-s SCHEDA per cambiarne una)\n");
+        }
+        for (k = 0; k < l.n; k++) {
+            const IpInterfaccia *v = &l.v[k];
+
+            printf("  %-8s %02x:%02x:%02x:%02x:%02x:%02x  ", v->nome,
+                   v->mac[0], v->mac[1], v->mac[2], v->mac[3], v->mac[4], v->mac[5]);
+            if ((v->cfg.ip[0] | v->cfg.ip[1] | v->cfg.ip[2] | v->cfg.ip[3]) == 0)
+                printf("senza indirizzo");
+            else {
+                stampa_ip(v->cfg.ip); printf("/"); stampa_ip(v->cfg.maschera);
+                if (v->cfg.gateway[0] | v->cfg.gateway[1] | v->cfg.gateway[2] | v->cfg.gateway[3]) {
+                    printf(" gw "); stampa_ip(v->cfg.gateway);
+                }
+            }
+            if (!v->attiva) printf("  (driver fermo)");
+            if (v->predefinita) printf("  (predefinita)");
+            printf("\n");
+        }
+        if (l.n == 0 || l.da + l.n >= l.totale) break;
+        da = l.da + l.n;
+    }
+    printf("\n");
+}
+
 static int mostra_stato(void)
 {
     unsigned char buf[IPC_MSG_MAX_DATA];
@@ -102,6 +175,7 @@ static int mostra_stato(void)
     else { stampa_ip(s.cfg.dns); printf("\n"); }
     printf("MAC         %02x:%02x:%02x:%02x:%02x:%02x\n\n",
            s.mac[0], s.mac[1], s.mac[2], s.mac[3], s.mac[4], s.mac[5]);
+    mostra_interfacce();
 
     printf("IP inviati        %u\n", s.ip_inviati);
     printf("IP ricevuti       %u\n", s.ip_ricevuti);
@@ -225,6 +299,7 @@ int main(int argc, char **argv)
     IpStato       s;
     IpEsito       e;
     int           i, cambia = 0;
+    const char   *scheda = NULL;      /* -s: one card (voce 101) */
 
     pid_ip = rete_richiedi(IP_SERVIZIO);
     if (pid_ip <= 0) return 1;
@@ -263,8 +338,22 @@ int main(int argc, char **argv)
     IP_STATO_COPIA(&s, buf, len);
     c = s.cfg;
 
+    for (i = 1; i + 1 < argc; i++)
+        if (strcmp(argv[i], "-s") == 0) scheda = argv[i + 1];
+    if (scheda) {
+        IpInterfaccia v;
+
+        if (trova_interfaccia(scheda, &v) != 0) {
+            printf("ipcfg: la scheda '%s' non c'e' (ipcfg le elenca).\n", scheda);
+            return 1;
+        }
+        c = v.cfg;
+    }
+
     for (i = 1; i < argc; i++) {
-        if (strcmp(argv[i], "-a") == 0 && i + 1 < argc) {
+        if (strcmp(argv[i], "-s") == 0 && i + 1 < argc) {
+            i++;
+        } else if (strcmp(argv[i], "-a") == 0 && i + 1 < argc) {
             if (!ip_da_stringa(argv[++i], c.ip)) goto malformato;
             cambia = 1;
         } else if (strcmp(argv[i], "-m") == 0 && i + 1 < argc) {
@@ -280,6 +369,7 @@ int main(int argc, char **argv)
         } else {
             printf("uso: ipcfg                     indirizzo e contatori\n");
             printf("     ipcfg -a IND [-m MASC] [-g GW] [-d DNS]   cambia la configurazione\n");
+            printf("     ipcfg -s SCHEDA -a IND ...   quella di una scheda (rete1...)\n");
             printf("     ipcfg -r                  tabella ARP\n");
             printf("     ipcfg -tcp                le connessioni TCP\n");
             printf("     ipcfg -l SCHEDA           lo stack su un'altra scheda (rete0, wifi0)\n");
@@ -289,7 +379,14 @@ int main(int argc, char **argv)
 
     if (!cambia) return mostra_stato();
 
-    if (manda(IP_MSG_CONFIG, &c, sizeof(c)) < 0) return 1;
+    if (scheda) {
+        IpConfigIf ci;
+
+        memset(&ci, 0, sizeof(ci));
+        strncpy(ci.nome, scheda, sizeof(ci.nome) - 1);
+        ci.cfg = c;
+        if (manda(IP_MSG_CONFIG_IF, &ci, sizeof(ci)) < 0) return 1;
+    } else if (manda(IP_MSG_CONFIG, &c, sizeof(c)) < 0) return 1;
     if (attendi(IP_MSG_ESITO, buf, &len) != 0 || len < sizeof(e)) {
         printf("ipcfg: lo stack non ha confermato.\n");
         return 1;

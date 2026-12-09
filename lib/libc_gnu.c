@@ -680,9 +680,23 @@ int pthread_setaffinity_np(pthread_t t, size_t dim, const cpu_set_t *s)
  * for the thread that asks: so only the calling thread has a clock. */
 int pthread_getcpuclockid(pthread_t t, int *orologio)
 {
+    Filo *f = (Filo *)t;
+
+    if (orologio == NULL || f == NULL || !f->usato || f->tid <= 0) return ESRCH;
+    /* any thread's own clock, Linux's encoding (clock_gettime, 0.388) */
+    *orologio = (int)(((unsigned int)~(unsigned int)f->tid << 3) | 4u | 2u);
+    return 0;
+}
+
+/* a process's processor clock: ESRCH when there is no such process */
+int clock_getcpuclockid(int pid, int *orologio)
+{
+    struct timespec t;
+    int             c = (int)(((unsigned int)~(unsigned int)pid << 3) | 2u);
+
     if (orologio == NULL) return EINVAL;
-    if (t != pthread_self()) return ENOENT;     /* POSIX: not supported */
-    *orologio = 3;                              /* CLOCK_THREAD_CPUTIME_ID */
+    if (pid != 0 && clock_gettime(c, &t) != 0) return ESRCH;
+    *orologio = pid == 0 ? 2 : c;           /* 0 is the caller: CLOCK_PROCESS_CPUTIME_ID */
     return 0;
 }
 

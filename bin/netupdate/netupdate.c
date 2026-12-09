@@ -71,7 +71,7 @@
 int fsync(int fd);   /* lib/libc.c; its prototype is in unistd.h, not libc.h */
 
 /* +0.001 a ogni modifica: `netupdate -version` la stampa. Vedi EX_VERSIONE. */
-EX_VERSIONE("netupdate", "0.062");   /* 0.062: several menu lines per package (ExOffice: one per component in Ufficio), all put in and all taken away; 0.061: -check looks at the cards - sound and network drivers installed, video instructions; -schede (voce 157); 0.060: the new kernel.cfg key acpi = 1 (voce 149, /dev/acpi.mod); 0.059: the width and height of a resolution from the card's list go to the new Stage 2 too; -kernel-precedente [PUNTO] swaps kernel.bin and kernel.bin.old and rewrites the boot map (the .253 frozen with 0.379); 0.058: <root=1> of the system menu into the user's (ExPackage, voce 152) */
+EX_VERSIONE("netupdate", "0.063");   /* 0.063: the path percent-encoded - mypaint's "8B_Pencil#1.myb" fetched another file, "100%_Opaque.myb" got 400; 0.062: several menu lines per package (ExOffice: one per component in Ufficio), all put in and all taken away; 0.061: -check looks at the cards - sound and network drivers installed, video instructions; -schede (voce 157); 0.060: the new kernel.cfg key acpi = 1 (voce 149, /dev/acpi.mod); 0.059: the width and height of a resolution from the card's list go to the new Stage 2 too; -kernel-precedente [PUNTO] swaps kernel.bin and kernel.bin.old and rewrites the boot map (the .253 frozen with 0.379); 0.058: <root=1> of the system menu into the user's (ExPackage, voce 152) */
 
 /* =============================================================================
  * DUE ARCHITETTURE, DUE REPOSITORY (10 ottobre 2026)
@@ -519,6 +519,7 @@ static int comando_set_diretto(const char *tipo, const char *indirizzo)
 #define ETICH_MAX      48
 #define DICE_MAX       96
 #define PERC_MAX      256
+#define CODA_MAX      (PERC_MAX * 3)   /* a path percent-encoded (0.063) */
 #define ELENCO_MAX     96
 #define MENU_MAX      200
 #define IMPR_MAX       72       /* 64 esadecimali, il terminatore e un margine */
@@ -3050,7 +3051,7 @@ static int rimastica(const char *temp, long quanti, Sha256 *sha)
 static int scarica_su_file(Config *c, const char *coda, const char *temp,
                            long atteso, const char *impronta)
 {
-    char        url[URL_MAX + PERC_MAX + 64];
+    char        url[URL_MAX + CODA_MAX + 64];
     char        esa[65];
     Posa        q;
     ExHttpEsito e;
@@ -3212,7 +3213,7 @@ static int scarica_su_file(Config *c, const char *coda, const char *temp,
 static int scarica_a_pezzi(Config *c, const char *coda, const char *temp,
                            long atteso, const char *impronta, long pezzo)
 {
-    char        url[URL_MAX + PERC_MAX + 64], nome[PERC_MAX + 16], esa[65];
+    char        url[URL_MAX + CODA_MAX + 64], nome[CODA_MAX + 16], esa[65];
     Sha256      sha;
     ExHttpEsito e;
     long        gia = 0, fatto;
@@ -3351,10 +3352,33 @@ static void gz_nome(char *p, int verso)
  * hash never matched (the sources under exos/src, ncurses-6.6.tar.gz...).
  * The other way round from nome_sul_disco; the file on the disk keeps its
  * real name. */
+/* A name goes into the URL percent-encoded (0.063): '#' cut the request
+ * short and another file came back, '%' got a 400. Unreserved and '/' stay. */
+static void url_codifica(char *s, size_t n)
+{
+    static const char esa[] = "0123456789ABCDEF";
+    char   tmp[1024];
+    size_t i, j = 0;
+
+    for (i = 0; s[i] && j + 4 < sizeof(tmp); i++) {
+        unsigned char c = (unsigned char)s[i];
+
+        if ((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') ||
+            c == '-' || c == '.' || c == '_' || c == '~' || c == '/')
+            tmp[j++] = (char)c;
+        else {
+            tmp[j++] = '%'; tmp[j++] = esa[c >> 4]; tmp[j++] = esa[c & 15];
+        }
+    }
+    tmp[j] = '\0';
+    snprintf(s, n, "%s", tmp);
+}
+
 static void coda_sul_server(char *coda, size_t n, const char *p)
 {
     snprintf(coda, n, "file/%s", p);
     gz_nome(coda, 1);
+    url_codifica(coda, n);
 }
 
 /* Uno o tanti pezzi: lo decide la riga dell'elenco appena letta. */
@@ -3369,7 +3393,7 @@ static int scarica_come_va(Config *c, const char *coda, const char *temp,
 static int scarica_e_metti(Config *c, const char *p, long byte,
                            const char *impronta, int *kernel, int *stage2)
 {
-    char dest[PERC_MAX], temp[PERC_MAX], coda[PERC_MAX + 8];
+    char dest[PERC_MAX], temp[PERC_MAX], coda[CODA_MAX];
 
     coda_sul_server(coda, sizeof(coda), p);
     unisci(dest, sizeof(dest), "/", p);
@@ -5921,7 +5945,7 @@ static int comando_install_list(const char *pezzo, int pagine, int tab)
 static int prova_archivio(Config *c, Pacchetto *q, long *fatti, long *falliti)
 {
     unsigned char *aperto = NULL;
-    char           url[URL_MAX + PERC_MAX + 64];
+    char           url[URL_MAX + CODA_MAX + 64];
     long           n, quanti = 0, messi, f_qui = 0;
 
     if (q == NULL || q->archivio[0] == '\0' || q->arcbyte <= 0) return 0;
@@ -6005,7 +6029,7 @@ static int comando_sorgenti(void)
     char   ver[PERC_MAX], ele[PERC_MAX], riga[RIGA_MAX];
     char   versione[16], data[40], arch[16], h_ele[72], commit[48], modifiche[8];
     char   cartella[PERC_MAX / 2], aperto_s[24], perc[PERC_MAX / 2], impronta[IMPR_MAX];
-    char   dest[PERC_MAX], archivio[PERC_MAX], temp[PERC_MAX + 8], coda[PERC_MAX + 8];
+    char   dest[PERC_MAX], archivio[PERC_MAX], temp[PERC_MAX + 8], coda[CODA_MAX];
     char   appoggio[PERC_MAX], dentro[PERC_MAX], pidtxt[16];
     char  *av[6];
     long   byte = 0, aperto = 0, pezzo = 0;
@@ -6125,6 +6149,7 @@ static int comando_sorgenti(void)
     crea_strada(archivio);
     snprintf(temp, sizeof(temp), "%s.new", archivio);
     snprintf(coda, sizeof(coda), "file/%s", perc);
+    url_codifica(coda, sizeof(coda));
     printf("\nScarico\n");
     g_riga_pezzo = pezzo;
     if (scarica_come_va(&c, coda, temp, byte, impronta) != 0) return 1;

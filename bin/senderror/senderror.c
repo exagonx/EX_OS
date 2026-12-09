@@ -49,7 +49,7 @@
 #include "exhttp.h"
 
 /* +0.001 a ogni modifica: `senderror -version` la stampa. Vedi EX_VERSIONE. */
-EX_VERSIONE("senderror", "0.001");
+EX_VERSIONE("senderror", "0.002");   /* 0.002: -da N, from byte N: a bigger file goes in pieces */
 
 /* ! IL TETTO E' SUL FILE LETTO. Sessantaquattromila byte sono piu' di
  * qualunque referto che questo sistema sappia produrre — quello di sis900 ne
@@ -124,13 +124,14 @@ static const char *solo_nome(const char *p)
 
 static void uso(void)
 {
-    printf("uso: senderror [-n NOME] [-k CHIAVE] <url> <file>\n\n");
+    printf("uso: senderror [-n NOME] [-k CHIAVE] [-da N] <url> <file>\n\n");
     printf("  Manda <file> a <url> con una POST: dall'altra parte c'e'\n");
     printf("  uno script che lo salva e risponde dove l'ha messo.\n\n");
     printf("  senderror http://esempio.org/exos/netinst/report/ /SIS900.TXT\n\n");
     printf("  -n  il nome con cui salvarlo (predefinito: quello del file)\n");
-    printf("  -k  la chiave che lo script si aspetta (predefinita: %s)\n\n",
+    printf("  -k  la chiave che lo script si aspetta (predefinita: %s)\n",
            CHIAVE_PRED);
+    printf("  -da dal byte N del file: uno piu' grande del tetto va a pezzi\n\n");
     printf("! IL FILE VIAGGIA IN CHIARO e finisce su un server che non e'\n");
     printf("  tuo. Un referto dell'hardware va benissimo; un file con\n");
     printf("  dentro qualcosa di tuo, no.\n\n");
@@ -141,7 +142,7 @@ int main(int argc, char **argv)
 {
     const char  *url = NULL, *perc = NULL, *nome = NULL;
     int          i, fd, troncato = 0;
-    long         letti;
+    long         letti, da = 0;
     unsigned int n = 0;
     ExHttpEsito  e;
 
@@ -151,6 +152,7 @@ int main(int argc, char **argv)
         }
         if (strcmp(argv[i], "-n") == 0 && i + 1 < argc) { nome = argv[++i]; continue; }
         if (strcmp(argv[i], "-k") == 0 && i + 1 < argc) { g_chiave = argv[++i]; continue; }
+        if (strcmp(argv[i], "-da") == 0 && i + 1 < argc) { da = atol(argv[++i]); continue; }
         if (argv[i][0] == '-') {
             printf("senderror: opzione '%s' sconosciuta.\n", argv[i]);
             return 1;
@@ -167,6 +169,12 @@ int main(int argc, char **argv)
     fd = open(perc, O_RDONLY);
     if (fd < 0) {
         printf("senderror: non riesco ad aprire %s\n", perc);
+        return 1;
+    }
+    /* (0.002) a screenshot of the .253 was 881 KB: sent 64 KB at a time */
+    if (da > 0 && lseek(fd, da, SEEK_SET) != da) {
+        printf("senderror: %s non arriva al byte %ld\n", perc, da);
+        close(fd);
         return 1;
     }
     letti = (long)read(fd, g_file, FILE_MAX);

@@ -69,7 +69,7 @@
 
 /* +0.001 a ogni modifica: `sis900.drv -version` la stampa. Vedi
  * EX_VERSIONE in libc.h. */
-EX_VERSIONE("sis900.drv", "0.022");
+EX_VERSIONE("sis900.drv", "0.023");   /* 0.023: every SiS 900 of the bus, rete0..N (voce 101) */
 
 #define SIS_VENDITORE   0x1039
 #define SIS_900         0x0900
@@ -442,6 +442,9 @@ static unsigned int g_rx_n = 0, g_tx_n = 0;
 static unsigned int  g_base = 0;
 static unsigned int  g_irq  = 0;
 static unsigned int  g_bus = 0xFFFFFFFF, g_slot = 0, g_funzione = 0;
+/* voce 101: this process's card of the model, how many there are */
+static int g_scheda = 0, g_quante = 0;
+static char g_servizio[NET_NOME_MAX];
 static unsigned int  g_rev = 0;
 
 /* ! IL REGISTRO COMANDO DEL PCI, COME L'HA RILETTO pci.drv. Fino al 14
@@ -2288,6 +2291,7 @@ static int cerca_su_pci(void)
 {
     int pid = ipc_attendi(PCI_SERVIZIO, ATTESA_PCI_MS);
     unsigned int n;
+    int trovate = 0;
 
     if (pid <= 0) {
         printf("sis900: il servizio '%s' non e' attivo.\n", PCI_SERVIZIO);
@@ -2295,7 +2299,8 @@ static int cerca_su_pci(void)
         return -1;
     }
 
-    for (n = 0; n < 16; n++) {
+    /* every Ethernet card on the bus: no ceiling, PCI_MSG_FINE ends it */
+    for (n = 0; ; n++) {
         PciRichiesta   r;
         PciDispositivo d;
         IpcMessage     meta;
@@ -2331,6 +2336,7 @@ static int cerca_su_pci(void)
             if (d.bar_io[i] && d.bar[i] != 0) {
                 PciAzione a;
 
+                if (trovate++ != g_scheda) break;     /* another process's */
                 g_base     = d.bar[i];
                 g_irq      = d.irq_linea;
                 g_bus      = d.bus;
@@ -2388,11 +2394,12 @@ static int cerca_su_pci(void)
                     printf("        bit non si alza, non c'e' altro da\n");
                     printf("        cercare.\n");
                 }
-                return 1;
+                break;
             }
         }
     }
-    return 0;
+    g_quante = trovate;
+    return g_scheda < trovate ? 1 : 0;
 }
 
 /* =============================================================================
@@ -2626,6 +2633,9 @@ static void servi(void)
         default: {
             NetEsito e;
 
+            /* ! never to an answer (voce 101): two drivers would answer
+             * each other's -EINVAL forever, and serve nobody else */
+            if (meta.tipo >= NET_MSG_STATO) break;
             e.codice = -EINVAL;
             ipc_send(meta.sender_pid, NET_MSG_ESITO, &e, sizeof(e));
             break;
@@ -2699,7 +2709,9 @@ static void uso(void)
     printf("       netrx e nettx di kernel.cfg, o dalla RAM).\n");
     printf("  -promiscuo  accetta OGNI pacchetto, non solo i suoi.\n");
     printf("       Se cosi' la rete va e senza no, il guaio e'\n");
-    printf("       nel filtro o nell'indirizzo MAC.\n\n");
+    printf("       nel filtro o nell'indirizzo MAC.\n");
+    printf("  -scheda K  la K-esima SiS 900 del bus (da 0): il primo processo\n");
+    printf("       la lancia da solo per ogni altra scheda.\n\n");
     printf("Senza argomenti cerca la SiS 900 (1039:0900) sul bus PCI, si\n");
     printf("registra come servizio '%s' e resta acceso. Va lanciato\n",
            NET_SERVIZIO_0);
@@ -2727,6 +2739,7 @@ int main(int argc, char **argv)
         if (net_anelli_opzione(argc, argv, &i, &riga_rx, &riga_tx)) continue;
         if (strcmp(argv[i], "-l") == 0) { solo_elenco = 1; continue; }
         if (strcmp(argv[i], "-promiscuo") == 0) { g_promiscuo = 1; continue; }
+        if (strcmp(argv[i], "-scheda") == 0 && i + 1 < argc) { g_scheda = atoi(argv[++i]); continue; }
         if (strcmp(argv[i], "-mac") == 0 && i + 1 < argc) {
             if (leggi_mac_scritto(argv[++i]) != 0) {
                 printf("sis900: '%s' non e' un indirizzo MAC.\n", argv[i]);
@@ -2946,7 +2959,8 @@ int main(int argc, char **argv)
         return 0;
     }
 
-    if (net_gia_servito("sis900")) return 1;   /* someone drives the card */
+
+    if (net_scheda_servita("sis900", g_bus, g_slot, g_base)) return 1;
 
     rc = ioport_bind(g_base, SIS_PORTE);
     if (rc < 0) {
@@ -3012,10 +3026,9 @@ int main(int argc, char **argv)
         return 1;
     }
 
-    rc = ipc_register(NET_SERVIZIO_0);
+    rc = net_registra(g_servizio);
     if (rc < 0) {
-        printf("sis900: ipc_register('%s') fallita (%d) - c'e' gia' un "
-               "driver di rete?\n", NET_SERVIZIO_0, rc);
+        printf("sis900: nessun nome reteN registrabile (%d)\n", rc);
         return 1;
     }
 
@@ -3023,7 +3036,10 @@ int main(int argc, char **argv)
            "MAC %02x:%02x:%02x:%02x:%02x:%02x\n",
            g_modello, g_bus, g_slot, g_funzione, g_irq,
            g_mac[0], g_mac[1], g_mac[2], g_mac[3], g_mac[4], g_mac[5]);
-    printf("sis900: servizio '%s' attivo\n", NET_SERVIZIO_0);
+    printf("sis900: servizio '%s' attivo\n", g_servizio);
+
+    /* the copies for the model's other cards, now that this one has its name */
+    if (g_scheda == 0) net_altre_schede("sis900", "/dev/sis900.drv", g_quante);
 
     servi();
     return 0;

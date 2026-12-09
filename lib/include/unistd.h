@@ -109,6 +109,13 @@ int     ttyname_r(int fd, char *buf, size_t n);
 extern char *optarg;
 extern int   optind, opterr, optopt;
 int     getopt(int argc, char *const argv[], const char *optstring);
+
+/* confstr (D29): _CS_PATH, where the standard programs are; the GNU names
+ * answer EINVAL (this is not glibc) */
+#define _CS_PATH                     0
+#define _CS_GNU_LIBC_VERSION         2
+#define _CS_GNU_LIBPTHREAD_VERSION   3
+size_t  confstr(int nome, char *buf, size_t lung);
 #ifdef __cplusplus
 }
 #endif

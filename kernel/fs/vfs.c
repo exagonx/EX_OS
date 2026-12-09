@@ -77,6 +77,7 @@
 
 #include "kernel.h"
 #include "vfs.h"
+#include "filemap.h"
 #include "fat12.h"
 #include "fat.h"
 #include "ext2.h"
@@ -3395,7 +3396,7 @@ int vfs_open_autorita(const char *abs, uint32_t flags)
  * is the end of the file: no other is asked. */
 #define VFS_PEZZO (256u * 1024u)
 
-int vfs_read(int h, void *buf, uint32_t size, uint32_t offset)
+int vfs_read_grezza(int h, void *buf, uint32_t size, uint32_t offset)
 {
     uint32_t fatto = 0;
 
@@ -3412,7 +3413,7 @@ int vfs_read(int h, void *buf, uint32_t size, uint32_t offset)
     }
 }
 
-int vfs_write(int h, const void *buf, uint32_t size, uint32_t offset)
+int vfs_write_grezza(int h, const void *buf, uint32_t size, uint32_t offset)
 {
     char *p = NULL;
     int   r;
@@ -3421,6 +3422,25 @@ int vfs_write(int h, const void *buf, uint32_t size, uint32_t offset)
     if (r > 0) p = percorso_h_nl(h);
     fs_rilascia();
     avvisa_h(p, IN_MODIFY);
+    return r;
+}
+
+/* ! read() AND write() SEE THE SHARED MAPPINGS (0.388, D20a): the pages a
+ * MAP_SHARED writer holds are newer than the disk (mm/filemap.c). Nothing
+ * more than one test while no file is mapped that way. */
+int vfs_read(int h, void *buf, uint32_t size, uint32_t offset)
+{
+    int r = vfs_read_grezza(h, buf, size, offset);
+
+    if (r > 0) fm_dopo_lettura(h, buf, (uint32_t)r, offset);
+    return r;
+}
+
+int vfs_write(int h, const void *buf, uint32_t size, uint32_t offset)
+{
+    int r = vfs_write_grezza(h, buf, size, offset);
+
+    if (r > 0) fm_dopo_scrittura(h, buf, (uint32_t)r, offset);
     return r;
 }
 

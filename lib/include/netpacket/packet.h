@@ -23,8 +23,7 @@ struct sockaddr_ll {
     unsigned char  sll_addr[8];
 };
 
-#define ARPHRD_ETHER     1
-#define ARPHRD_LOOPBACK  772
+#include <net/if_arp.h>     /* ARPHRD_ETHER, ARPHRD_LOOPBACK */
 
 /* sll_pkttype, Linux's values (1/12/2026: CPython's socket module reads them
  * from an address; EX-OS still opens no AF_PACKET socket) */

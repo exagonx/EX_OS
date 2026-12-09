@@ -81,9 +81,10 @@
 #include "libc.h"
 #include "kbd_proto.h"
 #include "exuser.h"
+#include "exos_ambiente.h"
 
 /* +0.001 a ogni modifica: `login -version` la stampa. Vedi EX_VERSIONE in libc.h. */
-EX_VERSIONE("login", "0.009");   /* 0.009: the graphical login after avvio.sh when kernel.cfg says logo = 1 (voce 150) */
+EX_VERSIONE("login", "0.010");   /* 0.010: /boot/ambiente.cfg and ~/.ambiente (voce 170); 0.009: the graphical login after avvio.sh when kernel.cfg says logo = 1 (voce 150) */
 
 #define UTENTI     "/boot/utenti"    /* nome:uid:gid — pubblico */
 #define OMBRA      "/boot/ombra"     /* nome:sale:impronta — di root */
@@ -386,6 +387,8 @@ static void avvia_shell(const char *utente, unsigned int uid, unsigned int gid)
      * the network becomes the user's, 0620, as on Linux: /dev/pts/N is no
      * longer open to anyone, and the user may reopen their own. */
     if (su_un_pty()) { fchown(0, (unsigned int)uid, (unsigned int)gid); fchmod(0, 0620); }
+    /* (0.010, voce 170) the machine's variables, then the user's */
+    ambiente_sessione(g_casa, (long)uid);
     pid = spawn_utente(argv[0], argv, environ, uid, gid);
     if (pid < 0) {
         if (!su_un_pty()) console_utente(2, 0);

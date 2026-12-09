@@ -945,6 +945,17 @@ if [ -f /bin/grep ] && [ -f /exwin/bin/accesso ]; then
         echo "    i servizi in ascolto. netupdate -check -yes"
     fi
 fi
+# wserver 0.030 (voce 168, 8 December 2026): GTK windows with their own
+# title bar are dragged and resized by the server (WIN_MSG_MUOVI) and stay
+# in the taskbar; an older one leaves them stuck where they opened.
+if [ -f /bin/grep ] && [ -f /exwin/bin/wserver ]; then
+    /exwin/bin/wserver -version | grep "0\.0[0-2][0-9]" > /dev/null
+    if [ $? = 0 ]; then
+        echo "  - wserver e' di prima della 0.030: le finestre GTK con la barra"
+        echo "    propria non si trascinano e mancano dalla barra delle applicazioni."
+        echo "    netupdate -check -yes, poi esci e rientra nella sessione grafica"
+    fi
+fi
 if [ -f /bin/grep ] && [ -f /exwin/bin/exide ] && [ -f /exwin/lib/applicazioni.cfg ]; then
     grep "submenu=Sviluppo" /exwin/lib/applicazioni.cfg > /dev/null
     if [ $? != 0 ]; then
@@ -968,6 +979,28 @@ if [ -f /bin/grep ] && [ -f /bin/telnet ]; then
         fi
     fi
 fi
+# ! THE SHUTDOWN ASKS FIRST (voce 169, 8 December 2026): shutdown 0.002 waits
+# 3 s at a terminal (Esc cancels), reboot/halt/poweroff are its copies.
+# netupdate 0.063 asks for names with # and % percent-encoded (mypaint's
+# brushes came back wrong or with 400).
+if [ -f /bin/grep ] && [ -f /bin/shutdown ]; then
+    /bin/shutdown -version | grep "shutdown 0\.001" > /dev/null
+    if [ $? = 0 ]; then
+        echo "  - shutdown e' la 0.001: spegne senza i 3 secondi per annullare. netupdate -check -yes"
+    fi
+fi
+if [ -f /bin/grep ] && [ -f /bin/netupdate ]; then
+    # EX-OS grep has no \|, and these scripts use no ||: two plain checks
+    VECCHIO=""
+    /bin/netupdate -version | grep "netupdate 0\.0[0-5][0-9]" > /dev/null
+    if [ $? = 0 ]; then VECCHIO=1; fi
+    /bin/netupdate -version | grep "netupdate 0\.06[0-2]" > /dev/null
+    if [ $? = 0 ]; then VECCHIO=1; fi
+    if [ -n "$VECCHIO" ]; then
+        echo "  - netupdate e' di prima della 0.063: i file con # o % nel nome (i pennelli"
+        echo "    di mypaint) arrivano sbagliati. netupdate -check -yes, poi di nuovo"
+    fi
+fi
 # ! GLIB'S SECOND LIST OF DATA FOLDERS (7 December 2026): xdgmime looked in
 # /usr/share by default, every PNG was application/octet-stream and Glade
 # and gtk3-demo aborted from the menu. The type of a PNG that GTK 3 or
@@ -984,6 +1017,61 @@ if [ -f /bin/grep ] && [ -f /exos/bin/gio ] && [ -n "$PNGPROVA" ] && [ -f /exos/
     if [ $? != 0 ]; then
         echo "  - GLib non riconosce i PNG (gio info dice un altro tipo): Glade e GTK3"
         echo "    demo si chiudono subito. netupdate -check -yes porta la GLib nuova."
+    fi
+fi
+# voce 170 (9 December 2026): login 0.010 and accesso 0.005 read
+# /boot/ambiente.cfg and ~/.ambiente at every session.
+if [ -f /bin/grep ] && [ -f /bin/login ]; then
+    /bin/login -version | grep "login 0\.00[0-9]" > /dev/null
+    if [ $? = 0 ]; then
+        echo "  - login e' di prima della 0.010: /boot/ambiente.cfg e ~/.ambiente non"
+        echo "    si leggono all'accesso. netupdate -check -yes"
+    fi
+fi
+# voce 171 (9 December 2026): GTK draws its own buttons with the Adwaita
+# icons; without them the arrows and the X of a field are an empty square.
+if [ -f /exos/lib/libgtk-3.so.0 ] || [ -f /exos/lib/libgtk-4.so.1 ]; then
+    if [ ! -f /exos/share/icons/Adwaita/index.theme ] || [ ! -f /exos/share/icons/hicolor/index.theme ]; then
+        echo "  - GTK c'e' ma mancano i temi di icone (Adwaita, hicolor): i bottoni di"
+        echo "    Glade e dei programmi GTK restano senza icone. netupdate -check -yesall"
+    fi
+fi
+# ! EVERY NETWORK CARD (voce 101, 9 December 2026): the card drivers drive
+# all the cards of their model, ip.drv 0.031 uses them all (one interface
+# each), dhcp 0.005 asks an address on each, ipcfg 0.009 lists them.
+if [ -f /bin/grep ] && [ -f /dev/ip.drv ]; then
+    /dev/ip.drv -version | grep "0\.0[0-2][0-9]\|0\.030" > /dev/null
+    if [ $? = 0 ]; then
+        echo "  - ip.drv e' di prima della 0.031: usa una scheda di rete sola anche"
+        echo "    se ce ne sono altre. netupdate -check -yes, poi riavvia"
+    fi
+fi
+# ! SEVERAL PROGRAMS PLAY TOGETHER (D20b, 9 December 2026): the audio
+# drivers mix them (ac97 0.006, hdaudio 0.009, sb 0.005, es1371 0.005);
+# before, the second one got "occupato" - Exilla mute under a desktop sound.
+if [ -f /bin/grep ] && [ -f /dev/ac97.drv ]; then
+    /dev/ac97.drv -version | grep "0\.00[0-5]" > /dev/null
+    if [ $? = 0 ]; then
+        echo "  - ac97.drv e' di prima della 0.006: suona un programma alla volta. netupdate -check -yes"
+    fi
+fi
+if [ -f /bin/grep ] && [ -f /dev/hdaudio.drv ]; then
+    /dev/hdaudio.drv -version | grep "0\.00[0-8]" > /dev/null
+    if [ $? = 0 ]; then
+        echo "  - hdaudio.drv e' di prima della 0.009: suona un programma alla volta. netupdate -check -yes"
+    fi
+fi
+if [ -f /bin/grep ] && [ -f /dev/sb.drv ]; then
+    /dev/sb.drv -version | grep "0\.00[0-4]" > /dev/null
+    if [ $? = 0 ]; then
+        echo "  - sb.drv e' di prima della 0.005: un programma alla volta, e con il kernel"
+        echo "    di prima della 0.388 il buffer finisce sopra i 16 MB. netupdate -check -yes"
+    fi
+fi
+if [ -f /bin/grep ] && [ -f /dev/es1371.drv ]; then
+    /dev/es1371.drv -version | grep "0\.00[0-4]" > /dev/null
+    if [ $? = 0 ]; then
+        echo "  - es1371.drv e' di prima della 0.005: suona un programma alla volta. netupdate -check -yes"
     fi
 fi
 if [ "$NETUPDATE_SCHEDE" != 1 ]; then

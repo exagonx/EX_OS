@@ -17,6 +17,9 @@
  *   GTK-MENU           the File menu opened
  *   GTK-ESCI           its item, then the program ends
  *   GTK-FUOCO 1/0      the window got / lost the keys
+ *   GTK-ICONA name file nodo/NO   the icon theme (voce 171): a -symbolic SVG
+ *                      (GTK 4 draws SVG itself) and a PNG of Adwaita, at 16
+ *                      px - the file the theme gave and whether it draws
  * ============================================================================= */
 #include <gtk/gtk.h>
 #include <stdio.h>
@@ -29,6 +32,30 @@ di (const char *s)
 {
   printf ("%s\n", s);
   fflush (stdout);
+}
+
+/* (voce 171) an icon through the theme, drawn once into a snapshot */
+static void
+icona (GtkWidget *w, const char *nome)
+{
+  GtkIconPaintable *ip = gtk_icon_theme_lookup_icon (gtk_icon_theme_get_for_display (gtk_widget_get_display (w)),
+                                                     nome, NULL, 16, 1, GTK_TEXT_DIR_LTR, 0);
+  GFile *f = ip ? gtk_icon_paintable_get_file (ip) : NULL;
+  char *percorso = f ? g_file_get_path (f) : NULL;
+  GtkSnapshot *sn = gtk_snapshot_new ();
+  GskRenderNode *nodo;
+  char riga[400];
+
+  if (ip)
+    gdk_paintable_snapshot (GDK_PAINTABLE (ip), sn, 16, 16);
+  nodo = gtk_snapshot_free_to_node (sn);
+  g_snprintf (riga, sizeof (riga), "GTK-ICONA %s %s %s", nome,
+              percorso ? percorso : "(nessun file)", nodo ? "nodo" : "NO");
+  di (riga);
+  g_free (percorso);
+  if (f) g_object_unref (f);
+  if (nodo) gsk_render_node_unref (nodo);
+  if (ip) g_object_unref (ip);
 }
 
 /* the first frame after the window is mapped */
@@ -44,6 +71,8 @@ dopo_il_primo (GtkWidget *w, GdkFrameClock *clock, gpointer data)
   g_snprintf (riga, sizeof (riga), "GTK-PRONTO %dx%d",
               gtk_widget_get_width (w), gtk_widget_get_height (w));
   di (riga);
+  icona (w, "edit-find-symbolic");
+  icona (w, "folder");
   return G_SOURCE_REMOVE;
 }
 

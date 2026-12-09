@@ -14,11 +14,36 @@
  *   GTK-MENU           the File menu opened
  *   GTK-ESCI           its item, then the program ends
  *   GTK-FUOCO 1/0      the window got / lost the keys
+ *   GTK-ICONA name wxh / NO why   the icon theme (voce 171): a -symbolic SVG
+ *                      (librsvg's loader) and a PNG of Adwaita, at 16 px
  * ============================================================================= */
 #include <gtk/gtk.h>
 #include <stdio.h>
 
 static gboolean pronto = FALSE;
+
+/* (voce 171) an icon through the theme, as GTK's own buttons ask for one */
+static void
+icona (const char *nome)
+{
+  GError *err = NULL;
+  GdkPixbuf *pb = gtk_icon_theme_load_icon (gtk_icon_theme_get_default (), nome, 16, 0, &err);
+  char riga[300];
+
+  if (pb)
+    {
+      g_snprintf (riga, sizeof (riga), "GTK-ICONA %s %dx%d", nome,
+                  gdk_pixbuf_get_width (pb), gdk_pixbuf_get_height (pb));
+      g_object_unref (pb);
+    }
+  else
+    {
+      g_snprintf (riga, sizeof (riga), "GTK-ICONA %s NO %s", nome, err ? err->message : "?");
+      g_clear_error (&err);
+    }
+  printf ("%s\n", riga);
+  fflush (stdout);
+}
 
 static void
 di (const char *s)
@@ -38,6 +63,8 @@ disegnata (GtkWidget *w, cairo_t *cr, gpointer data)
       g_snprintf (riga, sizeof (riga), "GTK-PRONTO %dx%d",
                   gtk_widget_get_allocated_width (w), gtk_widget_get_allocated_height (w));
       di (riga);
+      icona ("edit-find-symbolic");
+      icona ("folder");
     }
   return FALSE;
 }

@@ -75,9 +75,10 @@
  * invece di contendersi i campioni con il primo. */
 #define AUDIO_SERVIZIO      "audio"
 
-/* La zona di memoria condivisa dell'anello. Il nome sta qui e non e'
- * scelto dal driver: un client che non riesce a parlare col driver deve
- * poterla comunque nominare per dire che non c'e'. */
+/* ! THE ZONE'S NAME COMES IN AudioEsito.zona (D20b, 9 December 2026): one
+ * zone per program, mixed by the driver, named "au" + random hex. AUDIO_ZONA
+ * was the one zone of the one client and is no longer made: kept for the
+ * sources that name it. */
 #define AUDIO_ZONA          "audio"
 
 /* =============================================================================

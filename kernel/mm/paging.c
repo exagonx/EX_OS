@@ -1849,6 +1849,61 @@ void vm_precarica_utente(vaddr_t addr, uint32_t len)
     }
 }
 
+/* ! MADV_DONTNEED GIVES THE RAM BACK (0.388, D29): until then madvise was
+ * a no-op in the libc and a JVM's or a malloc's freed memory stayed taken. */
+int paging_scarta(Process *p, vaddr_t virt, uint32_t pagine)
+{
+    Process *capo = proc_spazio_capo(p);
+    PDE     *pd;
+    paddr_t  ram = (paddr_t)pmm_get_total_pages() * PAGE_SIZE;
+    uint32_t i, k;
+    int      lotto;
+
+    (void)ram;
+    if (p == NULL || capo == NULL || p->page_directory == NULL) return -EINVAL;
+    pd = p->page_directory;
+    lotto = paging_lotto_apri(pd);
+    for (i = 0; i < pagine; i++) {
+        vaddr_t   va = virt + (vaddr_t)i * PAGE_SIZE;
+        uintptr_t pte, nuovo;
+        int       dal_file = 0;
+
+        for (k = 0; k < capo->n_vma && !dal_file; k++)
+            if (va >= capo->vma[k].vstart && va < capo->vma[k].vend) dal_file = capo->exe_handle >= 0;
+        if (!dal_file) dal_file = zona_contiene(capo, (uint32_t)va);
+
+        interrupts_disable();           /* the swap picks its victims so */
+        pte = paging_pte_leggi(pd, va);
+        if (pte & PG_PRESENT) {
+            paddr_t fr = PG_ADDR(pte);
+
+            if (PTE_E_CONDIVISA(pte) || !(pte & PG_USER) || !PMM_E_RAM_SOTTO(fr, ram)) {
+                interrupts_enable();
+                continue;
+            }
+            /* bit 10 is PG_COW here: copy-on-write was writable */
+            nuovo = dal_file ? 0 : (PG_PIGRA | (pte & PG_USER) |
+                                   ((pte & (PG_WRITABLE | PG_COW)) ? PG_WRITABLE : 0));
+            paging_pte_scrivi(pd, va, nuovo);
+            interrupts_enable();
+            paging_lotto_libera(fr);
+            continue;
+        }
+        if (SWAP_PTE_E_SWAP(pte)) {
+            uint32_t slot = (uint32_t)SWAP_PTE_SLOT(pte);
+
+            nuovo = dal_file ? 0 : (PG_PIGRA | (pte & (PG_USER | PG_WRITABLE)));
+            paging_pte_scrivi(pd, va, nuovo);
+            interrupts_enable();
+            swap_slot_molla(slot);
+            continue;
+        }
+        interrupts_enable();            /* a promise, a reserve, nothing: as it is */
+    }
+    paging_lotto_chiudi(lotto);
+    return 0;
+}
+
 /* =============================================================================
  * LE PAGINE PIGRE — vedi PG_PIGRA in paging.h (kernel 0.236)
  * ============================================================================= */

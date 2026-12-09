@@ -1378,10 +1378,30 @@ solo  = i386-exos/include/atk-1.0
 solo  = src/atk
 
 
+[icone-hicolor]
+nome  = Tema di icone hicolor
+dice  = hicolor-icon-theme 0.18: il tema di riserva di ogni tema di icone (GTK lo cerca per nome)
+prova = share/icons/hicolor/index.theme
+mbyte = 1
+solo  = share/icons/hicolor/index.theme
+solo  = src/hicolor-icon-theme
+
+
+[icone-adwaita]
+nome  = Tema di icone Adwaita
+dice  = adwaita-icon-theme 51.0: le icone con cui GTK 3 e GTK 4 disegnano i loro bottoni
+prova = share/icons/Adwaita/index.theme
+vuole = icone-hicolor
+mbyte = 4
+solo  = share/icons/Adwaita
+solo  = src/adwaita-icon-theme
+
+
 [gtk3]
 nome  = GTK 3
 dice  = GTK 3.24.52 con le finestre di ExWin (GIMP, Glade, Geany...)
 prova = lib/libgtk-3.so.0
+vuole = icone-adwaita
 vuole = glib
 vuole = cairo
 vuole = pango
@@ -1825,6 +1845,7 @@ vuole = libxml2
 mbyte = 40
 solo  = lib/librsvg-2.so
 solo  = lib/librsvg-2.so.2
+solo  = lib/gdk-pixbuf-2.0
 solo  = lib/pkgconfig/librsvg-2.0.pc
 solo  = include/librsvg-2.0
 solo  = i386-exos/include/librsvg-2.0
@@ -1836,6 +1857,7 @@ solo  = src/librsvg
 nome  = GTK 4
 dice  = GTK 4.24.2 con le finestre di ExWin
 prova = lib/libgtk-4.so.1
+vuole = icone-adwaita
 vuole = glib
 vuole = cairo
 vuole = pango

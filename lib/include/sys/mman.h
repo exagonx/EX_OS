@@ -18,9 +18,9 @@
 
 #include "../libc.h"
 
-/* madvise: un CONSIGLIO, e su EX-OS rende 0 senza fare niente — tenere le
- * pagine e' una risposta lecita, e chi chiede MADV_DONTNEED (il GC di
- * SpiderMonkey) non conta che tornino a zero (@EXILLA-JS, 30 settembre 2026). */
+/* madvise: MADV_DONTNEED and MADV_FREE give the pages back as on Linux
+ * (kernel 0.388: private anonymous ones read zeros at the next touch); the
+ * rest is a hint. posix_madvise never discards anything (POSIX). */
 #define MADV_NORMAL      0
 #define MADV_RANDOM      1
 #define MADV_SEQUENTIAL  2
@@ -47,8 +47,8 @@ extern "C" {
 int madvise(void *addr, size_t lung, int consiglio);
 int posix_madvise(void *addr, size_t lung, int consiglio);
 
-/* msync: le pagine di un file mappato non si scrivono in ritardo su EX-OS
- * (mmap di un file e' una copia): non c'e' niente da spingere. */
+/* msync: the dirty pages of a MAP_SHARED writable mapping back to the file
+ * (kernel 0.388; before, the libc's copy). */
 #define MS_ASYNC        1
 #define MS_INVALIDATE   2
 #define MS_SYNC         4

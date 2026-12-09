@@ -63,7 +63,7 @@ fatte=""
 for NOME in zlib bzip2 xz lz4 zstd pcre2 fmt libpng freetype graphite harfbuzz openssl mariadb-connector-c mariadb-connector-cpp mariadb \
         expat apr apr-util httpd php valkey nano ogg vorbis opus flac libvpx dav1d ffmpeg vlc mesa \
         icu nspr nss sqlite fontconfig libintl libffi gdbm mpdecimal readline libuuid python \
-        shared-mime-info glib pixman fribidi libjpeg-turbo libxml2 libepoxy libtiff graphene cairo pango gdk-pixbuf atk gtk3 \
+        shared-mime-info glib pixman fribidi libjpeg-turbo libxml2 libepoxy libtiff graphene cairo pango gdk-pixbuf atk hicolor-icon-theme adwaita-icon-theme gtk3 \
         brotli nghttp2 lcms2 json-c json-glib babl gegl exiv2 gexiv2 libmypaint mypaint-brushes libarchive curl glib-networking libfyaml libxmlb appstream gobject-introspection openjpeg poppler librsvg gtk4 glade; do
     # librsvg is Rust: 64 bit only until Rust builds for 32 (voce 159)
     [ "$NOME$BIT" = librsvg32 ] && continue

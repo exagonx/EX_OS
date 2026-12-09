@@ -1,0 +1,12 @@
+--- a/netwerk/system/moz.build
++++ b/netwerk/system/moz.build
+@@ -14,7 +14,8 @@
+ if CONFIG["MOZ_WIDGET_TOOLKIT"] == "android":
+     DIRS += ["android", "netlink"]
+ 
+-elif CONFIG["OS_ARCH"] == "Linux":
++# EX-OS: NETLINK_ROUTE is in its libc, answered for ip.drv (D20c)
++elif CONFIG["OS_ARCH"] in ("Linux", "EXOS"):
+     DIRS += ["linux", "netlink"]
+ 
+ SOURCES += [

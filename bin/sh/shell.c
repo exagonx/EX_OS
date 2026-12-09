@@ -2742,6 +2742,18 @@ static int esegui_builtin(int argc, char **argv, int background,
     if (sh_strcmp(cmd, "sleep") == 0) { cmd_sleep(argc,argv); return 0; }
     if (sh_strcmp(cmd, "cat")   == 0) { cmd_cat(argc, argv);  return 0; }
     if (sh_strcmp(cmd, "exec")  == 0) { cmd_exec(argc, argv); return 0; }
+    /* (voce 169) /bin/shutdown asks for 3 seconds at a terminal: when /bin
+     * is there it runs; the builtins are for the recovery shell, whose /bin
+     * may not be readable at all */
+    if (sh_strcmp(cmd, "reboot") == 0 || sh_strcmp(cmd, "halt") == 0 ||
+        sh_strcmp(cmd, "poweroff") == 0 || sh_strcmp(cmd, "shutdown") == 0) {
+        char dove[PATH_MAX_SH];
+
+        if (cerca_nel_path(cmd, dove, PATH_MAX_SH) == 0) {
+            run_program(cmd, argc, argv, background, cmdline, NULL, NULL);
+            return 0;
+        }
+    }
     if (sh_strcmp(cmd, "reboot")== 0) { cmd_reboot();         return 0; }
     if (sh_strcmp(cmd, "halt")  == 0) { cmd_halt();           return 0; }
     if (sh_strcmp(cmd, "poweroff") == 0) { cmd_poweroff();    return 0; }

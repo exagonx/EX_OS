@@ -52,6 +52,7 @@ int __sched_cpucount(size_t dim, const cpu_set_t *s);
 int sched_getaffinity(int pid, size_t dim, cpu_set_t *s);
 int sched_setaffinity(int pid, size_t dim, const cpu_set_t *s);
 int sched_getcpu(void);
+int getcpu(unsigned int *cpu, unsigned int *nodo);     /* D29: node 0 */
 
 #ifdef __cplusplus
 }

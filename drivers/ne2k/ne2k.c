@@ -87,7 +87,7 @@
 
 /* +0.001 a ogni modifica: `ne2k.drv -version` la stampa. Vedi
  * EX_VERSIONE in libc.h. */
-EX_VERSIONE("ne2k.drv", "0.006");
+EX_VERSIONE("ne2k.drv", "0.007");   /* 0.007: every NE2000 of the bus, rete0..N (voce 101) */
 
 /* =============================================================================
  * Registri DP8390. Gli offset 0x00-0x0F cambiano significato secondo la
@@ -196,6 +196,9 @@ static unsigned int  g_irq;
 static unsigned char g_mac[6];
 static char          g_modello[32];
 static unsigned int  g_bus = 0xFFFFFFFF, g_slot, g_funzione;
+/* voce 101: which card of the model this process drives, how many there are */
+static int g_scheda = 0, g_quante = 0;
+static char g_servizio[NET_NOME_MAX];
 static NetContatori  g_cont;
 
 /* Coda dei frame ricevuti. Erano otto, «poco abbastanza da non tenere 100 KB
@@ -618,6 +621,7 @@ static int cerca_su_pci(void)
 {
     int pid = ipc_attendi(PCI_SERVIZIO, ATTESA_PCI_MS);
     unsigned int n;
+    int trovate = 0;
 
     if (pid <= 0) {
         printf("ne2k: il servizio '%s' non e' attivo.\n", PCI_SERVIZIO);
@@ -626,7 +630,8 @@ static int cerca_su_pci(void)
         return -1;
     }
 
-    for (n = 0; n < 16; n++) {
+    /* every Ethernet card on the bus: no ceiling, PCI_MSG_FINE ends it */
+    for (n = 0; ; n++) {
         PciRichiesta   r;
         PciDispositivo d;
         IpcMessage     meta;
@@ -661,6 +666,7 @@ static int cerca_su_pci(void)
             if (d.bar_io[i] && d.bar[i] != 0) {
                 PciAzione a;
 
+                if (trovate++ != g_scheda) break;     /* another process's */
                 g_base     = d.bar[i];
                 g_irq      = d.irq_linea;
                 g_bus      = d.bus;
@@ -680,11 +686,12 @@ static int cerca_su_pci(void)
                     if (ipc_recv_timeout(&meta, buf, sizeof(buf), 2000) < 0) break;
                     if ((int)meta.sender_pid == pid) break;
                 }
-                return 1;
+                break;
             }
         }
     }
-    return 0;
+    g_quante = trovate;
+    return g_scheda < trovate ? 1 : 0;
 }
 
 /* =============================================================================
@@ -788,6 +795,10 @@ static void servi(void)
         default: {
             NetEsito e;
 
+            /* ! never to an answer (voce 101): two drivers would answer
+             * each other's -EINVAL forever, and serve nobody else */
+            if (meta.tipo >= NET_MSG_STATO) break;
+
             /* Si risponde comunque: un client fermo in ipc_recv per un
              * messaggio che non abbiamo capito e' un processo bloccato
              * che nessuno riesce piu' a ricondurre a questa riga. */
@@ -814,7 +825,9 @@ static void uso(void)
     printf("uso: ne2k.drv                  cerca la scheda su PCI e avvia il servizio\n");
     printf("     ne2k.drv -i               sonda il bus, dice cosa ha trovato\n");
     printf("                               ed esce (0 = c'e'). Non tocca la scheda.\n");
-    printf("     ne2k.drv -p PORTA -q IRQ  scheda ISA a un indirizzo dichiarato\n\n");
+    printf("     ne2k.drv -p PORTA -q IRQ  scheda ISA a un indirizzo dichiarato\n");
+    printf("     ne2k.drv -scheda K        la K-esima NE2000 del bus (da 0): il primo\n");
+    printf("                               processo la lancia da solo per ogni scheda\n\n");
     printf("Una NE2000 ISA non si cerca da sola: per trovarla bisognerebbe\n");
     printf("scrivere sulle porte dove stanno di solito, e se li' c'e'\n");
     printf("un'altra scheda le si scrive addosso. L'indirizzo va detto.\n");
@@ -840,6 +853,8 @@ int main(int argc, char **argv)
             g_base = (unsigned int)strtoul(argv[++i], NULL, 0);
         } else if (strcmp(argv[i], "-q") == 0 && i + 1 < argc) {
             g_irq = (unsigned int)strtoul(argv[++i], NULL, 0);
+        } else if (strcmp(argv[i], "-scheda") == 0 && i + 1 < argc) {
+            g_scheda = atoi(argv[++i]);
         } else {
             uso();
             return 1;
@@ -880,7 +895,8 @@ int main(int argc, char **argv)
      * /dev/pci.drv, non un accesso alla periferica. */
     if (solo_info) return 0;
 
-    if (net_gia_servito("ne2k")) return 1;   /* someone drives the card */
+
+    if (net_scheda_servita("ne2k", g_bus, g_slot, g_base)) return 1;
 
     if (g_irq > 15) {
         printf("ne2k: IRQ %u non valido (0-15).\n", g_irq);
@@ -911,15 +927,17 @@ int main(int argc, char **argv)
         return 1;
     }
 
-    rc = ipc_register(NET_SERVIZIO_0);
+    rc = net_registra(g_servizio);
     if (rc < 0) {
-        printf("ne2k: ipc_register('%s') fallita (%d) - esco\n",
-               NET_SERVIZIO_0, rc);
+        printf("ne2k: nessun nome reteN registrabile (%d) - esco\n", rc);
         return 1;
     }
 
     stampa_stato();
-    printf("ne2k: servizio '%s' attivo\n", NET_SERVIZIO_0);
+    printf("ne2k: servizio '%s' attivo\n", g_servizio);
+
+    /* the copies for the model's other cards, now that this one has its name */
+    if (g_scheda == 0 && g_bus != 0xFFFFFFFF) net_altre_schede("ne2k", "/dev/ne2k.drv", g_quante);
 
     servi();
     return 0;
