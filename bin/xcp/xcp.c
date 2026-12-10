@@ -78,7 +78,7 @@ static int copia_file(const char *src, const char *dst)
         return -1;
     }
 
-    fd = open(dst, O_WRONLY | O_CREAT | O_TRUNC);
+    fd = open(dst, O_WRONLY | O_CREAT | O_TRUNC, 0644);
     if (fd < 0) {
         printf("xcp: %s: %s\n", dst, strerror(errno));
         close(fs);

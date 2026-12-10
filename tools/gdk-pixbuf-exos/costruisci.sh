@@ -49,14 +49,17 @@ costruisci() {
     # GTK (/exos/share/mime, update-mime-database)
     lib_pc "$B/pc" shared-mime-info 2.5.1 "" ""
     lib_meson_cross_oggi "$B/pc"
+    # GdkPixbuf-2.0.gir for GTK's and GIMP's, when GI is there
+    lib_gi "$B/pc"
     meson setup "$B/obj" "$SRC" --cross-file "$B/exos.meson" --prefix=/exos --libdir=lib \
         --buildtype=release -Db_ndebug=true --wrap-mode=nodownload -Ddefault_library=shared \
         -Dpng=enabled -Djpeg=enabled -Dtiff=enabled -Dgif=enabled -Dglycin=disabled \
-        -Dandroid=disabled -Dbuiltin_loaders=all -Dintrospection=disabled -Dman=false \
+        -Dandroid=disabled -Dbuiltin_loaders=all -Dintrospection=$GI -Dman=false \
         -Ddocumentation=false -Dtests=false -Dinstalled_tests=false -Dthumbnailer=disabled \
         > "$B/configura.log" 2>&1 || { tail -30 "$B/configura.log"; exit 1; }
     ninja -C "$B/obj" -j4 > "$B/costruisci.log" 2>&1 || { grep -m10 -B2 -A5 'rror' "$B/costruisci.log"; exit 1; }
     DESTDIR="$OUT" meson install -C "$B/obj" --no-rebuild > "$B/installa.log" 2>&1 || { tail -20 "$B/installa.log"; exit 1; }
+    lib_gi_installa GdkPixbuf-2.0
     rm -rf "$DEST/share" "$DEST/lib/pkgconfig" "$DEST/lib/gdk-pixbuf-2.0"
     # ! D36 (6/12/2026): the .so its own build makes, with upstream's
     # link options (-Bsymbolic...); relinked from the archive they were lost

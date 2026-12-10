@@ -84,6 +84,7 @@ typedef __INTPTR_TYPE__  intptr_t;
 #define SYS_IPC_RECV_TMO 228
 #define SYS_IPC_LOOKUP   223
 #define SYS_WAITPID     7
+#define SYS_ATTENDI_UNIX 308    /* D44, kernel 0.388 */
 #define SYS_UPTIME     186
 #define SYS_GETPID      20
 #define SYS_GETUID      24
@@ -320,6 +321,23 @@ static int sh_exec(const char *path)
  * o un errno negativo: -10 (ECHILD) se quel figlio non esiste piu'. */
 static int sh_waitpid(int pid, int32_t *status, uint32_t options)
 {
+    /* (D44) the kernel's status as Unix encodes it, turned into $? as bash
+     * does: the exit code, or 128 + the signal (139 for a SIGSEGV - it
+     * said -11). An older kernel has no SYS_ATTENDI_UNIX: its status is
+     * already a code. */
+    static int nuovo = 1;
+    int32_t    st = 0;
+    int        r;
+
+    if (nuovo) {
+        r = syscall3(SYS_ATTENDI_UNIX, (uint32_t)pid, (uintptr_t)&st, options);
+        if (r != -38) {                                 /* ENOSYS */
+            if (r > 0 && status)
+                *status = (st & 0x7F) == 0 ? (st >> 8) & 0xFF : 128 + (st & 0x7F);
+            return r;
+        }
+        nuovo = 0;
+    }
     return syscall3(SYS_WAITPID, (uint32_t)pid, (uintptr_t)status, options);
 }
 

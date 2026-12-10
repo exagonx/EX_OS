@@ -41,7 +41,7 @@
 #include "wifid_proto.h"      /* the WiFi icon (@WIFI) */
 
 /* +0.001 a ogni modifica: `pm -version` la stampa. Vedi EX_VERSIONE in libc.h. */
-#define VERSIONE_APP "0.038"   /* 0.038: deleting from the desktop does not follow a symbolic link into its folder (kernel 0.382); 0.037: the row of the Start menu under the pointer lights up as with the arrows; 0.036: <root=1> in the menu, the password asked before starting (voce 152); 0.035: la misura del puntatore in Impostazioni > Scrivania (voce 139 D14) */
+#define VERSIONE_APP "0.039"   /* 0.039: a window that asks for attention blinks in the taskbar until it gets the keyboard (exwin.so 0.045, wserver 0.031, exirc voce 166); 0.038: deleting from the desktop does not follow a symbolic link into its folder (kernel 0.382); 0.037: the row of the Start menu under the pointer lights up as with the arrows; 0.036: <root=1> in the menu, the password asked before starting (voce 152); 0.035: la misura del puntatore in Impostazioni > Scrivania (voce 139 D14) */
 EX_VERSIONE("pm", VERSIONE_APP);
 
 #define BARRA_H     28
@@ -1913,7 +1913,7 @@ static int come_root(char **av, const char *cosa)
     if (io != 0) torna_utente(io);
     if (pid < 0) return -1;
     waitpid(pid, &st, 0);
-    return st & 0xFF;
+    return WIFEXITED(st) ? WEXITSTATUS(st) : 128 + WTERMSIG(st);   /* D44 */
 }
 
 static int svga_lancia(char **av)
@@ -2017,7 +2017,7 @@ static void video_prova_chiedi(void)
 
     if (access(PROVA_F, F_OK) != 0) return;
     /* the guard in avvio.sh now leaves the decision to this window */
-    fd = open(VISTA_F, O_WRONLY | O_CREAT | O_TRUNC);
+    fd = open(VISTA_F, O_WRONLY | O_CREAT | O_TRUNC, 0644);
     if (fd >= 0) { write(fd, "vista\n", 6); close(fd); }
 
     f = fopen(PROVA_F, "r");
@@ -2688,6 +2688,22 @@ typedef struct {
 static VoceBarra *g_vb = 0;
 static int        g_vb_n = 0, g_vb_posti = 0;
 
+/* (pm 0.039) an entry asking for attention (EX_WE_ATTENTION) blinks: the
+ * taskbar's timer goes to VB_LAMPO_MS while one does, and what it did every
+ * WIFI_GIRO_MS still goes at that pace */
+#define VB_LAMPO_MS  500
+#define WIFI_GIRO_MS 2000
+static int g_vb_lampo = 0, g_vb_veloce = 0, g_vb_giri = 0;
+
+static int vb_attenzione(void)
+{
+    int i;
+
+    for (i = 0; i < g_vb_n; i++)
+        if ((g_vb[i].v.stato & EX_WE_ATTENTION) && !(g_vb[i].v.stato & EX_WE_FOCUSED)) return 1;
+    return 0;
+}
+
 /* The last path component, without the directories. */
 static const char *base_di(const char *p)
 {
@@ -2880,12 +2896,14 @@ static void vb_disegna(ExWindow f)
         int        tx = b->x + 4, spazio, n;
         char       t[48];
         unsigned int ridotta = b->v.stato & EX_WE_MINIMIZED;
+        int          lampo;
 
         if (b->w <= 0) continue;
 
         /* ! THE ONE WITH THE FOCUS IS PRESSED IN, the others stick out: the
          * rule of the toolkit — what sticks out can be pressed. */
-        ex_fill_rect(f, b->x, y, b->w, h, ex_tema_colore(EX_TC_FONDO));
+        lampo = g_vb_lampo && (b->v.stato & EX_WE_ATTENTION) && !(b->v.stato & EX_WE_FOCUSED);
+        ex_fill_rect(f, b->x, y, b->w, h, ex_tema_colore(lampo ? EX_TC_ACCENTO : EX_TC_FONDO));
         if ((b->v.stato & EX_WE_FOCUSED) && !ridotta) ex_draw_sunken(f, b->x, y, b->w, h);
         else                                       ex_draw_raised(f, b->x, y, b->w, h);
 
@@ -2902,8 +2920,18 @@ static void vb_disegna(ExWindow f)
         strncpy(t, b->v.titolo, (size_t)n);
         t[n] = '\0';
         /* A minimized one is written in grey: it is there, but not on screen. */
-        ex_draw_text(f, tx, y + (h - 16) / 2, t, ridotta ? 0x00606060 : EX_BLACK);
+        ex_draw_text(f, tx, y + (h - 16) / 2, t, lampo ? ex_tema_colore(EX_TC_ACCENTO_TESTO) :
+                     ridotta ? 0x00606060 : EX_BLACK);
     }
+}
+
+/* the pace of the taskbar's timer: fast only while something blinks */
+static void vb_ritmo(ExWindow f)
+{
+    int serve = vb_attenzione();
+
+    if (serve && !g_vb_veloce) { g_vb_veloce = 1; g_vb_giri = 0; ex_set_timer(f, VB_LAMPO_MS); }
+    if (!serve && g_vb_veloce) { g_vb_veloce = 0; g_vb_lampo = 0; ex_set_timer(f, WIFI_GIRO_MS); }
 }
 
 /* =============================================================================
@@ -3054,7 +3082,7 @@ static void vol_apri(void)
  * user of this session: that is the user's own WiFi manager, which is what the
  * user asked for when root's start-up connection is off.
  * ========================================================================== */
-#define WIFI_GIRO_MS   2000
+/* WIFI_GIRO_MS, the taskbar's timer: defined with the taskbar's blinking */
 #define AVVISO_GIRI       3            /* the box stays for 3 rounds: 6 seconds */
 #define EX_GREEN_WIFI  0x0030A040
 
@@ -3251,6 +3279,12 @@ static long barra_proc(ExWindow f, unsigned int msg, unsigned int wp, long lp)
     }
 
     if (msg == EXM_TIMER) {
+        if (g_vb_veloce) {
+            g_vb_lampo = !g_vb_lampo;
+            vb_disegna(f);
+            ex_update(f);
+            if (++g_vb_giri % (WIFI_GIRO_MS / VB_LAMPO_MS) != 0) return EX_NO_REDRAW;
+        }
         foto_controlla(); raccogli_figli(); wifi_controlla(f); ss_controlla();
         avvii_controlla();
         return 0;
@@ -3258,6 +3292,7 @@ static long barra_proc(ExWindow f, unsigned int msg, unsigned int wp, long lp)
 
     if (msg == EXM_WINDOW_LIST) {
         vb_leggi();
+        vb_ritmo(f);
         vb_disegna(f);
         vol_disegna(f);
         wifi_disegna(f);

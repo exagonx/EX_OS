@@ -123,7 +123,7 @@ int main(int argc, char **argv)
         pid = spawn(argv[1], &argv[1]);
         if (pid < 0) { printf("sudo: %s: %s\n", argv[1], strerror(errno)); return 1; }
         waitpid(pid, &stato, 0);
-        return stato;
+        return WIFEXITED(stato) ? WEXITSTATUS(stato) : 128 + WTERMSIG(stato);   /* D44 */
     }
 
     /* ! CHI SONO IO: il numero non basta, al kernel serve il nome — e' con
@@ -188,5 +188,5 @@ int main(int argc, char **argv)
     console_setfg((unsigned)pid);
     waitpid(pid, &stato, 0);
     console_setfg((unsigned)getpid());
-    return stato;
+    return WIFEXITED(stato) ? WEXITSTATUS(stato) : 128 + WTERMSIG(stato);
 }

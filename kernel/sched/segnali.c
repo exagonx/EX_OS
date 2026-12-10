@@ -51,7 +51,10 @@
  *     does not catch it, goes through proc_interrompi — the Ctrl+C path —
  *     so the exit code is 130 whatever the signal.
  *   - One bit per signal: two sends before a delivery are one signal, as
- *     POSIX allows for non-realtime signals.
+ *     POSIX allows for non-realtime signals. The siginfo of the first one
+ *     stays with it (0.388, segna): si_code, si_pid, si_uid, si_value.
+ *   - 32 signals, no real-time ones (SIGRTMIN...): sigset_t is 4 bytes in
+ *     the libc, and growing it changes every ported program (D48).
  *
  * SIGWAIT AND SIGSUSPEND (0.279, for MariaDB, whose signal thread waits for
  * SIGTERM and SIGHUP with sigwait while every thread blocks them)
@@ -69,11 +72,13 @@
 
 #include "kernel.h"
 #include "sched.h"
+#include "seccomp.h"
 #include "vga.h"
 #include "kmalloc.h"
 #include "paging.h"
 #include "syscall.h"
 #include "vfs.h"    /* vfs_sync: dying of a signal flushes like any exit */
+#include "zone.h"   /* the trace says which file a fault is in */
 
 #define BIT(s)      (1u << (s))
 #define SIGKILL_    9
@@ -120,6 +125,104 @@ static int predefinito_ignora(int sig)
 {
     return sig == SIGCHLD_ || sig == SIGCONT_ || sig == SIGURG_ ||
            sig == SIGWINCH_;
+}
+
+/* =============================================================================
+ * WHAT A SIGNAL CARRIES (0.388, D29: sigqueue and timer_create for Java)
+ *
+ * Until 0.387 a handler with SA_SIGINFO always read si_code SI_TKILL and
+ * si_pid 0, whoever sent it. Now each pending signal keeps a SegDato: kill
+ * says SI_USER and the sender, sigqueue SI_QUEUE and the value, a timer
+ * SI_TIMER with its id, overruns and value, SIGCHLD the child and its exit
+ * code, the alarm SI_KERNEL. The first send wins while the signal is
+ * pending (no queue: these are not real-time signals).
+ * ============================================================================= */
+typedef struct SegTimer {
+    uint8_t  usato;
+    uint8_t  tipo;              /* TM_MURO, TM_CPU */
+    uint8_t  armato;
+    uint8_t  in_coda;           /* its signal is pending on coda_pid */
+    int32_t  notifica, sig;
+    int32_t  orologio;          /* as asked: the libc turns TIMER_ABSTIME with it */
+    uint32_t tid;               /* SIGEV_THREAD_ID: that thread */
+    uint32_t gruppo, filo;      /* TM_CPU: whose processor time; filo 0 = the process */
+    uint32_t coda_pid;
+    uint32_t attende;           /* SIGEV_ATTESA: the thread asleep in TIMER_ATTENDI */
+    uint32_t scatti;            /* SIGEV_ATTESA: fired, not taken yet */
+    uint64_t valore;
+    uint32_t scade;             /* TM_MURO: the g_ticks of this lap */
+    uint64_t oltre;             /* TM_MURO: ticks after this lap (a long timer) */
+    uint64_t resta;             /* TM_CPU: ticks of processor time still to run */
+    uint64_t passo;             /* the interval in ticks, 0 = once */
+    uint32_t superi, superi_ultimo;
+} SegTimer;
+#define TM_MURO  0
+#define TM_CPU   1
+#define TM_GIRO  0x40000000u    /* the longest lap: g_ticks compared as int32 */
+
+static volatile uint32_t g_timer_cpu;        /* armed processor-time timers */
+
+static SegTimer *timer_di(Process *capo, uint32_t id)
+{
+    if (capo == NULL || capo->timer == NULL || id >= capo->timer_posti) return NULL;
+    return capo->timer[id].usato ? &capo->timer[id] : NULL;
+}
+
+static void dato_di(SegDato *d, int32_t codice, const Process *da)
+{
+    __builtin_memset(d, 0, sizeof(*d));
+    d->codice = codice;
+    if (da != NULL) {
+        d->pid = da->tgid ? da->tgid : da->pid;
+        d->uid = da->uid;
+    }
+}
+
+/* the signal pending on q, with what it carries. Interrupts OFF. */
+static void segna(Process *q, int sig, const SegDato *d)
+{
+    if (!(q->seg_pendenti & BIT(sig))) {
+        if (d != NULL) q->seg_dati[sig] = *d;
+        else dato_di(&q->seg_dati[sig], SI_KERNEL_, NULL);
+    }
+    q->seg_pendenti |= BIT(sig);
+}
+
+/* (D42) seccomp's SIGSYS, on the thread that made the call. 0 = blocked,
+ * ignored or default: the caller kills, as Linux's force_sig_seccomp (the
+ * default action of SIGSYS is a core dump anyway). */
+int segnali_sigsys(Process *p, const SegDato *d)
+{
+    Process  *capo = capo_di(p);
+    uint32_t  tipo = capo ? (capo->seg_flag[31] & SEG_TIPO) : SEG_PREDEFINITO;
+    uintptr_t fl   = read_eflags();
+
+    if ((p->seg_bloccati & BIT(31)) || tipo != SEG_PRESO) return 0;
+    interrupts_disable();
+    p->seg_pendenti &= ~BIT(31);        /* this call's data, not an older one */
+    segna(p, 31, d);
+    if (fl & (1u << 9)) interrupts_enable();
+    return 1;
+}
+
+/* what the signal taken from q carried; a timer's overruns are counted to
+ * here (timer_getoverrun reads them). Interrupts OFF. */
+static void dato_preso(Process *q, int sig, SegDato *out);
+
+/* into the siginfo the handler or sigwaitinfo reads: Linux's places */
+static void info_scrivi(SegInfo *si, const SegDato *d)
+{
+    si->codice = d->codice;
+    si->errno_ = (int32_t)d->vuoto;     /* 0 but for seccomp's SIGSYS */
+#if defined(__x86_64__)
+    si->indirizzo = (uint64_t)d->pid | ((uint64_t)d->uid << 32);
+    si->resto[0]  = (uint32_t)d->valore;
+    si->resto[1]  = (uint32_t)(d->valore >> 32);
+#else
+    si->indirizzo = d->pid;
+    si->uid       = d->uid;
+    si->resto[0]  = (uint32_t)d->valore;
+#endif
 }
 
 /* =============================================================================
@@ -221,7 +324,7 @@ static void reg_rimetti(InterruptFrame *frame, const SegContesto *c)
 }
 #endif
 
-static int costruisci(Process *p, InterruptFrame *f, int sig,
+static int costruisci(Process *p, InterruptFrame *f, int sig, const SegDato *d,
                       int32_t codice, uint32_t indirizzo)
 {
     Process  *capo = capo_di(p);
@@ -270,6 +373,7 @@ static int costruisci(Process *p, InterruptFrame *f, int sig,
     t.si.signo     = sig;
     t.si.codice    = codice;
     t.si.indirizzo = indirizzo;
+    if (d != NULL) info_scrivi(&t.si, d);
 
     t.uc.pila.sp   = p->seg_pila_base;
     t.uc.pila.dim  = p->seg_pila_dim;
@@ -335,17 +439,38 @@ static void tr_segnale(Process *p, int sig, int32_t codice, uint64_t ip, uint32_
     tr_esa(ip);
     for (s = " indirizzo="; *s; s++) vga_solo_seriale(*s);
     tr_esa(indirizzo);
+    {   /* the file zone holding ip (a .so, a mapped file): where in which
+         * file, as /proc/PID/maps gives it - the library without guessing
+         * its base */
+        Process *c = proc_spazio_capo(p);
+        uint32_t k;
+
+        if (c == NULL) c = p;
+        for (k = 0; c->zone != NULL && k < c->n_zone; k++) {
+            const ProcZona *z = &c->zone[k];
+
+            if (ip < z->vstart || ip >= z->vend) continue;
+            for (s = " zona="; *s; s++) vga_solo_seriale(*s);
+            tr_esa(z->vstart);
+            for (s = " file+"; *s; s++) vga_solo_seriale(*s);
+            tr_esa(ip - z->vstart + z->file_off);
+            for (s = " ino="; *s; s++) vga_solo_seriale(*s);
+            tr_esa(z->chiave.ident);
+            break;
+        }
+    }
     vga_solo_seriale('\n');
 }
 
 int segnali_fault(InterruptFrame *f, int sig, int32_t codice, uint32_t indirizzo)
 {
     Process *p = proc_get_current();
+    uint64_t ip = (uint64_t)FR_IP(f);   /* costruisci moves it to the dispatcher */
 
     if (p == NULL || sig <= 0 || sig >= 32) return 0;
     if (p->seg_bloccati & BIT(sig)) return 0;
 
-    if (!costruisci(p, f, sig, codice, indirizzo)) return 0;
+    if (!costruisci(p, f, sig, NULL, codice, indirizzo)) return 0;
 
     klog(LOG_DEBUG, "SEGNALI: PID %u, segnale %d a EIP=0x%08x (0x%08x)",
          p->pid, sig, FR_IP(f), indirizzo);
@@ -353,7 +478,9 @@ int segnali_fault(InterruptFrame *f, int sig, int32_t codice, uint32_t indirizzo
      * December 2026): ExOffice's handler turned a SIGSEGV into "Unspecified
      * Application Error" and abort(), and nothing anywhere said where the
      * fault was. Only when traced: Firefox and Java take SIGSEGV on purpose. */
-    if (p->traccia) tr_segnale(p, sig, codice, (uint64_t)FR_IP(f), indirizzo);
+    /* ! THE FAULT'S ip, taken before costruisci: until 9 December the line
+     * gave the dispatcher's address (__exos_segnale_entra) for every fault. */
+    if (p->traccia) tr_segnale(p, sig, codice, ip, indirizzo);
     return 1;
 }
 
@@ -387,14 +514,19 @@ void segnali_consegna(InterruptFrame *f)
         if (tipo == SEG_IGNORA) continue;
         if (tipo == SEG_PREDEFINITO && predefinito_ignora(sig)) continue;
 
-        /* SI_TKILL (-6): sent by a thread with tgkill/raise/kill. */
-        if (tipo == SEG_PRESO && costruisci(p, f, sig, -6, 0)) return;
+        /* what it carries: the sender, a value, a timer (0.388) */
+        if (tipo == SEG_PRESO) {
+            SegDato d;
+
+            dato_preso(p, sig, &d);
+            if (costruisci(p, f, sig, &d, d.codice, 0)) return;
+        }
 
         /* Default action, or a handler that could not be reached. */
         klog(LOG_INFO, "SEGNALI: PID %u '%s' termina per il segnale %d",
              p->pid, p->name, sig);
         vfs_sync();
-        proc_esci_fatale(128 + sig);
+        proc_esci_segnale(128 + sig, sig);
     }
     /* sigsuspend woken by a signal that was ignored after all: its mask goes
      * back here, as a handler's sigreturn would have done */
@@ -499,11 +631,12 @@ int32_t sys_seg_ritorno(InterruptFrame *frame)
     if (!syscall_verify_ptr(uc, sizeof(SegContesto))) {
         klog(LOG_ERROR, "SEGNALI: PID %u, sigreturn con un contesto non "
              "valido (0x%08x)", p->pid, (uint32_t)IN_NUMERO(uc));
-        proc_esci_fatale(128 + 11);
+        proc_esci_segnale(128 + 11, 11);
     }
     c = *uc;
 
     reg_rimetti(frame, &c);
+    seccomp_dopo_ritorno(frame);        /* D42: a TRAP's registers, but the result */
     /* CS, SS and DS are not taken back: ring 3 has only one of each, and a
      * context that asked for another would be asking for ring 0. */
 
@@ -562,7 +695,7 @@ int32_t sys_seg_pila(InterruptFrame *frame)
     return 0;
 }
 
-static int32_t manda(Process *self, Process *p, int sig);
+static int32_t manda(Process *self, Process *p, int sig, const SegDato *d);
 
 /* ! A CAUGHT SIGNAL INTERRUPTS A BLOCKING CALL (0.317). Up to 0.316 only
  * sigsuspend woke: a thread in read() with a handler for the signal stayed
@@ -648,32 +781,40 @@ void segnali_riavvia(InterruptFrame *f, uint32_t num)
     FR_NUM(f)  = num;
 }
 
-/* A signal from the kernel itself (the alarm): what manda does, with
- * interrupts already off and no sender to check. Default action of SIGALRM:
- * the end of the program. */
-void segnali_manda_locked(Process *p, int sig)
+/* A signal from the kernel itself (the alarm, a timer): what manda does,
+ * with interrupts already off and no sender to check. Default action of
+ * SIGALRM: the end of the program. Returns the thread it is pending on, or
+ * NULL (ignored, or the program ends). */
+static Process *manda_locked(Process *p, int sig, const SegDato *d)
 {
     Process *capo, *q;
     uint32_t tipo;
 
-    if (p == NULL || p->state == PROC_ZOMBIE || p->state == PROC_UNUSED) return;
+    if (p == NULL || p->state == PROC_ZOMBIE || p->state == PROC_UNUSED) return NULL;
     q = chi_attende(p, sig);
     if (q != NULL) {
-        q->seg_pendenti |= BIT(sig);
+        segna(q, sig, d);
         q->seg_attesi = 0;
         if (q->state == PROC_BLOCKED) sched_unblock_locked(q->pid);
-        return;
+        return q;
     }
     capo = capo_di(p);
     tipo = capo ? (capo->seg_flag[sig] & SEG_TIPO) : SEG_PREDEFINITO;
-    if (tipo == SEG_IGNORA) return;
-    if (tipo == SEG_PREDEFINITO && predefinito_ignora(sig)) return;
+    if (tipo == SEG_IGNORA) return NULL;
+    /* (0.388) a blocked one stays pending, as Linux: sigwait takes it */
+    if (tipo == SEG_PREDEFINITO && predefinito_ignora(sig) && !(p->seg_bloccati & BIT(sig))) return NULL;
     if (tipo == SEG_PREDEFINITO && !(p->seg_bloccati & BIT(sig))) {
         proc_interrompi_locked(p->pid);
-        return;
+        return NULL;
     }
-    p->seg_pendenti |= BIT(sig);
+    segna(p, sig, d);
     sveglia_per(p, sig);
+    return p;
+}
+
+void segnali_manda_locked(Process *p, int sig)
+{
+    (void)manda_locked(p, sig, NULL);           /* SI_KERNEL, as Linux's alarm */
 }
 
 /* =============================================================================
@@ -696,6 +837,9 @@ static uint32_t ms_in_tick(uint32_t ms)
 
     return t ? t : 1u;
 }
+
+static void timer_scatta(Process *capo, SegTimer *t, uint32_t id);
+static void muro_giro(SegTimer *t, uint64_t tick);
 
 void segnali_allarmi_tick(void)
 {
@@ -720,6 +864,30 @@ void segnali_allarmi_tick(void)
         if (p->allarme_tick != 0) {
             armati++;
             if (prossimo == 0 || (int32_t)(p->allarme_tick - prossimo) < 0) prossimo = p->allarme_tick;
+        }
+    }
+    /* the POSIX timers on the wall clocks (0.388), the same way */
+    for (k = 0; k < g_proc_posti; k++) {
+        Process *p = PROC_POSTO(k);
+        uint32_t i;
+
+        if (p->timer == NULL || p->state == PROC_UNUSED || p->state == PROC_ZOMBIE) continue;
+        for (i = 0; i < p->timer_posti; i++) {
+            SegTimer *t = &p->timer[i];
+
+            if (!t->usato || !t->armato || t->tipo != TM_MURO) continue;
+            if ((int32_t)(ora - t->scade) >= 0) {
+                if (t->oltre) muro_giro(t, t->oltre);           /* a long one: next lap */
+                else {
+                    if (t->passo) muro_giro(t, t->passo);
+                    else t->armato = 0;
+                    timer_scatta(p, t, i);
+                }
+            }
+            if (t->usato && t->armato) {
+                armati++;
+                if (prossimo == 0 || (int32_t)(t->scade - prossimo) < 0) prossimo = t->scade;
+            }
         }
     }
     g_allarme_prossimo = prossimo;
@@ -765,16 +933,396 @@ int32_t sys_allarme(InterruptFrame *frame)
     return 0;
 }
 
-int32_t sys_seg_manda(InterruptFrame *frame)
+/* =============================================================================
+ * THE POSIX TIMERS: timer_create, timer_settime... (kernel 0.388, D29)
+ *
+ * On the leader, a table that grows (no ceiling) and is reused by id. A wall
+ * clock timer (REALTIME, MONOTONIC, BOOTTIME...) is checked with the alarms
+ * at the tick; a processor-time one (PROCESS_CPUTIME, THREAD_CPUTIME, a
+ * pthread_getcpuclockid id) counts down at each tick its process or thread
+ * runs (segnali_cpu_tick). Ticks are 10 ms, as alarm()'s. A timer whose
+ * signal is still pending when it fires again counts an overrun instead
+ * (timer_getoverrun), as POSIX. The libc's SIGEV_THREAD is SIGEV_ATTESA: a
+ * thread of the libc sleeps in TIMER_ATTENDI, no signal is used.
+ * ============================================================================= */
+static void muro_giro(SegTimer *t, uint64_t tick)
 {
-    uint32_t pid  = FR_A1(frame);
-    int      sig  = (int)FR_A2(frame);
-    Process *self = proc_get_current();
+    uint32_t giro = tick > TM_GIRO ? TM_GIRO : (uint32_t)tick;
+
+    if (giro == 0) giro = 1;
+    t->oltre = tick > TM_GIRO ? tick - TM_GIRO : 0;
+    t->scade = g_ticks + giro;
+    if (t->scade == 0) t->scade = 1;
+}
+
+/* Interrupts OFF */
+static void timer_scatta(Process *capo, SegTimer *t, uint32_t id)
+{
+    Process *dove = capo, *c;
+    SegDato  d;
+
+    if (t->notifica == SIGEV_NONE_) return;
+    if (t->notifica == SIGEV_ATTESA_) {
+        if (t->scatti < 0x7FFFFFFFu) t->scatti++;
+        if (t->attende) sched_unblock_locked(t->attende);
+        return;
+    }
+    if (t->notifica == SIGEV_THREAD_ID_) {
+        c = proc_get_by_pid(t->tid);
+        if (c != NULL && c->state != PROC_ZOMBIE && (c->tgid ? c->tgid : c->pid) == capo->pid) dove = c;
+    }
+    /* its signal not taken yet: one more overrun */
+    if (t->in_coda) {
+        c = proc_get_by_pid(t->coda_pid);
+        if (c != NULL && (c->seg_pendenti & BIT(t->sig)) &&
+            c->seg_dati[t->sig].codice == SI_TIMER_ && c->seg_dati[t->sig].pid == id) {
+            if (t->superi < 0x7FFFFFFFu) t->superi++;
+            return;
+        }
+        t->in_coda = 0;                         /* taken some other way */
+    }
+    __builtin_memset(&d, 0, sizeof(d));
+    d.codice = SI_TIMER_;
+    d.pid    = id;
+    d.valore = t->valore;
+    c = manda_locked(dove, t->sig, &d);
+    if (c != NULL && c->seg_dati[t->sig].codice == SI_TIMER_ && c->seg_dati[t->sig].pid == id) {
+        t->in_coda  = 1;
+        t->coda_pid = c->pid;
+        t->superi   = 0;
+    }
+}
+
+static void dato_preso(Process *q, int sig, SegDato *out)
+{
+    SegTimer *t;
+
+    *out = q->seg_dati[sig];
+    if (out->codice != SI_TIMER_) return;
+    t = timer_di(capo_di(q), out->pid);
+    if (t != NULL && t->in_coda && t->coda_pid == q->pid) {
+        t->superi_ultimo = t->superi;
+        t->superi  = 0;
+        t->in_coda = 0;
+    }
+    out->uid = t ? t->superi_ultimo : 0;        /* si_overrun */
+}
+
+/* one tick of processor time for p (sched.c, after ticks_total++).
+ * Interrupts OFF. One comparison when no such timer is armed. */
+static void cpu_tabella(Process *capo, Process *p)
+{
+    uint32_t gruppo = p->tgid ? p->tgid : p->pid, i;
+
+    for (i = 0; i < capo->timer_posti; i++) {
+        SegTimer *t = &capo->timer[i];
+
+        if (!t->usato || !t->armato || t->tipo != TM_CPU || t->gruppo != gruppo) continue;
+        if (t->filo != 0 && t->filo != p->pid) continue;
+        if (t->resta > 1) { t->resta--; continue; }
+        if (t->passo) t->resta = t->passo;
+        else { t->armato = 0; if (g_timer_cpu) g_timer_cpu--; }
+        timer_scatta(capo, t, i);
+    }
+}
+
+void segnali_cpu_tick(Process *p)
+{
+    uint32_t k;
+
+    if (g_timer_cpu == 0 || p == NULL || p->pid == 0) return;
+    /* the timers may sit on any program (another's clock): the leaders
+     * that have a table */
+    for (k = 0; k < g_proc_posti; k++) {
+        Process *c = PROC_POSTO(k);
+
+        if (c->timer == NULL || c->state == PROC_UNUSED || c->state == PROC_ZOMBIE) continue;
+        cpu_tabella(c, p);
+    }
+}
+
+/* s and ns into ticks (rounded up, as a timer must not fire early) */
+static int32_t in_tick(int64_t s, int64_t ns, uint64_t *t)
+{
+    if (s < 0 || ns < 0 || ns >= 1000000000LL) return ERR(EINVAL);
+    if ((uint64_t)s > 0x00FFFFFFFFFFFFFFull) s = 0x00FFFFFFFFFFFFFFLL;   /* past 2^56 s: never */
+    *t = (uint64_t)s * 100u + ((uint32_t)ns + 9999999u) / 10000000u;
+    return 0;
+}
+
+static void da_tick(uint64_t t, int64_t *s, int64_t *ns)
+{
+    uint32_t hi = (uint32_t)(t >> 32), lo = (uint32_t)t, r = hi % 100u;
+
+    /* t / 100 in two 32-bit steps (no __udivdi3 here) */
+    __asm__ ("divl %4" : "=a"(lo), "=d"(r) : "0"(lo), "1"(r), "rm"(100u));
+    *s  = (int64_t)(((uint64_t)(hi / 100u) << 32) | lo);
+    *ns = (int64_t)r * 10000000LL;
+}
+
+/* what is left and the interval. Interrupts OFF */
+static void timer_resta(const SegTimer *t, uint64_t *resta, uint64_t *passo)
+{
+    *resta = 0;
+    *passo = t->passo;
+    if (!t->armato) return;
+    if (t->tipo == TM_CPU) { *resta = t->resta; return; }
+    {
+        int32_t d = (int32_t)(t->scade - g_ticks);
+
+        *resta = (d > 0 ? (uint64_t)d : 1u) + t->oltre;
+    }
+}
+
+static void timer_disarma(SegTimer *t)
+{
+    if (t->armato && t->tipo == TM_CPU && g_timer_cpu) g_timer_cpu--;
+    t->armato = 0;
+    t->in_coda = 0;
+}
+
+/* the leader's table, grown to hold one more. Interrupts ON */
+static int32_t timer_nuovo(Process *capo, uint32_t *id)
+{
+    SegTimer *v, *vecchia;
+    uint32_t  i, posti;
+
+    for (;;) {
+        interrupts_disable();
+        for (i = 0; capo->timer != NULL && i < capo->timer_posti; i++)
+            if (!capo->timer[i].usato) {
+                __builtin_memset(&capo->timer[i], 0, sizeof(SegTimer));
+                capo->timer[i].usato = 1;
+                interrupts_enable();
+                *id = i;
+                return 0;
+            }
+        posti = capo->timer_posti;
+        interrupts_enable();
+        v = (SegTimer *)kmalloc((posti ? posti * 2u : 4u) * sizeof(SegTimer));
+        if (v == NULL) return ERR(EAGAIN);              /* POSIX: no room now */
+        __builtin_memset(v, 0, (posti ? posti * 2u : 4u) * sizeof(SegTimer));
+        interrupts_disable();
+        if (capo->timer_posti != posti) {               /* grown meanwhile: again */
+            interrupts_enable();
+            kfree(v);
+            continue;
+        }
+        if (posti) __builtin_memcpy(v, capo->timer, posti * sizeof(SegTimer));
+        vecchia = capo->timer;
+        capo->timer = v;
+        capo->timer_posti = posti ? posti * 2u : 4u;
+        interrupts_enable();
+        if (vecchia) kfree(vecchia);
+    }
+}
+
+/* CLOCK_* into the kind of timer; Linux's CPU clock ids: (~pid << 3) | 2,
+ * | 6 for a thread */
+static int32_t orologio_di(Process *self, int32_t o, SegTimer *t)
+{
+    uint32_t gruppo = self->tgid ? self->tgid : self->pid;
+
+    switch (o) {
+    case 0: case 1: case 7: case 8: case 9: case 11:    /* REALTIME, MONOTONIC, BOOTTIME, *_ALARM, TAI */
+        t->tipo = TM_MURO;
+        return 0;
+    case 2: t->tipo = TM_CPU; t->gruppo = gruppo; t->filo = 0;         return 0;
+    case 3: t->tipo = TM_CPU; t->gruppo = gruppo; t->filo = self->pid; return 0;
+    default: break;
+    }
+    if (o < 0 && ((o & 7) == 2 || (o & 7) == 6)) {
+        uint32_t pid = (uint32_t)~(o >> 3);
+        Process *q   = proc_get_by_pid(pid);
+
+        if (q == NULL || q->state == PROC_ZOMBIE) return ERR(EINVAL);
+        t->tipo   = TM_CPU;
+        t->gruppo = q->tgid ? q->tgid : q->pid;
+        t->filo   = (o & 7) == 6 ? q->pid : 0;
+        if ((o & 7) == 2 && t->gruppo != q->pid) return ERR(EINVAL);   /* a process's id */
+        return 0;
+    }
+    return ERR(EINVAL);
+}
+
+int32_t sys_timer(InterruptFrame *frame)
+{
+    uint32_t      op   = FR_A1(frame);
+    uint32_t      id   = FR_A2(frame);
+    TimerChiesta *c    = (TimerChiesta *)FR_A3(frame);
+    Process      *self = proc_get_current();
+    Process      *capo = capo_di(self);
+    SegTimer     *t, prova;
+    TimerChiesta  k;
+    uint64_t      val, inter, resta, passo;
+    int32_t       r;
+
+    if (capo == NULL) return ERR(ESRCH);
+    if (op != TIMER_CANCELLA && op != TIMER_ATTENDI && !syscall_verify_ptr(c, sizeof(TimerChiesta)))
+        return ERR(EFAULT);
+
+    switch (op) {
+    case TIMER_CREA:
+        k = *c;
+        __builtin_memset(&prova, 0, sizeof(prova));
+        r = orologio_di(self, k.orologio, &prova);
+        if (r < 0) return r;
+        if (k.notifica != SIGEV_SIGNAL_ && k.notifica != SIGEV_NONE_ &&
+            k.notifica != SIGEV_THREAD_ID_ && k.notifica != SIGEV_ATTESA_) return ERR(EINVAL);
+        if ((k.notifica == SIGEV_SIGNAL_ || k.notifica == SIGEV_THREAD_ID_) &&
+            (k.sig <= 0 || k.sig >= 32)) return ERR(EINVAL);
+        if (k.notifica == SIGEV_THREAD_ID_) {
+            Process *q = proc_get_by_pid(k.tid);
+            if (q == NULL || q->state == PROC_ZOMBIE || (q->tgid ? q->tgid : q->pid) != capo->pid)
+                return ERR(EINVAL);
+        }
+        r = timer_nuovo(capo, &id);
+        if (r < 0) return r;
+        interrupts_disable();
+        t = &capo->timer[id];
+        t->tipo = prova.tipo; t->gruppo = prova.gruppo; t->filo = prova.filo;
+        t->notifica = k.notifica;
+        t->sig      = k.sig;
+        t->tid      = k.tid;
+        t->valore   = k.superi ? (uint64_t)id : k.valore;    /* no sigevent: the id, as Linux */
+        t->orologio = k.orologio;
+        interrupts_enable();
+        c->id = (int32_t)id;
+        return 0;
+
+    case TIMER_IMPOSTA:
+        k = *c;
+        r = in_tick(k.val_s, k.val_ns, &val);
+        if (r == 0) r = in_tick(k.int_s, k.int_ns, &inter);
+        if (r < 0) return r;
+        interrupts_disable();
+        t = timer_di(capo, id);
+        if (t == NULL) { interrupts_enable(); return ERR(EINVAL); }
+        timer_resta(t, &resta, &passo);
+        timer_disarma(t);
+        t->passo = val ? inter : 0;
+        t->superi = 0;
+        if (val) {
+            t->armato = 1;
+            if (t->tipo == TM_CPU) { t->resta = val; g_timer_cpu++; }
+            else {
+                muro_giro(t, val);
+                if (g_allarmi_armati == 0 || (int32_t)(t->scade - g_allarme_prossimo) < 0)
+                    g_allarme_prossimo = t->scade;
+                g_allarmi_armati++;      /* an upper bound: the scan counts them again */
+            }
+        }
+        interrupts_enable();
+        da_tick(resta, &c->vec_val_s, &c->vec_val_ns);
+        da_tick(passo, &c->vec_int_s, &c->vec_int_ns);
+        return 0;
+
+    case TIMER_LEGGI:
+    case TIMER_SUPERI:
+        interrupts_disable();
+        t = timer_di(capo, id);
+        if (t == NULL) { interrupts_enable(); return ERR(EINVAL); }
+        timer_resta(t, &resta, &passo);
+        r = (int32_t)t->superi_ultimo;
+        k.orologio = t->orologio;
+        interrupts_enable();
+        if (op == TIMER_SUPERI) { c->superi = r; return 0; }
+        c->orologio = k.orologio;
+        da_tick(resta, &c->val_s, &c->val_ns);
+        da_tick(passo, &c->int_s, &c->int_ns);
+        return 0;
+
+    case TIMER_CANCELLA:
+        interrupts_disable();
+        t = timer_di(capo, id);
+        if (t == NULL) { interrupts_enable(); return ERR(EINVAL); }
+        timer_disarma(t);
+        if (t->attende) sched_unblock_locked(t->attende);
+        t->usato = 0;
+        interrupts_enable();
+        return 0;
+
+    case TIMER_ATTENDI:
+        /* SIGEV_ATTESA: until it fires; the count since the last time.
+         * Looked up again after every sleep: the table may have grown. */
+        for (;;) {
+            interrupts_disable();
+            t = timer_di(capo, id);
+            if (t == NULL || t->notifica != SIGEV_ATTESA_) {
+                interrupts_enable();
+                return ERR(EINVAL);                     /* deleted meanwhile */
+            }
+            if (t->scatti) {
+                r = (int32_t)t->scatti;
+                t->superi_ultimo = t->scatti - 1u;      /* timer_getoverrun */
+                t->scatti  = 0;
+                t->attende = 0;
+                interrupts_enable();
+                return r;
+            }
+            if (self->interrotto || (self->ferma && self->in_punto)) {
+                t->attende = 0;
+                interrupts_enable();
+                return ERR(EINTR);
+            }
+            t->attende = self->pid;
+            self->block_until = 0;
+            sched_block(PROC_BLOCKED);                 /* turns interrupts back on */
+        }
+
+    default:
+        return ERR(EINVAL);
+    }
+}
+
+/* exec (0.388): the caught signals go back to their default (their handlers
+ * were in the old program), the alternate stack and the timers go, as
+ * POSIX. The ignored stay ignored; the mask and what is pending stay. */
+void segnali_dopo_exec(Process *p)
+{
+    Process *capo = capo_di(p);
+    int      k;
+
+    if (capo == NULL) return;
+    for (k = 1; k < 32; k++)
+        if ((capo->seg_flag[k] & SEG_TIPO) == SEG_PRESO) {
+            capo->seg_flag[k]        = SEG_PREDEFINITO;
+            capo->seg_maschera_az[k] = 0;
+        }
+    capo->seg_ingresso = 0;
+    p->seg_pila_base   = 0;
+    p->seg_pila_dim    = 0;
+    segnali_timer_libera(capo);
+}
+
+/* the slot goes (proc_reap), or exec: the table with it */
+void segnali_timer_libera(Process *p)
+{
+    SegTimer *v;
+    uint32_t  i;
+    uintptr_t fl = read_eflags();
+
+    interrupts_disable();
+    v = p->timer;
+    for (i = 0; v != NULL && i < p->timer_posti; i++)
+        if (v[i].usato) {
+            timer_disarma(&v[i]);
+            if (v[i].attende) sched_unblock_locked(v[i].attende);
+        }
+    p->timer = NULL;
+    p->timer_posti = 0;
+    if (fl & (1u << 9)) interrupts_enable();
+    if (v != NULL) kfree(v);
+}
+
+/* who a sender may reach: its own program, or one of its user (root: any
+ * but init). 0, or the error. */
+static int32_t bersaglio(Process *self, uint32_t pid, int sig, Process **out)
+{
     Process *p;
 
     if (self == NULL) return ERR(ESRCH);
     if (sig < 0 || sig >= 32) return ERR(EINVAL);
-
     p = (pid == 0) ? self : proc_get_by_pid(pid);
     if (p == NULL || p->state == PROC_ZOMBIE || p->state == PROC_UNUSED)
         return ERR(ESRCH);
@@ -782,13 +1330,56 @@ int32_t sys_seg_manda(InterruptFrame *frame)
         if (p->pid <= 1) return ERR(EPERM);             /* init: never */
         if (self->uid != 0 && self->uid != p->uid) return ERR(EPERM);
     }
+    *out = p;
+    return 0;
+}
+
+/* the old call (a libc before 0.388, raise, pthread_kill): SI_TKILL inside
+ * the program, SI_USER from another */
+int32_t sys_seg_manda(InterruptFrame *frame)
+{
+    uint32_t pid  = FR_A1(frame);
+    int      sig  = (int)FR_A2(frame);
+    Process *self = proc_get_current();
+    Process *p;
+    SegDato  d;
+    int32_t  r = bersaglio(self, pid, sig, &p);
+
+    if (r < 0) return r;
     if (sig == 0) return 0;
-    return manda(self, p, sig);
+    dato_di(&d, p->tgid == self->tgid ? SI_TKILL_ : SI_USER_, self);
+    return manda(self, p, sig, &d);
+}
+
+/* SYS_SEG_CODA (0.388): kill and sigqueue with their code and value */
+int32_t sys_seg_coda(InterruptFrame *frame)
+{
+    uint32_t      pid  = FR_A1(frame);
+    int           sig  = (int)FR_A2(frame);
+    const SegCoda *c   = (const SegCoda *)FR_A3(frame);
+    Process      *self = proc_get_current();
+    Process      *p;
+    SegDato       d;
+    SegCoda       k;
+    int32_t       r;
+
+    if (!syscall_verify_ptr(c, sizeof(SegCoda))) return ERR(EFAULT);
+    k = *c;
+    if (k.codice != SI_USER_ && k.codice != SI_QUEUE_ && k.codice != SI_TKILL_)
+        return ERR(EINVAL);
+    r = bersaglio(self, pid, sig, &p);
+    if (r < 0) return r;
+    /* as Linux: SI_TKILL is tgkill's, inside the program only */
+    if (k.codice == SI_TKILL_ && p->tgid != self->tgid) return ERR(EPERM);
+    if (sig == 0) return 0;
+    dato_di(&d, k.codice, self);
+    d.valore = k.valore;
+    return manda(self, p, sig, &d);
 }
 
 /* The delivery of sys_seg_manda, once the sender may send: also what the
  * shutdown uses (segnali_arresto). */
-static int32_t manda(Process *self, Process *p, int sig)
+static int32_t manda(Process *self, Process *p, int sig, const SegDato *d)
 {
     Process *capo;
     uint32_t tipo;
@@ -800,7 +1391,7 @@ static int32_t manda(Process *self, Process *p, int sig)
         interrupts_disable();
         q = chi_attende(p, sig);
         if (q != NULL) {
-            q->seg_pendenti |= BIT(sig);
+            segna(q, sig, d);
             q->seg_attesi = 0;
             if (q->state == PROC_BLOCKED) sched_unblock_locked(q->pid);
             interrupts_enable();
@@ -814,7 +1405,9 @@ static int32_t manda(Process *self, Process *p, int sig)
                                      : SEG_PREDEFINITO;
 
     if (tipo == SEG_IGNORA) return 0;
-    if (tipo == SEG_PREDEFINITO && predefinito_ignora(sig)) return 0;
+    /* (0.388) default "ignore" but blocked: pending, as Linux (sigwaitinfo
+     * of SIGCHLD or SIGWINCH found nothing) */
+    if (tipo == SEG_PREDEFINITO && predefinito_ignora(sig) && !(p->seg_bloccati & BIT(sig))) return 0;
 
     /* Another program that does not catch it: the only way to stop it
      * safely today is the Ctrl+C one. See the head of this file. */
@@ -822,7 +1415,9 @@ static int32_t manda(Process *self, Process *p, int sig)
         /* ...unless that thread blocks it: then it stays pending, for a
          * sigwait to take (POSIX). SIGKILL cannot be blocked. */
         if (p->seg_bloccati & BIT(sig)) {
-            p->seg_pendenti |= BIT(sig);
+            interrupts_disable();
+            segna(p, sig, d);
+            interrupts_enable();
             return 0;
         }
         proc_interrompi(p->pid);
@@ -830,7 +1425,7 @@ static int32_t manda(Process *self, Process *p, int sig)
     }
 
     interrupts_disable();
-    p->seg_pendenti |= BIT(sig);
+    segna(p, sig, d);
     sveglia_per(p, sig);
     interrupts_enable();
     return 0;
@@ -879,7 +1474,7 @@ int segnali_arresto(uint32_t ms)
         if (!arresto_bersaglio(q, self)) continue;
         pid_di[i] = q->pid;
         mandati++;
-        manda(self, q, SIGTERM_);
+        manda(self, q, SIGTERM_, NULL);
     }
     if (mandati == 0) { kfree(pid_di); return 0; }
     kprintf("\n  Chiudo i programmi (%d): ", mandati);
@@ -905,7 +1500,7 @@ int segnali_arresto(uint32_t ms)
      * seconds: SIGKILL is not a request. */
     kprintf("%d non si sono chiusi in %u s, li chiudo a forza:", vivi, ms / 1000);
     for (i = 0; i < (int)posti; i++)
-        if (pid_di[i]) { kprintf(" %s", (*PROC_POSTO(i)).name); manda(self, PROC_POSTO(i), SIGKILL_); }
+        if (pid_di[i]) { kprintf(" %s", (*PROC_POSTO(i)).name); manda(self, PROC_POSTO(i), SIGKILL_, NULL); }
     kprintf("\n");
     scade = g_ticks + 300;
     for (;;) {
@@ -939,11 +1534,9 @@ int segnali_arresto(uint32_t ms)
  * The check and the going to sleep are under one cli, so a signal sent in
  * between finds seg_attesi already set (sys_seg_manda) or is already pending.
  * ============================================================================= */
-int32_t sys_seg_attendi(InterruptFrame *frame)
+/* the signal, or the error; *d what it carried */
+static int32_t attendi(const uint32_t *insieme, uint32_t ms, SegDato *d)
 {
-    const uint32_t *insieme = (const uint32_t *)FR_A1(frame);
-    uint32_t        ms      = FR_A2(frame);
-    int32_t        *preso   = (int32_t *)FR_A3(frame);
     Process        *self    = proc_get_current();
     Process        *capo;
     uint32_t        voluti, pronti, scade;
@@ -951,7 +1544,6 @@ int32_t sys_seg_attendi(InterruptFrame *frame)
 
     if (self == NULL) return ERR(ESRCH);
     if (!syscall_verify_ptr(insieme, sizeof(uint32_t))) return ERR(EFAULT);
-    if (preso != NULL && !syscall_verify_ptr(preso, sizeof(int32_t))) return ERR(EFAULT);
     voluti = *insieme & ~NON_BLOCCABILI & ~1u;
     if (voluti == 0) return ERR(EINVAL);
     scade = (ms == 0xFFFFFFFFu) ? 0 : g_ticks + ms / 10 + 1;
@@ -964,12 +1556,16 @@ int32_t sys_seg_attendi(InterruptFrame *frame)
             pronti = capo->seg_pendenti & voluti;
         if (pronti != 0) {
             for (sig = 1; sig < 32 && !(pronti & BIT(sig)); sig++) ;
-            if (self->seg_pendenti & BIT(sig)) self->seg_pendenti &= ~BIT(sig);
-            else                               capo->seg_pendenti &= ~BIT(sig);
+            if (self->seg_pendenti & BIT(sig)) {
+                dato_preso(self, sig, d);
+                self->seg_pendenti &= ~BIT(sig);
+            } else {
+                dato_preso(capo, sig, d);
+                capo->seg_pendenti &= ~BIT(sig);
+            }
             self->seg_attesi = 0;
             interrupts_enable();
-            if (preso != NULL) *preso = sig;
-            return 0;
+            return sig;
         }
         if (self->interrotto || (self->ferma && self->in_punto)) {   /* (0.349) a cancel */
             self->seg_attesi = 0;
@@ -987,6 +1583,37 @@ int32_t sys_seg_attendi(InterruptFrame *frame)
         self->seg_attesi  = 0;
         self->block_until = 0;
     }
+}
+
+int32_t sys_seg_attendi(InterruptFrame *frame)
+{
+    int32_t *preso = (int32_t *)FR_A3(frame);
+    SegDato  d;
+    int32_t  r;
+
+    if (preso != NULL && !syscall_verify_ptr(preso, sizeof(int32_t))) return ERR(EFAULT);
+    r = attendi((const uint32_t *)FR_A1(frame), FR_A2(frame), &d);
+    if (r < 0) return r;
+    if (preso != NULL) *preso = r;
+    return 0;
+}
+
+/* SYS_SEG_ATTENDI_INFO (0.388): sigwaitinfo, sigtimedwait with the siginfo */
+int32_t sys_seg_attendi_info(InterruptFrame *frame)
+{
+    SegInfo *info = (SegInfo *)FR_A3(frame);
+    SegInfo  k;
+    SegDato  d;
+    int32_t  r;
+
+    if (info != NULL && !syscall_verify_ptr(info, sizeof(SegInfo))) return ERR(EFAULT);
+    r = attendi((const uint32_t *)FR_A1(frame), FR_A2(frame), &d);
+    if (r < 0 || info == NULL) return r;
+    __builtin_memset(&k, 0, sizeof(k));
+    k.signo = r;
+    info_scrivi(&k, &d);
+    *info = k;
+    return r;
 }
 
 /* =============================================================================
@@ -1070,20 +1697,32 @@ void segnali_maschera_togli(Process *self)
 void segnali_figlio_finito(uint32_t ppid)
 {
     Process *p = proc_get_by_pid(ppid), *capo, *q;
+    Process *io = proc_get_current(), *suo = capo_di(io);
     uint32_t tipo;
+    SegDato  d;
 
     if (p == NULL || p->state == PROC_ZOMBIE || p->state == PROC_UNUSED) return;
+    /* (0.388) the child and its exit code, as waitid says: CLD_EXITED */
+    dato_di(&d, CLD_EXITED_, io);
+    if (suo != NULL) d.valore = (uint32_t)suo->exit_code;
+    /* (D44) a death by signal says so: CLD_KILLED and the signal, as Linux */
+    if (suo != NULL && suo->stato_unix != 0 && (suo->stato_unix & 0x7F) != 0) {
+        dato_di(&d, CLD_KILLED_, io);
+        d.valore = (uint32_t)(suo->stato_unix & 0x7F);
+    }
     q = chi_attende(p, SIGCHLD_);
     if (q != NULL) {
-        q->seg_pendenti |= BIT(SIGCHLD_);
+        segna(q, SIGCHLD_, &d);
         q->seg_attesi = 0;
         if (q->state == PROC_BLOCKED) sched_unblock_locked(q->pid);
         return;
     }
     capo = capo_di(p);
     tipo = capo ? (capo->seg_flag[SIGCHLD_] & SEG_TIPO) : SEG_PREDEFINITO;
-    if (tipo != SEG_PRESO) return;              /* ignored, or the default: ignored */
-    p->seg_pendenti |= BIT(SIGCHLD_);
+    if (tipo == SEG_IGNORA) return;
+    /* the default is to ignore it, unless blocked: then pending (0.388) */
+    if (tipo == SEG_PREDEFINITO && !(p->seg_bloccati & BIT(SIGCHLD_))) return;
+    segna(p, SIGCHLD_, &d);
     if (p->seg_sospeso && !(p->seg_bloccati & BIT(SIGCHLD_)) && p->state == PROC_BLOCKED)
         sched_unblock_locked(p->pid);
 }

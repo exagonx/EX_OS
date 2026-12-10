@@ -451,6 +451,60 @@ lib_fine() {
     echo "    $(cd "$DEST" && ls lib/*.so.* lib/*.a bin/* 2>/dev/null | tr '\n' ' ')"
 }
 
+# lib_gi: introspection for a meson port, when GI is in the sysroot
+# (tools/gobject-introspection-exos), as tools/glib-exos does. GI=enabled or
+# disabled; call after lib_meson_cross_oggi. The dumpers run in EX-OS through
+# exos-esegui (exe_wrapper), the scanner is g-ir-scanner-exos.
+# ! GIMP 3 WANTS IT (9 December 2026): libgimp's .gir includes Babl, Gegl,
+# GdkPixbuf, GExiv2, Pango, and libgimpui's Gtk-3.0; without them GIMP's
+# build cannot run gimp-console, and a cross build of GIMP stops there.
+lib_gi() {
+    local gipc="$CROSS/$T/lib/pkgconfig/gobject-introspection-1.0.pc" E g
+    GI=disabled
+    # LIB_GI=no: without, as before GI (GEGL while exos-esegui cannot run
+    # its dumper, domande D49)
+    [ "${LIB_GI:-}" = no ] && return 0
+    [ -f "$gipc" ] || return 0
+    GI=enabled
+    E=$(readlink -f "$R/tools/exos-esegui")
+    cp "$gipc" "$1/"
+    # its Requires: glib-2.0 and gobject-2.0, and the scanner's dumper
+    # links gio-2.0 and gmodule-2.0 (a port may have its own .pc)
+    for g in glib-2.0 gobject-2.0 gmodule-2.0 gio-2.0; do
+        [ -f "$1/$g.pc" ] || lib_pc "$1" $g 2.90.2 "-I$CROSS/$T/include/glib-2.0" \
+            "-L$CROSS/$T/lib -l$g$([ $g = gio-2.0 ] && echo ' -lgobject-2.0 -lgmodule-2.0') -lglib-2.0 -lintl"
+    done
+    # ! the dumper is linked with the .pc's Libs and our ld wants every
+    # library named (no DT_NEEDED copying): a port's own glib-2.0.pc often
+    # lacks libintl (ATK) and libm (gexiv2)
+    grep -q '^Libs:.*-lintl' "$1/glib-2.0.pc" || sed -i 's/^Libs:.*/& -lintl/' "$1/glib-2.0.pc"
+    grep -q '^Libs:.*-lm\b' "$1/glib-2.0.pc" || sed -i 's/^Libs:.*/& -lm/' "$1/glib-2.0.pc"
+    # find_program('g-ir-scanner') reads [binaries], not the .pc
+    grep -q '^exe_wrapper' "$B/exos.meson" || sed -i "/^\[binaries\]/a exe_wrapper = ['$E/esegui']" "$B/exos.meson"
+    sed -i "/^\[binaries\]/a g-ir-scanner = '$E/g-ir-scanner-exos'" "$B/exos.meson"
+    sed -i "/^\[binaries\]/a g-ir-compiler = '$E/g-ir-compiler-exos'" "$B/exos.meson"
+    export EXOS_ESEGUI_BIT=$BIT EXOS_ESEGUI_LIBC="$B/libc"
+}
+
+# lib_gi_installa NAME.gir...: the .gir and .typelib the build made, into
+# both sysroots (lib_fine copies only .so, .a and headers); before anything
+# removes $DEST/share
+lib_gi_installa() {
+    local S n
+    [ "$GI" = enabled ] || return 0
+    for n in "$@"; do
+        [ -f "$DEST/share/gir-1.0/$n.gir" ] && [ -f "$DEST/lib/girepository-1.0/$n.typelib" ] ||
+            { echo "introspezione: manca $n (.gir o .typelib)"; exit 1; }
+    done
+    echo "    gir: $(cd "$DEST/share/gir-1.0" && ls | tr '\n' ' ')"
+    for S in "$CROSS/$T" "$ALTRO/$T"; do
+        [ -d "$S/lib" ] || continue
+        mkdir -p "$S/share/gir-1.0" "$S/lib/girepository-1.0"
+        cp -p "$DEST"/share/gir-1.0/*.gir "$S/share/gir-1.0/"
+        cp -p "$DEST"/lib/girepository-1.0/*.typelib "$S/lib/girepository-1.0/"
+    done
+}
+
 # lib_tutte: "costruisci.sh [32|64]", both by default
 lib_tutte() {
     case "${1:-tutti}" in

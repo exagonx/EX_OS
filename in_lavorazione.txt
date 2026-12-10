@@ -10428,7 +10428,51 @@ tools/netinst/velocita tolto da netinst.
       22/11 ANCHE SUL .253 (0.354, ALC888, Firefox senza finestra): sound.ogg
       primo resta a tempo=0.00 pronto=1, m4a e mp4 dopo vanno fino in fondo.
       In QEMU con l'AC'97 prova-media lo suona (8 su 8): si riproduce sul ferro.
-      Stato: aperta, causa non cercata.
+      9/12 ORA ANCHE IN QEMU (64 bit, AC'97, kernel 0.388 col mixer D20b,
+      Gecko 64 del 9/12): prova-media 7 su 8, sound.ogg primo a 0.00
+      pronto=1, gli altri 7 vanno. Si puo' studiare in QEMU con MOZ_LOG.
+      9/12 sera, MOZ_LOG in QEMU 64: NON E' CUBEB. Per sound.ogg il
+      decodificatore non nasce: MetadataLoaded, poi DECODING_FIRSTFRAME e
+      nessun "Decoder init finished"; il decodificatore audio sta nel
+      processo utility "audioDecoder_Generic" (lo dice l'mp3), e i figli
+      352/353 nascono proprio durante sound.ogg. Il primo file aspetta il
+      processo utility e non riceve il decodificatore; i seguenti lo trovano
+      pronto. cubeb per l'mp3: STARTED, 26590 frame, DRAINED, giusto.
+      MISURATO (MOZ_LOG=timestamp, 64 bit, QEMU -enable-kvm, 2 GB):
+        18.96 la pagina chiede il processo utility (lanciato a richiesta)
+        21.95 Play; 23.01 "Create audio decoder in Utility Generic"
+        23.56 canale del processo utility connesso (4,6 s dal lancio)
+        25.57 lancio risolto (6,6 s); 27.46 primo fotogramma; 27.73 suona.
+      Con 8 s per file la pagina legge currentTime quando il suono e'
+      appena partito o non ancora (sul portatile, piu' lento, mai); con 30 s
+      sound.ogg primo arriva a 4.00/4.00. Invertiti (mp3 poi ogg): tutti e
+      due vanno, sound.ogg secondo 4.00/4.00 - NON e' il file (8000 Hz mono).
+      Una volta su tre, con 30 s, sound.ogg primo e' rimasto a 0.00 con
+      pronto=4: senza tempi nel registro, non spiegato.
+      LA CAUSA E' LA VOCE 120: un processo figlio di Firefox impiega
+      secondi a partire (libxul: lettura, rilocazioni), e il decodificatore
+      audio vive in un processo che nasce al primo suono. Su Linux lo stesso
+      lancio impiega decimi di secondo. Il rimedio e' nel caricatore e nel
+      kernel (voce 120), non nella pagina ne' in Firefox. In QEMU si misura:
+      prossimo passo, dove vanno i 4,6 s fino al canale connesso.
+      LD_DEBUG=statistics NUOVO nel caricatore (lib/libc_dl.c): per ogni
+      libreria il tempo per mapparla, rilocarla e avviarla, muro e cpu del
+      filo. MISURATO (64 bit, QEMU, stessa prova):
+        1 processore: il processo utility lancia->canale 7,1 s, pronto
+        9,3 s; nel caricatore 4,7 s di muro e 30 ms di cpu (libxul:
+        528957 rilocazioni in 0,4-2,2 s di muro, 10-30 ms di cpu;
+        libstdc++, gia' nella cache, 650 ms per mapparla con 0 di cpu);
+        2 processori (-smp 2): lancio->canale 2,2 s, pronto 2,4 s; nel
+        caricatore dei due figli ~1,2 s di muro e 0,1-0,2 s di cpu.
+      Quindi il grosso e' ATTESA, soprattutto del processore: col solo
+      processore partono insieme due figli e il genitore lavora. Resta da
+      capire il divario anche con due processori (1,2 s contro 0,2), e
+      perche' con un processore la cpu delle rilocazioni di libxul risulta
+      20 ms e con due 110-160 (il conto a tic da 10 ms sembra perdere tic).
+      La pagina di prova da' 8 s a file: col portatile (2 nuclei, disco
+      vero) il primo file non ci sta. Non e' un difetto di Firefox ne' di
+      cubeb.
+      Stato: aperta, causa trovata (voce 120), rimedio da fare.
 
   83. audio -i NON RICONOSCEVA L'HD AUDIO DEL PORTATILE (4/11). nVidia MCP78
       10de:0774 non in lib/audio.c: "scheda audio non riconosciuta", provata
@@ -10743,7 +10787,59 @@ tools/netinst/velocita tolto da netinst.
          sensi), write() vista nella mappa e viceversa, msync e lettura dal
          disco con debugfs, sqlite3 in WAL da due processi
          (tools/prove/sqliteio.c), e2fsck dopo ogni giro; 32 e 64 bit.
+      6b. D42: la sandbox di Exilla (risposta A, "dopo D20a"): nel kernel
+         un filtro seccomp che ragiona in numeri di LINUX (ogni syscall di
+         EX-OS con il numero Linux che fa, le nostre con numeri propri),
+         prctl(PR_SET_NO_NEW_PRIVS), SECCOMP_SET_MODE_FILTER con un
+         interprete BPF, SIGSYS come Linux; Firefox usa la sua politica
+         di Linux. VIENE PRIMA DEL PASSO 2 DI D29.
+      6c. D38 (risposta 2): mknetinst toglie, per la sola architettura, i
+         "vuole" verso un pacchetto senza file e li dice nel riassunto.
+      6d. D43 (risposta C): webrtc e accessibilita' rimandati dopo GIMP,
+         voce 164 e 166.
       7. D29: OpenJDK 27, JIT a 64 bit e Zero a 32 (risposta 1).
+         [9/12 mattina] FATTO E PROVATO (memcpu e mapcondivisa a 32 e 64): SYS_RESIDENTI 301 (mincore nella libc, kernel 0.388), il
+         tempo dei fili finiti resta al processo (ticks_fili_finiti, anche
+         /proc/PID/stat), memcpu.c con mincore e lo stato -SIGSEGV (D44).
+         Poi: /proc/PID/maps e startstack in /proc/PID/stat (HotSpot
+         trova la pila del filo principale), dl_iterate_phdr vera in libc.a
+         e ld-exos.so, elf.h completo a 32 e 64 bit, link.h con ElfW a 64.
+         Poi i FIFO con nome: SYS_MKNOD 302, mkfifo/mknod(at) nella libc;
+         open() del nodo = un'estremita' della stessa pipe (pipe_fifo_apri),
+         attese come Linux, O_RDWR = un FD_UNIX con le due pipe uguali;
+         tools/prova_fifo.sh 32/64 (tools/prove/fifoprova.c, passa su Linux).
+         TROVATO dalla prova: write() su una pipe piena tornava i byte che
+         ci stavano (96 di 1000) e il figlio lo prendeva per un errore. Ora
+         una write bloccante finisce quando ha scritto tutto (scrivi_flusso
+         in sys_write) e fino a PIPE_BUF entra intera o aspetta (POSIX).
+         Poi xattr su ext2/3/4 FATTI E PROVATI (prova_xattr.sh 32/64, ext2 ed
+         ext4, 5 su 5): SYS_XATTR 303, lettura nel kernel, scrittura nel
+         modulo (ext4.mod 0.014, ABI 9), formato e hash di Linux; statx,
+         copy_file_range, posix_fadvise nella libc.a.
+         Poi umask FATTA E PROVATA (prova_umask.sh 32/64, 4 su 4): SYS_UMASK
+         304 sul capogruppo, ereditata; il modo di open/mkdir/mknod con
+         l'etichetta EXOS_MODO_DATO (senza: 0666/0777 come prima), create e
+         mkdir del modulo col modo (sempre ABI 9), fchmod e fchown dei file
+         veri. ! 34 open() dei nostri programmi con O_CREAT e senza modo
+         (cp, install, netupdate, toolinst...): ora 0644, quello che hanno
+         sempre avuto (trovate con uno scanner, vedi messaggio-commit).
+         Poi dlinfo (tutte le richieste di glibc, struct link_map in
+         link.h; prova-dl.c con 11 controlli) e i TIMER POSIX con sigqueue
+         (kernel: ogni segnale pendente porta il suo siginfo - si_code,
+         si_pid, si_uid, si_value -, SYS_SEG_CODA 305, SYS_SEG_ATTENDI_INFO
+         306, SYS_TIMER 307: orologi a muro e di CPU, SIGEV_SIGNAL, NONE,
+         THREAD_ID, e SIGEV_THREAD nella libc con un filo custode;
+         tools/prova_timer.sh 32/64, timerprova.c passa anche su Linux).
+         TROVATI: exec teneva i gestori del vecchio programma (ora tornano
+         predefiniti, come POSIX); SIGCHLD/SIGWINCH bloccati si buttavano
+         (ora restano pendenti, come Linux). I segnali real-time
+         (SIGRTMIN) cambierebbero sigset_t per tutti: D48.
+         RESTANO del passo 1: lo stato di wait (D44), syscall() con i
+         numeri Linux (D45), getutxent/<utmpx.h> (D47: HotSpot cerca
+         "system boot" nel rapporto di crash), i real-time (D48).
+         D42 da progettare: i socket inet passano per ip.drv (IPC, non
+         syscall), Chromium chiama syscall Linux grezze e legge ucontext
+         Linux nei gestori SIGSYS: la tabella dei numeri Linux non basta.
          PASSO 1, IL SISTEMA (9/12, kernel 0.388, libc):
          FATTO: orologi della CPU veri (SYS_TEMPO_CPU 299: clock_gettime
          PROCESS/THREAD_CPUTIME_ID davano il tempo a muro;
@@ -10770,7 +10866,17 @@ tools/netinst/velocita tolto da netinst.
          PASSO 2: il port os_exos di HotSpot (src/hotspot/os/exos, da
          linux+posix), make/autoconf per OPENJDK_TARGET_OS=exos.
       Poi GIMP 3.2.8 (l'utente, 8/12/2026: "Gimp verra' destinato al gruppo
-         Grafica": la sua riga di menu in Grafica, pacchetto a parte) e la
+         Grafica": la sua riga di menu in Grafica, pacchetto a parte)
+         [9/12 sera] D42 e il passo 2 di D29 aspettano D44/D45: si va a
+         GIMP. Archivio verificato (SHA256SUMS di download.gimp.org).
+         Introspezione a 64 bit (lib_gi in comune.sh): Babl, HarfBuzz,
+         GdkPixbuf, Atk, GExiv2, Pango, Gtk/Gdk-3.0 FATTI; manca Gegl-0.4
+         (il dumper in exos-esegui: "malloc_trim: undefined symbol", le
+         macchine di exos-esegui sono quelle di stamattina, D49). Poi
+         tools/gimp-exos/costruisci.sh (meson, exe_wrapper exos-esegui,
+         -Dcan-crosscompile-gir=true) SCRITTO: configura fino al controllo
+         di PyGObject con GExiv2 sulla macchina di costruzione (D50:
+         gir1.2-gexiv2-0.10 sul PC). Aspetta D49 e D50. E la
          voce 164 (CD a 32 bit a 2,88, tre dischetti).
       Poi la voce 166 (exirc, client IRC stile mIRC; risposte 7/12).
 
@@ -10923,6 +11029,18 @@ tools/netinst/velocita tolto da netinst.
       ~/.exwin/config/exirc.cfg. Gruppo Internet, icona di cristallo,
       help, verifica sistema.sh, netupdate; prova tools/prova_irc.sh 32/64
       con un server IRC locale (ngircd del host), senza reti esterne.
+      FATTO 9/12/2026: exwin/bin/exirc 0.001 (exirc.c finestra, vista.c
+      testo e colori, rete.c connessioni e TLS, irc.c protocollo, comandi.c,
+      config.c, dialoghi.c, dcc.c), Avvio > Internet, icona di cristallo
+      (tools/exirc-icone.py), irc: e ircs: in tipi.txt, help exirc,
+      verifica sistema.sh. Il lampeggio in barra e' nuovo: wserver 0.031
+      WIN_MSG_ATTENZIONE, exwin.so 0.045 ex_window_attention, pm 0.039.
+      La prova usa tools/irc_prova.py (server IRC a copione sul host,
+      26667 e 26697 con TLS, SASL, un bot che risponde, nomina e offre un
+      file DCC): sul host non c'e' ngircd e non serve installarlo.
+      tools/prova_irc.sh 32/64. RESTANO da provare a mano: i dialoghi
+      (elenco server, opzioni, elenco canali, modi), DCC CHAT e SEND verso
+      l'esterno (dal host QEMU non raggiunge il sistema ospite).
 
   168 - FATTO IN PARTE (8/12/2026): wserver 0.030 WIN_MSG_MUOVI (il server
       trascina o ridimensiona su richiesta della finestra, come
@@ -10938,6 +11056,17 @@ tools/netinst/velocita tolto da netinst.
       sola, nella barra delle applicazioni, trascinata 110 px su 120.
       ANCORA: doppio clic sulla headerbar (massimizza), riduci e massimizza
       dei bottoni di GTK attraverso il server, da provare.
+      FATTO 9/12/2026: wserver 0.031 WIN_MSG_MASSIMIZZA (come il pulsante
+      del telaio: il server tiene il posto di prima; anche per una finestra
+      senza telaio), il backend GDK di GTK 3 e GTK 4 la manda per maximize
+      e unmaximize (prima spostava la finestra da solo: il server non lo
+      sapeva, GTK 4 copriva anche la barra); il pulsante riduci di GTK 4
+      era vuoto (Broadway): ora WIN_MSG_RIDUCI. ciaogtk e ciaogtk4: F9.
+      GTK 4 non prendeva la misura dal configure del server (riparato).
+      Provato: gtk3 13/13 (32) e 14/14 (64), gtk4 14/14 a 32 e 64.
+      RESTA: il doppio clic e i pulsanti della headerbar provati a mano
+      nella demo di GTK 4 (la prova usa gtk_window_maximize, la stessa
+      strada che prendono).
       GLADE GRIGIO CON UNA GtkWindow NEL PROGETTO (la .253, 8/12: "quando
       cerco di creare una GtkWindow si blocca l'interfaccia"): GDK chiedeva
       una misura piu' grande dello schermo (938 su 800), wserver la teneva
@@ -11173,6 +11302,11 @@ tools/netinst/velocita tolto da netinst.
       dischetti da 1,44 che caricano in RAM l'immagine da 2,88 (Stage 2 che
       chiede il dischetto successivo). Provare su QEMU, VirtualBox e la
       .253 prima di pubblicare.
+      FATTO 9/12 IL CD A 32 BIT: build/avvio/avvio-cd.img da 2,88 con
+      mkfloppy.sh FLOPPY_KB=2880 (stessi file del dischetto, logo intero,
+      1,4 MB liberi), stage1-cd/stage2-cd con DISCHETTO=288. QEMU:
+      prova_logo.sh 32 17/17 (A: logo e barra dal CD), prova_arresto.sh 32
+      10/10. RESTANO: VirtualBox e la .253, e i tre dischetti (D46).
 
   163. I SERVIZI NELLA SCHERMATA DI LOGIN (l'utente, 7/12/2026: "nella
       schermata di login estendi con un ulteriore rettangolino dove mostra
@@ -17618,3 +17752,87 @@ tools/netinst/velocita tolto da netinst.
   DA FARE dall'utente: exagonx/repo-update.sh -src -ritenta (carica anche
   il .htaccess); i repository 32/64 lo prendono alla prossima
   pubblicazione. Copia dell'htaccess di prima nello scratchpad.
+
+  RISPOSTE DEL 9/12 SERA (domande-per-domani.txt):
+  - D48 = 1: coda di siginfo, sigqueue e timer_create sui 31 segnali - FATTO
+    il 9/12 (tools/prova_timer.sh 32/64); i real-time quando serviranno.
+  - D49 = 1: le due QEMU di exos-esegui fermate con -ferma (32 e 64), la
+    sera del 9/12; ripartono da sole col CD di oggi.
+  - D50: gir1.2-gexiv2-0.10 installato dall'utente sul PC di costruzione.
+  - In ordine di lavoro: GIMP, D44 = 1, D47 = 2, D45 = 1, D40 = 2 poi 3,
+    D46 (32 bit come il 64: 2,88 MB da USB/CD/disco e tre floppy da 1,44),
+    D42 = A, D29 passo 2; D43 = C (dopo GIMP, 164, 166).
+  - GIMP: aspetta D51 (librsvg2-dev sul PC: sudo apt install librsvg2-dev).
+  - D44 = 1 - FATTO il 9-10/12: kernel 0.388 stato_unix e SYS_ATTENDI_UNIX
+    308, macro W* come Linux, waitpid/wait/wait4/system/pclose due simboli
+    (i vecchi per i programmi gia' costruiti), la shell $? = 139 dopo un
+    SIGSEGV; tools/prova_attendi.sh 32/64.
+  - D47 = 2 - FATTO il 10/12: getutxent & c. dal sistema vivo (login,
+    accesso, BOOT_TIME), nessun file; tty_nr in /proc/PID/stat;
+    tools/prova_utmp.sh 32/64.
+  - D45 = 1, PRIMA META' - FATTO il 10/12: syscall() coi numeri di Linux
+    (lib/libc_linux.c, 149 chiamate, futex sopra le attese del kernel),
+    lib/include/exos_linux_nr.h da tools/linux-syscall-nr.py; memfd come
+    file (read, write, lseek, pread); tools/prova_syscall.sh 32/64.
+    SECONDA META' (la syscall "socket" vera per i processi filtrati) con
+    D42 = A, la sandbox: e' li' che serve il filtro.
+  - D40 = 2 - IN CORSO: unix, __unix, __unix__ in tools/gcc-exos/exos64.h
+    (builtin_define_std come gnu-user.h di Linux); copia della toolchain
+    di prima in cross_build/nasi5deb/exos-cross64.prima-di-unix. Trovato:
+    i compilatori dei porting sono quelli di tools/exilla/gcc-fili.sh
+    (cross_build/nasi5deb/exos-cross e exos-cross64, 16/11, cc1 uguale alla
+    loro cartella di costruzione): il 64 si rifa' con
+    EXOS_ARCH=x86_64 tools/exilla/gcc-fili.sh (libgcc e libstdc++ da capo).
+    10/12: FATTO il 64 (gcc-fili.sh, 13 minuti); GTK 3 ricostruito 14/14 a
+    64. GLib si fermava su <sys/sysmacros.h> (la libc ora ha statx):
+    aggiunto lib/include/sys/sysmacros.h. RISPOSTA 3: tools/gcc-exos/
+    cross32.sh scritto, installa in cross_build/exos-cross32-nuovo; exos.h
+    ha unix come exos64.h. Lo scambio di exos-cross (sistema, porting, CD)
+    e gcc-fili.sh a 32 si fanno con l'utente sveglio (risposta 2). La patch
+    di boost (exos.patch.0) resta finche' il 32 non ha unix.
+  - D46 - FATTO il 10/12: dist/floppy.img a 2,88 MB (logo intero), la serie
+    dist/floppy-1.img, -2... da 1,44 (tools/mkfloppy-serie.sh, Stage 2
+    chiede il dischetto dopo); oggi bastano DUE dischetti, non tre.
+    tools/prova_floppy_serie.sh. NB: a 64 bit dischetti non ce ne sono
+    (solo il 2,88 del CD e della chiavetta): da chiedere se servono.
+  - D42 = A (con la seconda meta' di D45) - IN CORSO dal 10/12 notte:
+    PASSO 1 FATTO, provato: tools/prova_seccomp.sh 40 controlli a 32 e 64.
+    kernel/syscall/seccomp.c - SYS_SECCOMP
+    309 (seccomp di Linux: STRICT, FILTER con TSYNC/LOG/SPEC_ALLOW/
+    TSYNC_ESRCH, GET_ACTION_AVAIL, GET_NOTIF_SIZES; 100-102 per prctl
+    NO_NEW_PRIVS e GET_SECCOMP), BPF classico controllato come Linux
+    (bpf_check_classic + seccomp_check_filter + check_load_and_stores),
+    tutti i filtri, vince il piu' severo; ALLOW, LOG, ERRNO, TRAP (SIGSYS
+    con il siginfo di Linux e la VISTA LINUX nei registri del contesto,
+    i registri veri rimessi al sigreturn tranne il risultato), TRACE e
+    USER_NOTIF = ENOSYS (niente tracer, niente listener), KILL_THREAD,
+    KILL_PROCESS; fork/spawn/thread ereditano, exec tiene; no_new_privs
+    ferma SYS_SU. libc: prctl 21/22/38/39, syscall(SYS_seccomp),
+    <linux/seccomp.h>, filter.h, bpf_common.h, audit.h, si_syscall...
+    tools/prove/seccompprova.c passa su Linux a 32 e 64 (anche EACCES da
+    utente); tools/prova_seccomp.sh 32/64.
+    PASSO 2: la tabella kernel/syscall/seccomp_linux.c, per ogni syscall
+    di EX-OS il numero E GLI ARGOMENTI di Linux (oggi solo read, write,
+    open, close, dup, dup2, getpid, getppid, exit, exit_group, kill,
+    seccomp). Da fare leggendo ogni sys_*: mmap (struttura MmapParams),
+    mprotect, munmap, brk/sbrk, futex (ATTESA_*), clone (THREAD_CREA con i
+    flag di pthread_create di glibc: Chromium li controlla uno per uno),
+    fork, execve, wait4, rt_sig*, sigaltstack, fcntl (fcntl64 a 32),
+    ioctl (le richieste), poll/ppoll, nanosleep, clock_gettime, getrandom,
+    stat/fstat (stat64 a 32), lseek (_llseek a 32), pread64, socketpair,
+    sendmsg/recvmsg (UNIX_*), prctl, madvise, ... Le chiamate solo di
+    EX-OS (IPC, driver, console) = 1000 + numero.
+    PASSO 3: il socket vero per i processi filtrati (D45 seconda meta'):
+    la libc fa una syscall "socket" con gli argomenti di Linux prima di
+    parlare a ip.drv; il kernel rifiuta IPC verso ip.drv a un filtrato
+    che non l'ha passata.
+    PASSO 4: Exilla con --enable-sandbox: Syscall::Call di Chromium
+    chiama la syscall() della libc (D45 risposta 1); provare la pagina.
+    Differenze da Linux scritte in seccomp.c: niente NEW_LISTENER,
+    KILL_THREAD sul primo filo porta via il gruppo.
+  - GUASTO APERTO (10/12 notte): l'avvio a 32 bit in QEMU non finisce, 2
+    volte su 8 di tools/prova_attendi.sh 32, sempre con l'host carico (CD in
+    costruzione, cross32.sh): una volta fermo dopo il caricatore ("PJK",
+    nessuna riga del kernel), una volta fino a "ip: servizio 'ip' attivo"
+    senza il prompt della shell. Le altre prove a 32 bit della notte sono
+    partite tutte. Da guardare con l'host calmo e con la seriale intera.

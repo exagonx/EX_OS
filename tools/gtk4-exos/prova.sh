@@ -21,6 +21,9 @@
 #     zone -> WIN_MSG_AGGIORNA);
 #   - GTK-TESTO ciao: a click on the line edit, the keys, Enter;
 #   - GTK-CLIC: the button;
+#   - F9 (voce 168): gtk_window_maximize through wserver's WIN_MSG_MASSIMIZZA,
+#     GTK-MASSIMA 1 at the work area's size, F9 again: GTK-MASSIMA 0 at the
+#     size it had;
 #   - the clipboard: appuntiprova puts "dafuori", Ctrl+A Ctrl+V in the line
 #     edit takes it, then "x" and Ctrl+A Ctrl+C give "dafuorix" back to the
 #     server, and appuntiprova shows it;
@@ -165,6 +168,11 @@ F=/tmp/exos/foto-gtk4-$BIT; rm -rf "$F"; mkdir -p "$F"
     # the button (10,100 150x40)
     echo "vai:$((OX + 85)),$((OY + 120))@1"
     echo "mon:mouse_button 1;mouse_button 0@3"
+    # (voce 168) F9: gtk_window_maximize, done by the server; F9 again puts
+    # it back where it was - the menu clicks below find it there
+    echo "key:f9@5"
+    echo "foto:$F/massima.ppm@2"
+    echo "key:f9@5"
     # the menu "File" at the top left of the window, then its item
     echo "vai:$((OX + 200)),$((OY + 12))@1"
     for i in $(seq 1 18); do echo "mon:mouse_move -10 0@0"; done
@@ -207,6 +215,17 @@ c=$(diversi "$F/fondo.ppm" "$F/finestra.ppm")
     || no "la finestra non si vede: ${c:-0}% cambiato ($D/foto/finestra.png)"
 grep -aq "GTK-TESTO ciao" "$D/seriale.txt" && si "la tastiera scrive nella riga (GTK-TESTO ciao)" || no "GTK-TESTO ciao non c'e'"
 grep -aq "GTK-CLIC" "$D/seriale.txt" && si "il clic sul bottone (GTK-CLIC)" || no "GTK-CLIC non c'e'"
+# (voce 168) maximized by the server to the work area, then the size before
+python3 - "$D/seriale.txt" <<'PY' && si "F9: massimizzata dal server e rimessa com'era ($(grep -a GTK-MASSIMA "$D/seriale.txt" | tr '\n' ' '))" \
+    || no "F9: massimizza/ripristina non va ($(grep -a 'GTK-PRONTO\|GTK-MASSIMA' "$D/seriale.txt" | tr '\n' ' '))"
+import re, sys
+s = open(sys.argv[1], "rb").read().decode("latin-1")
+p = re.search(r"GTK-PRONTO (\d+)x(\d+)", s)
+m = re.findall(r"GTK-MASSIMA (\d) (\d+)x(\d+)", s)
+grande = [x for x in m if x[0] == "1" and int(x[1]) >= 700 and int(x[2]) >= 450]
+dopo = [x for x in m[m.index(grande[0]) + 1:] if x[0] == "0"] if grande else []
+sys.exit(0 if p and grande and dopo and (dopo[-1][1], dopo[-1][2]) == (p.group(1), p.group(2)) else 1)
+PY
 # a one-item menu is about 100x25: half of one per cent of 800x600, so per mille
 c=$(diversi "$F/finestra.ppm" "$F/menu.ppm" 1000)
 grep -aq "GTK-MENU" "$D/seriale.txt" && [ "${c:-0}" -ge 2 ] && si "il menu si apre ($c per mille cambiato, $D/foto/menu.png)" \

@@ -40,14 +40,19 @@ costruisci() {
     lib_pc "$B/pc" cairo-gobject 1.18.6 "-I$I/cairo" "-L$L -lcairo-gobject -lcairo"
     lib_pc "$B/pc" pixman-1 0.46.4 "-I$I/pixman-1" "-L$L -lpixman-1"
     lib_meson_cross_oggi "$B/pc"
+    # Pango-1.0.gir and PangoCairo, PangoFT2 for GTK's and GIMP's, when GI is
+    # there; its .gir includes HarfBuzz-0.0, libharfbuzz-gobject's
+    lib_gi "$B/pc"
+    [ "$GI" = enabled ] && lib_pc "$B/pc" harfbuzz-gobject 15.0.0 "-I$I/harfbuzz" "-L$L -lharfbuzz-gobject -lharfbuzz"
     meson setup "$B/obj" "$SRC" --cross-file "$B/exos.meson" --prefix=/exos --libdir=lib \
         --buildtype=release -Db_ndebug=true --wrap-mode=nodownload -Ddefault_library=shared \
         -Dfontconfig=enabled -Dfreetype=enabled -Dcairo=enabled -Dxft=disabled \
-        -Dlibthai=disabled -Dsysprof=disabled -Dintrospection=disabled \
+        -Dlibthai=disabled -Dsysprof=disabled -Dintrospection=$GI \
         -Ddocumentation=false -Dman-pages=false -Dbuild-testsuite=false -Dbuild-examples=false \
         > "$B/configura.log" 2>&1 || { tail -30 "$B/configura.log"; exit 1; }
     ninja -C "$B/obj" -j4 > "$B/costruisci.log" 2>&1 || { grep -m10 -B2 -A5 'rror' "$B/costruisci.log"; exit 1; }
     DESTDIR="$OUT" meson install -C "$B/obj" --no-rebuild > "$B/installa.log" 2>&1 || { tail -20 "$B/installa.log"; exit 1; }
+    lib_gi_installa Pango-1.0 PangoCairo-1.0 PangoFT2-1.0
     rm -rf "$DEST/share" "$DEST/lib/pkgconfig" "$DEST/bin"
     mkdir -p "$DEST/bin"
     # ! D36 (6/12/2026): the .so its own build makes, with upstream's

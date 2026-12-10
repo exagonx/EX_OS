@@ -15,18 +15,26 @@
 set -e  # Esci immediatamente su qualsiasi errore
 
 # --- Configurazione -----------------------------------------------------------
-IMG="dist/floppy.img"           # Percorso immagine output
-BOOT_SECTOR="${EXOS_FUORI}/build/stage1.bin"  # Boot sector 512 byte (Stage 1)
-LOADER="${EXOS_FUORI}/build/stage2.bin"       # Stage 2 loader
+# ! THE SAME SCRIPT MAKES THE 32-BIT CD'S BOOT IMAGE (voce 164, 9 December
+# 2026): FLOPPY_KB=2880 with the loaders assembled for it (DISCHETTO=288),
+# another output and the full logo; the 2.88 geometry is the USB key's and
+# the 64-bit CD's (tools/mkchiave.sh, tools/mkiso64.sh).
+IMG="${FLOPPY_OUT:-dist/floppy.img}"           # Percorso immagine output
+BOOT_SECTOR="${FLOPPY_STAGE1:-${EXOS_FUORI}/build/stage1.bin}"  # Boot sector 512 byte (Stage 1)
+LOADER="${FLOPPY_STAGE2:-${EXOS_FUORI}/build/stage2.bin}"       # Stage 2 loader
 KERNEL="${EXOS_FUORI}/build/kernel.bin"       # Kernel binario
 KERNEL_CFG="boot/kernel.cfg"    # File di configurazione kernel
 KERNEL_TXT="boot/kernel.txt"    # Spiegazione delle voci del .cfg (non letto dal kernel)
 RDBOOT="${EXOS_FUORI}/build/rdboot.lz4"       # Il sistema di base (tools/mkrdboot.sh), @RDBOOT
-LOGO="${EXOS_FUORI}/build/logo-floppy.exl"    # The boot logo, the light copy (tools/logo-exl.py, voce 150)
+LOGO="${FLOPPY_LOGO:-${EXOS_FUORI}/build/logo.exl}"    # The boot logo (tools/logo-exl.py, voce 150); whole since D46
 
-# Dimensione floppy 1.44MB in byte (512 * 2880 settori)
-FLOPPY_SIZE=1474560
-FLOPPY_SECTORS=2880
+FLOPPY_KB=${FLOPPY_KB:-1440}
+case $FLOPPY_KB in
+    1440) FLOPPY_SECTORS=2880 ;;    # 1.44 MB: 512 * 2880 settori
+    2880) FLOPPY_SECTORS=5760 ;;    # 2.88 MB
+    *) echo "FLOPPY_KB=$FLOPPY_KB: 1440 oppure 2880" >&2; exit 1 ;;
+esac
+FLOPPY_SIZE=$((FLOPPY_SECTORS * 512))
 
 # Colori per output
 RED='\033[0;31m'
@@ -97,9 +105,21 @@ log_info "  stage2.bin : $LOADER_SIZE byte"
 log_info "  kernel.bin : $KERNEL_SIZE byte"
 log_info "  rdboot.lz4 : $RDBOOT_SIZE byte"
 
-# Spazio disponibile su FAT12 1.44MB (circa 1.38MB usabili dopo FAT+root dir)
-USABLE=1406976
-USED=$((LOADER_SIZE + KERNEL_SIZE + RDBOOT_SIZE))
+# ! THE REAL FLOPPY (9 December 2026): FAT12 1.44 MB has 2847 data sectors
+# of 512 bytes, one per cluster (1,457,664 bytes), less the clusters of /boot
+# and /USB. Every file takes whole clusters. Until today the check compared
+# loader + kernel + rdboot with an estimate (1,406,976) and left kernel.txt
+# and the logo out: it said "too big" while the floppy still had room, and
+# the other way round it could not say so. The logo is optional: copied
+# last, only if it fits (without it the kernel draws the bar alone).
+# 2.88: 5760 sectors less boot, two FATs of 9 and 15 of root = 2863
+# clusters of 1024 bytes
+if [ "$FLOPPY_KB" = 2880 ]; then CL=1024; NCL=2863; else CL=512; NCL=2847; fi
+cluster() { echo $(( ($1 + CL - 1) / CL * CL )); }
+USABLE=$((NCL * CL - 2 * CL))
+USED=$(( $(cluster $LOADER_SIZE) + $(cluster $KERNEL_SIZE) + $(cluster $RDBOOT_SIZE) ))
+[ -f "$KERNEL_CFG" ] && USED=$((USED + $(cluster $(stat -c%s "$KERNEL_CFG"))))
+[ -f "$KERNEL_TXT" ] && USED=$((USED + $(cluster $(stat -c%s "$KERNEL_TXT"))))
 
 if [ "$USED" -gt "$USABLE" ]; then
     log_err "File troppo grandi per il floppy! Usato: $USED byte, Disponibile: $USABLE byte"
@@ -113,7 +133,7 @@ fi
 
 log_info "Creazione immagine floppy vuota (1.44MB)..."
 
-mkdir -p dist
+mkdir -p "$(dirname "$IMG")"
 
 # Crea immagine di zeri
 dd if=/dev/zero of="$IMG" bs=512 count=$FLOPPY_SECTORS status=none
@@ -137,10 +157,16 @@ log_ok "Immagine creata: $IMG ($FLOPPY_SECTORS settori x 512 byte)"
 
 log_info "Formattazione FAT12..."
 
-mformat -f 1440 \
-        -v "EXOS    " \
-        -i "$IMG" \
-        ::
+if [ "$FLOPPY_KB" = 2880 ]; then
+    # 36 sectors, clusters of two, 15 root sectors, FAT of 9: boot.asm's
+    # BPB with DISCHETTO=288
+    mformat -i "$IMG" -v "EXOS    " -T 5760 -h 2 -s 36 -c 2 -r 15 -L 9 -m 0xf0 ::
+else
+    mformat -f 1440 \
+            -v "EXOS    " \
+            -i "$IMG" \
+            ::
+fi
 
 log_ok "FAT12 formattato (volume label: EXOS)"
 
@@ -236,9 +262,11 @@ fi
 
 # The boot logo (voce 150): the kernel reads it from /boot at PASSO 13b.
 # Without it the logo screen has the bar alone.
-if [ -f "$LOGO" ]; then
+if [ -f "$LOGO" ] && [ $((USED + $(cluster $(stat -c%s "$LOGO")))) -le "$USABLE" ]; then
     mcopy -i "$IMG" "$LOGO" ::/boot/LOGO.EXL
     log_ok "LOGO.EXL copiato in /boot/"
+elif [ -f "$LOGO" ]; then
+    log_warn "LOGO.EXL non ci sta ($(stat -c%s "$LOGO") byte, liberi $((USABLE - USED))): all'avvio la barra senza il logo (domande D46)"
 else
     log_warn "logo.exl non trovato ($LOGO): all'avvio la barra senza il logo"
 fi

@@ -11,19 +11,21 @@
  *
  * <sys/syscall.h> — la chiamata di sistema per numero, alla Linux (@EXILLA-JS).
  *
- * ! I NUMERI SONO QUELLI DI LINUX i386, e syscall() ne capisce pochissimi: il
- * codice di terzi la usa quasi solo per chiedere l'id del filo (SYS_gettid), e
- * su EX-OS quell'id e' il pid del filo. Tutto il resto rende -1 con ENOSYS —
- * i numeri delle chiamate di EX-OS sono altri (kernel/include/syscall.h).
+ * (D45, 9 December 2026) THE NUMBERS ARE LINUX'S OF THE ARCHITECTURE - i386
+ * at 32 bit, x86_64 at 64 (they differ: gettid is 224 and 186) - copied from
+ * the kernel's headers by tools/linux-syscall-nr.py into exos_linux_nr.h.
+ * syscall() answers every name defined there (lib/libc_linux.c): futex,
+ * getrandom, memfd_create, the files, the sockets... A name not defined is
+ * not answered (ENOSYS, as a Linux built without it), so `#ifdef SYS_x`
+ * tells the truth. ! THE STRUCTURES ARE EX-OS'S, as <sys/stat.h> and
+ * <time.h> define them: what a program compiled here passes. EX-OS's own
+ * calls have other numbers (kernel/include/syscall.h) and other doors.
  * ============================================================================= */
 #ifndef EXOS_SYS_SYSCALL_H
 #define EXOS_SYS_SYSCALL_H
 
 #include "../libc.h"
-
-#define SYS_gettid      224
-#define __NR_gettid     SYS_gettid
-
+#include "../exos_linux_nr.h"
 
 #ifdef __cplusplus
 extern "C" {

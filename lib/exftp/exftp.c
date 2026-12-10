@@ -1156,7 +1156,7 @@ int exftp_scarica(ExFtp *f, const char *remoto, const char *locale)
     if (f->avanza && f->binario) totale = exftp_size(f, remoto);
     f->riparti = da;
 
-    fd = open(locale, da > 0 ? (O_WRONLY | O_CREAT | O_APPEND) : (O_WRONLY | O_CREAT | O_TRUNC));
+    fd = open(locale, da > 0 ? (O_WRONLY | O_CREAT | O_APPEND) : (O_WRONLY | O_CREAT | O_TRUNC), 0644);
     if (fd < 0) { f->riparti = 0; return -errno; }
 
     rc = dati_apri(f, "RETR", remoto, &d);

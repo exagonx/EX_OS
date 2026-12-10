@@ -265,7 +265,7 @@ int main(int argc, char **argv)
         pid = spawn(argv[3], argv + 3);
         if (pid < 0) { printf("cpu: non riesco a lanciare %s\n", argv[3]); return 1; }
         waitpid(pid, &stato, 0);
-        return stato;
+        return WIFEXITED(stato) ? WEXITSTATUS(stato) : 128 + WTERMSIG(stato);   /* D44 */
     }
     if (strcmp(argv[1], "-R") == 0 && argc >= 4) {
         int pid, stato = 0;
@@ -279,7 +279,7 @@ int main(int argc, char **argv)
         if (r < 0) printf("cpu: processore %s non riservato: %s (il comando gira lo stesso)\n",
                           argv[2], errore(r));
         waitpid(pid, &stato, 0);
-        return stato;
+        return WIFEXITED(stato) ? WEXITSTATUS(stato) : 128 + WTERMSIG(stato);
     }
     uso();
     return 1;

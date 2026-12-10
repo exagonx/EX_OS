@@ -141,7 +141,8 @@ The `install_crosscompiler.sh` script automatically installs:
 
 ```bash
 make ambiente-stato  # What the build needs, what is missing, the command that makes it
-make all          # Build everything + create dist/floppy.img
+make all          # Build everything + create dist/floppy.img (2.88 MB)
+make floppy-serie # The same on a set of 1.44 MB disks: dist/floppy-1.img, -2...
 make run          # Boot under QEMU (32MB RAM)
 make iso          # Tools CD (as, ld, headers, docs)
 make run-iso      # QEMU with the CD mounted on /cdrom
@@ -186,9 +187,16 @@ Three ways, same engine:
 
 ```bash
 # from WSL
-./tools/write_floppy.sh              # dist/floppy.img to A:
+./tools/write_floppy.sh              # dist/floppy-1.img, -2... to A:, one after the other
 ./tools/write_floppy.sh -d B: -y
 ```
+
+Since 10 December 2026 the 32-bit `dist/floppy.img` is 2.88 MB (the kernel
+and the base system no longer fit in 1.44 MB), for the CD, the USB key and
+the disk. A real 1.44 MB drive takes the set: boot from disk 1, the loader
+asks for the next one and refuses a disk of another build (Esc boots
+without the base system). The PowerShell and cmd writers write disk 1; give
+them `dist\floppy-2.img` and so on for the others.
 
 ```powershell
 # from PowerShell

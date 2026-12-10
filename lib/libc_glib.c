@@ -111,13 +111,34 @@ int mkostemp(char *modello, int flag) { return mkostemps(modello, 0, flag); }
 int prctl(int opzione, ...)
 {
     __builtin_va_list ap;
-    unsigned long     a;
+    unsigned long     a, b, c, d;
     int               r;
 
+    /* four, as glibc reads them: prctl is a syscall with five arguments */
     __builtin_va_start(ap, opzione);
     a = __builtin_va_arg(ap, unsigned long);
+    b = __builtin_va_arg(ap, unsigned long);
+    c = __builtin_va_arg(ap, unsigned long);
+    d = __builtin_va_arg(ap, unsigned long);
     __builtin_va_end(ap);
     switch (opzione) {
+    /* (D42) seccomp and no_new_privs: the kernel says, errors as Linux's */
+    case 38:                            /* PR_SET_NO_NEW_PRIVS: (1, 0, 0, 0) */
+        if (a != 1 || b || c || d) { errno = EINVAL; return -1; }
+        r = (int)_syscall3(SYS_SECCOMP, 100, 1, 0);
+        if (r < 0) { errno = -r; return -1; }
+        return 0;
+    case 39:                            /* PR_GET_NO_NEW_PRIVS */
+        if (a || b || c || d) { errno = EINVAL; return -1; }
+        return (int)_syscall3(SYS_SECCOMP, 101, 0, 0);
+    case 21:                            /* PR_GET_SECCOMP */
+        return (int)_syscall3(SYS_SECCOMP, 102, 0, 0);
+    case 22:                            /* PR_SET_SECCOMP: 1 strict, 2 filter (prog in b) */
+        if (a == 1) r = (int)_syscall3(SYS_SECCOMP, 0, 0, 0);
+        else if (a == 2) r = (int)_syscall3(SYS_SECCOMP, 1, 0, (uintptr_t)b);
+        else r = -EINVAL;
+        if (r < 0) { errno = -r; return -1; }
+        return 0;
     case 15: {                          /* PR_SET_NAME */
         char nome[16];
 

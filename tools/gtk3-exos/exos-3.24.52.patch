@@ -2436,10 +2436,10 @@ index 0000000..d4c78d9
 +#endif /* __GDK_EXWIN_EVENT_SOURCE_H__ */
 diff --git a/gdk/exwin/gdkexwin-server.c b/gdk/exwin/gdkexwin-server.c
 new file mode 100644
-index 0000000..d2019db
+index 0000000..b02f975
 --- /dev/null
 +++ b/gdk/exwin/gdkexwin-server.c
-@@ -0,0 +1,1562 @@
+@@ -0,0 +1,1573 @@
 +/* GDK - The GIMP Drawing Kit
 + * gdkexwin-server.c: GDK's windows as windows of ExWin (see
 + * gdkexwin-server.h). The same protocol as Qt's "exwin" platform plugin
@@ -3574,6 +3574,17 @@ index 0000000..d2019db
 +    manda_regione (server, WIN_MSG_RIDUCI, f->sid, 0, 0, 0, 0);
 +}
 +
++/* (wserver 0.031) the server maximizes and restores, as its own button: it
++ * keeps the place before, and answers with MISURATA/POSTA (a configure) */
++void
++_gdk_exwin_server_window_maximize (GdkExwinServer *server, gint id, gboolean on)
++{
++  Finestra *f = trova (server, id);
++
++  if (f && f->sid)
++    manda_regione (server, WIN_MSG_MASSIMIZZA, f->sid, on ? 1 : 0, 0, 0, 0);
++}
++
 +void
 +_gdk_exwin_server_window_fullscreen (GdkExwinServer *server, gint id, gboolean on)
 +{
@@ -4004,10 +4015,10 @@ index 0000000..d2019db
 +}
 diff --git a/gdk/exwin/gdkexwin-server.h b/gdk/exwin/gdkexwin-server.h
 new file mode 100644
-index 0000000..c1e69e7
+index 0000000..44b6fa5
 --- /dev/null
 +++ b/gdk/exwin/gdkexwin-server.h
-@@ -0,0 +1,150 @@
+@@ -0,0 +1,153 @@
 +/* GDK - The GIMP Drawing Kit
 + * gdkexwin-server.h: GDK's windows as windows of ExWin, the window server
 + * of EX-OS (drivers/wserver/win_proto.h in EX-OS). Made from the Broadway
@@ -4086,6 +4097,9 @@ index 0000000..c1e69e7
 +                                                             gint               id);
 +void               _gdk_exwin_server_window_iconify         (GdkExwinServer    *server,
 +                                                             gint               id);
++void               _gdk_exwin_server_window_maximize        (GdkExwinServer    *server,
++                                                              gint               id,
++                                                              gboolean           on);
 +void               _gdk_exwin_server_window_fullscreen      (GdkExwinServer    *server,
 +                                                             gint               id,
 +                                                             gboolean           on);
@@ -5255,10 +5269,10 @@ index 0000000..55da905
 +}
 diff --git a/gdk/exwin/gdkscreen-exwin.c b/gdk/exwin/gdkscreen-exwin.c
 new file mode 100644
-index 0000000..d8e446a
+index 0000000..14c6d57
 --- /dev/null
 +++ b/gdk/exwin/gdkscreen-exwin.c
-@@ -0,0 +1,270 @@
+@@ -0,0 +1,274 @@
 + /*
 + * gdkscreen-exwin.c
 + * 
@@ -5378,10 +5392,14 @@ index 0000000..d8e446a
 +      GdkWindow *toplevel = l->data;
 +      GdkWindowImplExwin *toplevel_impl = GDK_WINDOW_IMPL_EXWIN (toplevel->impl);
 +
++      /* the server measures the work area again: off and on (wserver 0.031) */
 +      if (toplevel_impl->maximized)
-+	gdk_window_move_resize (toplevel, 0, 0,
-+				gdk_screen_get_width (screen),
-+				gdk_screen_get_height (screen));
++        {
++          GdkExwinServer *srv = GDK_EXWIN_DISPLAY (exwin_screen->display)->server;
++
++          _gdk_exwin_server_window_maximize (srv, toplevel_impl->id, FALSE);
++          _gdk_exwin_server_window_maximize (srv, toplevel_impl->id, TRUE);
++        }
 +    }
 +}
 +
@@ -6418,10 +6436,10 @@ index 0000000..4062c90
 +}
 diff --git a/gdk/exwin/gdkwindow-exwin.c b/gdk/exwin/gdkwindow-exwin.c
 new file mode 100644
-index 0000000..0ca586a
+index 0000000..9d5ab9b
 --- /dev/null
 +++ b/gdk/exwin/gdkwindow-exwin.c
-@@ -0,0 +1,1763 @@
+@@ -0,0 +1,1748 @@
 +/* GDK - The GIMP Drawing Kit
 + * Copyright (C) 1995-2007 Peter Mattis, Spencer Kimball,
 + * Josh MacDonald, Ryan Lortie
@@ -7396,25 +7414,13 @@ index 0000000..0ca586a
 +
 +  gdk_synthesize_window_state (window, 0, GDK_WINDOW_STATE_MAXIMIZED);
 +
-+  impl->pre_maximize_x = window->x;
-+  impl->pre_maximize_y = window->y;
-+  impl->pre_maximize_width = window->width;
-+  impl->pre_maximize_height = window->height;
-+
++  /* the server does it, as its own button (wserver 0.031): it keeps the
++   * place before and knows the window is maximized; its MISURATA/POSTA
++   * come as a configure. Done here with a move_resize the server never
++   * knew, and the headerbar's double click had nothing to go back to */
 +  screen = gdk_window_get_screen (window);
-+
-+  {
-+    GdkRectangle area;
-+    int l = 0, s = 0, d = 0, g = 0;
-+
-+    /* the client area inside the work area, the frame on the screen */
-+    (void) screen;
-+    gdk_monitor_get_workarea (gdk_display_get_monitor (gdk_window_get_display (window), 0), &area);
-+    _gdk_exwin_server_window_frame (GDK_EXWIN_DISPLAY (gdk_window_get_display (window))->server, impl->id, &l, &s, &d, &g);
-+    gdk_window_move_resize (window, area.x + l, area.y + s,
-+                            MAX (1, area.width - l - d),
-+                            MAX (1, area.height - s - g));
-+  }
++  (void) screen;
++  _gdk_exwin_server_window_maximize (GDK_EXWIN_DISPLAY (gdk_window_get_display (window))->server, impl->id, TRUE);
 +}
 +
 +static void
@@ -7435,11 +7441,8 @@ index 0000000..0ca586a
 +
 +  gdk_synthesize_window_state (window, GDK_WINDOW_STATE_MAXIMIZED, 0);
 +
-+  gdk_window_move_resize (window,
-+			  impl->pre_maximize_x,
-+			  impl->pre_maximize_y,
-+			  impl->pre_maximize_width,
-+			  impl->pre_maximize_height);
++  /* back to where the server kept it */
++  _gdk_exwin_server_window_maximize (GDK_EXWIN_DISPLAY (gdk_window_get_display (window))->server, impl->id, FALSE);
 +}
 +
 +/* the server moves and sizes it (WIN_TELAIO_SCHERMO) and says so with

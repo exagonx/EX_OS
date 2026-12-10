@@ -271,7 +271,7 @@ typedef struct {
  * cioe' sopra qualunque cosa il compilatore avesse messo dopo. Il sintomo era
  * «video_info non risponde», che non somiglia per niente a una scrittura fuori
  * limite. Chi aggiunge una syscall aggiorna anche questo. */
-#define SYSCALL_COUNT   301     /* la piu' alta e' SYS_SCARTA = 300 */
+#define SYSCALL_COUNT   310     /* la piu' alta e' SYS_SECCOMP = 309 */
 
 /* =============================================================================
  * Codici errno
@@ -281,6 +281,7 @@ typedef struct {
 #define ENOENT      2
 #define EINTR       4
 #define EIO         5
+#define ENXIO       6       /* a FIFO opened for writing with O_NONBLOCK and no reader (0.388) */
 #define EBADF       9
 #define ENOMEM      12
 #define EACCES      13
@@ -314,6 +315,8 @@ typedef struct {
 #define EAGAIN      11      /* riprova: qui, nessun processo a cui bloccarsi */
 #define ENFILE      23      /* limite di SISTEMA (non del processo) raggiunto */
 #define E2BIG        7      /* troppi argomenti, o riga di comando troppo lunga */
+#define ENODATA     61      /* no such attribute (xattr, 0.388) */
+#define ERANGE      34      /* the buffer is too small, or a name too long */
 /* Il file c'e' ma non e' un programma eseguibile: ELF malformato, di un'altra
  * architettura, o troncato. Distinguerlo da ENOENT e' cio' che permette a chi
  * cerca un comando nel PATH di fermarsi e dire la verita' invece di proseguire
@@ -574,6 +577,83 @@ typedef struct {
  * (paging_scarta): private anonymous ones read zeros at the next touch, the
  * program's file and file zones come back from the file. 0 or -EINVAL. */
 #define SYS_SCARTA         300
+/* SYS_RESIDENTI (0.388, D29): mincore. ebx = address (page aligned), ecx =
+ * length, edx = one byte per page: 1 in RAM, 0 not (a promise, on the swap,
+ * still in its file). -ENOMEM if a page is not mapped at all, -EINVAL if
+ * the address is not aligned. HotSpot's NMT asks it. */
+#define SYS_RESIDENTI      301
+/* SYS_MKNOD (0.388, D29): ebx = path, ecx = type | permissions (the
+ * kernel takes the umask away, SYS_UMASK). S_IFIFO: a named pipe, opened as one (pipe.c);
+ * S_IFSOCK: a socket's name; S_IFREG or 0: an empty file. EX-OS has no
+ * device nodes (devices are names, not inodes): S_IFCHR, S_IFBLK -EPERM.
+ * FIFO and socket on ext2/ext4 only, -EPERM elsewhere, as vfs_mknod. */
+#define SYS_MKNOD          302
+/* SYS_XATTR (0.388, D29): ebx = an XattrChiesta (syscall_impl.c: op 0 get,
+ * 1 set, 2 list, 3 remove; fd or path, follow the last link or not, flags,
+ * name, buffer, size) - the twelve calls of <sys/xattr.h>. Values up to
+ * 64 KB; ext2/3/4 only, -EOPNOTSUPP elsewhere; rules in vfs_xattr. */
+#define SYS_XATTR          303
+/* SYS_UMASK (0.388): ebx = the new mask (0777 kept), returns the old one -
+ * the program's, on its group leader. SYS_OPEN's edx and SYS_MKDIR's ecx
+ * carry the mode tagged with EXOS_MODO_DATO: without the tag (a libc before 0.388
+ * passed 0, or nothing) the mode is 0666 for a file and 0777 for a folder,
+ * and the umask is taken away from either. */
+#define SYS_UMASK          304
+#define EXOS_MODO_DATO     0xE0D00000u  /* in the high 16 bits: an old mkdir left */
+#define EXOS_MODO_TAG      0xFFFF0000u  /* a stack address there (0xBFFF....) */
+/* SYS_SEG_CODA (0.388, D29): kill and sigqueue with their siginfo. ebx =
+ * pid (a thread's or a process's), ecx = signal (0 = only check), edx =
+ * SegCoda *. codice: SI_USER (kill), SI_QUEUE (sigqueue), SI_TKILL; other
+ * codes -EINVAL. The receiver's siginfo gets si_pid, si_uid, si_value. */
+#define SYS_SEG_CODA       305
+/* SYS_SEG_ATTENDI_INFO (0.388): sigwaitinfo. ebx = uint32_t set, ecx = ms
+ * (0xFFFFFFFF = for ever), edx = SegInfo * or 0. Returns the signal. */
+#define SYS_SEG_ATTENDI_INFO 306
+/* SYS_TIMER (0.388): the POSIX timers, on the group leader. ebx = TIMER_*,
+ * ecx = the timer id, edx = TimerChiesta *. Times are relative: the libc
+ * turns TIMER_ABSTIME into a distance on the timer's own clock. */
+#define SYS_TIMER          307
+#define TIMER_CREA         0
+#define TIMER_IMPOSTA      1
+#define TIMER_LEGGI        2
+#define TIMER_SUPERI       3        /* timer_getoverrun */
+#define TIMER_CANCELLA     4
+/* SYS_ATTENDI_UNIX (0.388, D44): SYS_WAITPID's arguments, the status as
+ * Unix encodes it (code << 8, or the signal number). */
+#define SYS_ATTENDI_UNIX   308
+/* SYS_SECCOMP (D42): seccomp(op, flags, args) as Linux's, plus prctl's
+ * no_new_privs and PR_GET_SECCOMP as ops 100-102. kernel/syscall/seccomp.c */
+#define SYS_SECCOMP        309
+#define TIMER_ATTENDI      5        /* SIGEV_ATTESA: sleep until it fires; returns how many times */
+#define SIGEV_ATTESA_    0x100      /* the libc's SIGEV_THREAD: no signal, a thread in TIMER_ATTENDI */
+#define SI_USER_     0
+#define SI_QUEUE_    (-1)
+#define SI_TIMER_    (-2)
+#define SI_TKILL_    (-6)
+#define SI_KERNEL_   0x80
+#define CLD_EXITED_  1
+#define CLD_KILLED_  2
+#define SIGEV_SIGNAL_    0
+#define SIGEV_NONE_      1
+#define SIGEV_THREAD_ID_ 4
+/* ! lib/libc.c has copies (the same names): keep identical */
+typedef struct {
+    int32_t  codice;
+    uint32_t vuoto;
+    uint64_t valore;        /* sigval: sival_int or sival_ptr */
+} SegCoda;
+typedef struct {
+    int32_t  orologio;      /* CREA: CLOCK_* or a CPU clock id (Linux's encoding); LEGGI: out */
+    int32_t  notifica;      /* CREA: SIGEV_SIGNAL, SIGEV_NONE, SIGEV_THREAD_ID */
+    int32_t  sig;
+    uint32_t tid;           /* SIGEV_THREAD_ID: the thread */
+    uint64_t valore;        /* sigev_value */
+    int32_t  id;            /* CREA: the new timer */
+    int32_t  superi;        /* SUPERI: timer_getoverrun; CREA: 1 = the value is the id */
+    int64_t  val_s, val_ns; /* IMPOSTA in, LEGGI out: it_value (0 0 = disarm) */
+    int64_t  int_s, int_ns; /*   it_interval */
+    int64_t  vec_val_s, vec_val_ns, vec_int_s, vec_int_ns;   /* IMPOSTA: before */
+} TimerChiesta;
 #define COLL_READLINK   0
 #define COLL_SYMLINK    1
 #define COLL_LINK       2
@@ -2283,6 +2363,14 @@ int32_t sys_munmap_gruppo(InterruptFrame *f);
 int32_t sys_msync_gruppo(InterruptFrame *f);                 /* 0.388 */
 int32_t sys_tempo_cpu(InterruptFrame *f);                    /* 0.388 */
 int32_t sys_scarta_gruppo(InterruptFrame *f);                /* 0.388 */
+int32_t sys_residenti_gruppo(InterruptFrame *f);             /* 0.388 */
+int32_t sys_mknod(InterruptFrame *f);                        /* 0.388 */
+int32_t sys_xattr(InterruptFrame *f);                        /* 0.388 */
+int32_t sys_umask(InterruptFrame *f);                        /* 0.388 */
+int32_t sys_seg_coda(InterruptFrame *f);                     /* 0.388 */
+int32_t sys_seg_attendi_info(InterruptFrame *f);             /* 0.388 */
+int32_t sys_timer(InterruptFrame *f);                        /* 0.388 */
+int32_t sys_attendi_unix(InterruptFrame *f);                 /* 0.388, D44 */
 int32_t sys_sbrk_gruppo(InterruptFrame *f);
 int32_t sys_shm_apri_gruppo(InterruptFrame *f);
 int32_t sys_shm_chiudi_gruppo(InterruptFrame *f);

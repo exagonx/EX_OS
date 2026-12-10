@@ -383,7 +383,7 @@ static int scrivi_riga(const char *file, const char *riga, unsigned int modo)
 {
     int fd, l = (int)strlen(riga), scritti = 0, w;
 
-    fd = open(file, O_WRONLY | O_CREAT | O_APPEND);
+    fd = open(file, O_WRONLY | O_CREAT | O_APPEND, 0644);
     if (fd < 0) {
         printf("utenti: %s: %s\n", file, strerror(errno));
         return -1;

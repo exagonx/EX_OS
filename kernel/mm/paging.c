@@ -1080,6 +1080,58 @@ void paging_destroy_directory(PDE *pd)
  * the first eviction. The 64-bit walk already skipped them.
  * ! NOR A PAGE WITH PG_FISSA: a device is using it (see paging.h).
  * ========================================================================== */
+
+/* one page for paging_tratti_utente: 0 = nothing there */
+static uint32_t tratto_tipo(uint64_t pte)
+{
+    if (pte == 0) return 0;
+    if (SWAP_PTE_E_SWAP(pte)) return 1u | ((pte & PG_WRITABLE) ? PAG_TRATTO_W : 0u);
+    if (pte & PG_PRESENT) {
+        if (!(pte & PG_USER)) return 0;
+        return 1u | ((pte & (PG_WRITABLE | PG_COW)) ? PAG_TRATTO_W : 0u) |
+               ((pte & PG_CONDIVISA) ? PAG_TRATTO_S : 0u);
+    }
+    if (pte & PG_PIGRA) return 1u | ((pte & PG_WRITABLE) ? PAG_TRATTO_W : 0u);
+    return 0;
+}
+
+typedef struct { PagTratto *v; uint32_t posti, n; PagTratto ora; } TrattiGiro;
+
+static void tratto_pagina(TrattiGiro *g, uint32_t va, uint32_t tipo)
+{
+    if (g->ora.tipo && (tipo != g->ora.tipo || va != g->ora.a)) {
+        if (g->n < g->posti) g->v[g->n] = g->ora;
+        g->n++;
+        g->ora.tipo = 0;
+    }
+    if (!tipo) return;
+    if (!g->ora.tipo) { g->ora.da = va; g->ora.tipo = tipo; }
+    g->ora.a = va + PAGE_SIZE;
+}
+
+uint32_t paging_tratti_utente(PDE *pd, PagTratto *v, uint32_t posti)
+{
+    TrattiGiro g;
+    uint32_t   i, j, fl;
+
+    g.v = v; g.posti = posti; g.n = 0; g.ora.tipo = 0;
+    if (pd == NULL || pd == kernel_page_directory) return 0;
+    __asm__ volatile ("pushf; pop %0; cli" : "=r"(fl) : : "memory");
+    for (i = PD_INDEX(USER_SPACE_BASE); i < 1024; i++) {
+        PTE *pt;
+
+        if (i >= g_fb_pde_da && i < g_fb_pde_a) continue;       /* the kernel's */
+        if (!(pd[i] & PG_PRESENT) || (pd[i] & PG_HUGE)) continue;
+        if (PMM_OLTRE_RAM(PG_ADDR(pd[i]))) continue;
+        pt = (PTE *)PG_ADDR(pd[i]);
+        for (j = 0; j < 1024; j++)
+            tratto_pagina(&g, (i << 22) | (j << 12), tratto_tipo(pt[j]));
+    }
+    tratto_pagina(&g, 0, 0);
+    if (fl & 0x200u) __asm__ volatile ("sti" : : : "memory");
+    return g.n;
+}
+
 static uint32_t g_giro_proc = 0;
 
 void paging_conta_utente(PDE *pd, uint32_t *presenti, uint32_t *su_disco)
@@ -2237,7 +2289,7 @@ static int pf_copia_su_scrittura(Process *p, vaddr_t addr, uintptr_t ip, int fro
     if (r < 0) {
         klog(LOG_ERROR, "PF: PID %u '%s': RAM esaurita copiando la pagina 0x%08x "
              "(copia su scrittura)", p->pid, p->name, (uint32_t)PAGINA_DI(addr));
-        if (!from_user) proc_esci_fatale(-12);  /* a panic would take everybody */
+        if (!from_user) proc_esci_segnale(-12, 9);   /* SIGKILL, as Linux's OOM killer */  /* a panic would take everybody */
         return 0;
     }
     if (from_user) return 0;
@@ -2667,7 +2719,7 @@ void page_fault_handler(InterruptFrame *frame)
         /* proc_exit() non ritorna: fa il context switch verso il
          * prossimo processo pronto da qui stesso, esattamente come fa
          * sys_exit() per un'uscita volontaria. */
-        proc_esci_fatale(-11); /* convenzione stile SIGSEGV */
+        proc_esci_segnale(-11, 11);    /* SIGSEGV */
         /* mai raggiunto */
     }
 
@@ -2684,7 +2736,7 @@ void page_fault_handler(InterruptFrame *frame)
             klog(LOG_ERROR, "PF: PID %u '%s' passed a bad pointer 0x%08x to the kernel "
                  "(EIP 0x%08x, %s): killed", cur->pid, cur->name, (uint32_t)fault_addr,
                  (uint32_t)FR_IP(frame), reason);
-            proc_esci_fatale(-14);
+            proc_esci_segnale(-14, 11);     /* SIGSEGV */
             /* never reached */
         }
     }

@@ -543,6 +543,18 @@ static void avvia_shell(KernelConfig *cfg)
             }
             int rc_shell = elf_load(avviare, shell_proc, &elf_res);
 
+            /* (D47, 10 December 2026) login keeps its own name, as telnetd's
+             * does: /proc's stat, exe and cmdline say what runs here, and
+             * getutxent knows a session by its login parent. "shN" was a
+             * lie once login came in front of the shell; the bare shell of
+             * a CD keeps it. */
+            if (rc_shell == 0 && era_login) {
+                uint32_t k;
+
+                for (k = 0; avviare[k] && k + 1 < PROCESS_NAME_LEN; k++) shell_proc->name[k] = avviare[k];
+                shell_proc->name[k] = '\0';
+            }
+
             /* =================================================================
              * ! SE IL LOGIN NON SI CARICA SI APRE UN RECOVERY, e la ragione e'
              * che il difetto E' nell'autenticazione.

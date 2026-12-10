@@ -54,6 +54,8 @@ int vfs_chown(const char *abs, uint32_t uid, uint32_t gid);
 /* Cambia i permessi. Lo puo' fare il PROPRIETARIO, non solo root: cambiare i
  * propri permessi non toglie niente a nessuno. */
 int vfs_chmod(const char *abs, uint32_t modo);
+int vfs_fchmod(int h, uint32_t modo);                         /* 0.388 */
+int vfs_fchown(int h, uint32_t uid, uint32_t gid);            /* 0.388 */
 
 /* Si puo' eseguire? La chiama il caricatore ELF prima di aprire. 0 se si',
  * -EACCES se no. Vedi vfs.c: e' anche cio' che rende il varco *.drv una
@@ -192,6 +194,19 @@ int vfs_link(const char *esistente, const char *nuovo);
 /* a socket's name or a fifo with its own type (0.384; ext2/ext4, EPERM
  * elsewhere): modo 0xC000 / 0x1000 | permissions */
 int vfs_mknod(const char *abs, uint32_t modo);
+/* (0.388) with the permissions of what is created, the umask already taken
+ * away; vfs_open and vfs_mkdir create 0644 and 0755 */
+int vfs_open_modo(const char *abs, uint32_t flags, uint32_t modo);
+int vfs_mkdir_modo(const char *abs, uint32_t modo);
+/* extended attributes (0.388, D29): op VFS_XA_*, by path (abs, the last
+ * link followed when segui) or by handle h (abs NULL). nome NULL to list.
+ * Bytes or 0, -errno. modo: XATTR_CREATE 1, XATTR_REPLACE 2. */
+#define VFS_XA_LEGGI   0
+#define VFS_XA_SCRIVI  1
+#define VFS_XA_ELENCA  2
+#define VFS_XA_TOGLI   3
+int vfs_xattr(const char *abs, int h, int segui, int op, const char *nome,
+              void *buf, uint32_t dim, int modo);
 
 typedef struct {
     uint8_t usato;

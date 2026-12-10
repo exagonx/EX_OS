@@ -76,7 +76,7 @@
 
 /* +0.001 a ogni modifica: `wserver -version` la stampa. Vedi
  * EX_VERSIONE in libc.h. */
-EX_VERSIONE("wserver", "0.030");   /* 0.030: WIN_MSG_MUOVI, the server drags or resizes a window that draws its own title bar (GTK's headerbar, voce 168); a frameless window (WIN_TELAIO_NUDO) stays in the taskbar; 0.029: WIN_MSG_CHIUDI, the X button of one window or of every window of a process (Gestione risorse, voce 143 D7); 0.028: WIN_MSG_FUOCO, a window told when it gets and loses the focus (WIN_EV_FUOCO: Qt's caret); 0.027: the rectangles shown go to a card that shows only what it is told (ACC_MSG_MOSTRA, SCHERMO: vmsvga.drv, voce 155); 0.026: WIN_PUNT_NESSUNO, no pointer over a window that asks (the screensaver); 0.025: -resta, the screen stays in graphics when the server ends: the graphical login starts the next one (voce 150); 0.024: the pointer at 48 px on large screens or by choice (WIN_MSG_PUNTATORE_MISURA, voce 139 D14); 0.023: resize from the four sides and corners, a 4 px band outside the frame, the crystal arrow of that side (voce 142); */ /* 0.022: crystal pointers, the shape chosen by the window (WIN_MSG_PUNTATORE, voce 139) */
+EX_VERSIONE("wserver", "0.031");   /* 0.031: WIN_MSG_ATTENZIONE, a window asks for attention and its taskbar entry blinks until it gets the keyboard (exirc, voce 166); WIN_MSG_MASSIMIZZA, a window that draws its own title bar maximizes and restores through the server (GTK, voce 168); 0.030: WIN_MSG_MUOVI, the server drags or resizes a window that draws its own title bar (GTK's headerbar, voce 168); a frameless window (WIN_TELAIO_NUDO) stays in the taskbar; 0.029: WIN_MSG_CHIUDI, the X button of one window or of every window of a process (Gestione risorse, voce 143 D7); 0.028: WIN_MSG_FUOCO, a window told when it gets and loses the focus (WIN_EV_FUOCO: Qt's caret); 0.027: the rectangles shown go to a card that shows only what it is told (ACC_MSG_MOSTRA, SCHERMO: vmsvga.drv, voce 155); 0.026: WIN_PUNT_NESSUNO, no pointer over a window that asks (the screensaver); 0.025: -resta, the screen stays in graphics when the server ends: the graphical login starts the next one (voce 150); 0.024: the pointer at 48 px on large screens or by choice (WIN_MSG_PUNTATORE_MISURA, voce 139 D14); 0.023: resize from the four sides and corners, a 4 px band outside the frame, the crystal arrow of that side (voce 142); */ /* 0.022: crystal pointers, the shape chosen by the window (WIN_MSG_PUNTATORE, voce 139) */
 
 /* ! NO FIXED NUMBER OF WINDOWS (wserver 0.013, the user's rule: only the
  * configuration and the hardware set limits). Up to 0.012 there were 16
@@ -233,6 +233,9 @@ typedef struct {
     unsigned int puntatore;
     WinPuntZona *pzone;             /* malloc'd, freed with the window */
     unsigned int pzone_n;
+    /* WIN_MSG_ATTENZIONE (wserver 0.031): the taskbar entry blinks until
+     * the window gets the keyboard */
+    unsigned int attenzione;
 } Finestra;
 
 static Finestra     *g_fin = 0;
@@ -992,6 +995,16 @@ static void massimizza(int idx);
 static int puo_ingrandirsi(const Finestra *f)
 {
     return puo_ridursi(f) && (f->stile & WIN_ST_RIDIM) && f->w >= 5 * BARRA_H;
+}
+
+/* (0.031) WIN_MSG_MASSIMIZZA: a window without the server's frame asks it
+ * itself - resizable as created (stile_vero keeps it), not modal, no pop-up */
+static int puo_ingrandirsi_da_se(const Finestra *f)
+{
+    if (f->telaio == WIN_TELAIO_NUDO)
+        return (f->stile_vero & WIN_ST_RIDIM) &&
+               !(f->stile & (WIN_ST_MODALE | WIN_ST_SFONDO | WIN_ST_SOPRA | WIN_ST_COMPARSA));
+    return puo_ingrandirsi(f);
 }
 
 static void cornice(const Finestra *f, unsigned int attiva)
@@ -2414,6 +2427,8 @@ static void fuoco_avvisa(void)
     int i = fuoco_per_tasti(), prima;
     unsigned int id = (i >= 0) ? g_fin[i].id : 0;
 
+    /* the one with the keyboard is looked at: no more blinking */
+    if (i >= 0) g_fin[i].attenzione = 0;
     if (id == g_fuoco_detto) return;
     prima = g_fuoco_detto ? trova_id(g_fuoco_detto) : -1;
     if (prima >= 0 && g_fin[prima].fuoco_chiesto)
@@ -3144,6 +3159,7 @@ static void crea_figlia(unsigned int pid, const WinCreaFiglia *c)
     g_fin[i].usata     = 1;
     g_fin[i].passaggio = 0;
     g_fin[i].tasti     = 0;
+    g_fin[i].attenzione = 0;
     g_fin[i].fuoco_chiesto = 0;
     g_fin[i].chiusa_chiesta = 0;
     g_fin[i].n_coda    = 0;
@@ -3220,6 +3236,7 @@ static void crea(unsigned int pid, const WinCrea *c, unsigned int len)
     g_fin[i].usata     = 1;
     g_fin[i].passaggio = 0;         /* the slot may be reused: nothing asked yet */
     g_fin[i].tasti     = 0;
+    g_fin[i].attenzione = 0;
     g_fin[i].fuoco_chiesto = 0;
     g_fin[i].chiusa_chiesta = 0;
     g_fin[i].n_coda    = 0;
@@ -3457,20 +3474,30 @@ static void metti_e_misura(int idx, unsigned int nx, unsigned int ny,
     dire_posta(f);
 }
 
+static void massimizza_sempre(int idx);
+
 static void massimizza(int idx)
+{
+    if (idx < 0 || !g_fin[idx].usata || !puo_ingrandirsi(&g_fin[idx])) return;
+    massimizza_sempre(idx);
+}
+
+/* the frame the window has now: a frameless one (GTK's headerbar) fills
+ * the work area, title and border are not reserved for it */
+static void massimizza_sempre(int idx)
 {
     Finestra *f = &g_fin[idx];
 
-    if (idx < 0 || !f->usata || !puo_ingrandirsi(f)) return;
-
     if (!f->massima) {
         unsigned int giu = barra_in_fondo();
-        unsigned int nw = g_fb_w - 2 * BORDO;
-        unsigned int nh = g_fb_h - giu - BARRA_H - 2 * BORDO;
+        unsigned int b   = (f->stile & WIN_ST_BORDO) ? BORDO : 0;
+        unsigned int t   = (f->stile & WIN_ST_TITOLO) ? BARRA_H : 0;
+        unsigned int nw = g_fb_w - 2 * b;
+        unsigned int nh = g_fb_h - giu - t - 2 * b;
 
         f->prima_x = f->x; f->prima_y = f->y;
         f->prima_w = f->w; f->prima_h = f->h;
-        metti_e_misura(idx, BORDO, BARRA_H + BORDO, nw, nh);
+        metti_e_misura(idx, b, t + b, nw, nh);
         /* Solo se la misura e' cambiata davvero: senza memoria per la zona
          * nuova ridimensiona() lascia la finestra com'era. */
         f->massima = (f->w == nw && f->h == nh) ? 1 : 0;
@@ -3773,7 +3800,8 @@ static unsigned int elenco_fai(void)
         v->id    = f->id;
         v->pid   = f->pid;
         v->stato = (f->ridotta ? WIN_VOCE_RIDOTTA : 0) |
-                   ((int)i == g_fuoco ? WIN_VOCE_FUOCO : 0);
+                   ((int)i == g_fuoco ? WIN_VOCE_FUOCO : 0) |
+                   (f->attenzione ? WIN_VOCE_ATTENZIONE : 0);
         strncpy(v->titolo, f->titolo ? f->titolo : "", WIN_TITOLO_LEN - 1);
     }
 
@@ -4291,6 +4319,30 @@ static int servi_messaggio(unsigned int ms)
         } else if (w->x) {
             manda_evento(&g_fin[idx], WIN_EV_FUOCO, g_px, g_py, 0, 0);
         }
+        break;
+    }
+
+    case WIN_MSG_MASSIMIZZA: {
+        WinRegione *w = (WinRegione *)buf;
+        int idx;
+        if (meta.len < sizeof(WinRegione)) break;
+        idx = trova_id(w->id);
+        if (idx < 0 || !suo(g_fin[idx].pid, meta.sender_pid)) break;
+        if (g_fin[idx].padre || g_fin[idx].telaio == WIN_TELAIO_SCHERMO) break;
+        if ((w->x != 0) != (g_fin[idx].massima != 0) && puo_ingrandirsi_da_se(&g_fin[idx])) {
+            if (g_fin[idx].ridotta) ripristina(idx);    /* a minimized one comes back first */
+            massimizza_sempre(idx);
+        }
+        break;
+    }
+
+    case WIN_MSG_ATTENZIONE: {
+        WinRegione *w = (WinRegione *)buf;
+        int idx;
+        if (meta.len < sizeof(WinRegione)) break;
+        idx = trova_id(w->id);
+        if (idx < 0 || !suo(g_fin[idx].pid, meta.sender_pid)) break;
+        g_fin[idx].attenzione = (w->x != 0 && idx != fuoco_per_tasti());
         break;
     }
 

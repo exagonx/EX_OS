@@ -49,4 +49,5 @@ zip tar gz tgz            | /exwin/bin/archivi
 [Indirizzi]
 http: https:              | /exwin/bin/exbrowser
 ftp: ftps:                |
+irc: ircs:                | /exwin/bin/exirc
 smb:                      |

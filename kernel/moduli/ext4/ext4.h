@@ -55,10 +55,10 @@ extern const Ext2Interfaccia *K;    /* the read side of ext2, in the kernel */
 Ext2Mount *prendi_scrivibile(int mnt);
 
 /* The write operations (scrittura.c), registered by ext4.c. */
-int ext2_create  (int mnt, const char *percorso, uint32_t uid, uint32_t gid);
+int ext2_create  (int mnt, const char *percorso, uint32_t uid, uint32_t gid, uint32_t modo);
 int ext2_chown   (int mnt, const char *percorso, uint32_t uid, uint32_t gid);
 int ext2_chmod   (int mnt, const char *percorso, uint32_t modo);
-int ext2_mkdir   (int mnt, const char *percorso, uint32_t uid, uint32_t gid);
+int ext2_mkdir   (int mnt, const char *percorso, uint32_t uid, uint32_t gid, uint32_t modo);
 int ext2_rmdir   (int mnt, const char *percorso);
 int ext2_unlink  (int mnt, const char *percorso);
 int ext2_rename  (int mnt, const char *da, const char *a);
@@ -70,6 +70,8 @@ int ext2_tempi   (int mnt, const char *percorso, uint32_t atime, uint32_t mtime,
 int ext2_symlink (int mnt, const char *percorso, const char *dest, uint32_t uid, uint32_t gid);
 int ext2_link    (int mnt, const char *esistente, const char *nuovo);
 int ext2_mknod   (int mnt, const char *percorso, uint32_t modo, uint32_t uid, uint32_t gid);
+int ext2_xattr   (int mnt, const char *percorso, uint32_t indice, const char *resto,
+                  const void *val, uint32_t vlung, int modo);
 
 /* Blocks set aside for a file being appended to, and the superblock's
  * counters, to the disk (scrittura.c, «LA PRENOTAZIONE RESTA»). */

@@ -4671,7 +4671,7 @@ static int aspetta_vivo(int pid)
         int   n = 0;
         int   r = waitpid(pid, &stato, WNOHANG);
 
-        if (r == pid) return stato;
+        if (r == pid) return WIFEXITED(stato) ? WEXITSTATUS(stato) : 128 + WTERMSIG(stato);   /* D44 */
         if (r < 0)    return -1;
 
         while (n++ < 8 && ex_peek_message(&m)) ex_dispatch(&m);

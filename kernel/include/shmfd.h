@@ -48,6 +48,9 @@ uint32_t shmfd_byte(int h);
 /* `pagine` pages from page `da` of the object at `vaddr` in proc, with
  * pg_flags (PG_CONDIVISA added). The object must reach that far: -EINVAL
  * otherwise (ftruncate first, as POSIX programs do). 0 or -errno. */
+/* read (scrivi 0) or write (1) n bytes at pos, as a file: a write grows
+ * the object; bytes, 0 at the end, or -errno (D45) */
+int32_t  shmfd_copia(int h, uint32_t pos, void *buf, uint32_t n, int scrivi);
 int32_t  shmfd_mappa(int h, Process *proc, uint32_t vaddr, uint32_t pagine,
                      uint32_t da, uint32_t pg_flags);
 

@@ -49,6 +49,9 @@ along with GCC; see the file COPYING3.  If not see
  * lasciarlo a un'opzione che qualcuno prima o poi dimentica.
  * ============================================================================= */
 
+/* (D40, 10 December 2026) unix, __unix, __unix__ as gnu-user.h gives Linux:
+   boost, GLib and half the ports pick their POSIX branch by them, and every
+   port script passed -D__unix__ by hand.  Same as exos64.h.  */
 /* Predefiniti del sistema.  TARGET_OS_CPP_BUILTINS e' il gancio che ogni
    bersaglio usa per dire "qui sopra ci gira questo".  */
 #undef  TARGET_OS_CPP_BUILTINS
@@ -58,6 +61,8 @@ along with GCC; see the file COPYING3.  If not see
       builtin_define ("__exos__");		\
       builtin_define ("__EXOS__");		\
       builtin_define ("__ELF__");		\
+      builtin_define_std ("unix");		\
+      builtin_assert ("system=unix");		\
       builtin_assert ("system=exos");		\
     }						\
   while (0)

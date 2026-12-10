@@ -1819,6 +1819,9 @@ rdboot_carica:
 %endif
     call rdboot_dal_fat
     jc   .no
+%if DISCHETTO = 144
+    call serie_leggi              ; D46: one disk of a set of 1,44 MB floppies?
+%endif
 .mappa:
     cmp  word [rdm_n], 0
     je   .no
@@ -1827,6 +1830,7 @@ rdboot_carica:
     ; deve arrivare al volume intero (RDDEST); e deve finire dentro la RAM
     ; che c'e': mem_upper e' in KB oltre il primo MB.
     mov  eax, [rdm_byte]
+    add  eax, [rbtot]             ; the pieces of the disks before (D46)
     cmp  eax, RBMAX
     ja   .pocamem
     push es
@@ -1837,6 +1841,7 @@ rdboot_carica:
     shl  eax, 10
     add  eax, 0x100000            ; dove finisce la RAM
     mov  edx, [rdm_byte]
+    add  edx, [rbtot]
     add  edx, RBDEST              ; dove finirebbe il file
     cmp  eax, edx
     jb   .pocamem
@@ -1849,7 +1854,9 @@ rdboot_carica:
     and  al, 0xFE
     out  0x92, al
     call gdt_prepara
-    mov  dword [rbdst], RBDEST
+    mov  eax, [rbtot]             ; right after the last byte of the piece before
+    add  eax, RBDEST
+    mov  [rbdst], eax
     mov  word [rbidx], 0
 
 .voce:
@@ -1934,12 +1941,30 @@ rdboot_carica:
     jmp  .pezzo
 
 .fatto:
+    mov  eax, [rdm_byte]
+    add  [rbtot], eax
+%if DISCHETTO = 144
+    ; D46: the next disk of the set, its piece goes right after this one
+    mov  al, [serie_k]
+    cmp  al, [serie_n]
+    jae  .tutto
+    call serie_cambia
+    jc   .monco
+    call rdboot_dal_fat
+    jc   .monco
+    jmp  .mappa
+.monco:
+    mov  si, msg_rdbno
+    call print
+    ret
+.tutto:
+%endif
     push es
     mov  ax, BINFO >> 4
     mov  es, ax
     mov  dword [es:58], 0x54424452   ; 'RDBT'
     mov  dword [es:62], RBDEST
-    mov  eax, [rdm_byte]
+    mov  eax, [rbtot]
     mov  [es:66], eax
     pop  es
     mov  si, msg_rdbok
@@ -1993,6 +2018,179 @@ rb_leggi:
 .fine:
     pop  es
     popa
+    ret
+
+;=============================================================================
+; THE SET OF 1,44 MB FLOPPIES (D46, 10 December 2026; the user: the 32-bit
+; boot disk "viene ridistribuito in 3 Floppy da 1.44"). The kernel and the
+; base system no longer fit one 1,44 disk: tools/mkfloppy-serie.sh cuts
+; RDBOOT.LZ4 into pieces, one per disk and each called RDBOOT.LZ4 (so
+; rdboot_dal_fat reads it as ever), and marks every disk with an empty file
+; SERIE.kn - disk k of n. Its FAT date and time are the same on every disk of
+; one build: a disk of another build is refused, not glued in.
+; After each piece: "Inserisci il dischetto k di n", a key, the drive reset,
+; FAT and root read again where Stage 1 put them, the mark checked. Esc
+; gives up and boots without the base system, as an unreadable one does.
+; No mark = one disk (the 2,88 image, an old floppy): nothing changes.
+; =============================================================================
+serie_leggi:
+    pusha
+    mov  byte [serie_n], 0
+    mov  byte [serie_k], 0
+    call serie_cerca
+    jc   .fine
+    mov  al, [di+8]
+    sub  al, '0'
+    mov  [serie_k], al
+    mov  al, [di+9]
+    sub  al, '0'
+    mov  [serie_n], al
+    mov  eax, [di+22]             ; time and date: the build's stamp
+    mov  [serie_data], eax
+.fine:
+    popa
+    ret
+
+; serie_cerca - DI = the SERIE entry of the root at 0x7E00, CF=1 if none
+serie_cerca:
+    push cx
+    push si
+    cld
+    mov  di, 0x7E00
+    mov  cx, F_RENT
+.giro:
+    cmp  byte [di], 0
+    je   .non
+    push cx
+    push di
+    mov  si, serie_nome
+    mov  cx, 8
+    repe cmpsb
+    pop  di
+    pop  cx
+    je   .si
+    add  di, 32
+    loop .giro
+.non:
+    pop  si
+    pop  cx
+    stc
+    ret
+.si:
+    pop  si
+    pop  cx
+    clc
+    ret
+
+serie_cambia:
+    pusha
+.chiedi:
+    mov  al, [serie_k]
+    add  al, '1'                  ; the next one
+    mov  [msg_serie_k], al
+    mov  al, [serie_n]
+    add  al, '0'
+    mov  [msg_serie_n], al
+    mov  si, msg_serie
+    call print
+    xor  ah, ah
+    int  0x16
+    cmp  al, 27                   ; Esc
+    je   .basta
+    xor  ah, ah                   ; the drive reset: a new disk
+    mov  dl, [drv]
+    int  0x13
+    ; FAT (9 sectors from 1) at FAT, the root (from 19) at 0x7E00
+    mov  eax, 1
+    mov  bx, FAT
+    mov  cx, 9
+    call serie_settori
+    jc   .illeggibile
+    mov  eax, 19
+    mov  bx, 0x7E00
+    mov  cx, F_DATA - 19
+    call serie_settori
+    jc   .illeggibile
+    call serie_cerca
+    jc   .sbagliato
+    mov  al, [serie_k]
+    add  al, '1'
+    cmp  [di+8], al
+    jne  .sbagliato
+    mov  al, [serie_n]
+    add  al, '0'
+    cmp  [di+9], al
+    jne  .sbagliato
+    mov  eax, [di+22]
+    cmp  eax, [serie_data]
+    jne  .sbagliato
+    inc  byte [serie_k]
+    popa
+    clc
+    ret
+.illeggibile:
+    mov  si, msg_serie_err
+    call print
+    jmp  .chiedi
+.sbagliato:
+    mov  si, msg_serie_no
+    call print
+    jmp  .chiedi
+.basta:
+    popa
+    stc
+    ret
+
+; serie_settori - CX sectors from LBA EAX to 0:BX, one at a time, three tries
+; each (the first read after a disk change may answer "changed"). CF=1 = no.
+serie_settori:
+    pusha
+    push es
+    xor  dx, dx
+    mov  es, dx
+.uno:
+    mov  byte [rbprove], 3
+.prova:
+    pushad
+    xor  edx, edx
+    mov  cx, G_SPT
+    movzx ecx, cx
+    div  ecx                      ; EAX = track, EDX = sector from 0
+    mov  si, dx
+    inc  si                       ; sector from 1
+    xor  edx, edx
+    mov  cx, G_TESTE
+    movzx ecx, cx
+    div  ecx                      ; EAX = cylinder, EDX = head
+    mov  ch, al
+    mov  cl, ah
+    shl  cl, 6
+    mov  ax, si
+    or   cl, al
+    mov  dh, dl
+    mov  dl, [drv]
+    mov  ax, 0x0201
+    int  0x13
+    popad
+    jnc  .letto
+    pushad
+    xor  ah, ah
+    mov  dl, [drv]
+    int  0x13
+    popad
+    dec  byte [rbprove]
+    jnz  .prova
+    pop  es
+    popa
+    stc
+    ret
+.letto:
+    inc  eax
+    add  bx, 512
+    loop .uno
+    pop  es
+    popa
+    clc
     ret
 
 ; rdboot_dal_fat - riempie rdmappa dalla catena FAT12 di RDBOOT.LZ4 nella
@@ -2404,6 +2602,16 @@ msg_rdb    db 'Carico il sistema di base...', 13, 10, 0
 msg_rdbok  db 'Sistema di base in RAM.', 13, 10, 0
 msg_rdbno  db 'rdboot illeggibile: parto senza.', 13, 10, 0
 msg_rdbmem db 'Memoria insufficiente per rdboot: parto senza.', 13, 10, 0
+msg_serie  db 13, 10, 'Inserisci il dischetto '
+msg_serie_k db '2 di '
+msg_serie_n db '3 e premi un tasto (Esc: parto senza)...', 13, 10, 0
+msg_serie_err db 'Non riesco a leggerlo.', 13, 10, 0
+msg_serie_no  db 'Non e', 39, ' il dischetto giusto di questa serie.', 13, 10, 0
+serie_nome db 'SERIE   '
+serie_n   db 0            ; disks in the set, 0 = one disk
+serie_k   db 0            ; the disk read last, from 1
+serie_data dd 0           ; the mark's FAT time and date
+rbtot     dd 0            ; bytes of rdboot already in RAM
 
 da_disco  db 0            ; 1 = avvio dal settore 'EXHD' di un disco
 rb_lba    db 0            ; 1 = rdboot si legge con INT 13h/42h

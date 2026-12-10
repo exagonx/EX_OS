@@ -51,7 +51,7 @@
 #     EXOS_ESEGUI_TEMPO=s        how long a job may take (600)
 # The state, the disk and the log are in cross_build/<machine>/exos-esegui-<bit>.
 # =============================================================================
-import json, os, re, select, shutil, socket, struct, subprocess, sys, time
+import hashlib, json, os, re, select, shutil, socket, struct, subprocess, sys, time
 
 QUI = os.path.dirname(os.path.realpath(__file__))
 R = os.path.dirname(os.path.dirname(QUI))
@@ -187,6 +187,8 @@ def servizio():
                          stderr=subprocess.STDOUT, start_new_session=True)
     with open(os.path.join(STATO, "pid"), "w") as f:
         f.write("%d %d\n" % (os.getpid(), q.pid))
+    with open(os.path.join(STATO, "cd.firma"), "w") as f:
+        f.write(firma_cd())
     ascolto.settimeout(240)
     try:
         agente, _ = ascolto.accept()
@@ -282,10 +284,21 @@ def librerie(prog, env_host=None):
     return trovate
 
 
-def interprete_nuovo(dati):
-    """PT_INTERP /lib/ld-exos.so -> /disk/ldexos.so (same length)."""
+def nome_libc(libc):
+    """/disk/l + 8 hex digits of the libc's sha256: the same length as
+    /lib/ld-exos.so. ! ONE NAME PER LIBC (9 December 2026): every libc went
+    to /disk/ldexos.so, rewritten in place, and a machine on since the
+    morning answered "undefined symbol" for the functions of the newer one
+    (dlinfo, malloc_trim)."""
+    h = hashlib.sha256(open(os.path.join(libc, "ld-exos.so"), "rb").read()).hexdigest()
+    return "/disk/l" + h[:8]
+
+
+def interprete_nuovo(dati, guest="/disk/ldexos.so"):
+    """PT_INTERP /lib/ld-exos.so -> guest (same length)."""
     b = bytearray(dati)
-    vecchio, nuovo = b"/lib/ld-exos.so\0", b"/disk/ldexos.so\0"
+    vecchio, nuovo = b"/lib/ld-exos.so\0", guest.encode() + b"\0"
+    assert len(nuovo) == len(vecchio)
     if b[:4] != b"\x7fELF":
         return dati
     if b[4] == 2:
@@ -347,12 +360,13 @@ def lavoro(agente, cliente, rq, inviati):
         return PERCORSO.sub(un, testo)
 
     if libc:
-        invia(os.path.join(libc, "ld-exos.so"), guest="/disk/ldexos.so", modo=0o755)
+        ldg = nome_libc(libc)
+        invia(os.path.join(libc, "ld-exos.so"), guest=ldg, modo=0o755)
     for d in [p for p in (os.environ.get("EXOS_ESEGUI_COPIA", "") + ":" + env_host.get("EXOS_ESEGUI_COPIA", "")).split(":") if p]:
         for radice, _, nomi in os.walk(d):
             for n in nomi:
                 invia(os.path.join(radice, n))
-    invia(prog, trasforma=interprete_nuovo if libc else None)
+    invia(prog, trasforma=(lambda d: interprete_nuovo(d, ldg)) if libc else None)
     dirs_lib = []
     for d, n, vero in librerie(prog, env_host):
         invia(vero, guest=g(os.path.join(d, n)))
@@ -433,8 +447,28 @@ def acceso():
         return False
 
 
+def firma_cd():
+    try:
+        st = os.stat(os.path.join(R, CD))
+        return "%d %d" % (st.st_size, st.st_mtime_ns)
+    except OSError:
+        return ""
+
+
+def cd_cambiato():
+    """! A MACHINE ON AN OLD CD HAS THE OLD SYSTEM (10 December 2026): left on
+    from the evening before, it answered "__exos_waitpid_u: undefined symbol"
+    to GLib's introspection, built on the libc of that night - the CD under
+    it was older than the libc. So the CD's stamp is kept at boot, and a new
+    CD restarts the machine."""
+    try:
+        return open(os.path.join(STATO, "cd.firma")).read() != firma_cd()
+    except OSError:
+        return False
+
+
 def avvia():
-    if acceso():
+    if acceso() and not cd_cambiato():
         return
     os.makedirs(STATO, exist_ok=True)
     # ! ONE STARTS IT: ninja -j4 sends several jobs at once while the machine
@@ -444,6 +478,12 @@ def avvia():
     chiave = open(os.path.join(STATO, "avvio.lock"), "w")
     fcntl.flock(chiave, fcntl.LOCK_EX)
     try:
+        if acceso() and cd_cambiato():
+            print("exos-esegui: %s e' cambiato, riavvio la macchina a %s bit" % (CD, BIT), file=sys.stderr)
+            chiedi({"ferma": True})
+            fine = time.time() + 120
+            while acceso() and time.time() < fine:
+                time.sleep(1)
         if not acceso():
             avvia_davvero()
     finally:

@@ -264,8 +264,8 @@ static void controlla_figlio(void)
     if (r != g_figlio) return;
     /* ended before any window: fine if it said 0 (a launcher that handed
      * over), worth saying otherwise */
-    if ((st & 0xFF) == 0) { fine(); return; }
-    snprintf(g_riga3, sizeof(g_riga3), "E' uscito con il codice %d.", st & 0xFF);
+    if (st == 0) { fine(); return; }
+    snprintf(g_riga3, sizeof(g_riga3), "E' uscito con il codice %d.", WIFEXITED(st) ? WEXITSTATUS(st) : 128 + WTERMSIG(st));
     g_finito = 1;
     ex_pointer_busy(EX_POINTER_ARROW);
     ex_window_pointer(g_f, EX_POINTER_ARROW);

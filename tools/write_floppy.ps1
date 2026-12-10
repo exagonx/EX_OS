@@ -23,7 +23,7 @@
 # solo con l'elevazione (comparira' la richiesta UAC) in una nuova finestra
 # che resta aperta per far leggere l'esito.
 #
-# Senza argomenti scrive ..\dist\floppy.img (rispetto alla posizione di questo
+# Senza argomenti scrive ..\dist\floppy-1.img (rispetto alla posizione di questo
 # script) sull'unita' A:.
 #
 # ---------------------------------------------------------------------------
@@ -55,7 +55,7 @@
 
 [CmdletBinding()]
 param(
-    [string] $Image,                    # default: ..\dist\floppy.img
+    [string] $Image,                    # default: ..\dist\floppy-1.img
     [string] $Drive = "A:",
     [switch] $Yes,                      # non chiedere conferma
     [switch] $Force,                    # accetta unita' non rimovibili (PERICOLOSO)
@@ -86,7 +86,9 @@ function Fail([string] $m) {
 $ScriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 
 if (-not $Image -or $Image -eq "") {
-    $Image = Join-Path (Split-Path -Parent $ScriptDir) "dist\floppy.img"
+    # (D46) the set of 1,44 MB disks: the first by default, then -Image the others
+    $Image = Join-Path (Split-Path -Parent $ScriptDir) "dist\floppy-1.img"
+    Write-Host "Scrivo il dischetto 1; gli altri con -Image ..\dist\floppy-2.img (e cosi' via)."
 }
 if (-not [System.IO.Path]::IsPathRooted($Image)) {
     $Image = Join-Path (Get-Location).Path $Image

@@ -687,7 +687,7 @@ static int copia_file(const char *da, const char *a)
         return -1;
     }
 
-    fd = open(a, O_WRONLY | O_CREAT | O_TRUNC);
+    fd = open(a, O_WRONLY | O_CREAT | O_TRUNC, 0644);
     if (fd < 0) {
         printf("  ! %s: %s\n", a, strerror(errno));
         close(fs);
@@ -1052,7 +1052,7 @@ static int aggiorna_cfg(const char *radice, const char *prefisso,
         int fb = open(cfg, O_RDONLY);
 
         if (fb >= 0) {
-            int fo = open(bak, O_WRONLY | O_CREAT | O_TRUNC);
+            int fo = open(bak, O_WRONLY | O_CREAT | O_TRUNC, 0644);
 
             if (fo >= 0) {
                 int m;
@@ -1063,7 +1063,7 @@ static int aggiorna_cfg(const char *radice, const char *prefisso,
         }
     }
 
-    fd = open(cfg, O_WRONLY | O_CREAT | O_TRUNC);
+    fd = open(cfg, O_WRONLY | O_CREAT | O_TRUNC, 0644);
     if (fd < 0) {
         printf("  ! %s: %s\n", cfg, strerror(errno));
         return -1;

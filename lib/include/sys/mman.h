@@ -46,6 +46,7 @@ extern "C" {
 #endif
 int madvise(void *addr, size_t lung, int consiglio);
 int posix_madvise(void *addr, size_t lung, int consiglio);
+int mincore(void *addr, size_t lung, unsigned char *vec);   /* kernel 0.388 */
 
 /* msync: the dirty pages of a MAP_SHARED writable mapping back to the file
  * (kernel 0.388; before, the libc's copy). */

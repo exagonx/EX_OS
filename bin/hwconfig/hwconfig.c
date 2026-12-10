@@ -1504,9 +1504,7 @@ static int sonda_driver(const char *percorso)
         printf("     non se ne conosce l'esito\n");
         return 0;
     }
-    /* ! `stato` E' GIA' IL CODICE D'USCITA. EX-OS non consegna segnali,
-     * quindi non c'e' l'intero impacchettato di Unix da srotolare con
-     * WEXITSTATUS: il kernel ci scrive il numero e basta. */
+    /* (D44) the status as Unix packs it: 0 only for exit(0) */
     return (stato == 0);
 }
 
@@ -1728,7 +1726,7 @@ static int copia_driver(const char *src, const char *dst)
     fs = open(src, O_RDONLY);
     if (fs < 0) { printf("  %s: %s\n", src, strerror(errno)); return -1; }
 
-    fd = open(dst, O_WRONLY | O_CREAT | O_TRUNC);
+    fd = open(dst, O_WRONLY | O_CREAT | O_TRUNC, 0644);
     if (fd < 0) {
         printf("  %s: %s\n", dst, strerror(errno));
         close(fs);

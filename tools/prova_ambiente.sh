@@ -67,9 +67,10 @@ python3 tools/lz4exos.py -d "$D/rdboot-vecchio.lz4" "$D/rdboot.img" > "$D/rdboot
 /sbin/debugfs -w -R "rm /rdboot/bin/login" "$D/rdboot.img" > /dev/null 2>&1
 # ! ROOM FOR IT: the new login is 13 KB bigger (static, today's libc) and the
 # rdboot must not outgrow its blocks (below). fdprova (the floppy's test
-# program), stack (a diagnostic) and testo leave THIS COPY's rdboot; their blocks
-# are zeroed further down.
-for x in fdprova stack testo; do /sbin/debugfs -w -R "rm /rdboot/bin/$x" "$D/rdboot.img" > /dev/null 2>&1; done
+# program), stack and hwinfo (diagnostics) and testo leave THIS COPY's rdboot;
+# their blocks are zeroed further down. (hwinfo since 9 December: the libc
+# of D29 made login 1.8 KB too big for the 64-bit disk's blocks.)
+for x in fdprova stack hwinfo testo; do /sbin/debugfs -w -R "rm /rdboot/bin/$x" "$D/rdboot.img" > /dev/null 2>&1; done
 printf 'write %s /rdboot/bin/login\nsif /rdboot/bin/login mode 0100755\n' "$B/bin/login" |
     /sbin/debugfs -w -f - "$D/rdboot.img" >> "$D/rdboot.log" 2>&1
 /sbin/debugfs -R "stat /rdboot/bin/login" "$D/rdboot.img" 2>/dev/null | grep -q "Size: $(stat -c %s "$B/bin/login")" ||

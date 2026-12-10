@@ -201,7 +201,7 @@ static int copia_file(const char *src, const char *dst)
     /* O_TRUNC è ciò che rende la sovrascrittura una sostituzione: senza,
      * un file nuovo più corto del vecchio ne lascerebbe in coda la parte
      * che avanza, e il risultato non sarebbe una copia di niente. */
-    fd = open(dst, O_WRONLY | O_CREAT | O_TRUNC);
+    fd = open(dst, O_WRONLY | O_CREAT | O_TRUNC, 0644);
     if (fd < 0) {
         printf("cp: %s: %s\n", dst, strerror(errno));
         close(fs);

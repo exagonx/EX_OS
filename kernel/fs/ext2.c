@@ -74,6 +74,8 @@
 #include "vol.h"
 #include "rtc.h"
 #include "syscall.h"  /* ERR and the errno values: links (0.382) */
+#include "kmalloc.h"
+#include "ext2_xattr.h" /* extended attributes (0.388) */
 
 /* =============================================================================
  * EXT3 AND EXT4, READ HERE, WRITTEN BY THE MODULE (@EXT4-MODULO, 2026-10)
@@ -748,7 +750,7 @@ static int ext2_registra(const Ext2Ops *ops)
     }
     if (!ops->create || !ops->chown || !ops->chmod || !ops->mkdir || !ops->rmdir ||
         !ops->unlink || !ops->rename || !ops->write || !ops->truncate || !ops->sync ||
-        !ops->tempi || !ops->symlink || !ops->link || !ops->mknod)
+        !ops->tempi || !ops->symlink || !ops->link || !ops->mknod || !ops->xattr)
         return -1;
 
     g_ops = ops;
@@ -1357,6 +1359,98 @@ static uint32_t unix_ora_corrente(void)
  * prendi_scrivibile() refuses a read-only volume before the module is
  * called at all. The module's own checks are a second lock, not the first.
  * ============================================================================= */
+/* =============================================================================
+ * EXTENDED ATTRIBUTES, READ (0.388, D29; the format: ext2_xattr.h; written
+ * by the module, ext2_xattr in moduli/ext4/scrittura.c). Linux's order: the
+ * inode's own area of a large inode first, then the block of i_file_acl.
+ *   nome != NULL: the value of indice.nome into buf; its length, -ENODATA,
+ *                 -ERANGE when dim is too small (dim 0 = the length only);
+ *   nome == NULL: the names whose index has its bit in `visibili`, each
+ *                 with its prefix and a 0; the length of the list, -ERANGE.
+ * ============================================================================= */
+static int xa_area(const uint8_t *area, uint32_t dim, uint32_t primo,
+                   uint32_t indice, const char *nome, uint32_t visibili,
+                   char *buf, uint32_t cap, uint32_t *tot)
+{
+    uint32_t pos = primo, k;
+    XaVoce   v;
+    int      r;
+
+    while ((r = xa_voce(area, dim, &pos, &v)) == 1) {
+        if (nome != NULL) {
+            if (!xa_stesso(&v, indice, nome)) continue;
+            if (v.val_inode != 0 || (v.val_lung && (v.val_lung > dim || v.val_pos > dim - v.val_lung)))
+                return -EIO;
+            if (cap == 0) return (int)v.val_lung;
+            if (cap < v.val_lung) return -ERANGE;
+            for (k = 0; k < v.val_lung; k++) buf[k] = (char)area[v.val_pos + k];
+            return (int)v.val_lung;
+        } else {
+            const char *pre = xa_prefisso(v.indice);
+            uint32_t    lp, n;
+
+            if (pre == NULL || v.indice >= 32u || !(visibili & (1u << v.indice))) continue;
+            lp = xa_strlen(pre);
+            n  = lp + v.lung + 1u;
+            if (cap) {
+                if (*tot + n > cap) return -ERANGE;
+                for (k = 0; k < lp; k++)     buf[*tot + k] = pre[k];
+                for (k = 0; k < v.lung; k++) buf[*tot + lp + k] = v.nome[k];
+                buf[*tot + n - 1u] = 0;
+            }
+            *tot += n;
+        }
+    }
+    return r < 0 ? -EIO : -ENODATA;             /* not here (or the list goes on) */
+}
+
+int ext2_xattr_leggi(int mnt, const char *percorso, uint32_t indice, const char *nome,
+                     uint32_t visibili, char *buf, uint32_t cap)
+{
+    Ext2Mount *m;
+    uint8_t    inode[128], *b;
+    uint32_t   ino, blk, tot = 0, gruppo, ix, dblk, ioff, a;
+    int        r = -ENODATA;
+
+    if (mnt < 0 || mnt >= g_mnt_n || !g_mnt[mnt]->usato) return -EIO;
+    m = g_mnt[mnt];
+    ino = risolvi(m, mnt, percorso, inode);
+    if (ino == 0) return -ENOENT;
+    b = (uint8_t *)kmalloc(m->dim_blocco);
+    if (b == NULL) return -ENOMEM;
+
+    /* the inode's area: the inode's whole block, as leggi_inode reads it */
+    if (m->dim_inode > 128u) {
+        gruppo = (ino - 1u) / m->inode_per_gruppo;
+        ix     = (ino - 1u) % m->inode_per_gruppo;
+        dblk   = m->gdt_primo + (gruppo * m->dim_desc) / m->dim_blocco;
+        if (leggi_blocco(m, dblk, b_desc) != 0) { r = -EIO; goto fine; }
+        dblk = le32(b_desc + (gruppo * m->dim_desc) % m->dim_blocco + 8) +
+               (ix * m->dim_inode) / m->dim_blocco;
+        ioff = (ix * m->dim_inode) % m->dim_blocco;
+        if (leggi_blocco(m, dblk, b) != 0) { r = -EIO; goto fine; }
+        a = 128u + le16(b + ioff + 0x80);
+        if (a + 4u <= m->dim_inode && le32(b + ioff + a) == XA_MAGIA) {
+            r = xa_area(b + ioff + a + 4u, m->dim_inode - a - 4u, 0, indice, nome,
+                        visibili, buf, cap, &tot);
+            if (r != -ENODATA) goto fine;
+        }
+    }
+    blk = le32(inode + 104);
+    if (blk != 0) {
+        if (blk >= m->n_blocchi || leggi_blocco(m, blk, b) != 0 || le32(b) != XA_MAGIA) {
+            r = -EIO;
+            goto fine;
+        }
+        r = xa_area(b, m->dim_blocco, XA_TESTA, indice, nome, visibili, buf, cap, &tot);
+        if (r != -ENODATA) goto fine;
+    }
+    r = nome ? -ENODATA : (int)tot;
+fine:
+    kfree(b);
+    return r;
+}
+
 #define VIA_MODULO(chiamata) \
     do { if (prendi_scrivibile(mnt) == NULL) return -1; return g_ops->chiamata; } while (0)
 
@@ -1371,8 +1465,8 @@ static int nomi_fine(int r)
     do { if (prendi_scrivibile(mnt) == NULL) return -1; \
          g_nomi++; g_ris_gen++; return nomi_fine(g_ops->chiamata); } while (0)
 
-int ext2_create(int mnt, const char *p, uint32_t uid, uint32_t gid)
-{ VIA_NOMI(create(mnt, p, uid, gid)); }
+int ext2_create(int mnt, const char *p, uint32_t uid, uint32_t gid, uint32_t modo)
+{ VIA_NOMI(create(mnt, p, uid, gid, modo)); }
 
 int ext2_chown(int mnt, const char *p, uint32_t uid, uint32_t gid)
 { VIA_MODULO(chown(mnt, p, uid, gid)); }
@@ -1380,8 +1474,8 @@ int ext2_chown(int mnt, const char *p, uint32_t uid, uint32_t gid)
 int ext2_chmod(int mnt, const char *p, uint32_t modo)
 { VIA_MODULO(chmod(mnt, p, modo)); }
 
-int ext2_mkdir(int mnt, const char *p, uint32_t uid, uint32_t gid)
-{ VIA_NOMI(mkdir(mnt, p, uid, gid)); }
+int ext2_mkdir(int mnt, const char *p, uint32_t uid, uint32_t gid, uint32_t modo)
+{ VIA_NOMI(mkdir(mnt, p, uid, gid, modo)); }
 
 int ext2_rmdir(int mnt, const char *p)
 { VIA_NOMI(rmdir(mnt, p)); }
@@ -1409,6 +1503,10 @@ int ext2_link(int mnt, const char *esistente, const char *nuovo)
 
 int ext2_mknod(int mnt, const char *p, uint32_t modo, uint32_t uid, uint32_t gid)
 { VIA_NOMI(mknod(mnt, p, modo, uid, gid)); }
+
+int ext2_xattr_scrivi(int mnt, const char *p, uint32_t indice, const char *nome,
+                      const void *val, uint32_t lung, int modo)
+{ VIA_MODULO(xattr(mnt, p, indice, nome, val, lung, modo)); }
 
 #undef VIA_MODULO
 #undef VIA_NOMI

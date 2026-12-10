@@ -32,6 +32,10 @@ along with GCC; see the file COPYING3.  If not see
      - the fundamental types are x86_64-linux's, so that C++ name mangling
        and every "%ld" agree with the rest of the world.  */
 
+/* unix, __unix, __unix__ (D23/D40, 10 December 2026), as Linux's
+   gnu-user.h: EX-OS has the POSIX interfaces ported code looks for under
+   them (boost, LibreOffice, Python...), and without them each port took
+   its "unknown system" branch or wanted a patch.  */
 #undef  TARGET_OS_CPP_BUILTINS
 #define TARGET_OS_CPP_BUILTINS()		\
   do						\
@@ -39,6 +43,8 @@ along with GCC; see the file COPYING3.  If not see
       builtin_define ("__exos__");		\
       builtin_define ("__EXOS__");		\
       builtin_define ("__ELF__");		\
+      builtin_define_std ("unix");		\
+      builtin_assert ("system=unix");		\
       builtin_assert ("system=exos");		\
     }						\
   while (0)

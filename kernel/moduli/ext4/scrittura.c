@@ -17,6 +17,7 @@
  * ============================================================================= */
 
 #include "ext4.h"
+#include "ext2_xattr.h"
 
 /* The mount, for a write: the kernel has already checked (ext2.c); a module
  * that is asked to write a volume the kernel did not open for writing is
@@ -757,6 +758,10 @@ static int libera_inode(Ext2Mount *m, uint32_t n, int era_dir)
  * metadata_csum, il checksum dell'inode intero. */
 static int g_inode_nuovo = 0;
 
+/* where scrivi_inode empties the inode's own attribute area: its offset in
+ * the inode, 0 = leave it (set only around ext2_xattr's last write) */
+static uint32_t g_xa_svuota = 0;
+
 static int scrivi_inode(Ext2Mount *m, uint32_t numero, const uint8_t *src)
 {
     uint32_t gruppo, indice, off, dblk, itab, blk, ioff, i;
@@ -775,6 +780,8 @@ static int scrivi_inode(Ext2Mount *m, uint32_t numero, const uint8_t *src)
 
     if (leggi_blocco(m, blk, b_ino) != 0) return -1;
     for (i = 0; i < 128u; i++) b_ino[ioff + i] = src[i];
+    if (g_xa_svuota && g_xa_svuota + 4u <= m->dim_inode)
+        p32(b_ino + ioff + g_xa_svuota, 0);         /* no attributes in the inode */
 
     if (g_inode_nuovo && m->dim_inode > 128u) {
         memset(b_ino + ioff + 128u, 0, m->dim_inode - 128u);
@@ -1679,6 +1686,226 @@ int ext2_chmod(int mnt, const char *percorso, uint32_t modo)
     return super_aggiorna(m);
 }
 
+/* =============================================================================
+ * EXTENDED ATTRIBUTES (0.014, kernel 0.388 - D29: the JDK's
+ * UserDefinedFileAttributeView, GLib's metadata). The format and Linux's
+ * hashes: kernel/include/ext2_xattr.h; the kernel reads them (ext2.c).
+ *
+ * Every attribute of the file is gathered - a large inode's own area and
+ * the block of i_file_acl - one is set or taken away, and they all go back
+ * into the block, the inode's area emptied: Linux reads both places.
+ * ! SORTED BY INDEX, NAME LENGTH, NAME: Linux searches the block with a
+ * sorted walk that stops at the first entry past the name, so an unsorted
+ * block hides attributes from it.
+ * ! A BLOCK SHARED BY OTHER FILES (h_refcount > 1: Linux's mbcache gives
+ * one block to files with the same attributes) is never written: this file
+ * gets its own copy and the old one a user less.
+ * Values in their own inodes (ext4's ea_inode) are not read: EIO.
+ * ============================================================================= */
+#define XA_ENODATA 61
+#define XA_EEXIST  17
+#define XA_ENOSPC  28
+#define XA_ENOMEM  12
+#define XA_EIO      5
+
+typedef struct {
+    uint8_t        indice, lung;
+    const char    *nome;
+    const uint8_t *val;
+    uint32_t       vlung;
+} XaTiene;
+
+/* the whole inode (m->dim_inode bytes), as in the table */
+static int inode_intero(Ext2Mount *m, uint32_t numero, uint8_t *dst)
+{
+    uint32_t gruppo, indice, off, dblk, itab, blk, ioff, i;
+
+    if (numero == 0 || numero > m->n_inode) return -1;
+    gruppo = (numero - 1u) / m->inode_per_gruppo;
+    indice = (numero - 1u) % m->inode_per_gruppo;
+    if (desc_carica(m, gruppo, &off, &dblk) != 0) return -1;
+    itab = le32(b_desc + off + 8);
+    blk  = itab + (indice * m->dim_inode) / m->dim_blocco;
+    ioff = (indice * m->dim_inode) % m->dim_blocco;
+    if (leggi_blocco(m, blk, b_ino) != 0) return -1;
+    for (i = 0; i < m->dim_inode; i++) dst[i] = b_ino[ioff + i];
+    return 0;
+}
+
+/* the entries of one area into t[]; values point into `area` */
+static int xa_raccogli(const uint8_t *area, uint32_t dim, uint32_t primo,
+                       XaTiene *t, uint32_t *n, uint32_t max)
+{
+    uint32_t pos = primo;
+    XaVoce   v;
+    int      r;
+
+    while ((r = xa_voce(area, dim, &pos, &v)) == 1) {
+        if (v.val_inode != 0 || *n >= max) return -XA_EIO;
+        if (v.val_lung && (v.val_lung > dim || v.val_pos > dim - v.val_lung)) return -XA_EIO;
+        t[*n].indice = v.indice;
+        t[*n].lung   = v.lung;
+        t[*n].nome   = v.nome;
+        t[*n].val    = area + v.val_pos;
+        t[*n].vlung  = v.val_lung;
+        (*n)++;
+    }
+    return r < 0 ? -XA_EIO : 0;
+}
+
+static int xa_ordine(const XaTiene *a, const XaTiene *b)
+{
+    uint32_t i;
+
+    if (a->indice != b->indice) return (int)a->indice - (int)b->indice;
+    if (a->lung != b->lung)     return (int)a->lung - (int)b->lung;
+    for (i = 0; i < a->lung; i++)
+        if (a->nome[i] != b->nome[i]) return (int)(uint8_t)a->nome[i] - (int)(uint8_t)b->nome[i];
+    return 0;
+}
+
+/* the block from t[0..n): 0, or -ENOSPC when they do not fit */
+static int xa_componi(Ext2Mount *m, const XaTiene *t, uint32_t n, uint8_t *b)
+{
+    uint32_t pos = XA_TESTA, val = m->dim_blocco, i, k;
+
+    memset(b, 0, m->dim_blocco);
+    xa_p32(b, XA_MAGIA);
+    xa_p32(b + 4, 1);                           /* h_refcount */
+    xa_p32(b + 8, 1);                           /* h_blocks */
+    for (i = 0; i < n; i++) {
+        uint32_t ev = XA_TONDO(XA_VOCE + t[i].lung), vv = XA_TONDO(t[i].vlung);
+        uint8_t *e = b + pos;
+
+        /* ! vv first: a value bigger than the block made val - vv wrap and
+         * the copy below ran past the buffer (a kernel panic in kfree) */
+        if (vv > val || pos + ev + 4u > val - vv) return -XA_ENOSPC;   /* + the end mark */
+        val -= vv;
+        e[0] = t[i].lung;
+        e[1] = t[i].indice;
+        e[2] = (uint8_t)(t[i].vlung ? val : 0u);
+        e[3] = (uint8_t)((t[i].vlung ? val : 0u) >> 8);
+        xa_p32(e + 8, t[i].vlung);
+        xa_p32(e + 12, xa_hash_voce(t[i].nome, t[i].lung, t[i].val, t[i].vlung));
+        for (k = 0; k < t[i].lung; k++) e[XA_VOCE + k] = (uint8_t)t[i].nome[k];
+        for (k = 0; k < t[i].vlung; k++) b[val + k] = t[i].val[k];
+        pos += ev;
+    }
+    xa_p32(b + 12, xa_hash_blocco(b, m->dim_blocco));
+    return 0;
+}
+
+/* Set (val != NULL) or take away (val == NULL) attribute indice.resto.
+ * modo: XA_CREA, XA_SOSTITUISCI or 0. 0 or -errno. */
+int ext2_xattr(int mnt, const char *percorso, uint32_t indice, const char *resto,
+               const void *val, uint32_t vlung, int modo)
+{
+    Ext2Mount *m = prendi_scrivibile(mnt);
+    uint8_t    inode[128];
+    uint8_t   *mem, *vecchio, *nuovo, *intero;
+    XaTiene   *t, nuova;
+    uint32_t   ino, max, n = 0, i, j, area = 0, blk, uso = 0, unita;
+    int        r, trovato = -1;
+
+    if (m == NULL) return -XA_EIO;
+    ino = risolvi(m, mnt, percorso, inode);
+    if (ino == 0) return -XA_EIO;
+
+    max = (m->dim_blocco + m->dim_inode) / XA_VOCE + 2u;
+    mem = (uint8_t *)MK->kmalloc(2u * m->dim_blocco + m->dim_inode + max * sizeof(XaTiene));
+    if (mem == NULL) return -XA_ENOMEM;
+    vecchio = mem;
+    nuovo   = vecchio + m->dim_blocco;
+    intero  = nuovo + m->dim_blocco;
+    t       = (XaTiene *)(intero + m->dim_inode);
+    unita   = m->dim_blocco / 512u;
+    r = 0;
+
+    /* the inode's own area: after i_extra_isize, behind its magic */
+    if (inode_intero(m, ino, intero) != 0) { r = -XA_EIO; goto fine; }
+    if (m->dim_inode > 128u) {
+        uint32_t a = 128u + le16(intero + 0x80);
+
+        if (a + 4u <= m->dim_inode && le32(intero + a) == XA_MAGIA) {
+            area = a;
+            r = xa_raccogli(intero + a + 4u, m->dim_inode - a - 4u, 0, t, &n, max);
+            if (r != 0) goto fine;
+        }
+    }
+    blk = le32(inode + 104);
+    if (blk != 0) {
+        if (blk >= m->n_blocchi || leggi_blocco(m, blk, vecchio) != 0 ||
+            le32(vecchio) != XA_MAGIA || le32(vecchio + 8) != 1u) {
+            klog(LOG_WARN, "EXT2: inode %u: block %u is not an attribute block", ino, blk);
+            r = -XA_EIO;
+            goto fine;
+        }
+        uso = le32(vecchio + 4);
+        r = xa_raccogli(vecchio, m->dim_blocco, XA_TESTA, t, &n, max);
+        if (r != 0) goto fine;
+    }
+
+    nuova.indice = (uint8_t)indice;
+    nuova.lung   = (uint8_t)xa_strlen(resto);
+    nuova.nome   = resto;
+    nuova.val    = (const uint8_t *)val;
+    nuova.vlung  = vlung;
+    for (i = 0; i < n; i++)
+        if (xa_ordine(&t[i], &nuova) == 0) { trovato = (int)i; break; }
+
+    if (val == NULL || (modo & XA_SOSTITUISCI)) {
+        if (trovato < 0) { r = -XA_ENODATA; goto fine; }
+    }
+    if (val != NULL && (modo & XA_CREA) && trovato >= 0) { r = -XA_EEXIST; goto fine; }
+
+    if (trovato >= 0) {
+        for (i = (uint32_t)trovato; i + 1u < n; i++) t[i] = t[i + 1u];
+        n--;
+    }
+    if (val != NULL) {
+        if (n >= max) { r = -XA_ENOSPC; goto fine; }
+        t[n++] = nuova;
+    }
+    for (i = 1; i < n; i++) {                   /* insertion sort */
+        XaTiene x = t[i];
+
+        for (j = i; j > 0 && xa_ordine(&t[j - 1u], &x) > 0; j--) t[j] = t[j - 1u];
+        t[j] = x;
+    }
+
+    if (n == 0) {
+        if (blk != 0) {
+            libera_attributi(m, inode);         /* one user less, or freed */
+            p32(inode + 28, le32(inode + 28) >= unita ? le32(inode + 28) - unita : 0u);
+        }
+    } else {
+        r = xa_componi(m, t, n, nuovo);
+        if (r != 0) goto fine;
+        if (blk != 0 && uso == 1u) {
+            somma_attributi(m, blk, nuovo);
+            if (scrivi_blocco(m, blk, nuovo) != 0) { r = -XA_EIO; goto fine; }
+        } else {
+            uint32_t b = alloca_blocco(m, (ino - 1u) / m->inode_per_gruppo);
+
+            if (b == 0) { r = -XA_ENOSPC; goto fine; }
+            somma_attributi(m, b, nuovo);
+            if (scrivi_blocco(m, b, nuovo) != 0) { libera_blocco(m, b); r = -XA_EIO; goto fine; }
+            if (blk != 0) libera_attributi(m, inode);   /* the shared one: a user less */
+            else          p32(inode + 28, le32(inode + 28) + unita);
+            p32(inode + 104, b);
+        }
+    }
+
+    if (unix_ora_corrente() != 0) p32(inode + 12, unix_ora_corrente());  /* ctime */
+    g_xa_svuota = area;
+    r = scrivi_inode(m, ino, inode) != 0 ? -XA_EIO : 0;
+    g_xa_svuota = 0;
+    if (r == 0 && super_aggiorna(m) != 0) r = -XA_EIO;
+fine:
+    MK->kfree(mem);
+    return r;
+}
+
 /* The dates (0.010): utimensat and futimens. i_ctime is the change of the
  * inode, so it becomes now whatever was asked - as on Linux.
  * ! ONLY THE 32-BIT SECONDS: the extra fields of a large ext4 inode
@@ -1703,7 +1930,7 @@ int ext2_tempi(int mnt, const char *percorso, uint32_t atime, uint32_t mtime,
     return super_aggiorna(m);
 }
 
-int ext2_create(int mnt, const char *percorso, uint32_t uid, uint32_t gid)
+int ext2_create(int mnt, const char *percorso, uint32_t uid, uint32_t gid, uint32_t modo)
 {
     Ext2Mount *m = prendi_scrivibile(mnt);
     char       padre[EXT2_PERCORSO_MAX];
@@ -1724,7 +1951,7 @@ int ext2_create(int mnt, const char *percorso, uint32_t uid, uint32_t gid)
      * il valore che si aspetta chiunque abbia usato un Unix, e vale finche'
      * non ci sara' una umask — che e' proprio il meccanismo con cui si cambia
      * questa scelta senza toccare il codice. */
-    inode_nuovo(nino, MODE_FILE | 0644u, 1, 0, 0, uid, gid);
+    inode_nuovo(nino, MODE_FILE | (modo & 01777u), 1, 0, 0, uid, gid);   /* the kernel's (0.014) */
     if (vol_di(m)->estesi) est_radice_vuota(nino);
     if (scrivi_inode_nuovo(m, num, nino) != 0) { libera_inode(m, num, 0); return -1; }
 
@@ -1912,7 +2139,7 @@ static void link_meno(Ext2Mount *m, uint8_t *dino)
     p16(dino + 26, l);
 }
 
-int ext2_mkdir(int mnt, const char *percorso, uint32_t uid, uint32_t gid)
+int ext2_mkdir(int mnt, const char *percorso, uint32_t uid, uint32_t gid, uint32_t modo)
 {
     Ext2Mount *m = prendi_scrivibile(mnt);
     char       padre[EXT2_PERCORSO_MAX];
@@ -1950,7 +2177,7 @@ int ext2_mkdir(int mnt, const char *percorso, uint32_t uid, uint32_t gid)
      * bit x su una directory non vuol dire «eseguibile», vuol dire
      * «attraversabile». Senza, nessuno potrebbe entrarci nemmeno per leggere
      * un file che gli appartiene. */
-    inode_nuovo(nino, MODE_DIR | 0755u, 2, m->dim_blocco, m->dim_blocco / 512u,
+    inode_nuovo(nino, MODE_DIR | (modo & 01777u), 2, m->dim_blocco, m->dim_blocco / 512u,
                 uid, gid);
     if (vol_di(m)->estesi) {
         /* ext4: one extent, {0, 1, blk} */

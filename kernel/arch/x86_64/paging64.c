@@ -744,6 +744,69 @@ PDE *paging_create_directory(void)
     return pml4;
 }
 
+
+/* one page for paging_tratti_utente: 0 = nothing there */
+static uint32_t tratto_tipo(uint64_t pte)
+{
+    if (pte == 0) return 0;
+    if (SWAP_PTE_E_SWAP(pte)) return 1u | ((pte & PG_WRITABLE) ? PAG_TRATTO_W : 0u);
+    if (pte & PG_PRESENT) {
+        if (!(pte & PG_USER)) return 0;
+        return 1u | ((pte & (PG_WRITABLE | PG_COW)) ? PAG_TRATTO_W : 0u) |
+               ((pte & PG_CONDIVISA) ? PAG_TRATTO_S : 0u);
+    }
+    if (pte & PG_PIGRA) return 1u | ((pte & PG_WRITABLE) ? PAG_TRATTO_W : 0u);
+    return 0;
+}
+
+typedef struct { PagTratto *v; uint32_t posti, n; PagTratto ora; } TrattiGiro;
+
+static void tratto_pagina(TrattiGiro *g, uint32_t va, uint32_t tipo)
+{
+    if (g->ora.tipo && (tipo != g->ora.tipo || va != g->ora.a)) {
+        if (g->n < g->posti) g->v[g->n] = g->ora;
+        g->n++;
+        g->ora.tipo = 0;
+    }
+    if (!tipo) return;
+    if (!g->ora.tipo) { g->ora.da = va; g->ora.tipo = tipo; }
+    g->ora.a = va + PAGE_SIZE;
+}
+
+/* user addresses live below 4 GB (uint32_t everywhere in the kernel) */
+uint32_t paging_tratti_utente(PDE *pml4, PagTratto *v, uint32_t posti)
+{
+    TrattiGiro g;
+    uint32_t   i3, i2, i1;
+    uint64_t   fl, *pdpt;
+
+    g.v = v; g.posti = posti; g.n = 0; g.ora.tipo = 0;
+    if (pml4 == NULL || pml4 == k_pml4) return 0;
+    __asm__ volatile ("pushfq; popq %0; cli" : "=r"(fl) : : "memory");
+    if ((pml4[0] & PG_PRESENT) && pmm_e_ram(PG_ADDR(pml4[0]))) {
+        pdpt = TAB(pml4[0]);
+        for (i3 = 0; i3 < 4; i3++) {
+            uint64_t *pd;
+
+            if (!(pdpt[i3] & PG_PRESENT) || !pmm_e_ram(PG_ADDR(pdpt[i3]))) continue;
+            pd = TAB(pdpt[i3]);
+            for (i2 = 0; i2 < VOCI; i2++) {
+                uint64_t *pt;
+
+                if (i3 == 0 && i2 < FASCIA_VOCI) continue;      /* the kernel's band */
+                if (!(pd[i2] & PG_PRESENT) || (pd[i2] & PG_HUGE)) continue;
+                if (!pmm_e_ram(PG_ADDR(pd[i2]))) continue;
+                pt = TAB(pd[i2]);
+                for (i1 = 0; i1 < VOCI; i1++)
+                    tratto_pagina(&g, (i3 << 30) | (i2 << 21) | (i1 << 12), tratto_tipo(pt[i1]));
+            }
+        }
+    }
+    tratto_pagina(&g, 0, 0);
+    if (fl & 0x200u) __asm__ volatile ("sti" : : : "memory");
+    return g.n;
+}
+
 void paging_conta_utente(PDE *pml4, uint32_t *presenti, uint32_t *su_disco)
 {
     uint32_t i4, i3, i2, i1, n = 0, s = 0;

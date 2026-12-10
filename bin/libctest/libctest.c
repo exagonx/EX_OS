@@ -783,7 +783,7 @@ static void prova_terzi(void)
     {
         const char *nome = qui("/reale.tmp");
         char        a[320], b[320], c[340];
-        int         fd = open(nome, O_WRONLY | O_CREAT | O_TRUNC);
+        int         fd = open(nome, O_WRONLY | O_CREAT | O_TRUNC, 0644);
 
         if (fd >= 0) close(fd);
 
@@ -1189,7 +1189,7 @@ static void prova_directory(void)
     {
         /* Stessa ragione: un file che ci mettiamo noi. */
         const char *tmp = qui("/opendir.tmp");
-        int fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC);
+        int fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC, 0644);
         if (fd >= 0) close(fd);
         esito("opendir su un file fallisce", opendir(tmp) == NULL);
         unlink(tmp);
@@ -1525,7 +1525,7 @@ static void prova_temporanei(void)
          * sul floppy e non su un sistema installato su ext2, e la prova
          * falliva li' per il motivo sbagliato. */
         const char *tmp = qui("/isatty.tmp");
-        int f2 = open(tmp, O_WRONLY | O_CREAT | O_TRUNC);
+        int f2 = open(tmp, O_WRONLY | O_CREAT | O_TRUNC, 0644);
         esito("isatty su un file no", f2 >= 0 && isatty(f2) == 0);
         if (f2 >= 0) close(f2);
         unlink(tmp);
@@ -2012,7 +2012,7 @@ static void prova_dup(void)
 
     unlink(nome);
 
-    a = open(nome, O_RDWR | O_CREAT | O_TRUNC);
+    a = open(nome, O_RDWR | O_CREAT | O_TRUNC, 0644);
     esito("apre il file di prova", a >= 0);
     if (a < 0) return;
 
@@ -2382,7 +2382,8 @@ static void prova_interruzione(void)
      * la prova si pianterebbe invece di fallire — ed e' il motivo per cui il
      * figlio e' `cat` su una pipe muta e non un ciclo infinito. */
     esito("waitpid lo raccoglie", waitpid(pid, &stato, 0) == pid);
-    esito("ed e' uscito con 130 (128 + 2, come un Ctrl+C)", stato == 130);
+    /* (D44) the status as Unix: killed by SIGINT, not an exit */
+    esito("ed e' morto di SIGINT (WIFSIGNALED, WTERMSIG 2)", WIFSIGNALED(stato) && WTERMSIG(stato) == 2);
 
     close(p[0]);
     close(p[1]);
@@ -2593,7 +2594,7 @@ static void prova_pty(void)
             write(fd[0], "\003", 1);
 
             esito("Ctrl+C la interrompe", waitpid(pid, &stato, 0) == pid);
-            esito("ed e' uscita con 130", stato == 130);
+            esito("ed e' morta di SIGINT (WTERMSIG 2)", WIFSIGNALED(stato) && WTERMSIG(stato) == 2);
         }
     }
 

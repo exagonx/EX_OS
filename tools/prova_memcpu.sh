@@ -45,5 +45,7 @@ no() { echo "  [NO] $1"; no=$((no+1)); }
 grep -aq "^MP FINE TUTTO" "$D/seriale.txt" && grep -aq "^MP CODICE 0" "$D/seriale.txt" \
     && si "dentro EX-OS: tutti i controlli" || no "dentro EX-OS: $(grep -a '^MP MALE' "$D/seriale.txt" | head -3 | tr '\n' ' ')"
 e=$(/sbin/e2fsck -fn "$IMG" 2>&1); [ $? = 0 ] && si "e2fsck -fn: pulito" || no "e2fsck: $(echo "$e" | tail -3 | tr '\n' ' ')"
-grep -aq "FAULT\|PANIC" "$D/seriale.txt" && no "FAULT o PANIC in $D/seriale.txt"
+# one fault is the test's: the child writing to a page made PROT_READ
+grep -a "FAULT\|PANIC" "$D/seriale.txt" | grep -avq "memcpu': page fault .*(protezione, scrittura" \
+    && no "FAULT o PANIC in $D/seriale.txt"
 echo "=== $ok riusciti, $no no ($BIT bit) ==="

@@ -28,11 +28,13 @@
 #include "kernel.h"
 #include "ext2.h"
 
-#define EXT2_IF_ABI         8u          /* 4: the journal hooks (kernel 0.265); 5: the mounts
+#define EXT2_IF_ABI         9u          /* 4: the journal hooks (kernel 0.265); 5: the mounts
                                            grow, the module's state hangs off each (0.343);
                                            6: tempi, the dates of a file (0.373);
                                            7: symlink and link (0.382);
-                                           8: mknod, a socket's name (0.384) */
+                                           8: mknod, a socket's name (0.384);
+                                           9: xattr, extended attributes; create and
+                                              mkdir with the permissions (0.388) */
 #define EXT2_BLOCCO_MAX     4096u   /* the largest block this driver accepts */
 
 /* --- the on-disk format, as both halves need it ----------------------------- */
@@ -220,10 +222,10 @@ typedef struct {
     int  (*monta)   (int mnt);
     void (*smonta)  (int mnt);
 
-    int  (*create)  (int mnt, const char *p, uint32_t uid, uint32_t gid);
+    int  (*create)  (int mnt, const char *p, uint32_t uid, uint32_t gid, uint32_t modo);
     int  (*chown)   (int mnt, const char *p, uint32_t uid, uint32_t gid);
     int  (*chmod)   (int mnt, const char *p, uint32_t modo);
-    int  (*mkdir)   (int mnt, const char *p, uint32_t uid, uint32_t gid);
+    int  (*mkdir)   (int mnt, const char *p, uint32_t uid, uint32_t gid, uint32_t modo);
     int  (*rmdir)   (int mnt, const char *p);
     int  (*unlink)  (int mnt, const char *p);
     int  (*rename)  (int mnt, const char *da, const char *a);
@@ -270,6 +272,12 @@ typedef struct {
      * socket only when stat() says S_IFSOCK. 0, -2 the name is taken, -1
      * otherwise (another type included). */
     int  (*mknod)  (int mnt, const char *p, uint32_t modo, uint32_t uid, uint32_t gid);
+    /* (ABI 9, kernel 0.388) extended attributes: set indice.nome to
+     * val[0..lung) or, val NULL, take it away; modo XATTR_CREATE 1,
+     * XATTR_REPLACE 2. 0 or -errno (ENODATA, EEXIST, ENOSPC, EIO). The
+     * format: ext2_xattr.h. */
+    int  (*xattr)  (int mnt, const char *p, uint32_t indice, const char *nome,
+                    const void *val, uint32_t lung, int modo);
 } Ext2Ops;
 #define EXT2_TEMPI_A 1u
 #define EXT2_TEMPI_M 2u

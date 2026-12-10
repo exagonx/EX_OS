@@ -53,9 +53,12 @@ costruisci() {
     lib_pc "$B/pc" pangocairo 1.58.3 "-I$I/pango-1.0 -I$I/harfbuzz -I$I/cairo -I$I/glib-2.0" "-L$L -lpangocairo-1.0 -lpango-1.0 -lcairo -lgobject-2.0 -lglib-2.0"
     lib_pc "$B/pc" gdk-pixbuf-2.0 2.44.8 "-I$I/gdk-pixbuf-2.0 -I$I/glib-2.0" "-L$L -lgdk_pixbuf-2.0 -lgobject-2.0 -lglib-2.0"
     lib_meson_cross_oggi "$B/pc"
+    # Gegl-0.4.gir for GIMP, when GI is there
+    lib_gi "$B/pc"
+    local gir=false; [ "$GI" = enabled ] && gir=true
     meson setup "$B/obj" "$SRC" --cross-file "$B/exos.meson" --prefix=/exos --libdir=lib \
         --buildtype=release -Db_ndebug=true --wrap-mode=nodownload -Ddefault_library=shared \
-        -Ddocs=false -Dgtk-doc=false -Dgi-docgen=disabled -Dworkshop=false -Dintrospection=false \
+        -Ddocs=false -Dgtk-doc=false -Dgi-docgen=disabled -Dworkshop=false -Dintrospection=$gir \
         -Dvapigen=disabled -Dparallel-tests=false -Doperation-test=false \
         -Dgdk-pixbuf=enabled -Dlcms=enabled -Dlibtiff=enabled -Dcairo=enabled -Dpango=enabled \
         -Dpangocairo=enabled -Dgexiv2=disabled -Dgraphviz=disabled -Djasper=disabled \
@@ -67,6 +70,7 @@ costruisci() {
     ninja -C "$B/obj" -j4 > "$B/costruisci.log" 2>&1 || { grep -m10 -B2 -A5 'rror' "$B/costruisci.log"; exit 1; }
     rm -rf "$DEST"; mkdir -p "$DEST/include" "$DEST/lib"
     DESTDIR="$OUT" meson install -C "$B/obj" --no-rebuild > "$B/installa.log" 2>&1 || { tail -20 "$B/installa.log"; exit 1; }
+    lib_gi_installa Gegl-0.4
     rm -rf "$DEST/lib/pkgconfig"
     local base="-lbabl-0.1 -ljson-glib-1.0 -lgio-2.0 -lgmodule-2.0 -lgobject-2.0 -lglib-2.0 -lintl -lm"
     lib_condivisa_sua gegl-0.4 0 "$base"

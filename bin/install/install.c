@@ -220,7 +220,7 @@ static int copia(const char *da, const char *a)
         return fs;
     }
 
-    fd = open(a, O_WRONLY | O_CREAT | O_TRUNC);
+    fd = open(a, O_WRONLY | O_CREAT | O_TRUNC, 0644);
     if (fd < 0) {
         close(fs);
         printf("  ! %s: %s\n", a, strerror(errno));
@@ -1168,7 +1168,7 @@ static int installa_driver(const char *punto)
     console_setfg((unsigned)getpid());
 
     if (stato != 0) {
-        printf("  ! la scelta dei driver e' finita con %d\n", stato);
+        printf("  ! la scelta dei driver e' finita con %d\n", WIFEXITED(stato) ? WEXITSTATUS(stato) : 128 + WTERMSIG(stato));
         return -1;
     }
     return 0;
@@ -1826,7 +1826,7 @@ static int installa_strumenti(int argc, char **argv)
         return 1;
     }
     console_setfg((unsigned)getpid());
-    return stato;
+    return WIFEXITED(stato) ? WEXITSTATUS(stato) : 128 + WTERMSIG(stato);   /* D44 */
 }
 
 int main(int argc, char **argv)
@@ -1904,7 +1904,7 @@ int main(int argc, char **argv)
                 console_setfg((unsigned int)pid);
                 waitpid(pid, &stato, 0);
                 console_setfg((unsigned int)getpid());
-                return stato;
+                return WIFEXITED(stato) ? WEXITSTATUS(stato) : 128 + WTERMSIG(stato);
             }
             /* Non e' partito: non e' un motivo per non installare. Si va
              * avanti con questa versione, che funziona. */

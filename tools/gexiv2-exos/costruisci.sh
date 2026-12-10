@@ -32,13 +32,17 @@ costruisci() {
     lib_pc "$B/pc" gio-2.0 2.90.2 "-I$I/glib-2.0" "-L$L -lgio-2.0 -lgobject-2.0 -lglib-2.0 -lintl"
     lib_pc "$B/pc" exiv2 0.28.9 "-I$I" "-L$L -lexiv2"
     lib_meson_cross_oggi "$B/pc"
+    # GExiv2-0.10.gir for GIMP, when GI is there
+    lib_gi "$B/pc"
+    local gir=false; [ "$GI" = enabled ] && gir=true
     meson setup "$B/obj" "$SRC" --cross-file "$B/exos.meson" --prefix=/exos --libdir=lib \
-        --buildtype=release -Db_ndebug=true --wrap-mode=nodownload -Ddefault_library=static \
-        -Dtests=false -Dgtk_doc=false -Dintrospection=false -Dvapi=false -Dtools=true -Dpython3=false \
+        --buildtype=release -Db_ndebug=true --wrap-mode=nodownload -Ddefault_library=shared \
+        -Dtests=false -Dgtk_doc=false -Dintrospection=$gir -Dvapi=false -Dtools=true -Dpython3=false \
         > "$B/configura.log" 2>&1 || { tail -30 "$B/configura.log"; exit 1; }
     ninja -C "$B/obj" -j4 > "$B/costruisci.log" 2>&1 || { grep -m10 -B2 -A5 'rror' "$B/costruisci.log"; exit 1; }
     rm -rf "$DEST"; mkdir -p "$DEST/include" "$DEST/lib"
     DESTDIR="$OUT" meson install -C "$B/obj" --no-rebuild > "$B/installa.log" 2>&1 || { tail -20 "$B/installa.log"; exit 1; }
+    lib_gi_installa GExiv2-0.10
     rm -rf "$DEST/lib/pkgconfig"
     if ls "$DEST"/lib/libgexiv2.a > /dev/null 2>&1; then
         lib_condivisa gexiv2 2 "-lexiv2 -lgio-2.0 -lgobject-2.0 -lglib-2.0 -lintl -lstdc++ -lgcc_s -lm"

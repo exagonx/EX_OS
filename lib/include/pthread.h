@@ -52,12 +52,8 @@ typedef unsigned long pthread_t;
 #define PTHREAD_SCOPE_PROCESS    1
 #define PTHREAD_STACK_MIN        16384
 
-typedef struct {
-    int     staccato;
-    size_t  pila;           /* misura chiesta (vedi sopra: la sceglie il kernel) */
-    void   *pila_base;      /* riempiti da pthread_getattr_np */
-    size_t  pila_misura;
-} pthread_attr_t;
+/* pthread_attr_t: in libc.h since 0.388 (struct sigevent needs it), the
+ * same anonymous struct, so C++ names it the same way */
 
 /* struct sched_param e SCHED_*: stanno in <sched.h>, che POSIX vuole incluso
  * da <pthread.h>. */

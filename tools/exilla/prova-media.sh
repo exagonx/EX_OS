@@ -16,6 +16,7 @@
 # or to 90% of a shorter file, and, for a video, frames were decoded.
 #     FILE="av1.mp4" ATTESA_FILE=30 ...   only some files, seconds for each
 #     MOZ_LOG=FFmpegVideo:4,MediaDecoder:4 ...   Firefox's logs, on the serial line
+#     MEDIA_AMBIENTE="LD_DEBUG=statistics" ...   more variables for Firefox
 # Run after tools/exilla/prova-gecko.sh, which makes the package.
 # QEMU_PIU="-smp 2" adds QEMU options: 2 processors, as on the laptop (the
 # threads of Firefox run together from kernel 0.321).
@@ -36,6 +37,7 @@ rm -rf "${S:?}"; mkdir -p "$S/profilo" "$S/casa" "$S/font" "$S/m"
 cp -a "$P" "$S/firefox"; cp exwin/font/*.ttf "$S/font/"
 mkdir -p "$S/firefox/defaults/pref"; cp tools/exilla/exos-media.js "$S/firefox/defaults/pref/"
 UNO=(); [ "${UN_PROCESSO:-}" = 1 ] && UNO=("export MOZ_FORCE_DISABLE_E10S=1@1")
+for v in ${MEDIA_AMBIENTE:-}; do UNO+=("export $v@1"); done
 FILE="${FILE:-sound.ogg small-shot.flac small-shot.mp3 small-shot.m4a bipbop_short_vp8.webm vp9cake.webm av1.mp4 gizmo.mp4}"
 for f in $FILE; do cp "firefox-main/dom/media/test/$f" "$S/m/"; done
 # the system's FFmpeg (tools/ffmpeg-exos, shared since 3 November 2026):

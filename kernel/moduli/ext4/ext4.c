@@ -13,6 +13,11 @@
  * the kernel is the one it was built for, and what it can write.
  *
  *     EXT4MOD_VERSIONE 0.004 (+0.001 a ogni modifica)
+ *     0.014: extended attributes (scrittura.c, ext2_xattr): the block of
+ *            i_file_acl as Linux writes it, sorted, a shared one copied;
+ *            create and mkdir take the permissions (the program's mode
+ *            less its umask: they were always 0644 and 0755);
+ *            the kernel's interface is ABI 9 (kernel 0.388, D29).
  *     0.013: mknod - a unix socket's name (or a fifo) with its own type,
  *            the kernel's interface is ABI 8 (kernel 0.384: an orphan
  *            single-instance socket kept ExOffice from starting again).
@@ -51,7 +56,7 @@
 
 #include "ext4.h"
 
-#define EXT4MOD_VERSIONE "0.013"
+#define EXT4MOD_VERSIONE "0.014"
 
 const ModuloKernel    *MK = NULL;
 const Ext2Interfaccia *K  = NULL;
@@ -148,8 +153,8 @@ static void chiudi(int mnt)
         return r_;                                                  \
     } while (0)
 
-static int op_create(int mnt, const char *p, uint32_t uid, uint32_t gid)
-{ OPERAZIONE(mnt, ext2_create(mnt, p, uid, gid)); }
+static int op_create(int mnt, const char *p, uint32_t uid, uint32_t gid, uint32_t modo)
+{ OPERAZIONE(mnt, ext2_create(mnt, p, uid, gid, modo)); }
 
 static int op_chown(int mnt, const char *p, uint32_t uid, uint32_t gid)
 { OPERAZIONE(mnt, ext2_chown(mnt, p, uid, gid)); }
@@ -160,8 +165,8 @@ static int op_chmod(int mnt, const char *p, uint32_t modo)
 static int op_tempi(int mnt, const char *p, uint32_t a, uint32_t m, uint32_t quali)
 { OPERAZIONE(mnt, ext2_tempi(mnt, p, a, m, quali)); }
 
-static int op_mkdir(int mnt, const char *p, uint32_t uid, uint32_t gid)
-{ OPERAZIONE(mnt, ext2_mkdir(mnt, p, uid, gid)); }
+static int op_mkdir(int mnt, const char *p, uint32_t uid, uint32_t gid, uint32_t modo)
+{ OPERAZIONE(mnt, ext2_mkdir(mnt, p, uid, gid, modo)); }
 
 static int op_rmdir(int mnt, const char *p)
 { OPERAZIONE(mnt, ext2_rmdir(mnt, p)); }
@@ -183,6 +188,10 @@ static int op_link(int mnt, const char *esistente, const char *nuovo)
 
 static int op_mknod(int mnt, const char *p, uint32_t modo, uint32_t uid, uint32_t gid)
 { OPERAZIONE(mnt, ext2_mknod(mnt, p, modo, uid, gid)); }
+
+static int op_xattr(int mnt, const char *p, uint32_t indice, const char *nome,
+                    const void *val, uint32_t lung, int modo)
+{ OPERAZIONE(mnt, ext2_xattr(mnt, p, indice, nome, val, lung, modo)); }
 
 /* write(): the transaction stays open for the next one - committed at the
  * file's close, when half full, after 5 seconds (giornale_fine).
@@ -247,6 +256,7 @@ static const Ext2Ops g_ops = {
     op_symlink,
     op_link,
     op_mknod,
+    op_xattr,
 };
 
 /* =============================================================================

@@ -1,6 +1,6 @@
 --- a/widget/exos/ExosSistema.cpp
 +++ b/widget/exos/ExosSistema.cpp
-@@ -0,0 +1,441 @@
+@@ -0,0 +1,490 @@
 +/* This Source Code Form is subject to the terms of the Mozilla Public
 + * License, v. 2.0. If a copy of the MPL was not distributed with this
 + * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
@@ -128,12 +128,61 @@
 +  return nullptr;
 +}
 +
-+// The name the menu gives a program (/exwin/lib/applicazioni.txt:
-+// "Group/Name | /path | icon"), or its file name.
++// The name the menu gives a program, or its file name. The menu is
++// /exwin/lib/applicazioni.cfg since voce 140 (tags: <program>,
++// <programname=...>, <programpath=...>, &lt; &gt; &amp; in the values);
++// an older system has applicazioni.txt ("Group/Name | /path | icon").
++// ! UNTIL 9 DECEMBER 2026 ONLY THE .txt: it had been gone for weeks and
++// every program was called by its file name ("immagini").
++static void Valore(const char* aDa, const char* aA, nsACString& aOut) {
++  aOut.Truncate();
++  while (aDa < aA) {
++    if (!strncmp(aDa, "&lt;", 4)) { aOut.Append('<'); aDa += 4; }
++    else if (!strncmp(aDa, "&gt;", 4)) { aOut.Append('>'); aDa += 4; }
++    else if (!strncmp(aDa, "&amp;", 5)) { aOut.Append('&'); aDa += 5; }
++    else aOut.Append(*aDa++);
++  }
++}
++
++static bool NomeDalCfg(const nsACString& aProg, nsACString& aNome) {
++  FILE* f = fopen("/exwin/lib/applicazioni.cfg", "r");
++  if (!f) f = fopen("/cdrom/exwin/lib/applicazioni.cfg", "r");
++  if (!f) return false;
++  nsAutoCString testo;
++  char pezzo[4096];
++  size_t n;
++  while ((n = fread(pezzo, 1, sizeof(pezzo), f)) > 0) testo.Append(pezzo, n);
++  fclose(f);
++  // tag by tag: a name and a path inside one <program>...</program>
++  nsAutoCString nome, via;
++  const char* p = testo.get();
++  const char* fine = p + testo.Length();
++  while ((p = strchr(p, '<')) != nullptr) {
++    const char* q = strchr(p, '>');
++    if (!q) break;
++    const char* t = p + 1;
++    while (t < q && (*t == ' ' || *t == '\t')) t++;
++    if (!strncmp(t, "programname=", 12)) {
++      Valore(t + 12, q, nome);
++    } else if (!strncmp(t, "programpath=", 12)) {
++      Valore(t + 12, q, via);
++    } else if (!strncmp(t, "program", 7) && (t[7] == '>' || t[7] == ' ')) {
++      nome.Truncate(); via.Truncate();
++    } else if (!strncmp(t, "/program", 8) && (t[8] == '>' || t[8] == ' ')) {
++      if (!nome.IsEmpty() && via.Equals(aProg)) { aNome = nome; return true; }
++      nome.Truncate(); via.Truncate();
++    }
++    p = q + 1;
++    if (p >= fine) break;
++  }
++  return false;
++}
++
 +void NomeDelProgramma(const nsACString& aProg, nsAString& aNome) {
 +  nsAutoCString nome;
-+  FILE* f = fopen("/exwin/lib/applicazioni.txt", "r");
-+  if (!f) f = fopen("/cdrom/exwin/lib/applicazioni.txt", "r");
++  FILE* f = NomeDalCfg(aProg, nome) ? nullptr
++                                    : fopen("/exwin/lib/applicazioni.txt", "r");
++  if (!f && nome.IsEmpty()) f = fopen("/cdrom/exwin/lib/applicazioni.txt", "r");
 +  if (f) {
 +    char riga[512];
 +    while (fgets(riga, sizeof(riga), f)) {

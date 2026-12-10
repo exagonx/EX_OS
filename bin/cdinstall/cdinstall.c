@@ -548,7 +548,7 @@ static int lancia(const char *perc, char *const *v)
     console_setfg((unsigned int)pid);
     waitpid(pid, &stato, 0);
     console_setfg((unsigned int)getpid());
-    return stato;
+    return WIFEXITED(stato) ? WEXITSTATUS(stato) : 128 + WTERMSIG(stato);   /* D44 */
 }
 
 static const char *trova_prog(const char *a, const char *b)

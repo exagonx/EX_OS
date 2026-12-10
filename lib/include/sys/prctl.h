@@ -18,6 +18,11 @@
 
 #define PR_SET_NAME 15
 #define PR_GET_NAME 16
+/* (D42) seccomp: kernel/syscall/seccomp.c, through SYS_SECCOMP */
+#define PR_GET_SECCOMP       21
+#define PR_SET_SECCOMP       22
+#define PR_SET_NO_NEW_PRIVS  38
+#define PR_GET_NO_NEW_PRIVS  39
 
 #ifdef __cplusplus
 extern "C" {

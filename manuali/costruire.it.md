@@ -142,7 +142,8 @@ Lo script `install_crosscompiler.sh` installa automaticamente:
 
 ```bash
 make ambiente-stato  # Cosa serve per costruire, cosa manca, il comando che lo fa
-make all          # Compila tutto + crea dist/floppy.img
+make all          # Compila tutto + crea dist/floppy.img (2,88 MB)
+make floppy-serie # Lo stesso su una serie di dischetti da 1,44: dist/floppy-1.img, -2...
 make run          # Avvia con QEMU (32MB RAM)
 make iso          # CD degli strumenti (as, ld, header, doc)
 make run-iso      # QEMU con il CD montato su /cdrom
@@ -187,9 +188,17 @@ Tre modi, stesso motore:
 
 ```bash
 # da WSL
-./tools/write_floppy.sh              # dist/floppy.img su A:
+./tools/write_floppy.sh              # dist/floppy-1.img, -2... su A:, uno dopo l'altro
 ./tools/write_floppy.sh -d B: -y
 ```
+
+Dal 10 dicembre 2026 `dist/floppy.img` a 32 bit e' da 2,88 MB (kernel e
+sistema di base non stanno piu' in 1,44 MB), per il CD, la chiavetta e il
+disco. Un lettore vero da 1,44 MB vuole la serie: si parte dal dischetto 1,
+il caricatore chiede il successivo e rifiuta un dischetto di un'altra
+costruzione (Esc parte senza il sistema di base). Gli script di PowerShell e
+cmd scrivono il dischetto 1; per gli altri si da' `dist\floppy-2.img` e cosi'
+via.
 
 ```powershell
 # da PowerShell

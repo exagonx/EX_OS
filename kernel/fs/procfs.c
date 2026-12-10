@@ -46,6 +46,9 @@
 #include "ext2.h"
 #include "blk.h"
 #include "isr.h"
+#include "zone.h"
+#include "paging.h"
+#include "kmalloc.h"
 
 /* In vfs.c: a mount slot, with the lock the caller has */
 const VfsMount *vfs_mount_nl_di(int i);
@@ -100,7 +103,7 @@ static void voce(Usc *u, const char *a, uint64_t v, const char *b)
 enum {
     Q_RADICE, Q_MEMINFO, Q_CPUINFO, Q_STAT, Q_UPTIME, Q_MOUNTS, Q_VERSION, Q_DISCO,
     Q_INTERRUPTS, Q_PILE, Q_LOADAVG,
-    Q_PID, Q_P_STAT, Q_P_STATUS, Q_P_CMDLINE, Q_P_EXE, Q_P_CWD, Q_P_LIMITS,
+    Q_PID, Q_P_STAT, Q_P_STATUS, Q_P_CMDLINE, Q_P_EXE, Q_P_CWD, Q_P_LIMITS, Q_P_MAPS,
     Q_P_FD, Q_P_FD_N, Q_P_TASK, Q_T, Q_T_STAT, Q_T_STATUS, Q_T_SYSCALL, Q_T_WCHAN
 };
 
@@ -123,7 +126,7 @@ static const struct { const char *nome; int cosa; } g_cima[] = {
 
 static const struct { const char *nome; int cosa; } g_pid[] = {
     { "stat", Q_P_STAT }, { "status", Q_P_STATUS }, { "cmdline", Q_P_CMDLINE },
-    { "exe", Q_P_EXE }, { "cwd", Q_P_CWD }, { "limits", Q_P_LIMITS },
+    { "exe", Q_P_EXE }, { "cwd", Q_P_CWD }, { "limits", Q_P_LIMITS }, { "maps", Q_P_MAPS },
     { "fd", Q_P_FD }, { "task", Q_P_TASK },
 };
 #define N_PID   (sizeof(g_pid) / sizeof(g_pid[0]))
@@ -522,12 +525,29 @@ static uint64_t tempo(const Process *p, int gruppo)
     uint32_t i;
 
     if (!gruppo) return p->ticks_total;
+    t = p->ticks_fili_finiti;           /* the threads that ended (0.388) */
     for (i = 0; i < g_proc_posti; i++) {
         const Process *q = PROC_POSTO(i);
 
-        if (q->state != PROC_UNUSED && q->tgid == p->pid) t += q->ticks_total;
+        if (q->state == PROC_UNUSED || q->tgid != p->pid) continue;
+        if (q->pid != p->pid && q->state == PROC_ZOMBIE) continue;    /* in t already */
+        t += q->ticks_total;
     }
     return t;
+}
+
+/* (D47) tty_nr as Linux encodes it: pts/N when fd 0 is a pty's slave end
+ * (major 136), else tty1 for console 0, tty2 for console 1... (major 4,
+ * Linux's first VT is tty1): every process here has a console. getutxent
+ * names a session's line from it. */
+static uint32_t tty_di(const Process *p)
+{
+    if (fd_aperto(p, 0) && FDV(p, 0).type == FD_PTY_S) {
+        uint32_t n = (uint32_t)FDV(p, 0).inode;
+
+        return (n & 0xFFu) | (136u << 8) | ((n & ~0xFFu) << 12);
+    }
+    return (4u << 8) | ((p->console + 1u) & 0xFFu);
 }
 
 /* The 52 fields of proc(5). ! THE ORDER IS THE FORMAT: what EX-OS does not keep
@@ -543,7 +563,8 @@ static void f_p_stat(Usc *u, const Process *p, int gruppo)
     metti(u, stato_lettera(p));
     voce(u, " ", p->ppid, " ");
     voce(u, "", p->tgid, " ");
-    voce(u, "", p->tgid, " 0 -1 0 0 0 0 0 ");      /* session .. cmajflt */
+    voce(u, "", p->tgid, " ");                     /* session */
+    voce(u, "", tty_di(p), " -1 0 0 0 0 0 ");       /* tty_nr (D47) tpgid .. cmajflt */
     voce(u, "", tempo(p, gruppo), " 0 0 0 ");       /* utime stime cutime cstime */
     {   /* priority nice (0.377): 20 + nice as Linux, nice -20 .. 19 */
         int n = p->priority == PRIO_IDLE ? 19 : p->priority == PRIO_LOW ? 10 :
@@ -562,7 +583,20 @@ static void f_p_stat(Usc *u, const Process *p, int gruppo)
         voce(u, "", p->created_tick, " 0 ");
         voce(u, "", ram, "");
     }
-    for (k = 25; k <= 38; k++) testo(u, " 0");
+    {   /* rsslim, then startcode endcode startstack (0.388, D29: HotSpot
+         * looks for the main thread's stack from startstack, where argc is) */
+        Process *c = proc_spazio_capo((Process *)p);
+        uint32_t cod_da = 0, cod_a = 0, pila = 0;
+
+        if (!c) c = (Process *)p;
+        if (c->n_vma) { cod_da = c->vma[0].vstart; cod_a = c->vma[0].vend; }
+        if (c->user_stack_top) pila = c->user_stack_top - 4u * (uint32_t)sizeof(uintptr_t);
+        voce(u, " ", 0, "");
+        voce(u, " ", cod_da, "");
+        voce(u, " ", cod_a, "");
+        voce(u, " ", pila, "");
+    }
+    for (k = 29; k <= 38; k++) testo(u, " 0");
     voce(u, " ", p->cpu, "");                       /* processor (0.319) */
     for (k = 40; k <= 52; k++) testo(u, " 0");
     metti(u, '\n');
@@ -628,6 +662,149 @@ static void esa(Usc *u, uint64_t v)
     testo(u, "0x");
     do { b[n++] = "0123456789abcdef"[v & 15u]; v >>= 4; } while (v);
     while (n > 0) metti(u, b[--n]);
+}
+
+/* =============================================================================
+ * /proc/PID/maps (0.388, D29): HotSpot finds the main thread's stack in it,
+ * NMT and the crash reports list it. The program's segments and the file
+ * zones whole (pages not touched yet too), then what the page table holds
+ * outside them: anonymous mmaps, [heap], [stack], the threads' stacks.
+ * dev is 00:00, the inode the file's identity; the program has its path,
+ * a zone none (the kernel keeps no name for a descriptor's file, as in
+ * /proc/PID/fd). Every page is executable: x86 without NX.
+ * ============================================================================= */
+typedef struct { uint32_t da, a, tipo, off, ino; const char *nome; } MapsVoce;
+typedef struct { MapsVoce *v; uint32_t n, posti; } MapsLista;
+
+static int maps_metti(MapsLista *l, MapsVoce x)
+{
+    if (l->n == l->posti) {
+        uint32_t  posti = l->posti ? l->posti * 2u : 32u;
+        MapsVoce *nv = (MapsVoce *)kmalloc(posti * sizeof(MapsVoce));
+        uint32_t  i;
+
+        if (!nv) return -1;
+        for (i = 0; i < l->n; i++) nv[i] = l->v[i];
+        if (l->v) kfree(l->v);
+        l->v = nv; l->posti = posti;
+    }
+    l->v[l->n++] = x;
+    return 0;
+}
+
+static void maps_ordina(MapsLista *l)
+{
+    uint32_t i, j;
+
+    for (i = 1; i < l->n; i++) {
+        MapsVoce x = l->v[i];
+
+        for (j = i; j > 0 && l->v[j - 1].da > x.da; j--) l->v[j] = l->v[j - 1];
+        l->v[j] = x;
+    }
+}
+
+static void esa8(Usc *u, uint32_t v)
+{
+    int k;
+
+    for (k = 28; k >= 0; k -= 4) metti(u, "0123456789abcdef"[(v >> k) & 15u]);
+}
+
+/* an anonymous piece, cut where the heap and the stack begin and end */
+static int maps_anonimo(MapsLista *l, uint32_t da, uint32_t a, uint32_t tipo, const Process *c)
+{
+    uint32_t tagli[4] = { c->heap_start, c->heap_end, c->user_stack_base, c->user_stack_top };
+
+    while (da < a) {
+        uint32_t fine = a, k;
+        MapsVoce x;
+
+        for (k = 0; k < 4; k++) if (tagli[k] > da && tagli[k] < fine) fine = tagli[k];
+        x.da = da; x.a = fine; x.tipo = tipo; x.off = 0; x.ino = 0; x.nome = 0;
+        if (da >= c->heap_start && da < c->heap_end) x.nome = "[heap]";
+        else if (da >= c->user_stack_base && da < c->user_stack_top) x.nome = "[stack]";
+        if (maps_metti(l, x) < 0) return -1;
+        da = fine;
+    }
+    return 0;
+}
+
+static void f_p_maps(Usc *u, Process *p)
+{
+    Process   *c = proc_spazio_capo(p);
+    MapsLista  l = { 0, 0, 0 }, coperti;
+    PagTratto *t = 0;
+    uint32_t   nt = 0, posti = 0, i, k;
+
+    if (!c) c = p;
+    if (p->state == PROC_ZOMBIE || p->state == PROC_UNUSED || !p->page_directory) return;
+    /* the runs: counted, then read with room (again if they grew meanwhile) */
+    for (;;) {
+        nt = paging_tratti_utente(p->page_directory, t, posti);
+        if (nt <= posti) break;
+        if (t) kfree(t);
+        posti = nt + 16u;
+        t = (PagTratto *)kmalloc(posti * sizeof(PagTratto));
+        if (!t) return;
+    }
+    for (k = 0; k < c->n_vma; k++) {
+        MapsVoce x;
+
+        x.da = c->vma[k].vstart; x.a = c->vma[k].vend; x.off = c->vma[k].file_off;
+        x.tipo = 1u | ((c->vma[k].pg_flags & (PG_WRITABLE | PG_COW)) ? PAG_TRATTO_W : 0u);
+        x.ino = 0; x.nome = c->name;
+        if (x.a > x.da && maps_metti(&l, x) < 0) goto fine;
+    }
+    for (k = 0; k < c->n_zone; k++) {
+        const ProcZona *z = &c->zone[k];
+        MapsVoce x;
+
+        x.da = z->vstart; x.a = z->vend; x.off = z->file_off;
+        x.tipo = 1u | ((z->pg_flags & (PG_WRITABLE | PG_COW)) ? PAG_TRATTO_W : 0u) |
+                 (z->fm ? PAG_TRATTO_S : 0u);
+        x.ino = z->chiave.ident; x.nome = 0;
+        if (x.a > x.da && maps_metti(&l, x) < 0) goto fine;
+    }
+    maps_ordina(&l);
+    coperti = l;            /* the whole ones, sorted; pieces go after them */
+    for (i = 0; i < nt; i++) {
+        uint32_t x = t[i].da;
+
+        for (k = 0; k < coperti.n && x < t[i].a; k++) {
+            const MapsVoce *v = &l.v[k];        /* l.v may move: read it each time */
+
+            if (v->a <= x) continue;
+            if (v->da >= t[i].a) break;
+            if (v->da > x && maps_anonimo(&l, x, v->da, t[i].tipo, c) < 0) goto fine;
+            x = v->a;
+        }
+        if (x < t[i].a && maps_anonimo(&l, x, t[i].a, t[i].tipo, c) < 0) goto fine;
+    }
+    maps_ordina(&l);
+    for (i = 0; i < l.n; i++) {
+        const MapsVoce *v = &l.v[i];
+        uint32_t        col, n;
+
+        esa8(u, v->da); metti(u, '-'); esa8(u, v->a); metti(u, ' ');
+        metti(u, 'r');
+        metti(u, (v->tipo & PAG_TRATTO_W) ? 'w' : '-');
+        metti(u, 'x');
+        metti(u, (v->tipo & PAG_TRATTO_S) ? 's' : 'p');
+        metti(u, ' '); esa8(u, v->off); testo(u, " 00:00 ");
+        num(u, v->ino);
+        if (v->nome) {
+            /* the name from column 73, as Linux pads it: 38 characters
+             * before the inode, then its digits */
+            for (col = 39, n = v->ino; n >= 10; n /= 10) col++;
+            do metti(u, ' '); while (++col < 73u);
+            testo(u, v->nome);
+        }
+        metti(u, '\n');
+    }
+fine:
+    if (l.v) kfree(l.v);
+    if (t) kfree(t);
 }
 
 static void f_t_syscall(Usc *u, const Process *t)
@@ -737,6 +914,7 @@ int procfs_read(const char *interno, void *buf, uint32_t size, uint32_t offset)
     case Q_P_EXE:     testo(&u, d.p->name); break;
     case Q_P_CWD:     testo(&u, d.p->cwd[0] ? d.p->cwd : "/"); break;
     case Q_P_LIMITS:  f_p_limits(&u, d.p); break;
+    case Q_P_MAPS:    f_p_maps(&u, d.p); break;
     case Q_P_FD_N:    voce(&u, "fd:", FDV(d.p, d.fd).type, ""); break;
     case Q_T_STAT:    f_p_stat(&u, d.t, 0); break;
     case Q_T_STATUS:  f_p_status(&u, d.t); break;

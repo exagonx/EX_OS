@@ -807,6 +807,9 @@ non trovato, 13 = permesso negato...). Vanno solo sulla porta seriale
 capire perche' un programma portato si ferma senza dire perche'.
 Dal kernel 0.383 anche i segnali che il programma raccoglie da se'
 (SIGSEGV, SIGABRT...): "TRACCIA pid nome SEGNALE n codice ip=... indirizzo=...".
+Dal 0.388 ip e' quello del guasto, e se cade in una libreria o in un file
+mappato segue "zona=INIZIO file+SPOSTAMENTO ino=N": il punto nel file, da
+cercare con addr2line sulla copia non spogliata della libreria.
 
 [exoffice ufficio libreoffice writer calc impress]
 ExOffice, l'ufficio: LibreOffice per EX-OS (un pacchetto a parte)
@@ -829,6 +832,52 @@ in /tmp e' rimasto OSL_PIPE_... come file normale. rm /tmp/OSL_PIPE_*
 lo toglie lui).
 !! NIENTE CURSORE, Calc fermo su "=s", File > Nuovo che non apre niente:
 wserver di prima della 0.028. netupdate -check -yes, poi esci e rientra.
+
+[exirc irc chat mirc dcc]
+exirc: il client IRC (Avvio > Internet), alla maniera di mIRC
+
+  exirc                    la finestra; i server con automatico=1 si
+                           collegano da soli
+  exirc ircs://host/canale un indirizzo (irc:// in chiaro, porta 6667;
+                           ircs:// con TLS, 6697): anche da un link
+
+  a sinistra    server, canali, conversazioni private: + testo nuovo,
+                * qualcuno parla, ! il tuo nick o una parola tua
+  in mezzo      il testo coi colori mIRC (grassetto, sottolineato, corsivo,
+                i 99 colori); trascinare sceglie e copia le righe, doppio
+                clic su un #canale entra, su un indirizzo apre il browser,
+                su un nick apre il privato
+  a destra      chi c'e' nel canale (@ operatore, + voce); tasto destro:
+                privato, whois, op, voice, kick, ban, ignora, CTCP, DCC
+  in basso      la riga dei comandi: /help li elenca tutti
+  Tab completa nick, canali e comandi; Su/Giu la storia; PgSu/PgGiu
+  scorrono; Ctrl+B/K/U/I/O grassetto, colore, sottolineato, corsivo,
+  normale; Alt+1..9 le finestre, Ctrl+Tab la prossima, Ctrl+W chiude
+
+  File > Elenco dei server   nick, nick di riserva, password del server,
+                SASL (utente e password), NickServ, i canali e i comandi
+                all'avvio, collegamento automatico; TLS con i certificati
+                del sistema: uno sconosciuto mostra la sua impronta e chiede
+                (la scelta resta in ~/.app/exhttp/fidati.txt, come il browser)
+  File > Opzioni   orario, registro (~/.exwin/irc/log/RETE/CANALE.log), righe
+                tenute, parole che accendono, DCC (cartella, porta,
+                accettare da solo), ricollegarsi dopo N secondi
+  Canale > Modi del canale   +t +n +i +m +s +p, chiave, limite, i ban
+
+  /alias nome testo   i propri comandi: $1 $2- $chan $nick $me; | separa
+  /ignore maschera, /notify nick (avvisa quando entra in rete)
+  /dcc send nick [file], /dcc chat nick, /dcc list, /dcc close N; i file
+                ricevuti in ~/scaricati
+  tutto in ~/.exwin/config/exirc.cfg (0600: ci sono le password)
+
+!! LA VOCE NELLA BARRA LAMPEGGIA quando qualcuno ti nomina o ti scrive in
+privato e la finestra e' dietro: wserver 0.031, exwin.so 0.045, pm 0.039.
+Con una versione prima non lampeggia (netupdate -check -yes, poi esci e
+rientra nella sessione grafica).
+!! Il DCC passa diritto fra le due macchine: dietro un router chi riceve
+deve poter essere raggiunto sulla porta (File > Opzioni); se e' chi
+manda a stare dietro un router, la sua offerta passiva (porta 0) exirc
+la accetta aprendo la porta lui.
 
 [risorse gestione-risorse taskmanager processi prestazioni]
 Gestione risorse: cosa sta facendo la macchina (Avvio > Strumenti)
@@ -1374,6 +1423,16 @@ IL DISCHETTO D'INSTALLAZIONE E LA CHIAVETTA A 32 BIT NON ARRIVANO ALLA
   /dev/ext4.mod (senza, install non scriveva sul disco nuovo). Rimedio:
   rifare l'immagine con make installa o make usb. Chi ha solo il lettore
   di dischetti da 1,44 MB installa dal CD o dalla chiavetta.
+IL DISCHETTO DI AVVIO A 32 BIT NON SI COSTRUISCE: make si ferma con
+  "non ci sta nel dischetto" (9 KB in piu' il 10 dicembre 2026: kernel e
+  sistema di base non stanno piu' in 1,44 MB). Da allora dist/floppy.img
+  e' da 2,88 MB (per CD, chiavetta e disco, col logo intero) e per i
+  lettori veri c'e' la serie dist/floppy-1.img, -2... da 1,44 MB (make
+  floppy-serie; tools/write_floppy.sh li scrive uno dopo l'altro). Si
+  parte dal primo: il caricatore chiede "Inserisci il dischetto 2 di 2",
+  rifiuta un dischetto di un'altra costruzione, Esc parte senza il
+  sistema di base. Un dischetto da 1,44 scritto con floppy.img (2,88 MB)
+  non parte: va scritta la serie.
 L'AVVIO SI FERMA SUL MONTAGGIO DEL CD (/cdrom = cd0 in [mount] di
   /boot/kernel.cfg) quando il lettore e' vuoto o non risponde: visto in
   VirtualBox col sistema installato e senza ISO inserita. Prima del kernel
@@ -2526,6 +2585,9 @@ le vogliono Qt e i programmi C++ collegati non statici.
 
   LD_LIBRARY_PATH=/mia/lib prog    cerca prima li'
   prog -version                    parte solo se trova le sue librerie
+  LD_DEBUG=libs prog               ogni nome cercato, ogni percorso provato
+  LD_DEBUG=statistics prog         per ogni libreria il tempo per mapparla,
+                                   rilocarla e avviarla (e la cpu usata)
 
 Dove le cerca, in ordine: LD_LIBRARY_PATH, il percorso scritto nel
 programma, /lib, /exos/lib, /exwin/lib, e le stesse sotto /cdrom.

@@ -903,6 +903,43 @@ fi
 # turn on a dedicated video driver. The netupdate running this check may be
 # the old one (it updates itself among the files, and the old process goes
 # on): then the cards were not looked at. 0.061 says NETUPDATE_SCHEDE=1.
+# ! EXIRC (voce 166, 9 December 2026): the IRC client in Avvio > Internet,
+# irc:// and ircs:// in tipi.txt. Its taskbar entry blinks on a highlight
+# with wserver 0.031, exwin.so 0.045 (ex_window_attention: exirc does not
+# start without it) and pm 0.039.
+if [ -f /bin/grep ] && [ -f /exwin/lib/exwin.so ]; then
+    if [ ! -f /exwin/bin/exirc ]; then
+        echo "  - Manca /exwin/bin/exirc (il client IRC, Avvio > Internet)."
+        echo "    netupdate -check -yes"
+    else
+        grep "ex_window_attention" /exwin/lib/exwin.so > /dev/null
+        if [ $? != 0 ]; then
+            echo "  - /exwin/lib/exwin.so e' di prima della 0.045: exirc non parte."
+            echo "    netupdate -check -yes"
+        fi
+        grep "exwin/bin/exirc" /exwin/lib/applicazioni.cfg > /dev/null
+        if [ $? != 0 ]; then
+            echo "  - exirc c'e' ma non e' nel menu Internet: il menu e' tuo"
+            echo "    (Impostazioni > Sistema > Applicazioni del menu): aggiungi"
+            echo "    /exwin/bin/exirc con l'icona /exwin/icon/baseapp/exirc_64.ico"
+        fi
+        if [ -f /exwin/bin/wserver ]; then
+            /exwin/bin/wserver -version | grep "0\.0[0-2][0-9]\|0\.030" > /dev/null
+            if [ $? = 0 ]; then
+                echo "  - wserver e' di prima della 0.031: la voce di exirc non lampeggia"
+                echo "    nella barra quando ti nominano. netupdate -check -yes, poi esci"
+                echo "    e rientra nella sessione grafica"
+            fi
+        fi
+        if [ -f /exwin/bin/pm ]; then
+            /exwin/bin/pm -version | grep "0\.0[0-2][0-9]\|0\.03[0-8]" > /dev/null
+            if [ $? = 0 ]; then
+                echo "  - pm e' di prima della 0.039: la barra non fa lampeggiare chi chiede"
+                echo "    attenzione (exirc). netupdate -check -yes, poi esci e rientra"
+            fi
+        fi
+    fi
+fi
 # ! GESTIONE RISORSE (voce 143, 6 December 2026): /exwin/bin/risorse in
 # Avvio > Strumenti, the clock's right button (orologio 0.004). Its numbers
 # come from kernel 0.385 (the memory of a process), ip.drv 0.030 (the bytes

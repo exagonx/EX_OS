@@ -217,5 +217,6 @@
         ex_file_icons_reload;
         ex_list_set_text;
         ex_list_truncate;
+        ex_window_attention;
     local: *;
 };

@@ -969,7 +969,7 @@ static void sessione(int id, const Config *cfg, int con_login)
 
         /* Il figlio se n'e' andato: la sessione e' finita. */
         if (waitpid(figlio, &stato, WNOHANG) == figlio) {
-            if (g_verboso) printf("telnetd: %s e' uscito (%d)\n", prog, (int)stato);
+            if (g_verboso) printf("telnetd: %s e' uscito (%d)\n", prog, WIFEXITED(stato) ? WEXITSTATUS(stato) : 128 + WTERMSIG(stato));
             break;
         }
 

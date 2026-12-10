@@ -147,13 +147,13 @@ int  ext2_read(int mnt, const char *percorso, void *buf,
  * tenuto in una variabile del modulo andrebbe impostato prima di ogni
  * chiamata, e la volta che qualcuno se ne dimenticasse il file nascerebbe di
  * root senza che nessuno lo dica. Un parametro non si puo' dimenticare. */
-int  ext2_create  (int mnt, const char *percorso, uint32_t uid, uint32_t gid);
+int  ext2_create  (int mnt, const char *percorso, uint32_t uid, uint32_t gid, uint32_t modo);
 /* Cambia il proprietario di un file che esiste gia'. Chi puo' farlo lo decide
  * la VFS, non questo file: qui si sa solo scrivere un inode. */
 int  ext2_chown   (int mnt, const char *percorso, uint32_t uid, uint32_t gid);
 /* Cambia i nove bit di permesso lasciando intatto il TIPO nei quattro alti. */
 int  ext2_chmod   (int mnt, const char *percorso, uint32_t modo);
-int  ext2_mkdir   (int mnt, const char *percorso, uint32_t uid, uint32_t gid);
+int  ext2_mkdir   (int mnt, const char *percorso, uint32_t uid, uint32_t gid, uint32_t modo);
 int  ext2_rmdir   (int mnt, const char *percorso);
 int  ext2_unlink  (int mnt, const char *percorso);
 /* Cambia il NOME di una voce senza spostare i dati. ! SOLO nella stessa
@@ -170,6 +170,11 @@ int  ext2_tempi   (int mnt, const char *percorso, uint32_t atime, uint32_t mtime
 int  ext2_symlink (int mnt, const char *percorso, const char *dest, uint32_t uid, uint32_t gid);
 int  ext2_link    (int mnt, const char *esistente, const char *nuovo);
 int  ext2_mknod   (int mnt, const char *percorso, uint32_t modo, uint32_t uid, uint32_t gid);
+/* extended attributes (0.388): read by the kernel, written by the module */
+int  ext2_xattr_leggi (int mnt, const char *percorso, uint32_t indice, const char *nome,
+                       uint32_t visibili, char *buf, uint32_t cap);
+int  ext2_xattr_scrivi(int mnt, const char *percorso, uint32_t indice, const char *nome,
+                       const void *val, uint32_t lung, int modo);
 int  ext2_sync    (int mnt);
 /* fsync (0.285): ext2_sync without the disk flush; returns the block
  * device for the caller to flush outside the VFS lock, -1 if none. */

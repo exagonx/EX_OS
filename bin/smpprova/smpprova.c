@@ -93,7 +93,7 @@ static unsigned int giro(const char *io, int n, unsigned int ms, unsigned int *m
         int stato = 0;
 
         waitpid(pid[k], &stato, 0);
-        if (stato < 0) stato = 0;
+        stato = WIFEXITED(stato) ? WEXITSTATUS(stato) : 0;   /* D44 */
         somma += (unsigned int)stato;
         if ((unsigned int)stato < *minimo) *minimo = (unsigned int)stato;
     }

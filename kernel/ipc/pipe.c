@@ -109,6 +109,11 @@ typedef struct {
      * (readers see the end of data once it is empty), spenta_let = nobody
      * reads any more (writers get EPIPE, what is in it is never read) */
     uint8_t   spenta_scr, spenta_let;
+    /* a named FIFO's pipe (0.388, D29): the file's identity (VfsStat.ident),
+     * 0 for pipe(); the opens of each side counted, so a reader waiting in
+     * open() wakes even if the writer came and went; who waits in open() */
+    uint32_t  fifo, gen_l, gen_s;
+    Attese    att_apertura;
     uint8_t   buf[PIPE_DIM];                /* ! last: pipe_crea clears up to it */
 } Pipe;
 
@@ -159,8 +164,11 @@ static void pipe_libera_se_orfana(Pipe *p)
         p->usata  = 0;
         p->testa  = 0;
         p->quanti = 0;
+        p->fifo   = 0;
         p->att_lettori.uno = p->att_scrittori.uno = 0;
         p->att_lettori.n   = p->att_scrittori.n   = 0;
+        p->att_apertura.uno = 0;
+        p->att_apertura.n   = 0;
     }
 }
 
@@ -199,6 +207,9 @@ int pipe_crea(void)
                 p->spenta_scr = p->spenta_let = 0;
                 p->att_lettori.uno = p->att_scrittori.uno = 0;
                 p->att_lettori.n   = p->att_scrittori.n   = 0;
+                p->fifo = p->gen_l = p->gen_s = 0;
+                p->att_apertura.uno = 0;
+                p->att_apertura.n   = 0;
                 interrupts_enable();
                 return h;
             }
@@ -241,6 +252,78 @@ int pipe_crea(void)
     klog(LOG_WARN, "PIPE: niente memoria per un'altra pipe (%u in tutto)",
          (unsigned)g_pipe_n);
     return -ENFILE;
+}
+
+/* =============================================================================
+ * A NAMED FIFO (0.388, D29: mkfifo, mknod S_IFIFO)
+ *
+ * Opening the node gives an end of ONE pipe shared by everybody who opens it,
+ * found by the file's identity; the pipe goes when the last end closes, and
+ * what was still in it with it, as on Linux. Read-only waits for a writer,
+ * write-only for a reader (O_NONBLOCK: a reader goes at once, a writer with
+ * no reader is ENXIO), read-write never waits. A signal cuts the wait: EINTR.
+ * ============================================================================= */
+int32_t pipe_fifo_apri(uint32_t ident, int modo, int nonblocca)
+{
+    Pipe    *p = NULL;
+    Process *cur;
+    uint32_t g;
+    int      h;
+
+    for (;;) {
+        interrupts_disable();
+        for (h = 0; h < (int)g_pipe_n; h++) {
+            Pipe *q = g_pipe_dir[h];
+
+            if (q->usata && q->fifo == ident) { p = q; break; }
+        }
+        if (p) break;
+        interrupts_enable();
+        h = pipe_crea();                        /* born with 1 + 1: none yet */
+        if (h < 0) return h;
+        interrupts_disable();
+        p = g_pipe_dir[h];
+        p->fifo = ident;
+        p->lettori = p->scrittori = 0;
+        break;
+    }
+    if (modo == PIPE_FIFO_W && p->lettori == 0 && nonblocca) {
+        pipe_libera_se_orfana(p);
+        interrupts_enable();
+        return -ENXIO;
+    }
+    if (modo != PIPE_FIFO_W) { p->lettori++;   p->gen_l++; }
+    if (modo != PIPE_FIFO_R) { p->scrittori++; p->gen_s++; }
+    attese_sveglia_locked(&p->att_apertura);
+    if (modo == PIPE_FIFO_RW || nonblocca) { interrupts_enable(); return h; }
+
+    g = modo == PIPE_FIFO_R ? p->gen_s : p->gen_l;
+    for (;;) {
+        if (modo == PIPE_FIFO_R ? (p->scrittori > 0 || p->gen_s != g)
+                                : (p->lettori > 0 || p->gen_l != g)) break;
+        cur = proc_get_current();
+        if (cur == NULL || !attese_metti(&p->att_apertura, cur->pid)) {
+            Attese *a = &p->att_apertura;
+
+            interrupts_enable();
+            if (cur == NULL || !attese_cresci(a)) {
+                if (modo == PIPE_FIFO_R) pipe_chiudi_lettore(h); else pipe_chiudi_scrittore(h);
+                return -ENOMEM;
+            }
+            interrupts_disable();
+            continue;
+        }
+        sched_block(PROC_BLOCKED);              /* IF back on when woken */
+        interrupts_disable();
+        if (proc_da_interrompere()) {
+            attese_togli(&p->att_apertura, proc_get_current()->pid);
+            if (modo == PIPE_FIFO_R) pipe_chiudi_lettore_locked(h); else pipe_chiudi_scrittore_locked(h);
+            interrupts_enable();
+            return ERR(EINTR);
+        }
+    }
+    interrupts_enable();
+    return h;
 }
 
 void pipe_apri_lettore(int h)
@@ -483,9 +566,12 @@ int32_t pipe_scrivi_con(int h, const void *buf, uint32_t n, int nonblocca,
     Pipe          *p;
     const uint8_t *src = (const uint8_t *)buf;
     uint8_t        appoggio[PIPE_TRANCHE];
-    uint32_t       messi = 0, i, inizio, spazio;
+    uint32_t       messi = 0, i, inizio, spazio, serve;
 
     if (n == 0) return 0;
+    /* up to PIPE_BUF it goes in whole or waits (POSIX); a bigger write may
+     * be taken in pieces, the caller goes on (sys_write: scrivi_flusso) */
+    serve = n <= PIPE_DIM ? n : 1u;
     if (n > PIPE_TRANCHE) n = PIPE_TRANCHE;
 
     /* Si legge dalla memoria utente PRIMA di prendere il lucchetto, per lo
@@ -508,7 +594,7 @@ int32_t pipe_scrivi_con(int h, const void *buf, uint32_t n, int nonblocca,
             return -EPIPE;                      /* (0.382) or shut down */
         }
 
-        if (p->quanti < PIPE_DIM) break;        /* c'e' spazio: si esce col cli */
+        if (PIPE_DIM - p->quanti >= serve) break;   /* room: out with IF off */
 
         if (nonblocca) { interrupts_enable(); return -EAGAIN; }  /* vedi pipe_leggi */
 
@@ -527,10 +613,9 @@ int32_t pipe_scrivi_con(int h, const void *buf, uint32_t n, int nonblocca,
     }
 
     /* Qui: interrupt disabilitati, p valido, c'e' spazio.
-     * ! LA SCRITTURA PUO' ESSERE PARZIALE, ed e' corretto: write() ritorna
-     * quanti byte ha preso e il chiamante richiama. Aspettare di poterli
-     * scrivere tutti bloccherebbe per sempre su una scrittura piu' grande
-     * del buffer, con il lettore che aspetta i primi byte.
+     * ! A WRITE BIGGER THAN THE BUFFER GOES IN PIECES: this call takes what
+     * fits and returns, the reader takes the first bytes, sys_write calls
+     * again (scrivi_flusso). Up to PIPE_BUF it went in whole, see `serve`.
      *
      * ! I byte entrano nell'anello PRIMA che `quanti` salga: alzare il
      * contatore per primo mostrerebbe al lettore memoria non ancora

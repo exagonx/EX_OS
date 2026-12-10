@@ -17,7 +17,9 @@
 #   3  a page that is one big <input type=file>: a click opens the ExWin
 #      dialog (scegli in ps), the path typed comes back to the page
 #      ("FILE-SCELTO prova.txt" from dump);
-#   4  no FAULT.
+#   4  the network link service answers (D20c, netlink in the libc) and
+#      parental controls exist, not enabled, as on Linux (D20b);
+#   5  no FAULT.
 # Output: ~/ex_os/cross_build/<machine>/costruzione-prova[64]/sistema/.
 # =============================================================================
 cd "$(dirname "$0")/../.." || exit 1
@@ -61,6 +63,21 @@ try {
   dump("GIO-REVEAL fatto\n");
 } catch (e) {
   dump("GIO-ERRORE " + e + "\n");
+}
+// D20c and D20b: the network link service over netlink, parental controls
+try {
+  let nl = Components.classes["@mozilla.org/network/network-link-service;1"]
+             .getService(Components.interfaces.nsINetworkLinkService);
+  dump("RETE-LINK noto=" + nl.linkStatusKnown + " su=" + nl.isLinkUp + "\n");
+} catch (e) {
+  dump("RETE-LINK-ERRORE " + e + "\n");
+}
+try {
+  let pc = Components.classes["@mozilla.org/parental-controls-service;1"]
+             .getService(Components.interfaces.nsIParentalControlsService);
+  dump("PARENTAL attivo=" + pc.parentalControlsEnabled + "\n");
+} catch (e) {
+  dump("PARENTAL-ERRORE " + e + "\n");
 }
 EOF
 echo "una riga" > "$G/prova.txt"
@@ -110,6 +127,12 @@ echo "$PS1" | grep -aq filemgr && grep -aq "GIO-REVEAL fatto" "$OUT/seriale.txt"
 grep -aq "FILE-SCELTO prova.txt" "$OUT/seriale.txt" \
     && si "il dialogo di ExWin sceglie il file per la pagina" || no "nessun FILE-SCELTO prova.txt (vedi $OUT/b-dialogo.png)"
 grep -a "\[FAULT\]\|PANIC" "$OUT/seriale.txt" | head -3 | sed 's/^/      /'
+grep -aq "RETE-LINK noto=true" "$OUT/seriale.txt" \
+    && si "il servizio dello stato della rete risponde (netlink): $(grep -a -m1 'RETE-LINK' "$OUT/seriale.txt" | tr -d '\r')" \
+    || no "network-link-service: $(grep -a -m1 'RETE-LINK' "$OUT/seriale.txt" | tr -d '\r')"
+grep -aq "PARENTAL attivo=false" "$OUT/seriale.txt" \
+    && si "parental controls: il servizio c'e', non attivo come su Linux" \
+    || no "parental controls: $(grep -a -m1 'PARENTAL' "$OUT/seriale.txt" | tr -d '\r')"
 grep -aq "\[FAULT\]\|PANIC" "$OUT/seriale.txt" && no "FAULT o PANIC" || si "nessun FAULT"
 for p in "$T"/*.ppm; do
     python3 tools/ppm2png.py "$p" "$OUT/$(basename "${p%.ppm}").png" > /dev/null 2>&1 && rm -f "$p"

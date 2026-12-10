@@ -12,6 +12,7 @@
 #include "kernel.h"
 #include "zone.h"
 #include "sched.h"
+#include "seccomp.h"
 #include "fat12.h"   /* fat12_motor_tick: il motore del floppy si ferma dal tick */
 #include "vga.h"   /* VGA_N_CONSOLE: una tabella di primo piano per console */
 #include "pmm.h"
@@ -1075,6 +1076,7 @@ Process *proc_create(const char *name, vaddr_t entry_point,
     proc->fdt        = &proc->fdt_mia;
     proc->cwdt       = proc->cwd;
     proc->filo_posto = 0;
+    proc->umask = 022u;                 /* the first process's; fork and spawn copy */
 
     /* The first block of descriptors (0.281): 0, 1 and 2 must exist before
      * anyone writes them. */
@@ -1956,6 +1958,7 @@ void sched_battito_cpu(void)
     if (g_sched_stopped || !g_smp_lavora || g_current == NULL) return;
 
     g_current->ticks_total++;
+    segnali_cpu_tick(g_current);            /* timers on processor time (0.388) */
     cpufreq_battito(cpu_n(), g_current == g_idle_task);
     if (g_current->quantum > 0) g_current->quantum--;
     sched_battito_comune();
@@ -1990,6 +1993,7 @@ void sched_fine_chiesta(void)
     ipc_processo_finito(io);
     io->state     = PROC_ZOMBIE;
     io->exit_code = 0;
+    io->stato_unix = 0;
     runq_remove(io);
     sched_switch_to(sched_pick_next());
     for (;;) __asm__ volatile ("hlt");      /* uno zombie non viene piu' scelto */
@@ -2021,7 +2025,7 @@ void sched_uscita_ring3(void)
         klog(LOG_INFO, "SCHED: PID %u interrotto fuori da una chiamata, esce", io->pid);
         interrupts_enable();
         vfs_sync();
-        proc_esci_fatale(130);      /* 128 + 2, as syscall.c */
+        proc_esci_segnale(130, 2);  /* SIGINT; 128 + 2 for SYS_WAITPID, as syscall.c */
     }
     if (io->cambia) {
         io->cambia = 0;
@@ -2196,6 +2200,7 @@ static void sched_irq0_handler(InterruptFrame *frame)
 
     /* Aggiorna contatori processo corrente */
     g_current->ticks_total++;
+    segnali_cpu_tick(g_current);            /* timers on processor time (0.388) */
     cpufreq_battito(cpu_n(), g_current == g_idle_task);
 
     /* Decrementa quantum */
@@ -2786,6 +2791,7 @@ int proc_thread_crea(uint32_t entry, uint32_t arg)
     filo->sottofondo     = capo->sottofondo;
     filo->uid            = capo->uid;
     filo->traccia        = capo->traccia;          /* SYS_TRACCIA (0.382) */
+    seccomp_eredita(filo, g_current);              /* D42: the creating thread's filters */
     filo->gid            = capo->gid;
     filo->heap_start     = capo->heap_start;
     filo->heap_end       = capo->heap_end;
@@ -3159,6 +3165,7 @@ static void proc_gruppo_forza(uint32_t tgid, uint32_t risparmia_pid)
         ipc_processo_finito(p);
         p->state     = PROC_ZOMBIE;
         p->exit_code = 0;
+        p->stato_unix = 0;
         p->da_finire = 0;
         runq_remove(p);
         g_proc_count--;             /* voce 18: sched_dump climbed forever */
@@ -3286,7 +3293,7 @@ static void sveglia_chi_aspetta_figli(uint32_t ppid)
     }
 }
 
-static void proc_esci(int32_t exit_code, int fatale)
+static void proc_esci(int32_t exit_code, int fatale, int32_t stato_unix)
 {
     uint32_t ppid_erede = 0;    /* chi aspetta il gruppo, se a morire e' un filo */
 
@@ -3307,6 +3314,7 @@ static void proc_esci(int32_t exit_code, int fatale)
          g_current->pid, g_current->name, exit_code);
 
     g_current->exit_code = exit_code;
+    g_current->stato_unix = stato_unix;
     /* Se se ne va il processo in primo piano della sua console, il posto
      * torna libero. Senza, un programma terminato per un fault
      * lascerebbe la console con un primo piano che non esiste piu': la
@@ -3363,8 +3371,13 @@ static void proc_esci(int32_t exit_code, int fatale)
          * sono morti di niente, ma il capogruppo qui e' il portavoce del
          * guasto — e' il suo pid che il padre aspetta, ed e' il suo exit_code
          * che il padre legge. */
-        if (capo != NULL) capo->exit_code = exit_code;
+        if (capo != NULL) { capo->exit_code = exit_code; capo->stato_unix = stato_unix; }
     } else {
+        /* its processor time stays in the process's (clock_gettime of a
+         * process counts the threads that ended, as Linux) */
+        Process *capo = proc_get_by_pid(g_current->tgid);
+
+        if (capo != NULL && capo != g_current) capo->ticks_fili_finiti += g_current->ticks_total;
         ipc_processo_finito(g_current);
         g_current->state = PROC_ZOMBIE;
         g_proc_count--;
@@ -3452,7 +3465,7 @@ static void proc_esci(int32_t exit_code, int fatale)
  * filo se ne va da solo (e' thread_esci). */
 void proc_exit(int32_t exit_code)
 {
-    proc_esci(exit_code, 0);
+    proc_esci(exit_code, 0, (exit_code & 0xFF) << 8);
 }
 
 /* Uscita per GUASTO: page fault, eccezione, interruzione da tastiera. Porta
@@ -3460,7 +3473,15 @@ void proc_exit(int32_t exit_code)
  * proc_esci(). */
 void proc_esci_fatale(int32_t exit_code)
 {
-    proc_esci(exit_code, 1);
+    proc_esci(exit_code, 1, (exit_code & 0xFF) << 8);
+}
+
+/* (D44) A death by signal: SYS_WAITPID still reads exit_code as before
+ * (128 + sig, or -11 for a fault - what the programs built until now
+ * expect), SYS_ATTENDI_UNIX reads the signal number, as Linux's wait. */
+void proc_esci_segnale(int32_t exit_code, int sig)
+{
+    proc_esci(exit_code, 1, sig & 0x7F);
 }
 
 /* =============================================================================
@@ -3683,6 +3704,8 @@ void proc_reap_zombie(Process *p)
         proc_attesa_togli(p);
         if (fl & (1u << 9)) interrupts_enable();
     }
+    segnali_timer_libera(p);            /* its POSIX timers (0.388) */
+    seccomp_libera(p);                  /* D42: its filters */
     p->state             = PROC_UNUSED;
     p->pid               = 0;
     p->ppid              = 0;

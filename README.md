@@ -120,14 +120,14 @@ Inside EX-OS the same manuals are in `/doc/manuali` (from the CD:
 
 ## Latest changes
 
+- [A crash says it was a signal ($? 139), syscall() with Linux's numbers, who is logged in, the 32-bit boot disk on a set of floppies](manuali/novita.md#how-a-child-ended-syscall-with-linuxs-numbers-who-is-logged-in-the-32-bit-boot-disk-on-a-set-of-floppies-kernel-0388-d44-d45-d46-d47--tested-in-qemu) — *tested in QEMU*
+- [exirc, the IRC client; the 32-bit CD boots with the logo; named pipes, extended attributes, the umask, POSIX timers](manuali/novita.md#exirc-the-irc-client-the-32-bit-cd-boots-with-the-logo-named-pipes-extended-attributes-the-umask-posix-timers-exirc-0001-wserver-0031-exwinso-0045-pm-0039-kernel-0388-voci-166-and-164-d29--tested-in-qemu) — *tested in QEMU*
 - [The shutdown asks first, GTK without a double bar, the icon themes, one environment file for everybody](manuali/novita.md#the-shutdown-asks-first-gtk-windows-as-exwin-windows-gtks-icon-themes-one-environment-file-for-every-user-shutdown-0002-login-0010-accesso-0005-netupdate-0063-voci-168-172--tested-in-qemu) — *tested in QEMU*
 - [The telnet client for Unix and BBSes: TLS, CP437 and ANSI, ZMODEM both ways, XMODEM and YMODEM, address book; the console draws double frames](manuali/novita.md#the-telnet-client-for-unix-and-for-the-bbses-tls-cp437-and-ansi-the-answer-to-esc6n-zmodem-xmodem-and-ymodem-address-book-and-cache-the-console-draws-the-double-frames-telnet-0002-kbddrv-0014-kernel-0387-voce-167--tested-in-qemu) — *tested in QEMU*
 - [Gestione risorse, the task manager; the clock's right button](manuali/novita.md#gestione-risorse-the-task-manager-processes-graphs-of-cpu-memory-disk-network-and-gpu-users-the-clocks-right-button-risorse-0001-kernel-0385-ipdrv-0030-wserver-0029-exwinso-0044-orologio-0004-voce-143--tested-in-qemu) — *tested in QEMU*
 - [The text cursor in ExOffice and in the login window; File > New opens the other application](manuali/novita.md#the-text-cursor-in-exoffice-and-in-the-login-window-file--new-opens-the-other-application-calc-writes-past-its-hint-wserver-0028-exwinso-0043-kernel-0384--tested-in-qemu) — *tested in QEMU*
 - [Comments at the end of a line in the shell](manuali/novita.md#comments-at-the-end-of-a-line-in-the-shell-sh-0021--tested-in-qemu) — *tested in QEMU*
 - [ExOffice (LibreOffice for EX-OS) in the Office menu, Writer in a window](manuali/novita.md#exoffice-libreoffice-for-ex-os-in-the-office-group-of-the-start-menu-writer-opens-in-a-window-on-the-desktop-netupdate-0062-ld-exosso-kernel-0383-voce-144--tested-in-qemu) — *tested in QEMU*
-- [Rust in the 64-bit updates, compiling inside EX-OS](manuali/novita.md#rust-in-the-64-bit-updates-rustc-and-its-std-installed-by-netupdate-compile-inside-ex-os-rustc-1101-voce-159--tested-in-qemu) — *tested in QEMU*
-- [LibreOffice converts its first document inside EX-OS (64 bit)](manuali/novita.md#libreoffice-converts-its-first-document-inside-ex-os-a-library-is-loaded-once-whatever-the-path-that-names-it-ld-exosso-kernel-0382-voce-144--tested-in-qemu) — *tested in QEMU*
 
 All the others, newest first: [What's new](manuali/novita.md).
 

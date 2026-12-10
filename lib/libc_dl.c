@@ -105,6 +105,14 @@ extern const unsigned long __exos_esportati_n __attribute__((weak));
 typedef struct DlTab { int n; void *v[]; } DlTab;
 #define DL_MOD_MAGIA   0x464C4544u        /* "DELF": tells our handle from an ExLibTesta */
 
+/* ! SAME LAYOUT AS struct link_map in lib/include/link.h (dlinfo) */
+typedef struct DlLink {
+    uintptr_t      l_addr;
+    char          *l_name;
+    void          *l_ld;
+    struct DlLink *l_next, *l_prev;
+} DlLink;
+
 typedef struct DlModulo {
     unsigned int     magia;
     char            *percorso;            /* malloc'd: no length limit */
@@ -131,9 +139,11 @@ typedef struct DlModulo {
     const void      *rel_v, *jmp_v;       /* relocations, done by dl_finisci */
     size_t           rel_n, jmp_n;
     const uint32_t  *gnu, *sysv;          /* DT_GNU_HASH, DT_HASH: 0 = none (dl_tabelle) */
+    DlLink           lm;                  /* dlinfo RTLD_DI_LINKMAP, linked at each call */
 } DlModulo;
 
 static DlTab *volatile g_dlm_tab;          /* every module loaded; 0 = free slot */
+static unsigned long long g_dl_aggiunti = 1, g_dl_tolti;  /* dl_iterate_phdr's adds, subs */
 static volatile int g_dl_lucchetto;      /* one dlopen at a time (the libc's mutex) */
 /* ! THE LOADER'S LOCK IS RECURSIVE (1 December 2026, NSS on EX-OS): dlclose
  * held it while it ran the library's DT_FINI_ARRAY, and softoken's
@@ -782,7 +792,7 @@ static void dl_libera(DlModulo *m)
     DlTab *t = dl_tab_leggi(&g_dlm_tab), *mt = dl_tab_leggi(&g_dl_tls_tab);
     int    i;
 
-    for (i = 0; t && i < t->n; i++) if (t->v[i] == m) t->v[i] = 0;
+    for (i = 0; t && i < t->n; i++) if (t->v[i] == m) { t->v[i] = 0; g_dl_tolti++; }
     if (m->tls_id && mt && m->tls_id < mt->n) mt->v[m->tls_id] = 0;
     if (m->mappa) munmap(m->mappa, m->misura);
     m->magia = 0;
@@ -794,7 +804,57 @@ static void dl_libera(DlModulo *m)
 static int  dl_debug(void);
 static void dl_debug_dici(const char *a, const char *b, const char *c);
 
+/* ! LD_DEBUG=statistics (9 December 2026), as glibc's: for each module the
+ * time to map it, to relocate it and to run its constructors, wall clock and
+ * the thread's CPU (disk or processor?). A Firefox child process took 4.6 s
+ * to say hello to its parent in QEMU and nothing said where (voce 82). */
+static int dl_stat(void)
+{
+    const char *v = getenv("LD_DEBUG");
+    return v && (strstr(v, "statistics") || strstr(v, "all"));
+}
+
+typedef struct { long long muro, cpu; } DlOra;
+
+static void dl_ora(DlOra *o)
+{
+    struct timespec t;
+    enum { MONOTONO = 1, CPU_FILO = 3 };    /* libc.h's CLOCK_*: libc.c doesn't include it */
+    o->muro = o->cpu = 0;
+    if (clock_gettime(MONOTONO, &t) == 0) o->muro = (long long)t.tv_sec * 1000000 + t.tv_nsec / 1000;
+    if (clock_gettime(CPU_FILO, &t) == 0) o->cpu = (long long)t.tv_sec * 1000000 + t.tv_nsec / 1000;
+}
+
+/* "ld-exos[pid]: statistica COSA CHI: N ms (cpu M ms) [altro]" */
+static void dl_stat_dici(const char *cosa, const char *chi, const DlOra *da, const char *altro)
+{
+    DlOra a;
+    char  r[640];
+    int   n;
+
+    dl_ora(&a);
+    n = snprintf(r, sizeof r, "ld-exos[%d]: statistica %s %s: %lld ms (cpu %lld ms)%s%s\n",
+                 (int)getpid(), cosa, chi ? chi : "?", (a.muro - da->muro) / 1000,
+                 (a.cpu - da->cpu) / 1000, altro ? " " : "", altro ? altro : "");
+    if (n > (int)sizeof r - 1) n = (int)sizeof r - 1;
+    if (n > 0) write(2, r, (size_t)n);
+}
+
+static DlModulo *dl_da_file_vero(const char *percorso);
+
 static DlModulo *dl_da_file(const char *percorso)
+{
+    DlOra     o;
+    DlModulo *m;
+
+    if (!dl_stat()) return dl_da_file_vero(percorso);
+    dl_ora(&o);
+    m = dl_da_file_vero(percorso);
+    if (m && m != (DlModulo *)-1) dl_stat_dici("mappa", percorso, &o, 0);
+    return m;
+}
+
+static DlModulo *dl_da_file_vero(const char *percorso)
 {
     DlTestaElf    t;
     DlFase       *f;
@@ -917,6 +977,7 @@ static DlModulo *dl_da_file(const char *percorso)
     /* the module is in the global scope before its own relocations: it may
      * refer to its own exported symbols through the GOT */
     if (dl_tab_metti(&g_dlm_tab, 0, m) < 0) { dl_libera(m); dl_dici("out of memory", percorso); return (DlModulo *)-1; }
+    g_dl_aggiunti++;
     if (m->tls_mem) {
         int k = dl_tab_metti(&g_dl_tls_tab, 1, m);                                 /* ids from 1 */
         if (k < 0) { dl_libera(m); dl_dici("out of memory", percorso); return (DlModulo *)-1; }
@@ -996,11 +1057,19 @@ static int dl_finisci(int da, DlModulo *dopo, const DlRel *drel, size_t dreln,
     g_dl_n_da_avviare = da;
     for (i = 0; i < n; i++) {
         DlModulo *m = v[i];
+        DlOra     o;
+        int       st = dl_stat();
+        if (st) dl_ora(&o);
         if ((m->rel_n && dl_riloca(m, (const DlRel *)m->rel_v, m->rel_n) != 0) ||
             (m->jmp_n && dl_riloca(m, (const DlRel *)m->jmp_v, m->jmp_n) != 0)) {
             for (i = n - 1; i >= 0; i--) dl_libera(v[i]);
             free(v);
             return -1;
+        }
+        if (st) {
+            char q[64];
+            snprintf(q, sizeof q, "(%lu + %lu)", (unsigned long)m->rel_n, (unsigned long)m->jmp_n);
+            dl_stat_dici("rilocazioni", m->percorso, &o, q);
         }
     }
     if (dopo && ((drel && dl_riloca(dopo, drel, dreln) != 0) ||
@@ -1016,7 +1085,14 @@ static int dl_finisci(int da, DlModulo *dopo, const DlRel *drel, size_t dreln,
         return -1;
     }
 #endif
-    for (i = 0; i < n; i++) dl_avvia_modulo(v[i]);
+    for (i = 0; i < n; i++) {
+        if (dl_stat()) {
+            DlOra o;
+            dl_ora(&o);
+            dl_avvia_modulo(v[i]);
+            dl_stat_dici("costruttori", v[i]->percorso, &o, 0);
+        } else dl_avvia_modulo(v[i]);
+    }
     free(v);
     return 0;
 }
@@ -1368,6 +1444,79 @@ static int dl_addr_elf(const void *a, DlInfo *info)
         return 1;
     }
     return 0;
+}
+
+/* dl_iterate_phdr (D29: HotSpot lists the loaded libraries with it, Gecko's
+ * memory reports, libgcc's unwinder): the program first with an empty name
+ * and address 0 (ET_EXEC), then every module loaded, as glibc; under the
+ * dlopen lock, which is recursive, so the function may dlopen. dlpi_adds and
+ * dlpi_subs count the loads and unloads. */
+typedef struct {
+    uintptr_t          dlpi_addr;
+    const char        *dlpi_name;
+    const DlFase      *dlpi_phdr;
+    unsigned short     dlpi_phnum;
+    unsigned long long dlpi_adds, dlpi_subs;
+    size_t             dlpi_tls_modid;
+    void              *dlpi_tls_data;
+} DlPhdrInfo;
+
+static int dl_fasi_di(const void *testa, const DlFase **f, int *n)
+{
+    const DlTestaElf *t = (const DlTestaElf *)testa;
+
+    if (!t || t->e_ident[0] != 0x7f || t->e_ident[1] != 'E' || t->e_ident[2] != 'L' ||
+        t->e_ident[3] != 'F' || !t->e_phoff || !t->e_phnum) return 0;
+    *f = (const DlFase *)((const char *)t + t->e_phoff);
+    *n = t->e_phnum;
+    return 1;
+}
+
+int dl_iterate_phdr(int (*fn)(DlPhdrInfo *, size_t, void *), void *dato)
+{
+    DlPhdrInfo info;
+    DlTab     *t;
+    int        i, j, r = 0, n = 0;
+    const DlFase *f = 0;
+
+    dl_prendi();
+    memset(&info, 0, sizeof(info));
+#ifdef EXOS_LIBC_ELF
+    f = g_ld_phdr; n = g_ld_phnum;
+#else
+    if (&__ehdr_start) dl_fasi_di(&__ehdr_start, &f, &n);
+#endif
+    info.dlpi_adds = g_dl_aggiunti;
+    info.dlpi_subs = g_dl_tolti;
+    if (f) {
+        info.dlpi_name  = "";
+        info.dlpi_phdr  = f;
+        info.dlpi_phnum = (unsigned short)n;
+        r = fn(&info, sizeof(info), dato);
+    }
+    t = dl_tab_leggi(&g_dlm_tab);
+    for (i = 0; !r && t && i < t->n; i++) {
+        DlModulo *m = (DlModulo *)t->v[i];
+        uintptr_t b;
+
+        if (!m || m == &g_dl_prog_collegato || m->magia != DL_MOD_MAGIA) continue;
+        for (j = 0; j < i && t->v[j] != m; j++) ;
+        if (j < i) continue;                                /* the libc, asked twice */
+        b = m->base;
+        if (b < (uintptr_t)m->mappa || b >= (uintptr_t)m->mappa + m->misura ||
+            !dl_fasi_di((const void *)b, &f, &n)) continue;
+        memset(&info, 0, sizeof(info));
+        info.dlpi_addr  = b;
+        info.dlpi_name  = m->percorso ? m->percorso : "";
+        info.dlpi_phdr  = f;
+        info.dlpi_phnum = (unsigned short)n;
+        info.dlpi_adds  = g_dl_aggiunti;
+        info.dlpi_subs  = g_dl_tolti;
+        info.dlpi_tls_modid = (size_t)m->tls_id;
+        r = fn(&info, sizeof(info), dato);
+    }
+    dl_lascia();
+    return r;
 }
 
 #ifdef EXOS_LIBC_ELF

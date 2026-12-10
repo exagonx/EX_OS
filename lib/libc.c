@@ -248,6 +248,8 @@ typedef char stat_56_byte[sizeof(Stat) == 56 ? 1 : -1];
 #define SYS_PWRITE      9
 #define SYS_SPAWN        2
 #define SYS_WAITPID      7
+#define SYS_ATTENDI_UNIX 308     /* D44, kernel 0.388: the status as Unix encodes it */
+#define SYS_SECCOMP      309     /* D42: seccomp, no_new_privs (kernel/syscall/seccomp.c) */
 /* I fili (4 settembre 2026): stessi numeri di kernel/include/syscall.h. */
 #define SYS_THREAD_CREA    201
 #define SYS_THREAD_ESCI    202
@@ -5157,10 +5159,12 @@ static int dirfd_dopo_open(int fd, const char *path, int flags);   /* below */
 #endif
 int open(const char *path, int flags, ...)
 {
+    unsigned int modo = 0;          /* kernel 0.388: the mode, the umask is the kernel's */
+
     if (flags & O_CREAT) {
         __builtin_va_list args;
         __builtin_va_start(args, flags);
-        (void)__builtin_va_arg(args, int);   /* mode_t, ignorato */
+        modo = 0xE0D00000u | ((unsigned int)__builtin_va_arg(args, int) & 07777u);  /* EXOS_MODO_DATO */
         __builtin_va_end(args);
     }
     /* O_NOCTTY: vedi libc.h. Il kernel non lo conosce.
@@ -5169,11 +5173,11 @@ int open(const char *path, int flags, ...)
     /* O_DIRECTORY (0x10000) is the libc's: see DIRECTORY DESCRIPTORS */
 #ifdef EXOS_DIRFD
     return dirfd_dopo_open(err_posix(_syscall3(SYS_OPEN, (uintptr_t)path,
-                                     (uint32_t)(flags & ~(0x100 | 0x10000)), 0)),
+                                     (uint32_t)(flags & ~(0x100 | 0x10000)), modo)),
                            path, flags);
 #else
     flags &= ~(0x100 | 0x10000);
-    return err_posix(_syscall3(SYS_OPEN, (uintptr_t)path, (uint32_t)flags, 0));
+    return err_posix(_syscall3(SYS_OPEN, (uintptr_t)path, (uint32_t)flags, modo));
 #endif
 }
 
@@ -6183,12 +6187,41 @@ int spawn_utente(const char *path, char *const argv[], char *const envp[],
     return spawn_completo(path, argv, envp, NULL, 0, -1, &uid, &gid);
 }
 
+/* ! THE STATUS AS UNIX ENCODES IT (D44, 9 December 2026): exit code << 8,
+ * or the signal number - what WIFSIGNALED and friends read. Until now the
+ * kernel wrote the bare code (or 128 + signal) and the macros said "nobody
+ * ever dies of a signal": Java said exitValue 0 for a SIGSEGV'd child, make
+ * and Python could not tell a crash. SYS_ATTENDI_UNIX gives the new form; an
+ * older kernel (ENOSYS) gives the old one, turned here into an exit. */
+static int g_attendi_unix;      /* 0 = not known yet, 1 = the kernel has it, -1 = no */
+
+/* the OLD symbol, for code compiled before (libc.h sends new code to
+ * __exos_waitpid_u): the old status, the bare code */
 int waitpid(int pid, int *stato, int opzioni)
 {
-    void   *pf = punto_entra();         /* a cancellation point (0.349) */
+    void   *pf = punto_entra();
     int32_t r  = punto_eintr(_syscall3(pn(SYS_WAITPID), (uint32_t)pid,
                                        (uintptr_t)stato, (uint32_t)opzioni));
 
+    punto_esci(pf);
+    return err_posix(r);
+}
+
+int __exos_waitpid_u(int pid, int *stato, int opzioni)
+{
+    void   *pf = punto_entra();         /* a cancellation point (0.349) */
+    int32_t r  = -ENOSYS;
+
+    if (g_attendi_unix >= 0) {
+        r = punto_eintr(_syscall3(pn(SYS_ATTENDI_UNIX), (uint32_t)pid,
+                                  (uintptr_t)stato, (uint32_t)opzioni));
+        if (r == -ENOSYS) g_attendi_unix = -1; else g_attendi_unix = 1;
+    }
+    if (g_attendi_unix < 0) {
+        r = punto_eintr(_syscall3(pn(SYS_WAITPID), (uint32_t)pid,
+                                  (uintptr_t)stato, (uint32_t)opzioni));
+        if (r > 0 && stato) *stato = (*stato & 0xFF) << 8;
+    }
     punto_esci(pf);
     return err_posix(r);
 }
@@ -7498,6 +7531,10 @@ int wait(int *stato)
 {
     return waitpid(-1, stato, 0);
 }
+int __exos_wait_u(int *stato)   /* D44: the new symbol */
+{
+    return __exos_waitpid_u(-1, stato, 0);
+}
 
 /* waitid (18/11/2026, kernel 0.348): waitpid with the answer in a siginfo_t.
  * The numbers are the ones of lib/include/libc.h. */
@@ -7523,13 +7560,18 @@ int waitid(unsigned int tipo, unsigned int id, siginfo_t *info, int opzioni)  /*
         if (opzioni & 0x0001) return 0;
         errno = ECHILD; return -1;
     }
-    r = waitpid(pid, &stato, opzioni & (0x0001 | 0x01000000));
+    r = __exos_waitpid_u(pid, &stato, opzioni & (0x0001 | 0x01000000));
     if (r < 0) return -1;
     if (r == 0) return 0;               /* WNOHANG, nobody ended: si_pid 0 */
     info->si_signo = 17;                /* SIGCHLD */
-    info->si_code = 1;                  /* CLD_EXITED, see libc.h */
     info->_campi._mandato.si_pid = r;
-    info->_campi._mandato.si_status = stato & 0xFF;
+    if ((stato & 0x7F) != 0 && (stato & 0x7F) != 0x7F) {   /* WIFSIGNALED (D44): libc.h is not in here */
+        info->si_code = 2;              /* CLD_KILLED */
+        info->_campi._mandato.si_status = stato & 0x7F;
+    } else {
+        info->si_code = 1;              /* CLD_EXITED, see libc.h */
+        info->_campi._mandato.si_status = (stato >> 8) & 0xFF;
+    }
     return 0;
 }
 
@@ -7810,7 +7852,7 @@ int mkstemp(char *modello)
 
         if (access(modello, F_OK) == 0) continue;   /* esiste: riprova */
 
-        fd = open(modello, O_RDWR | O_CREAT | O_TRUNC);
+        fd = open(modello, O_RDWR | O_CREAT | O_TRUNC, 0600);
         if (fd >= 0) return fd;
         /* open's own error (ENOENT: the directory is not there, EROFS...)
          * is the answer: another name would fail the same way. It used to
@@ -8032,8 +8074,8 @@ int fchmodat(int dirfd, const char *path, mode_t modo, int flag)
 
 int fchmod(int fd, mode_t modo)
 {
-    /* (kernel 0.367) a terminal for real; on anything else -EOPNOTSUPP and
-     * what was done before: nothing, see above */
+    /* (kernel 0.367) a terminal, (0.388) a file for real; pipes and the
+     * rest -EOPNOTSUPP: they have no permissions to keep, 0 as Linux */
     int32_t r = _syscall2(SYS_FCHMOD, (uintptr_t)fd, (uint32_t)modo);
 
     if (r == 0) return 0;
@@ -8042,10 +8084,20 @@ int fchmod(int fd, mode_t modo)
     return 0;
 }
 
+/* the program's mask, kept by the kernel (0.388, SYS_UMASK 304) and taken
+ * away there from open, mkdir and mknod; an older kernel has none and
+ * creates 0644 and 0755 whatever is asked: kept here so that the answer is
+ * at least the one set */
 mode_t umask(mode_t maschera)
 {
-    (void)maschera;
-    return 0;
+    static mode_t vecchio_kernel = 022;
+    int32_t r = _syscall1(304, (uint32_t)maschera & 0777u);
+    mode_t  v;
+
+    if (r >= 0) return (mode_t)r;
+    v = vecchio_kernel;
+    vecchio_kernel = maschera & 0777u;
+    return v;
 }
 
 int isatty(int fd)
@@ -8823,13 +8875,27 @@ int sigaltstack(const stack_t *nuova, stack_t *prima)
 }
 
 /* pid > 0 only: EX-OS has no process groups, so 0 and the negative forms
- * have nobody to name. */
+ * have nobody to name. (0.388) Through SYS_SEG_CODA: the receiver's
+ * siginfo says SI_USER and who sent it; an older kernel: the old call. */
+#define SYS_SEG_CODA         305
+#define SYS_SEG_ATTENDI_INFO 306
+#define SYS_TIMER            307
+/* ! DUPLICATED FROM kernel/include/syscall.h: keep identical */
+typedef struct {
+    int32_t  codice;
+    uint32_t vuoto;
+    uint64_t valore;
+} SegCoda;
+
 int kill(int pid, int sig)
 {
+    SegCoda c;
     int32_t r;
 
     if (pid <= 0) { errno = (pid == 0 || pid == -1) ? EPERM : ESRCH; return -1; }
-    r = _syscall2(SYS_SEG_MANDA, (uint32_t)pid, (uint32_t)sig);
+    memset(&c, 0, sizeof(c));                   /* codice SI_USER */
+    r = _syscall3(SYS_SEG_CODA, (uint32_t)pid, (uint32_t)sig, (uintptr_t)&c);
+    if (r == -ENOSYS) r = _syscall2(SYS_SEG_MANDA, (uint32_t)pid, (uint32_t)sig);
     if (r < 0) { errno = -r; return -1; }
     return 0;
 }
@@ -12695,14 +12761,13 @@ extern char _end[] __attribute__((weak));
 
 static char g_dl_eseguibile[320];
 
-static int dl_addr_programma(const void *indirizzo, DlInfo *info)
+/* the program's file, absolute: 0 = unknown (dladdr, dlinfo) */
+static const char *dl_eseguibile(void)
 {
-    uintptr_t   x = (uintptr_t)indirizzo;
     const char *a = __exos_argv0;
     struct stat st;
 
     if (!a || !a[0]) return 0;
-    if (_end && (x < 0x08000000u || x >= (uintptr_t)_end)) return 0;
     if (!g_dl_eseguibile[0]) {
         if (a[0] == '/') {
             strncpy(g_dl_eseguibile, a, sizeof(g_dl_eseguibile) - 1);
@@ -12733,6 +12798,15 @@ static int dl_addr_programma(const void *indirizzo, DlInfo *info)
             if (!g_dl_eseguibile[0]) return 0;
         }
     }
+    return g_dl_eseguibile;
+}
+
+static int dl_addr_programma(const void *indirizzo, DlInfo *info)
+{
+    uintptr_t x = (uintptr_t)indirizzo;
+
+    if (_end && (x < 0x08000000u || x >= (uintptr_t)_end)) return 0;
+    if (!dl_eseguibile()) return 0;
     info->dli_fname = g_dl_eseguibile;
     info->dli_fbase = (void *)0x08000000u;
     info->dli_sname = 0;
@@ -12745,6 +12819,227 @@ int dladdr(const void *indirizzo, void *info) /* Dl_info *, see libc.h */
     if (info && dl_addr_elf(indirizzo, (DlInfo *)info)) return 1;
     if (info && dl_addr_programma(indirizzo, (DlInfo *)info)) return 1;
     return 0;
+}
+
+/* =============================================================================
+ * dlinfo (D29, 9 December 2026), the requests of glibc's <dlfcn.h>
+ *
+ * RTLD_DI_LINKMAP gives the object's struct link_map: one per module, kept
+ * in DlModulo (DlLink, same layout as <link.h>), the list made again under
+ * the loader's lock at every call - program first, then the global scope in
+ * load order, as glibc's _r_debug chain. RTLD_DI_SERINFO tells the search
+ * this loader really makes for the object's dependencies: LD_LIBRARY_PATH,
+ * its own DT_RUNPATH or DT_RPATH, the program's DT_RPATH when the object has
+ * no DT_RUNPATH, the system's folders; $ORIGIN expanded. TLS_MODID is the
+ * id our DTPMOD relocations write (the program's static block is 0).
+ * CONFIGADDR and the PROFILE ones are refused, as glibc does.
+ * ============================================================================= */
+#define DL_DI_LMID        1
+#define DL_DI_LINKMAP     2
+#define DL_DI_CONFIGADDR  3
+#define DL_DI_SERINFO     4
+#define DL_DI_SERINFOSIZE 5
+#define DL_DI_ORIGIN      6
+#define DL_DI_PROFILENAME 7
+#define DL_DI_PROFILEOUT  8
+#define DL_DI_TLS_MODID   9
+#define DL_DI_TLS_DATA    10
+#define DL_DI_PHDR        11
+
+/* ! DUPLICATED FROM lib/include/dlfcn.h: keep identical */
+typedef struct { char *dls_name; unsigned int dls_flags; } DlSerPath;
+typedef struct { size_t dls_size; unsigned int dls_cnt; DlSerPath dls_serpath[1]; } DlSerInfo;
+
+static DlLink g_dl_lm_programma;
+
+/* the object behind a handle: 0 = the program, -1 = not a handle */
+static DlModulo *dl_di_modulo(void *h)
+{
+    if (h == 0 || h == (void *)&g_dl_programma) return 0;
+    if (h == (void *)-1 || ((const DlModulo *)h)->magia != DL_MOD_MAGIA) return (DlModulo *)-1;
+    return (DlModulo *)h;
+}
+
+static void dl_di_catena(void)
+{
+    DlTab  *t = dl_tab_leggi(&g_dlm_tab);
+    DlLink *prima = &g_dl_lm_programma;
+    int     i, j;
+
+    g_dl_lm_programma.l_addr = 0;
+    g_dl_lm_programma.l_name = (char *)"";
+    g_dl_lm_programma.l_ld   = (void *)DL_PROG_DIN;
+    g_dl_lm_programma.l_prev = 0;
+    g_dl_lm_programma.l_next = 0;
+    for (i = 0; t && i < t->n; i++) {
+        DlModulo *m = (DlModulo *)t->v[i];
+
+        if (!m || m == &g_dl_prog_collegato || m->magia != DL_MOD_MAGIA) continue;
+        for (j = 0; j < i && t->v[j] != m; j++) ;
+        if (j < i) continue;
+        m->lm.l_addr = m->base;
+        m->lm.l_name = m->percorso ? m->percorso : (char *)"";
+        m->lm.l_ld   = (void *)m->din;
+        m->lm.l_prev = prima;
+        m->lm.l_next = 0;
+        prima->l_next = &m->lm;
+        prima = &m->lm;
+    }
+}
+
+/* the folder of the object's file, as $ORIGIN */
+static char *dl_di_origine(DlModulo *m)
+{
+    const char *p = m ? m->percorso : 0;
+    const char *b;
+    char       *o;
+
+    if (!m) p = dl_eseguibile();                 /* the program: dladdr's path */
+    if (!p || !(b = strrchr(p, '/'))) return strdup(".");
+    o = (char *)malloc((size_t)(b - p) + 2);
+    if (!o) return 0;
+    if (b == p) { o[0] = '/'; o[1] = 0; }
+    else { memcpy(o, p, (size_t)(b - p)); o[b - p] = 0; }
+    return o;
+}
+
+/* one pass over the lists: counts (out == 0) or fills. Returns the bytes */
+static size_t dl_di_serie(const char *const *liste, const unsigned int *flag,
+                          const char *const *origini, int nl, DlSerInfo *out, unsigned int *quanti)
+{
+    size_t       testa = sizeof(DlSerInfo), testi = 0;
+    unsigned int n = 0;
+    char        *s = 0;
+    int          k;
+
+    for (k = 0; k < nl; k++) {
+        const char *l = liste[k], *origine = origini[k];
+        while (l && *l) {
+            const char *f = strchr(l, ':');
+            size_t      dn = f ? (size_t)(f - l) : strlen(l), w = dn;
+            int         ori = dn >= 7 && strncmp(l, "$ORIGIN", 7) == 0;
+
+            if (ori) w = dn - 7 + strlen(origine ? origine : ".");
+            if (dn) {
+                if (out) {
+                    if (!s) s = (char *)&out->dls_serpath[out->dls_cnt];
+                    out->dls_serpath[n].dls_name  = s;
+                    out->dls_serpath[n].dls_flags = flag[k];
+                    if (ori) { strcpy(s, origine ? origine : "."); memcpy(s + strlen(s), l + 7, dn - 7); }
+                    else memcpy(s, l, dn);
+                    s[w] = 0;
+                    s += w + 1;
+                }
+                n++;
+                testi += w + 1;
+            }
+            l = f ? f + 1 : 0;
+        }
+    }
+    *quanti = n;
+    return testa + (n ? (n - 1) * sizeof(DlSerPath) : 0) + testi;
+}
+
+int dlinfo(void *h, int richiesta, void *arg)
+{
+    DlModulo *m = dl_di_modulo(h);
+    int       r = 0;
+
+    if (m == (DlModulo *)-1) { dl_sbaglio("not a handle from dlopen", "dlinfo"); return -1; }
+    if (!arg) { dl_sbaglio("no argument", "dlinfo"); return -1; }
+    dl_prendi();
+    switch (richiesta) {
+    case DL_DI_LMID:
+        *(long *)arg = 0;                        /* LM_ID_BASE: one namespace */
+        break;
+    case DL_DI_LINKMAP:
+        dl_di_catena();
+        *(DlLink **)arg = m ? &m->lm : &g_dl_lm_programma;
+        break;
+    case DL_DI_ORIGIN: {
+        char *o = dl_di_origine(m);
+        if (!o) { dl_sbaglio("origin unknown", "dlinfo"); r = -1; break; }
+        strcpy((char *)arg, o);                  /* glibc: the caller's buffer is big enough */
+        free(o);
+        break;
+    }
+    case DL_DI_SERINFO:
+    case DL_DI_SERINFOSIZE: {
+        static const char *const dove = "/lib:/exos/lib:/exwin/lib:/cdrom/lib:/cdrom/exos/lib:/cdrom/exwin/lib";
+        const char  *l[4], *og[4];
+        unsigned int f[4], n;
+        DlCatena     a;
+        char        *o = dl_di_origine(m), *op = m ? dl_di_origine(0) : 0;
+        int          nl = 0;
+        DlSerInfo   *si = (DlSerInfo *)arg;
+        size_t       dim;
+
+        memset(&a, 0, sizeof(a));
+        if (m) dl_anello(&a, m->din, m->str);
+        else if (g_dl_radice) a = *g_dl_radice;
+        /* the program's RPATH expands with the program's folder */
+        og[nl] = o;  l[nl] = getenv("LD_LIBRARY_PATH"); f[nl++] = 0x02;  /* LA_SER_LIBPATH */
+        og[nl] = o;  l[nl] = a.cerca;                   f[nl++] = 0x04;  /* LA_SER_RUNPATH */
+        if (m && !a.runpath && g_dl_radice) { og[nl] = op; l[nl] = g_dl_radice->rpath; f[nl++] = 0x04; }
+        og[nl] = o;  l[nl] = dove;                      f[nl++] = 0x40;  /* LA_SER_DEFAULT */
+        if (richiesta == DL_DI_SERINFOSIZE) {
+            dim = dl_di_serie(l, f, og, nl, 0, &n);
+            si->dls_size = dim;
+            si->dls_cnt  = n;
+        } else {
+            dim = dl_di_serie(l, f, og, nl, 0, &n);
+            if (si->dls_cnt < n || si->dls_size < dim) {
+                dl_sbaglio("buffer too small (RTLD_DI_SERINFOSIZE first)", "dlinfo");
+                r = -1;
+            } else {
+                si->dls_cnt = n;
+                si->dls_size = dim;
+                dl_di_serie(l, f, og, nl, si, &n);
+            }
+        }
+        free(o);
+        free(op);
+        break;
+    }
+    case DL_DI_TLS_MODID:
+        *(size_t *)arg = m ? (size_t)m->tls_id : 0;
+        break;
+    case DL_DI_TLS_DATA: {
+        void *b = 0;
+        if (!m) {                                /* the static block under the thread pointer */
+            uintptr_t dim = dl_tls_programma();
+            if (dim) b = (void *)(dl_tp() - dim);
+        } else if (m->tls_id > 0) {              /* this thread's block, if made already */
+            uintptr_t   tp = dl_tp();
+            DlTlsPezzo *z;
+            int         i;
+            for (z = &g_dl_tls_primo; z && !b; z = __atomic_load_n(&z->succ, __ATOMIC_ACQUIRE))
+                for (i = 0; i < DL_TLS_PEZZO; i++)
+                    if (z->p[i].tp == tp && z->p[i].id == m->tls_id) { b = z->p[i].blocco; break; }
+        }
+        *(void **)arg = b;
+        break;
+    }
+    case DL_DI_PHDR: {
+        const DlFase *ff = 0;
+        int           nf = 0;
+#ifdef EXOS_LIBC_ELF
+        if (!m) { ff = g_ld_phdr; nf = g_ld_phnum; }
+#else
+        if (!m && &__ehdr_start) dl_fasi_di(&__ehdr_start, &ff, &nf);
+#endif
+        if (m && m->base >= (uintptr_t)m->mappa && m->base < (uintptr_t)m->mappa + m->misura)
+            dl_fasi_di((const void *)m->base, &ff, &nf);
+        *(const DlFase **)arg = ff;
+        r = nf;
+        break;
+    }
+    default:                                     /* CONFIGADDR, PROFILENAME, PROFILEOUT... */
+        dl_sbaglio("unsupported dlinfo request", "dlinfo");
+        r = -1;
+    }
+    dl_lascia();
+    return r;
 }
 #endif /* !EXOS_LIBC_SO */
 
@@ -13083,8 +13378,8 @@ uint32_t arc4random_uniform(uint32_t limite)
  * i primi). I due chiamanti interni sono stati aggiornati. */
 int mkdir(const char *path, mode_t modo)
 {
-    (void)modo;
-    return (int)err_posix(_syscall1(SYS_MKDIR, (uintptr_t)path));
+    /* the mode with EXOS_MODO_DATO, the umask taken away by the kernel (0.388) */
+    return (int)err_posix(_syscall2(SYS_MKDIR, (uintptr_t)path, 0xE0D00000u | ((uint32_t)modo & 07777u)));
 }
 
 int rmdir(const char *path)
@@ -14262,7 +14557,9 @@ int rand(void)
 
 #define SHELL_PERCORSO "/bin/sh"
 
-int system(const char *comando)
+/* (D44) system and pclose twice: the old symbols give the old status, the
+ * new ones (__exos_system_u, __exos_pclose_u: libc.h) the status as Unix */
+static int sistema(const char *comando, int (*attendi)(int, int *, int))
 {
     char *argv[4];
     int   pid, stato;
@@ -14282,9 +14579,11 @@ int system(const char *comando)
      * piu' niente da tradurre. */
     if (pid < 0) return -1;
 
-    if (waitpid(pid, &stato, 0) < 0) return -1;
+    if (attendi(pid, &stato, 0) < 0) return -1;
     return stato;
 }
+int system(const char *comando)          { return sistema(comando, waitpid); }
+int __exos_system_u(const char *comando) { return sistema(comando, __exos_waitpid_u); }
 
 /* -----------------------------------------------------------------------------
  * popen / pclose
@@ -14358,7 +14657,7 @@ FILE *popen(const char *comando, const char *modo)
     return f;
 }
 
-int pclose(FILE *f)
+static int chiudi_tubo(FILE *f, int (*attendi)(int, int *, int))
 {
     int fd, pid, stato;
 
@@ -14376,9 +14675,11 @@ int pclose(FILE *f)
     fclose(f);
 
     if (pid <= 0) { errno = ECHILD; return -1; }
-    if (waitpid(pid, &stato, 0) < 0) return -1;
+    if (attendi(pid, &stato, 0) < 0) return -1;
     return stato;
 }
+int pclose(FILE *f)          { return chiudi_tubo(f, waitpid); }
+int __exos_pclose_u(FILE *f) { return chiudi_tubo(f, __exos_waitpid_u); }
 
 /* atof e' strtod senza il puntatore alla fine, e fabs e' abs in virgola
  * mobile. Nessuna delle due aggiunge niente a quello che c'e' gia': ci
@@ -15448,6 +15749,17 @@ int madvise(void *addr, size_t lung, int consiglio)
     return 0;
 }
 
+/* which pages are in RAM (kernel 0.388, SYS_RESIDENTI 301): one byte per
+ * page, 1 = in RAM; ENOMEM where nothing is mapped. An older kernel: ENOSYS,
+ * which HotSpot takes as "cannot tell". */
+int mincore(void *addr, size_t lung, unsigned char *vec)
+{
+    long r = _syscall3(301, (uintptr_t)addr, (uintptr_t)lung, (uintptr_t)vec);
+
+    if (r < 0) { errno = (r == -ENOMEM || r == -EINVAL || r == -EFAULT) ? (int)-r : ENOSYS; return -1; }
+    return 0;
+}
+
 /* the kernel's shared mappings first (0.388, D20a: SYS_MSYNC 298); an older
  * kernel has no such syscall and no such mapping - then only the libc's own
  * copies, written back here */
@@ -15770,7 +16082,8 @@ int fchown(int fd, unsigned int u, unsigned int g)
     struct stat st;
     int32_t r = _syscall3(SYS_FCHOWN, (uintptr_t)fd, (uintptr_t)u, (uintptr_t)g);
 
-    /* (kernel 0.367) a terminal for real; files as before */
+    /* (kernel 0.367) a terminal, (0.388) a file for real; on an older
+     * kernel a file only when nothing changes */
     if (r == 0) return 0;
     if (r != -EOPNOTSUPP && r != -ENOSYS) { errno = -r; return -1; }
     if (fstat(fd, &st) != 0) return -1;
@@ -15780,7 +16093,65 @@ int fchown(int fd, unsigned int u, unsigned int g)
     return -1;
 }
 int chroot(const char *p)                                   { (void)p; errno = ENOSYS; return -1; }
-int mkfifo(const char *p, unsigned int m)                   { (void)p; (void)m; errno = ENOSYS; return -1; }
+
+/* mknod, mkfifo (kernel 0.388, SYS_MKNOD 302): see libc.h; an older kernel
+ * answers ENOSYS. The device number has no use: EX-OS makes no device nodes. */
+int mknod(const char *p, mode_t m, dev_t d)
+{
+    (void)d;
+    return (int)err_posix(_syscall2(302, (uintptr_t)p, (uint32_t)m));
+}
+int mkfifo(const char *p, mode_t m)                         { return mknod(p, (m & 07777u) | 0010000u, 0); }
+#ifdef EXOS_DIRFD
+int mknodat(int dirfd, const char *path, mode_t m, dev_t d)
+{
+    char *p;
+    int   r;
+
+    if (!(p = at_percorso(dirfd, path))) return -1;
+    r = mknod(p, m, d);
+    free(p);
+    return r;
+}
+int mkfifoat(int dirfd, const char *path, mode_t m)         { return mknodat(dirfd, path, (m & 07777u) | 0010000u, 0); }
+#endif /* EXOS_DIRFD */
+
+/* extended attributes (kernel 0.388, SYS_XATTR 303): <sys/xattr.h>; the
+ * request is the kernel's XattrChiesta, the same at 32 and 64 bit. On FAT
+ * and older kernels ENOTSUP (ENOSYS becomes it), as Linux on a filesystem
+ * without them. */
+struct xa_chiesta {
+    uint32_t op;
+    int32_t  fd;
+    uint32_t segui, flags;
+    uint64_t percorso, nome, buf, dim;
+};
+
+static ssize_t xa_chiedi(int op, int fd, int segui, const char *p, const char *n,
+                         const void *buf, size_t dim, int flags)
+{
+    struct xa_chiesta c;
+    int32_t r;
+
+    c.op = (uint32_t)op;  c.fd = fd;  c.segui = (uint32_t)segui;  c.flags = (uint32_t)flags;
+    c.percorso = (uintptr_t)p;  c.nome = (uintptr_t)n;  c.buf = (uintptr_t)buf;  c.dim = dim;
+    r = _syscall1(303, (uintptr_t)&c);
+    if (r == -ENOSYS) r = -EOPNOTSUPP;
+    return (ssize_t)err_posix(r);
+}
+
+ssize_t getxattr(const char *p, const char *n, void *v, size_t s)        { return xa_chiedi(0, -1, 1, p, n, v, s, 0); }
+ssize_t lgetxattr(const char *p, const char *n, void *v, size_t s)       { return xa_chiedi(0, -1, 0, p, n, v, s, 0); }
+ssize_t fgetxattr(int fd, const char *n, void *v, size_t s)              { return xa_chiedi(0, fd, 1, NULL, n, v, s, 0); }
+int setxattr(const char *p, const char *n, const void *v, size_t s, int f)  { return (int)xa_chiedi(1, -1, 1, p, n, v, s, f); }
+int lsetxattr(const char *p, const char *n, const void *v, size_t s, int f) { return (int)xa_chiedi(1, -1, 0, p, n, v, s, f); }
+int fsetxattr(int fd, const char *n, const void *v, size_t s, int f)        { return (int)xa_chiedi(1, fd, 1, NULL, n, v, s, f); }
+ssize_t listxattr(const char *p, char *l, size_t s)                      { return xa_chiedi(2, -1, 1, p, NULL, l, s, 0); }
+ssize_t llistxattr(const char *p, char *l, size_t s)                     { return xa_chiedi(2, -1, 0, p, NULL, l, s, 0); }
+ssize_t flistxattr(int fd, char *l, size_t s)                            { return xa_chiedi(2, fd, 1, NULL, NULL, l, s, 0); }
+int removexattr(const char *p, const char *n)                            { return (int)xa_chiedi(3, -1, 1, p, n, NULL, 0, 0); }
+int lremovexattr(const char *p, const char *n)                           { return (int)xa_chiedi(3, -1, 0, p, n, NULL, 0, 0); }
+int fremovexattr(int fd, const char *n)                                  { return (int)xa_chiedi(3, fd, 1, NULL, n, NULL, 0, 0); }
 
 /* =============================================================================
  * Per NSPR (@EXILLA-NSPR, 30 settembre 2026): execve, uname, i protocolli,
@@ -16344,13 +16715,16 @@ int fork(void)
 
 pid_t vfork(void) { return fork(); }
 
-/* syscall() alla Linux: solo gettid, che su EX-OS e' il pid del filo. */
+#if defined(EXOS_LIBC_SO) || !defined(EXOS_LIBC_PORTATI)
+/* syscall() alla Linux: solo gettid, che su EX-OS e' il pid del filo. The
+ * libc for ported software answers Linux's numbers (D45): lib/libc_linux.c */
 long syscall(long numero, ...)
 {
     if (numero == 224) return filo_id();             /* SYS_gettid */
     errno = ENOSYS;
     return -1;
 }
+#endif
 
 /* basename/dirname di POSIX: vedi <libgen.h>. */
 char *basename(char *p)
@@ -17096,13 +17470,16 @@ struct if_nameindex *if_nameindex(void)
 void if_freenameindex(struct if_nameindex *e) { free(e); }
 #endif
 
-/* <link.h>: i programmi sono statici, non c'e' un elenco di oggetti. */
+/* <link.h>: the floppy's libc.so loads no library, so only the program
+ * would be there; libc.a and ld-exos.so have the real one (libc_dl.c). */
+#ifdef EXOS_LIBC_SO
 struct dl_phdr_info;
 int dl_iterate_phdr(int (*f)(struct dl_phdr_info *, size_t, void *), void *dato)
 {
     (void)f; (void)dato;
     return 0;
 }
+#endif
 
 /* <pwd.h> and <grp.h>: the users of /boot/utenti, `nome:uid:gid` (the file
  * lib/exuser writes and login reads), 25 October 2026: before, one entry
@@ -20934,16 +21311,20 @@ static int epoll_chiudi(int fd)
 }
 
 /* --- indirizzi in testo -------------------------------------------------------------- */
-int inet_pton(int famiglia, const char *s, void *dst)
-{
-    unsigned char ip[4];
-    int           i;
+/* ! AF_INET6 TOO (9 December 2026): Gecko's netlink service parses
+ * 2001:4860:4860::8888 at start and crashes on purpose when it cannot - only
+ * AF_INET was known. POSIX wants both, whatever the stack carries. */
+#define S_AF_INET6      10
 
-    if (famiglia != S_AF_INET) { errno = E_AFNOSUPPORT; return -1; }
+static int pton4(const char *s, unsigned char *ip)
+{
+    int i;
+
     for (i = 0; i < 4; i++) {
         int v = 0, cifre = 0;
 
         while (*s >= '0' && *s <= '9') {
+            if (cifre == 1 && v == 0) return 0;     /* no leading zeros, as glibc */
             v = v * 10 + (*s++ - '0');
             if (++cifre > 3 || v > 255) return 0;
         }
@@ -20951,18 +21332,112 @@ int inet_pton(int famiglia, const char *s, void *dst)
         ip[i] = (unsigned char)v;
         if (i < 3 && *s++ != '.') return 0;
     }
-    if (*s) return 0;
-    memcpy(dst, ip, 4);
+    return *s == 0;
+}
+
+/* RFC 4291 2.2: hex groups, one "::", an IPv4 tail in the last 32 bits */
+static int pton6(const char *s, unsigned char *ip)
+{
+    unsigned char b[16];
+    int           n = 0, buco = -1;
+
+    memset(b, 0, sizeof(b));
+    if (s[0] == ':') { if (s[1] != ':') return 0; s++; }
+    while (*s) {
+        const char *g = s;
+        unsigned    v = 0;
+        int         cifre = 0;
+
+        if (*s == ':') {                    /* the second ':' of "::" */
+            if (buco >= 0) return 0;
+            buco = n; s++;
+            if (*s == 0) break;
+            continue;
+        }
+        while (cifre < 5) {
+            int c = *s, d;
+
+            if (c >= '0' && c <= '9') d = c - '0';
+            else if (c >= 'a' && c <= 'f') d = c - 'a' + 10;
+            else if (c >= 'A' && c <= 'F') d = c - 'A' + 10;
+            else break;
+            v = (v << 4) | (unsigned)d; s++; cifre++;
+        }
+        if (*s == '.') {                    /* a.b.c.d in the last 4 bytes */
+            if (n > 12 || !pton4(g, b + n)) return 0;
+            n += 4;
+            break;
+        }
+        if (cifre == 0 || cifre > 4 || n > 14) return 0;
+        b[n++] = (unsigned char)(v >> 8);
+        b[n++] = (unsigned char)v;
+        if (*s == ':') { s++; if (*s == 0) return 0; }
+        else if (*s) return 0;
+    }
+    if (buco >= 0) {
+        int sposta = n - buco;
+
+        if (n == 16) return 0;              /* "::" must stand for a group at least */
+        memmove(b + 16 - sposta, b + buco, (size_t)sposta);
+        memset(b + buco, 0, (size_t)(16 - n));
+    } else if (n != 16) return 0;
+    memcpy(ip, b, 16);
     return 1;
+}
+
+int inet_pton(int famiglia, const char *s, void *dst)
+{
+    unsigned char ip[16];
+
+    if (famiglia == S_AF_INET) {
+        if (!pton4(s, ip)) return 0;
+        memcpy(dst, ip, 4);
+        return 1;
+    }
+    if (famiglia == S_AF_INET6) {
+        if (!pton6(s, ip)) return 0;
+        memcpy(dst, ip, 16);
+        return 1;
+    }
+    errno = E_AFNOSUPPORT;
+    return -1;
 }
 
 const char *inet_ntop(int famiglia, const void *src, char *dst, unsigned int n)
 {
     const unsigned char *b = (const unsigned char *)src;
-    char                 t[16];
+    char                 t[48];
 
-    if (famiglia != S_AF_INET) { errno = E_AFNOSUPPORT; return NULL; }
-    snprintf(t, sizeof(t), "%u.%u.%u.%u", b[0], b[1], b[2], b[3]);
+    if (famiglia == S_AF_INET) {
+        snprintf(t, sizeof(t), "%u.%u.%u.%u", b[0], b[1], b[2], b[3]);
+    } else if (famiglia == S_AF_INET6) {
+        /* RFC 5952: lowercase, no leading zeros, the longest run of two or
+         * more zero groups as "::" (the first if tied), ::ffff:a.b.c.d */
+        unsigned g[8];
+        int      i, da = -1, lung = 0, k = 0;
+
+        for (i = 0; i < 8; i++) g[i] = ((unsigned)b[2 * i] << 8) | b[2 * i + 1];
+        for (i = 0; i < 8; ) {
+            int j = i;
+
+            while (j < 8 && g[j] == 0) j++;
+            if (j - i > lung && j - i >= 2) { da = i; lung = j - i; }
+            i = (j == i) ? i + 1 : j;
+        }
+        if (da == 0 && (lung == 6 || (lung == 5 && g[5] == 0xffff))) {
+            k = snprintf(t, sizeof(t), "::%s%u.%u.%u.%u", lung == 5 ? "ffff:" : "",
+                         b[12], b[13], b[14], b[15]);
+        } else {
+            for (i = 0; i < 8; i++) {
+                if (i == da) { k += snprintf(t + k, sizeof(t) - (size_t)k, "::"); i += lung - 1; continue; }
+                k += snprintf(t + k, sizeof(t) - (size_t)k, "%s%x",
+                              (i > 0 && i != da + lung) ? ":" : "", g[i]);
+            }
+        }
+    } else {
+        errno = E_AFNOSUPPORT;
+        return NULL;
+    }
     if (strlen(t) + 1 > n) { errno = 28; return NULL; }   /* ENOSPC */
     strcpy(dst, t);
     return dst;
@@ -22467,6 +22942,11 @@ int wait4(int pid, int *stato, int opzioni, struct rusage *uso)
     if (uso) memset(uso, 0, sizeof(*uso));
     return waitpid(pid, stato, opzioni);
 }
+int __exos_wait4_u(int pid, int *stato, int opzioni, struct rusage *uso)   /* D44 */
+{
+    if (uso) memset(uso, 0, sizeof(*uso));
+    return __exos_waitpid_u(pid, stato, opzioni);
+}
 
 int setsid(void)        { return getpid(); }
 int getsid(int pid)     { return pid == 0 ? getpid() : pid; }
@@ -22503,7 +22983,7 @@ int sigpending(sigset_t *s)
 /* sigwait and its family (kernel 0.279, SYS_SEG_ATTENDI; 25 October 2026,
  * MariaDB's signal thread): the signal is taken, not delivered — the caller
  * blocks it. ms 0xFFFFFFFF waits for ever. Returns the signal or -errno. */
-static int seg_attendi(const sigset_t *s, unsigned int ms)
+static int seg_attendi(const sigset_t *s, unsigned int ms, siginfo_t *info)
 {
     uint32_t m;
     int32_t  preso = 0, r;
@@ -22513,15 +22993,24 @@ static int seg_attendi(const sigset_t *s, unsigned int ms)
     {
         void *pf = punto_entra();       /* sigwait & co: points (0.349) */
 
-        r = punto_eintr(_syscall3(pn(SYS_SEG_ATTENDI), (uintptr_t)&m, ms, (uintptr_t)&preso));
+        /* (0.388) with what the signal carries: si_code, si_pid, si_value */
+        r = punto_eintr(_syscall3(pn(SYS_SEG_ATTENDI_INFO), (uintptr_t)&m, ms, (uintptr_t)info));
+        if (r == -ENOSYS) {             /* an older kernel: the signal only */
+            r = punto_eintr(_syscall3(pn(SYS_SEG_ATTENDI), (uintptr_t)&m, ms, (uintptr_t)&preso));
+            if (r == 0) r = preso;
+            if (r > 0 && info) {
+                memset(info, 0, sizeof(*info));
+                info->si_signo = r;
+            }
+        }
         punto_esci(pf);
     }
-    return r < 0 ? r : preso;
+    return r;
 }
 
 int sigwait(const sigset_t *s, int *sig)
 {
-    int r = seg_attendi(s, 0xFFFFFFFFu);
+    int r = seg_attendi(s, 0xFFFFFFFFu, NULL);
 
     if (r < 0) return -r;           /* sigwait returns the error, not -1 */
     if (sig) *sig = r;
@@ -22537,19 +23026,291 @@ int sigtimedwait(const sigset_t *s, siginfo_t *info, const struct timespec *t)
         long long v = (long long)t->tv_sec * 1000 + t->tv_nsec / 1000000;
         ms = v <= 0 ? 0 : (v >= 0xFFFFFFFELL ? 0xFFFFFFFEu : (unsigned int)v);
     }
-    r = seg_attendi(s, ms);
+    r = seg_attendi(s, ms, info);
     if (r < 0) { errno = -r; return -1; }
-    if (info) {
-        memset(info, 0, sizeof(*info));
-        info->si_signo = r;
-        info->si_code  = 0;          /* SI_USER */
-    }
     return r;
 }
 
 int sigwaitinfo(const sigset_t *s, siginfo_t *info)
 {
     return sigtimedwait(s, info, NULL);
+}
+
+/* =============================================================================
+ * sigqueue and the POSIX timers (kernel 0.388, D29: what HotSpot and JFR ask)
+ *
+ * The timer_t is the kernel's id. SIGEV_THREAD is the kernel's SIGEV_ATTESA:
+ * a guard thread of the libc, every signal blocked, sleeps in TIMER_ATTENDI
+ * and starts the function in a new thread at each expiry, as glibc does
+ * (with the sigevent's attributes, detached). timer_delete waits for the
+ * guard to end, so an id the kernel gives again never has two guards.
+ * TIMER_ABSTIME becomes a distance here, on the timer's own clock.
+ * ============================================================================= */
+union sigval { int sival_int; void *sival_ptr; };
+typedef struct {
+    union sigval valore;
+    int          segnale;
+    int          notifica;
+    union {
+#if defined(__x86_64__)
+        int      pad[12];
+#else
+        int      pad[13];
+#endif
+        int      tid;
+        struct { void (*funzione)(union sigval); pthread_attr_t *attr; } filo;
+    } u;
+} SegEvento;                            /* ! = struct sigevent of libc.h */
+typedef struct { struct timespec it_interval, it_value; } TempiTimer;  /* = struct itimerspec */
+/* ! DUPLICATED FROM kernel/include/syscall.h: keep identical */
+typedef struct {
+    int32_t  orologio, notifica, sig;
+    uint32_t tid;
+    uint64_t valore;
+    int32_t  id, superi;
+    long long val_s, val_ns, int_s, int_ns;
+    long long vec_val_s, vec_val_ns, vec_int_s, vec_int_ns;
+} TimerChiesta;
+#define TIMER_CREA      0
+#define TIMER_IMPOSTA   1
+#define TIMER_LEGGI     2
+#define TIMER_SUPERI    3
+#define TIMER_CANCELLA  4
+#define TIMER_ATTENDI   5
+#define SIGEV_ATTESA_   0x100
+
+int sigqueue(int pid, int sig, const union sigval valore)
+{
+    SegCoda c;
+    int32_t r;
+
+    if (pid <= 0) { errno = (pid == 0 || pid == -1) ? EPERM : ESRCH; return -1; }
+    memset(&c, 0, sizeof(c));
+    c.codice = -1;                              /* SI_QUEUE */
+    memcpy(&c.valore, &valore, sizeof(valore));
+    r = _syscall3(SYS_SEG_CODA, (uint32_t)pid, (uint32_t)sig, (uintptr_t)&c);
+    if (r < 0) { errno = -r; return -1; }       /* ENOSYS: a kernel before 0.388 */
+    return 0;
+}
+
+/* the guards of SIGEV_THREAD timers, by id: a table that grows */
+typedef struct {
+    int             id;
+    pthread_t       custode;
+    void          (*funzione)(union sigval);
+    union sigval    valore;
+    pthread_attr_t  attr;
+    int             ha_attr;
+} TimerFilo;
+static TimerFilo     **g_tf;
+static int             g_tf_posti;
+static pthread_mutex_t g_tf_m;
+
+typedef struct { void (*funzione)(union sigval); union sigval valore; } TimerLancio;
+
+static void *timer_lancia(void *a)
+{
+    TimerLancio l = *(TimerLancio *)a;
+
+    free(a);
+    l.funzione(l.valore);
+    return NULL;
+}
+
+static void *timer_custode(void *a)
+{
+    TimerFilo *t = (TimerFilo *)a;
+    sigset_t   tutti = ~(sigset_t)0;
+
+    pthread_sigmask(SIG_SETMASK, &tutti, NULL);
+    for (;;) {
+        int32_t         n = _syscall3(SYS_TIMER, TIMER_ATTENDI, (uint32_t)t->id, 0);
+        pthread_attr_t  at;
+        pthread_t       th;
+        TimerLancio    *l;
+
+        if (n == -EINTR) continue;
+        if (n < 0) break;                       /* deleted */
+        l = (TimerLancio *)malloc(sizeof(*l));
+        if (!l) continue;
+        l->funzione = t->funzione;
+        l->valore   = t->valore;
+        if (t->ha_attr) at = t->attr; else pthread_attr_init(&at);
+        pthread_attr_setdetachstate(&at, 1 /* PTHREAD_CREATE_DETACHED */);
+        if (pthread_create(&th, &at, timer_lancia, l) != 0) free(l);
+    }
+    return NULL;
+}
+
+static int timer_tf_metti(TimerFilo *t)
+{
+    int i;
+
+    pthread_mutex_lock(&g_tf_m);
+    for (i = 0; i < g_tf_posti && g_tf[i]; i++) { }
+    if (i == g_tf_posti) {
+        int         n = g_tf_posti ? g_tf_posti * 2 : 8;
+        TimerFilo **v = (TimerFilo **)realloc(g_tf, (size_t)n * sizeof(*v));
+
+        if (!v) { pthread_mutex_unlock(&g_tf_m); return -1; }
+        memset(v + g_tf_posti, 0, (size_t)(n - g_tf_posti) * sizeof(*v));
+        g_tf = v;
+        g_tf_posti = n;
+    }
+    g_tf[i] = t;
+    pthread_mutex_unlock(&g_tf_m);
+    return 0;
+}
+
+static TimerFilo *timer_tf_togli(int id)
+{
+    TimerFilo *t = NULL;
+    int        i;
+
+    pthread_mutex_lock(&g_tf_m);
+    for (i = 0; i < g_tf_posti; i++)
+        if (g_tf[i] && g_tf[i]->id == id) { t = g_tf[i]; g_tf[i] = NULL; break; }
+    pthread_mutex_unlock(&g_tf_m);
+    return t;
+}
+
+int timer_create(int orologio, void *ev_, void **tm)
+{
+    const SegEvento *ev = (const SegEvento *)ev_;
+    TimerChiesta     c;
+    TimerFilo       *tf = NULL;
+    int32_t          r;
+
+    if (!tm) { errno = EINVAL; return -1; }
+    memset(&c, 0, sizeof(c));
+    c.orologio = orologio;
+    if (!ev) {                                  /* SIGALRM with the id, as Linux */
+        c.notifica = 0;
+        c.sig      = SIGALRM;
+        c.superi   = 1;
+    } else {
+        memcpy(&c.valore, &ev->valore, sizeof(ev->valore));
+        c.sig = ev->segnale;
+        switch (ev->notifica) {
+        case 0: case 1: c.notifica = ev->notifica; break;      /* SIGEV_SIGNAL, SIGEV_NONE */
+        case 4: c.notifica = 4; c.tid = (uint32_t)ev->u.tid; break;   /* SIGEV_THREAD_ID */
+        case 2:                                                /* SIGEV_THREAD */
+            if (!ev->u.filo.funzione) { errno = EINVAL; return -1; }
+            c.notifica = SIGEV_ATTESA_;
+            tf = (TimerFilo *)calloc(1, sizeof(*tf));
+            if (!tf) { errno = EAGAIN; return -1; }
+            tf->funzione = ev->u.filo.funzione;
+            tf->valore   = ev->valore;
+            if (ev->u.filo.attr) { tf->attr = *ev->u.filo.attr; tf->ha_attr = 1; }
+            break;
+        default:
+            errno = EINVAL;
+            return -1;
+        }
+    }
+    r = _syscall3(SYS_TIMER, TIMER_CREA, 0, (uintptr_t)&c);
+    if (r < 0) { free(tf); errno = -r; return -1; }
+    if (tf) {
+        tf->id = c.id;
+        if (timer_tf_metti(tf) != 0 || pthread_create(&tf->custode, NULL, timer_custode, tf) != 0) {
+            timer_tf_togli(c.id);
+            _syscall3(SYS_TIMER, TIMER_CANCELLA, (uint32_t)c.id, 0);
+            free(tf);
+            errno = EAGAIN;
+            return -1;
+        }
+    }
+    *tm = (void *)(uintptr_t)(uint32_t)c.id;
+    return 0;
+}
+
+static int timer_ns_buono(const struct timespec *t)
+{
+    return t->tv_sec >= 0 && t->tv_nsec >= 0 && t->tv_nsec < 1000000000L;
+}
+
+int timer_settime(void *tm, int flag, const void *nuovo_, void *vecchio_)
+{
+    const TempiTimer *nuovo = (const TempiTimer *)nuovo_;
+    TempiTimer       *vecchio = (TempiTimer *)vecchio_;
+    uint32_t          id = (uint32_t)(uintptr_t)tm;
+    TimerChiesta      c;
+    struct timespec   v;
+    int32_t           r;
+
+    if (!nuovo || !timer_ns_buono(&nuovo->it_value) || !timer_ns_buono(&nuovo->it_interval)) {
+        errno = EINVAL;
+        return -1;
+    }
+    memset(&c, 0, sizeof(c));
+    v = nuovo->it_value;
+    if ((flag & 1 /* TIMER_ABSTIME */) && (v.tv_sec || v.tv_nsec)) {
+        struct timespec ora;
+
+        r = _syscall3(SYS_TIMER, TIMER_LEGGI, id, (uintptr_t)&c);
+        if (r < 0) { errno = -r; return -1; }
+        if (clock_gettime(c.orologio, &ora) != 0) return -1;
+        v.tv_sec  -= ora.tv_sec;
+        v.tv_nsec -= ora.tv_nsec;
+        if (v.tv_nsec < 0) { v.tv_nsec += 1000000000L; v.tv_sec--; }
+        if (v.tv_sec < 0 || (v.tv_sec == 0 && v.tv_nsec == 0)) { v.tv_sec = 0; v.tv_nsec = 1; }   /* past: at once */
+        memset(&c, 0, sizeof(c));
+    }
+    c.val_s  = v.tv_sec;   c.val_ns = v.tv_nsec;
+    c.int_s  = nuovo->it_interval.tv_sec;
+    c.int_ns = nuovo->it_interval.tv_nsec;
+    r = _syscall3(SYS_TIMER, TIMER_IMPOSTA, id, (uintptr_t)&c);
+    if (r < 0) { errno = -r; return -1; }
+    if (vecchio) {
+        vecchio->it_value.tv_sec     = (time_t)c.vec_val_s;
+        vecchio->it_value.tv_nsec    = (long)c.vec_val_ns;
+        vecchio->it_interval.tv_sec  = (time_t)c.vec_int_s;
+        vecchio->it_interval.tv_nsec = (long)c.vec_int_ns;
+    }
+    return 0;
+}
+
+int timer_gettime(void *tm, void *ora_)
+{
+    TempiTimer  *ora = (TempiTimer *)ora_;
+    TimerChiesta c;
+    int32_t      r;
+
+    if (!ora) { errno = EFAULT; return -1; }
+    memset(&c, 0, sizeof(c));
+    r = _syscall3(SYS_TIMER, TIMER_LEGGI, (uint32_t)(uintptr_t)tm, (uintptr_t)&c);
+    if (r < 0) { errno = -r; return -1; }
+    ora->it_value.tv_sec     = (time_t)c.val_s;
+    ora->it_value.tv_nsec    = (long)c.val_ns;
+    ora->it_interval.tv_sec  = (time_t)c.int_s;
+    ora->it_interval.tv_nsec = (long)c.int_ns;
+    return 0;
+}
+
+int timer_getoverrun(void *tm)
+{
+    TimerChiesta c;
+    int32_t      r;
+
+    memset(&c, 0, sizeof(c));
+    r = _syscall3(SYS_TIMER, TIMER_SUPERI, (uint32_t)(uintptr_t)tm, (uintptr_t)&c);
+    if (r < 0) { errno = -r; return -1; }
+    return c.superi;
+}
+
+int timer_delete(void *tm)
+{
+    uint32_t   id = (uint32_t)(uintptr_t)tm;
+    TimerFilo *tf = timer_tf_togli((int)id);
+    int32_t    r  = _syscall3(SYS_TIMER, TIMER_CANCELLA, id, 0);
+
+    if (tf) {                       /* its guard wakes with EINVAL and ends */
+        if (!pthread_equal(tf->custode, pthread_self())) pthread_join(tf->custode, NULL);
+        else pthread_detach(tf->custode);
+        free(tf);
+    }
+    if (r < 0) { errno = -r; return -1; }
+    return 0;
 }
 
 /* sigsuspend: always -1 with EINTR, after the handler of the signal that
@@ -23257,7 +24018,135 @@ int posix_spawnp(int *pid, const char *file, const AzioniSp *az, const AttrSp *a
 }
 #include "libc_gnu.c"        /* what Mesa asks (voce 88): static libc only */
 #include "libc_glib.c"       /* what GLib asks (voce 160): static libc only */
+
+/* =============================================================================
+ * statx, copy_file_range, posix_fadvise (D29: java.base finds the first two
+ * with dlsym and uses them when there, calls the third; 9 December 2026)
+ * ============================================================================= */
+
+/* statx: what fstatat knows, in Linux's struct statx. stx_mask says what is
+ * filled: STATX_BASIC_STATS, never STATX_BTIME - ext2's inode has no birth
+ * time the kernel gives (ext4's i_crtime is not read), and a program told
+ * a birth time that is not one would believe it. dirfd, AT_EMPTY_PATH and
+ * AT_SYMLINK_NOFOLLOW as fstatat; AT_STATX_* sync flags are accepted (one
+ * machine, nothing to synchronise). */
+struct statx_timestamp { long long tv_sec; uint32_t tv_nsec; int32_t __riservato; };
+struct statx {                          /* = libc.h, Linux's 256 bytes */
+    uint32_t stx_mask, stx_blksize;
+    unsigned long long stx_attributes;
+    uint32_t stx_nlink, stx_uid, stx_gid;
+    uint16_t stx_mode, __spare0[1];
+    unsigned long long stx_ino, stx_size, stx_blocks, stx_attributes_mask;
+    struct statx_timestamp stx_atime, stx_btime, stx_ctime, stx_mtime;
+    uint32_t stx_rdev_major, stx_rdev_minor, stx_dev_major, stx_dev_minor;
+    unsigned long long stx_mnt_id;
+    uint32_t stx_dio_mem_align, stx_dio_offset_align;
+    unsigned long long __spare3[12];
+};
+
+#ifdef EXOS_DIRFD                       /* fstatat's dirfd */
+int statx(int dirfd, const char *path, int flag, unsigned int mask, struct statx *sx)
+{
+    struct stat64 st;
+
+    (void)mask;
+    if (!sx) { errno = EFAULT; return -1; }
+    if (flag & ~(0x100 | 0x800 | 0x1000 | 0x6000)) { errno = EINVAL; return -1; }
+    if (__exos_fstatat64_3(dirfd, path, &st, flag & (0x100 | 0x800 | 0x1000)) != 0) return -1;
+    memset(sx, 0, sizeof(*sx));
+    sx->stx_mask       = 0x7FFu;                /* STATX_BASIC_STATS */
+    sx->stx_blksize    = (uint32_t)st.st_blksize;
+    sx->stx_nlink      = (uint32_t)st.st_nlink;
+    sx->stx_uid        = (uint32_t)st.st_uid;
+    sx->stx_gid        = (uint32_t)st.st_gid;
+    sx->stx_mode       = (uint16_t)st.st_mode;
+    sx->stx_ino        = (unsigned long long)st.st_ino;
+    sx->stx_size       = (unsigned long long)st.st_size;
+    sx->stx_blocks     = (unsigned long long)st.st_blocks;
+    sx->stx_atime.tv_sec  = (long long)st.st_atim.tv_sec;  sx->stx_atime.tv_nsec = (uint32_t)st.st_atim.tv_nsec;
+    sx->stx_mtime.tv_sec  = (long long)st.st_mtim.tv_sec;  sx->stx_mtime.tv_nsec = (uint32_t)st.st_mtim.tv_nsec;
+    sx->stx_ctime.tv_sec  = (long long)st.st_ctim.tv_sec;  sx->stx_ctime.tv_nsec = (uint32_t)st.st_ctim.tv_nsec;
+    sx->stx_rdev_major = (st.st_rdev >> 8) & 0xFFFu;     /* glibc's encoding */
+    sx->stx_rdev_minor = (st.st_rdev & 0xFFu) | ((st.st_rdev >> 12) & 0xFFF00u);
+    sx->stx_dev_major  = (st.st_dev >> 8) & 0xFFFu;
+    sx->stx_dev_minor  = (st.st_dev & 0xFFu) | ((st.st_dev >> 12) & 0xFFF00u);
+    return 0;
+}
+#endif /* EXOS_DIRFD */
+
+/* copy_file_range: bytes from one file to another, by pread/pwrite through
+ * a buffer (the kernel has no file-to-file path; glibc did this before
+ * Linux 4.5). Linux's rules: flags must be 0, both regular files, the
+ * output not O_APPEND (EBADF), the same file's ranges must not overlap;
+ * a NULL offset uses and moves the file's position. Bytes copied, 0 at the
+ * end of the input. */
+ssize_t copy_file_range(int in, off64_t *pin, int out, off64_t *pout, size_t n, unsigned int flags)
+{
+    struct stat64 a, b;
+    off64_t da, a_, fatto = 0;
+    char   *buf;
+    int     fl;
+
+    if (flags != 0) { errno = EINVAL; return -1; }
+    if (fstat64(in, &a) != 0 || fstat64(out, &b) != 0) return -1;
+    if (S_ISDIR(a.st_mode) || S_ISDIR(b.st_mode)) { errno = EISDIR; return -1; }
+    if (!S_ISREG(a.st_mode) || !S_ISREG(b.st_mode)) { errno = EINVAL; return -1; }
+    fl = fcntl(out, 3 /* F_GETFL */);
+    if (fl < 0 || (fl & 3) == 0 /* O_RDONLY */) { errno = EBADF; return -1; }
+    if (fl & 02000 /* O_APPEND */) { errno = EBADF; return -1; }
+    fl = fcntl(in, 3);
+    if (fl < 0 || (fl & 3) == 1 /* O_WRONLY */) { errno = EBADF; return -1; }
+    da = pin  ? *pin  : lseek64(in, 0, 1 /* SEEK_CUR */);
+    a_ = pout ? *pout : lseek64(out, 0, 1);
+    if (da < 0 || a_ < 0) { errno = EINVAL; return -1; }
+    if (a.st_dev == b.st_dev && a.st_ino == b.st_ino &&
+        da < a_ + (off64_t)n && a_ < da + (off64_t)n) { errno = EINVAL; return -1; }
+    if (n == 0) return 0;
+    if (!(buf = malloc(65536))) { errno = ENOMEM; return -1; }
+    while ((size_t)fatto < n) {
+        size_t  q = n - (size_t)fatto > 65536 ? 65536 : n - (size_t)fatto;
+        ssize_t l = pread64(in, buf, q, da + fatto), s = 0;
+
+        if (l <= 0) { if (l < 0 && fatto == 0) { free(buf); return -1; } break; }
+        while (s < l) {
+            ssize_t w = pwrite64(out, buf + s, (size_t)(l - s), a_ + fatto + s);
+
+            if (w <= 0) { free(buf); if (fatto + s == 0) return -1; fatto += s; goto fine; }
+            s += w;
+        }
+        fatto += l;
+        if ((size_t)l < q) break;
+    }
+fine:
+    free(buf);
+    if (pin) *pin += fatto; else lseek64(in, da + fatto, 0);
+    if (pout) *pout += fatto; else lseek64(out, a_ + fatto, 0);
+    return (ssize_t)fatto;
+}
+
+/* posix_fadvise: advice about future reads. The kernel's file cache keeps
+ * and drops pages by itself and takes no advice, so a valid call is done
+ * once checked - Linux also ignores it where a filesystem has no use for
+ * it. As POSIX: the error is returned, EBADF, ESPIPE on a pipe or socket,
+ * EINVAL for an unknown advice or a negative length. */
+int posix_fadvise(int fd, off_t da, off_t quanti, int consiglio)
+{
+    struct stat64 st;
+
+    (void)da;
+    if (fstat64(fd, &st) != 0) return EBADF;
+    if ((st.st_mode & 0170000) == 0010000 || (st.st_mode & 0170000) == 0140000) return ESPIPE;
+    if (consiglio < 0 || consiglio > 5 || quanti < 0) return EINVAL;
+    return 0;
+}
+int posix_fadvise64(int fd, off64_t da, off64_t quanti, int consiglio)
+{
+    return quanti < 0 ? EINVAL : posix_fadvise(fd, (off_t)da, (off_t)(quanti > 0x7FFFFFFF && sizeof(off_t) == 4 ? 0x7FFFFFFF : quanti), consiglio);
+}
 #include "libc_jdk.c"        /* what OpenJDK asks (D29): static libc only */
+#ifdef EXOS_LIBC_PORTATI
+#include "libc_linux.c"      /* syscall() with Linux's numbers (D45): ported software */
+#endif
 #include "libc_avvio.c"
 #endif
 

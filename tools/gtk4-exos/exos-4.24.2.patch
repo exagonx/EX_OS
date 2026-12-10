@@ -1161,10 +1161,10 @@ index 0000000..813c8e8
 +
 diff --git a/gdk/exwin/gdkdisplay-exwin.c b/gdk/exwin/gdkdisplay-exwin.c
 new file mode 100644
-index 0000000..d26834d
+index 0000000..277ecfc
 --- /dev/null
 +++ b/gdk/exwin/gdkdisplay-exwin.c
-@@ -0,0 +1,488 @@
+@@ -0,0 +1,490 @@
 +/* GDK - The GIMP Drawing Kit
 + * gdkdisplay-exwin.c
 + * 
@@ -1285,10 +1285,12 @@ index 0000000..d26834d
 +    {
 +      GdkExwinSurface *toplevel = l->data;
 +
++      /* the server measures the work area again: off and on (wserver 0.031) */
 +      if (toplevel->maximized)
-+        gdk_exwin_surface_move_resize (GDK_SURFACE (toplevel),
-+                                          0, 0,
-+                                          msg->width, msg->height);
++        {
++          _gdk_exwin_server_surface_maximize (exwin_display->server, toplevel->id, FALSE);
++          _gdk_exwin_server_surface_maximize (exwin_display->server, toplevel->id, TRUE);
++        }
 +    }
 +}
 +
@@ -1849,10 +1851,10 @@ index 0000000..881b726
 +}
 diff --git a/gdk/exwin/gdkeventsource.c b/gdk/exwin/gdkeventsource.c
 new file mode 100644
-index 0000000..f4e45d1
+index 0000000..c440ab0
 --- /dev/null
 +++ b/gdk/exwin/gdkeventsource.c
-@@ -0,0 +1,428 @@
+@@ -0,0 +1,458 @@
 +/* GDK - The GIMP Drawing Kit
 + * Copyright (C) 2009 Carlos Garnacho <carlosg@gnome.org>
 + *
@@ -1878,6 +1880,7 @@ index 0000000..f4e45d1
 +#include "gdkeventsprivate.h"
 +#include "gdkframeclockprivate.h"
 +#include "gdksurfaceprivate.h"
++#include "gdksurface-exwin.h"
 +
 +#include <stdlib.h>
 +
@@ -2160,6 +2163,35 @@ index 0000000..f4e45d1
 +    surface = g_hash_table_lookup (display_exwin->id_ht, GINT_TO_POINTER (message->configure_notify.id));
 +    if (surface)
 +      {
++        /* ! A SIZE THE SERVER DECIDED (its maximize, the frame's edges, the
++         * screen's limit) is GDK's size from now: Broadway's server only
++         * ever echoed what GDK asked, so its configure carried nothing new
++         * and GTK 4 went on drawing at the old size inside a bigger window
++         * (voce 168). A toplevel only: popups are placed by GDK. Not while
++         * GDK waits for the answers to its own resizes: an echo of an older
++         * one would undo the newer. */
++        if (GDK_IS_TOPLEVEL (surface) && surface->resize_count == 0 &&
++            (message->configure_notify.width != surface->width ||
++             message->configure_notify.height != surface->height ||
++             message->configure_notify.x != surface->x ||
++             message->configure_notify.y != surface->y) &&
++            message->configure_notify.width > 0 && message->configure_notify.height > 0)
++          {
++            GdkExwinSurface *impl = GDK_EXWIN_SURFACE (surface);
++            gboolean misura = message->configure_notify.width != surface->width ||
++                              message->configure_notify.height != surface->height;
++
++            surface->x = impl->root_x = message->configure_notify.x;
++            surface->y = impl->root_y = message->configure_notify.y;
++            if (misura)
++              {
++                surface->width = message->configure_notify.width;
++                surface->height = message->configure_notify.height;
++                impl->dirty = TRUE;             /* a new size clears the content */
++                impl->last_synced = FALSE;
++                _gdk_surface_update_size (surface);
++              }
++          }
 +        gdk_surface_request_layout (surface);
 +
 +        if (surface->resize_count >= 1)
@@ -2319,10 +2351,10 @@ index 0000000..e609673
 +
 diff --git a/gdk/exwin/gdkexwin-server.c b/gdk/exwin/gdkexwin-server.c
 new file mode 100644
-index 0000000..58ae9e9
+index 0000000..38ef49a
 --- /dev/null
 +++ b/gdk/exwin/gdkexwin-server.c
-@@ -0,0 +1,1587 @@
+@@ -0,0 +1,1598 @@
 +/* GDK - The GIMP Drawing Kit
 + * gdkexwin-server.c: GDK's windows as windows of ExWin (see
 + * gdkexwin-server.h). The same protocol as Qt's "exwin" platform plugin
@@ -3484,6 +3516,17 @@ index 0000000..58ae9e9
 +    manda_regione (server, WIN_MSG_RIDUCI, f->sid, 0, 0, 0, 0);
 +}
 +
++/* (wserver 0.031) the server maximizes and restores, as its own button: it
++ * keeps the place before, and answers with MISURATA/POSTA (a configure) */
++void
++_gdk_exwin_server_surface_maximize (GdkExwinServer *server, gint id, gboolean on)
++{
++  Finestra *f = trova (server, id);
++
++  if (f && f->sid)
++    manda_regione (server, WIN_MSG_MASSIMIZZA, f->sid, on ? 1 : 0, 0, 0, 0);
++}
++
 +void
 +_gdk_exwin_server_surface_fullscreen (GdkExwinServer *server, gint id, gboolean on)
 +{
@@ -3912,10 +3955,10 @@ index 0000000..58ae9e9
 +}
 diff --git a/gdk/exwin/gdkexwin-server.h b/gdk/exwin/gdkexwin-server.h
 new file mode 100644
-index 0000000..f5d3ee1
+index 0000000..8361bb0
 --- /dev/null
 +++ b/gdk/exwin/gdkexwin-server.h
-@@ -0,0 +1,158 @@
+@@ -0,0 +1,161 @@
 +/* GDK - The GIMP Drawing Kit
 + * gdkexwin-server.h: GDK's windows as windows of ExWin, the window server
 + * of EX-OS (drivers/wserver/win_proto.h in EX-OS). Made from the Broadway
@@ -4003,6 +4046,9 @@ index 0000000..f5d3ee1
 +                                                             gint               id);
 +void               _gdk_exwin_server_surface_iconify         (GdkExwinServer    *server,
 +                                                             gint               id);
++void               _gdk_exwin_server_surface_maximize        (GdkExwinServer    *server,
++                                                              gint               id,
++                                                              gboolean           on);
 +void               _gdk_exwin_server_surface_fullscreen      (GdkExwinServer    *server,
 +                                                             gint               id,
 +                                                             gboolean           on);
@@ -5149,10 +5195,10 @@ index 0000000..1fbc5e9
 +G_END_DECLS
 diff --git a/gdk/exwin/gdksurface-exwin.c b/gdk/exwin/gdksurface-exwin.c
 new file mode 100644
-index 0000000..a863bc6
+index 0000000..658edca
 --- /dev/null
 +++ b/gdk/exwin/gdksurface-exwin.c
-@@ -0,0 +1,1741 @@
+@@ -0,0 +1,1744 @@
 +/* GDK - The GIMP Drawing Kit
 + * Copyright (C) 1995-2007 Peter Mattis, Spencer Kimball,
 + * Josh MacDonald, Ryan Lortie
@@ -5904,18 +5950,27 @@ index 0000000..a863bc6
 +{
 +}
 +
++/* WIN_MSG_RIDUCI, as the taskbar's and the frame's button. Broadway's
++ * stubs did nothing: GTK 4's minimize button was dead (voce 168) */
 +static void
 +gdk_exwin_surface_minimize (GdkSurface *surface)
 +{
 +  if (GDK_SURFACE_DESTROYED (surface))
 +    return;
++  _gdk_exwin_server_surface_iconify (GDK_EXWIN_DISPLAY (gdk_surface_get_display (surface))->server,
++                                     GDK_EXWIN_SURFACE (surface)->id);
 +}
 +
++/* WIN_MSG_ATTIVA restores a minimized window; only when it is one: this
++ * runs at every present() */
 +static void
 +gdk_exwin_surface_unminimize (GdkSurface *surface)
 +{
 +  if (GDK_SURFACE_DESTROYED (surface))
 +    return;
++  if (surface->state & GDK_TOPLEVEL_STATE_MINIMIZED)
++    _gdk_exwin_server_surface_focus (GDK_EXWIN_DISPLAY (gdk_surface_get_display (surface))->server,
++                                     GDK_EXWIN_SURFACE (surface)->id);
 +}
 +
 +static void
@@ -5937,17 +5992,13 @@ index 0000000..a863bc6
 +
 +  gdk_synthesize_surface_state (surface, 0, GDK_TOPLEVEL_STATE_MAXIMIZED);
 +
-+  impl->pre_maximize_x = surface->x;
-+  impl->pre_maximize_y = surface->y;
-+  impl->pre_maximize_width = surface->width;
-+  impl->pre_maximize_height = surface->height;
-+
++  /* the server does it, as its own button (wserver 0.031): the work area
++   * without the taskbar (Broadway's code took the whole monitor and
++   * covered it), the place before kept there; MISURATA/POSTA come back
++   * as a configure */
 +  display = gdk_surface_get_display (surface);
-+  gdk_monitor_get_geometry (GDK_EXWIN_DISPLAY (display)->monitor, &geom);
-+
-+  gdk_exwin_surface_move_resize (surface,
-+                                    geom.x, geom.y,
-+                                    geom.width, geom.height);
++  (void) geom;
++  _gdk_exwin_server_surface_maximize (GDK_EXWIN_DISPLAY (display)->server, impl->id, TRUE);
 +}
 +
 +static void
@@ -5967,11 +6018,9 @@ index 0000000..a863bc6
 +
 +  gdk_synthesize_surface_state (surface, GDK_TOPLEVEL_STATE_MAXIMIZED, 0);
 +
-+  gdk_exwin_surface_move_resize (surface,
-+                                    impl->pre_maximize_x,
-+                                    impl->pre_maximize_y,
-+                                    impl->pre_maximize_width,
-+                                    impl->pre_maximize_height);
++  /* back to where the server kept it */
++  _gdk_exwin_server_surface_maximize (GDK_EXWIN_DISPLAY (gdk_surface_get_display (surface))->server,
++                                      impl->id, FALSE);
 +}
 +
 +typedef struct _MoveResizeData MoveResizeData;

@@ -116,6 +116,6 @@ FBCALL int fb_ExecEx( FBSTRING *program, FBSTRING *args, int do_wait )
 		if( !do_wait ) return pid;
 
 		if( waitpid( pid, &stato, 0 ) < 0 ) return -1;
-		return stato;
+		return WIFEXITED(stato) ? WEXITSTATUS(stato) : 128 + WTERMSIG(stato);
 	}
 }

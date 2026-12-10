@@ -1739,7 +1739,7 @@ static int e_programma(const char *rel)
 
 static int scrivi_file(const char *dove, const unsigned char *dati, long n)
 {
-    int  fd = open(dove, O_WRONLY | O_CREAT | O_TRUNC);
+    int  fd = open(dove, O_WRONLY | O_CREAT | O_TRUNC, 0644);
     long fatti = 0;
 
     if (fd < 0) return -1;
@@ -1978,7 +1978,7 @@ static int avvio_sospeso(void)
 
 static void avvio_sospeso_segna(void)
 {
-    int fd = open(AVVIO_SOSPESO, O_WRONLY | O_CREAT | O_TRUNC);
+    int fd = open(AVVIO_SOSPESO, O_WRONLY | O_CREAT | O_TRUNC, 0644);
 
     if (fd < 0) return;
     write(fd, "mappa da riscrivere\n", 20);
@@ -2542,7 +2542,7 @@ static int ricopia_kernel(int giro)
         close(fd);
         if (byte != (int)st.st_size) return -1;
     }
-    fd = open("/boot/kernel.cop", O_WRONLY | O_CREAT | O_TRUNC);
+    fd = open("/boot/kernel.cop", O_WRONLY | O_CREAT | O_TRUNC, 0644);
     if (fd < 0) return -1;
     n = write(fd, buf, (size_t)byte);
     close(fd);
@@ -3095,13 +3095,13 @@ static int scarica_su_file(Config *c, const char *coda, const char *temp,
                 /* Non si e' potuto mettere in coda: si ricomincia pulito. */
                 if (q.fd >= 0) close(q.fd);
                 gia  = 0;
-                q.fd = open(temp, O_WRONLY | O_CREAT | O_TRUNC);
+                q.fd = open(temp, O_WRONLY | O_CREAT | O_TRUNC, 0644);
                 sha256_avvia(&q.sha);
                 q.byte = 0;
             }
         } else {
             gia  = 0;
-            q.fd = open(temp, O_WRONLY | O_CREAT | O_TRUNC);
+            q.fd = open(temp, O_WRONLY | O_CREAT | O_TRUNC, 0644);
             sha256_avvia(&q.sha);
         }
 
@@ -3228,7 +3228,7 @@ static int scarica_a_pezzi(Config *c, const char *coda, const char *temp,
         else printf("    riprendo dal pezzo %ld di %d\n", fatto / pezzo + 1, n_pezzi);
     }
     if (fatto == 0) {
-        fd = open(temp, O_WRONLY | O_CREAT | O_TRUNC);
+        fd = open(temp, O_WRONLY | O_CREAT | O_TRUNC, 0644);
         if (fd < 0) {
             printf("  ! %s: non riesco ad aprirlo (%s)\n", temp, strerror(errno));
             return -1;

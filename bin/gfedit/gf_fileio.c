@@ -179,7 +179,7 @@ int gf_salva(GfTab *t)
     if (!t->has_path) return -22;    /* EINVAL: nessun percorso a cui salvare */
     if (t->troncato)  return -27;    /* EFBIG: vedi il commento qui sopra */
 
-    fd = open(t->filepath, O_WRONLY | O_CREAT | O_TRUNC);
+    fd = open(t->filepath, O_WRONLY | O_CREAT | O_TRUNC, 0644);
     if (fd < 0) return fd;
 
     for (i = 0; i < t->num_lines; i++) {

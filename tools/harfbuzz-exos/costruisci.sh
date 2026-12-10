@@ -54,17 +54,21 @@ costruisci() {
     done
     # today's libc first, its headers as system headers: GLib's needs it
     lib_meson_cross_oggi "$B/pc"
+    # HarfBuzz-0.0.gir (Pango's includes it, and GIMP's through Pango) is
+    # libharfbuzz-gobject's: both when GI is there
+    lib_gi "$B/pc"
     meson setup "$B/obj" "$SRC" --cross-file "$B/exos.meson" --prefix=/exos --libdir=lib \
         --buildtype=release --wrap-mode=nodownload -Ddefault_library=both \
-        -Dfreetype=enabled -Dglib=enabled -Dgobject=disabled -Dcairo=disabled -Dchafa=disabled \
+        -Dfreetype=enabled -Dglib=enabled -Dgobject=$GI -Dcairo=disabled -Dchafa=disabled \
         -Dicu=enabled -Dgraphite2=enabled -Dpng=disabled -Dzlib=disabled -Draster=disabled -Dvector=disabled -Dgpu=disabled \
-        -Dsubset=enabled -Dtests=disabled -Dintrospection=disabled -Ddocs=disabled -Dutilities=disabled \
+        -Dsubset=enabled -Dtests=disabled -Dintrospection=$GI -Ddocs=disabled -Dutilities=disabled \
         -Dbenchmark=disabled > "$B/configura.log" 2>&1 || { tail -30 "$B/configura.log"; exit 1; }
     grep -q "FreeType *: YES\|freetype.*: YES" "$B/configura.log" ||
         { grep -i freetype "$B/configura.log"; echo "harfbuzz: senza FreeType"; exit 1; }
     ninja -C "$B/obj" -j4 > "$B/costruisci.log" 2>&1 || { grep -m10 -B2 -A5 'rror' "$B/costruisci.log"; exit 1; }
     DESTDIR="$OUT" meson install -C "$B/obj" --no-rebuild > "$B/installa.log" 2>&1 || { tail -20 "$B/installa.log"; exit 1; }
     # meson puts it in $OUT/exos already (DESTDIR + prefix)
+    lib_gi_installa HarfBuzz-0.0
     rm -rf "$DEST/share" "$DEST/lib/pkgconfig" "$DEST/lib/cmake"
     grep -q "Graphite2 *: YES\|graphite2.*: YES" "$B/configura.log" ||
         { grep -i graphite "$B/configura.log"; echo "harfbuzz: senza Graphite2"; exit 1; }
@@ -73,6 +77,7 @@ costruisci() {
     lib_condivisa_sua harfbuzz 0 "-lfreetype -lgraphite2 -lglib-2.0 -lm"
     lib_condivisa_sua harfbuzz-icu 0 "-lharfbuzz -licuuc -lm"
     lib_condivisa_sua harfbuzz-subset 0 "-lharfbuzz -lm"
+    [ "$GI" = enabled ] && lib_condivisa_sua harfbuzz-gobject 0 "-lharfbuzz -lgobject-2.0 -lglib-2.0"
     lib_fine
 }
 lib_tutte "$1"

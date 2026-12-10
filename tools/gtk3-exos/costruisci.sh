@@ -61,17 +61,21 @@ costruisci() {
     lib_pc "$B/pc" epoxy 1.5.10 "-I$I" "-L$L -lepoxy"
     lib_pc "$B/pc" atk 2.62.2 "-I$I/atk-1.0" "-L$L -latk-1.0"
     lib_meson_cross_oggi "$B/pc"
+    # Gtk-3.0.gir and Gdk-3.0 for GIMP's libgimpui, when GI is there
+    lib_gi "$B/pc"
+    local gir=false; [ "$GI" = enabled ] && gir=true
     meson setup "$B/obj" "$SRC" --cross-file "$B/exos.meson" --prefix=/exos --libdir=lib \
         --buildtype=release -Db_ndebug=true --wrap-mode=nodownload -Ddefault_library=shared \
         -Dx11_backend=false -Dwayland_backend=false -Dbroadway_backend=false -Dexwin_backend=true \
         -Dwin32_backend=false -Dquartz_backend=false -Dxinerama=no -Dcloudproviders=false \
         -Dprofiler=false -Dtracker3=false -Dprint_backends=file -Dcolord=no \
-        -Dintrospection=false -Ddemos=true -Dexamples=false -Dtests=false \
+        -Dintrospection=$gir -Ddemos=true -Dexamples=false -Dtests=false \
         -Dinstalled_tests=false -Dman=false -Dgtk_doc=false -Dbuiltin_immodules=all \
         > "$B/configura.log" 2>&1 || { tail -30 "$B/configura.log"; exit 1; }
     ninja -C "$B/obj" -j4 > "$B/costruisci.log" 2>&1 || { grep -m10 -B2 -A8 'rror' "$B/costruisci.log"; exit 1; }
     rm -rf "$DEST"    # the old modules would stay
     DESTDIR="$OUT" meson install -C "$B/obj" --no-rebuild > "$B/installa.log" 2>&1 || { tail -20 "$B/installa.log"; exit 1; }
+    lib_gi_installa Gtk-3.0 Gdk-3.0
     rm -rf "$DEST/lib/pkgconfig"
     local base="-lpangocairo-1.0 -lpangoft2-1.0 -lpango-1.0 -lharfbuzz -lcairo-gobject -lcairo -lgdk_pixbuf-2.0 -lepoxy -lfribidi -lfontconfig -lfreetype -lgio-2.0 -lgmodule-2.0 -lgobject-2.0 -lglib-2.0 -lintl -lm"
     # ! D36 (6/12/2026): the .so GTK's own build makes, with upstream's

@@ -228,7 +228,7 @@ int main(int argc, char **argv)
      * ! SENZA DESTINAZIONE IL TETTO RESTA, ed e' giusto cosi': `scarica <url>`
      * senza file stampa la pagina a schermo, e per stamparla bisogna averla. */
     if (dove && !solo_info) {
-        g_fd = open(dove, O_WRONLY | O_CREAT | O_TRUNC);
+        g_fd = open(dove, O_WRONLY | O_CREAT | O_TRUNC, 0644);
         if (g_fd < 0) {
             if (g_avanza) { di("ERRORE non riesco a creare il file\n"); return 1; }
             printf("scarica: non riesco a creare %s\n", dove);

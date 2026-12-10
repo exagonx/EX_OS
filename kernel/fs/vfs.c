@@ -92,7 +92,9 @@
 #include "rtc.h"      /* rtc_utc_da_locale: FAT dates are local (0.340) */
 #include "tsc.h"      /* how long the lock is held, to the ms (0.364) */
 #include "inotify.h"  /* who watches what changes (0.373) */
+#include "ext2_xattr.h" /* the attribute names (0.388) */
 static void avvisa_attributi(const char *abs);
+static char *percorso_h_sempre_nl(int h);  /* fchmod, fchown (0.388) */
 
 /* Il kernel non ha una libreria di stringhe condivisa: ogni file definisce
  * i propri helper statici (vedi cfg_strcmp in fs/cfg.c, str_equal in
@@ -1828,6 +1830,10 @@ static int apri_cartella(int slot, uint32_t flags)
     return slot;
 }
 
+/* The permissions a new file gets (0.388): set by apri_segui and
+ * modifica_segui under the lock, read by apri_nl and modifica under it. */
+static uint32_t g_modo_crea = 0644u;
+
 static int apri_nl(const char *abs, uint32_t flags, int autorita)
 {
     char interno[VFS_PATH_MAX];
@@ -1941,7 +1947,7 @@ static int apri_nl(const char *abs, uint32_t flags, int autorita)
             if (!(flags & O_CREAT)) return apri_fallito(slot, ERR(ENOENT));
             {
                 int r = ext2_create(g_posto[im]->m.mnt, interno,
-                                    vfs_uid_corrente(), vfs_gid_corrente());
+                                    vfs_uid_corrente(), vfs_gid_corrente(), g_modo_crea);
                 if (r == -2) return apri_fallito(slot, ERR(EEXIST));
                 if (r != 0)  return apri_fallito(slot, ERR(EIO));
                 g_file_(slot).nuovo = 1;
@@ -2621,7 +2627,7 @@ static int modifica(const char *abs, int quale)
         int r;
         if (quale == 0) {
             r = ext2_mkdir(g_posto[im]->m.mnt, interno,
-                           vfs_uid_corrente(), vfs_gid_corrente());
+                           vfs_uid_corrente(), vfs_gid_corrente(), g_modo_crea);
             if (r == -2) return ERR(EEXIST);
         } else if (quale == 1) {
             r = ext2_rmdir(g_posto[im]->m.mnt, interno);
@@ -2654,19 +2660,29 @@ static int modifica(const char *abs, int quale)
  * dentro: un solo punto da guardare per sapere che sono serializzate. */
 /* (0.382) the folders on the way are followed, the last name is the link
  * itself: unlink of a link removes the link, not what it points to. */
-static int modifica_segui(const char *abs, int quale, const char *chi, uint32_t ev)
+static int modifica_segui_m(const char *abs, int quale, const char *chi, uint32_t ev,
+                            uint32_t modo)
 {
     char vero[VFS_PATH_MAX];
     int  r;
 
     fs_prendi_n(chi);
+    g_modo_crea = modo;
     r = segui_nl(abs, vero, 0);
     if (r == 0) r = modifica(vero, quale);
     fs_rilascia();
     if (r == 0) inotify_avvisa(vero, ev);
     return r;
 }
+static int modifica_segui(const char *abs, int quale, const char *chi, uint32_t ev)
+{
+    return modifica_segui_m(abs, quale, chi, ev, 0755u);
+}
 int vfs_mkdir (const char *abs) { return modifica_segui(abs, 0, "mkdir", IN_CREATE | IN_ISDIR); }
+int vfs_mkdir_modo(const char *abs, uint32_t modo)
+{
+    return modifica_segui_m(abs, 0, "mkdir", IN_CREATE | IN_ISDIR, modo & 07777u);
+}
 int vfs_rmdir (const char *abs) { return modifica_segui(abs, 1, "rmdir", IN_DELETE | IN_ISDIR); }
 int vfs_unlink(const char *abs) { return modifica_segui(abs, 2, "unlink", IN_DELETE); }
 
@@ -3171,6 +3187,48 @@ static int vfs_chown_corpo(const char *abs, uint32_t uid, uint32_t gid)
     return (r == 0) ? 0 : ERR(EIO);
 }
 
+/* fchmod and fchown of an open file (0.388): by its path now, as chmod and
+ * chown. Until 0.387 the libc answered 0 and changed nothing - a program
+ * that made a file and closed it to 0600 left it 0644. A file deleted
+ * while open has no name: nothing to change, 0 (it goes with the last
+ * close). (uint32_t)-1 keeps the owner or the group, as POSIX. */
+static int per_handle(int h, char **p)
+{
+    int ok;
+
+    fs_prendi_n("fchmod");
+    ok = VFS_H_VALIDO(h) && g_file_(h).usato;
+    *p = ok ? percorso_h_sempre_nl(h) : NULL;
+    fs_rilascia();
+    return ok ? 0 : ERR(EBADF);
+}
+
+int vfs_fchmod(int h, uint32_t modo)
+{
+    char *p;
+    int   r = per_handle(h, &p);
+
+    if (r != 0 || p == NULL) return r;
+    r = vfs_chmod(p, modo);
+    kfree(p);
+    return r;
+}
+
+int vfs_fchown(int h, uint32_t uid, uint32_t gid)
+{
+    VfsStat st;
+    char   *p;
+    int     r = per_handle(h, &p);
+
+    if (r != 0 || p == NULL) return r;
+    if ((uid == 0xFFFFFFFFu || gid == 0xFFFFFFFFu) && (r = vfs_fstat(h, &st)) != 0) { kfree(p); return r; }
+    if (uid == 0xFFFFFFFFu) uid = st.uid;
+    if (gid == 0xFFFFFFFFu) gid = st.gid;
+    r = vfs_chown(p, uid, gid);
+    kfree(p);
+    return r;
+}
+
 int vfs_chown(const char *abs0, uint32_t uid, uint32_t gid)
 {
     char abs[VFS_PATH_MAX];
@@ -3296,12 +3354,18 @@ int vfs_radice_ext2(void)
  * watches, or it has no name now (deleted while open). Under the lock. */
 static char *percorso_h_nl(int h)
 {
+    return inotify_attivo() ? percorso_h_sempre_nl(h) : NULL;
+}
+
+/* the same whoever watches (fchmod, fchown: 0.388) */
+static char *percorso_h_sempre_nl(int h)
+{
     const VfsPosto *m;
     const char     *resto;
     char           *p;
     uint32_t        lp, ls;
 
-    if (!inotify_attivo() || !VFS_H_VALIDO(h) || !g_file_(h).usato || g_file_(h).orfano) return NULL;
+    if (!VFS_H_VALIDO(h) || !g_file_(h).usato || g_file_(h).orfano) return NULL;
     if (g_file_(h).im < 0 || !g_posto[g_file_(h).im]->m.usato) return NULL;
     m     = g_posto[g_file_(h).im];
     resto = g_file_(h).interno;
@@ -3359,7 +3423,7 @@ static char *chiusura_nl(int h, uint32_t *ev)
 /* (0.382) open follows the link at the end, except with O_NOFOLLOW (ELOOP
  * on a link, as Linux) and with O_CREAT|O_EXCL (a link there is a name
  * taken: EEXIST, even a dangling one - POSIX). */
-static int apri_segui(const char *abs, uint32_t flags, int autorita)
+static int apri_segui(const char *abs, uint32_t flags, int autorita, uint32_t modo)
 {
     char    vero[VFS_PATH_MAX];
     VfsStat st;
@@ -3367,6 +3431,7 @@ static int apri_segui(const char *abs, uint32_t flags, int autorita)
     int     r;
 
     fs_prendi_n("open");
+    g_modo_crea = modo & 07777u;
     r = segui_nl(abs, vero, ultimo);
     if (r == 0 && !ultimo && vfs_stat_nl(vero, &st) == 0 && (st.modo & 0xF000u) == 0xA000u)
         r = (flags & O_NOFOLLOW) ? ERR(ELOOP) : ERR(EEXIST);
@@ -3377,7 +3442,12 @@ static int apri_segui(const char *abs, uint32_t flags, int autorita)
 
 int vfs_open(const char *abs, uint32_t flags)
 {
-    return apri_segui(abs, flags, 0);
+    return apri_segui(abs, flags, 0, 0644u);
+}
+
+int vfs_open_modo(const char *abs, uint32_t flags, uint32_t modo)
+{
+    return apri_segui(abs, flags, 0, modo);
 }
 
 /* L'apertura senza controllo dei permessi. La usa `sys_su` e nient'altro; se
@@ -3385,7 +3455,7 @@ int vfs_open(const char *abs, uint32_t flags)
  * attenzione — qui dentro non c'e' piu' niente che protegga il file. */
 int vfs_open_autorita(const char *abs, uint32_t flags)
 {
-    return apri_segui(abs, flags, 1);
+    return apri_segui(abs, flags, 1, 0644u);
 }
 
 /* ! A BIG READ IS SEVERAL TURNS OF THE LOCK (kernel 0.360, voce 117). Firefox
@@ -3817,6 +3887,96 @@ int vfs_tempi(const char *abs0, int h, const VfsTempi *t)
     }
     return r;
 }
+
+/* =============================================================================
+ * Extended attributes (0.388, D29; sys_xattr, ext2_xattr_*). Linux's rules
+ * without capabilities: user.* by the permission bits, on regular files and
+ * folders only; trusted.* root's, hidden from the others; security.* read by
+ * anyone, written by root; system.* - the POSIX ACLs - EOPNOTSUPP: here the
+ * permissions are the mode bits, and an ACL kept but not obeyed would lie.
+ * ext2/3/4 only: FAT, ISO 9660 and /proc EOPNOTSUPP, as Linux on vfat.
+ * ============================================================================= */
+int vfs_xattr(const char *abs0, int h, int segui_ultimo, int op, const char *nome,
+              void *buf, uint32_t dim, int modo)
+{
+    char        vero[VFS_PATH_MAX], interno[VFS_PATH_MAX];
+    const char *abs = NULL, *resto = NULL;
+    VfsStat     st;
+    uint32_t    indice = 0, tipo, visibili, uid = vfs_uid_corrente();
+    int         im, r, mnt, scrive = (op == VFS_XA_SCRIVI || op == VFS_XA_TOGLI);
+
+    if (abs0 != NULL) {
+        r = segui(abs0, vero, segui_ultimo);
+        if (r != 0) return r;
+        abs = vero;
+        r = segui_ultimo ? vfs_stat_utente(abs, &st) : vfs_lstat_utente(abs, &st);
+    } else r = vfs_fstat(h, &st);
+    if (r != 0) return r;
+    tipo = st.modo & 0xF000u;
+
+    if (op != VFS_XA_ELENCA) {
+        uint32_t n = nome ? v_len(nome) : 0u;
+
+        if (n == 0 || n > XA_NOME_MAX) return ERR(ERANGE);
+        if (xa_dividi(nome, &indice, &resto) != 0) return ERR(EOPNOTSUPP);
+        if (indice == 2u || indice == 3u || indice == 7u) return ERR(EOPNOTSUPP);
+        if (xa_strlen(resto) > XA_NOME_MAX) return ERR(ERANGE);
+    }
+    visibili = (1u << 1) | (1u << 6) | (uid == 0 ? (1u << 4) : 0u);
+
+    fs_prendi_n("xattr");
+    if (abs) {
+        im = instrada(abs, interno, sizeof(interno));
+        if (im < 0) { fs_rilascia(); return ERR(ENOENT); }
+    } else {
+        if (!VFS_H_VALIDO(h) || !g_file_(h).usato) { fs_rilascia(); return ERR(EBADF); }
+        if (g_file_(h).orfano) { fs_rilascia(); return ERR(ENOENT); }   /* no name left */
+        im = g_file_(h).im;
+        v_copia(interno, g_file_(h).interno, sizeof(interno));
+    }
+    if (im < 0 || g_posto[im]->m.tipo != VFS_FS_EXT2) { fs_rilascia(); return ERR(EOPNOTSUPP); }
+
+    if (op != VFS_XA_ELENCA) {
+        r = 0;
+        switch (indice) {
+        case 1u:
+            if (tipo != 0x8000u && tipo != 0x4000u) r = scrive ? ERR(EPERM) : ERR(ENODATA);
+            else if (!vfs_permesso(&st, scrive ? P_SCRIVI : P_LEGGI)) r = ERR(EACCES);
+            break;
+        case 4u:
+            if (uid != 0) r = scrive ? ERR(EPERM) : ERR(ENODATA);
+            break;
+        case 6u:
+            if (scrive && uid != 0) r = ERR(EPERM);
+            break;
+        }
+        if (r != 0) { fs_rilascia(); return r; }
+    }
+    if (scrive && g_posto[im]->m.sola_lettura) { fs_rilascia(); return ERR(EROFS); }
+
+    mnt = g_posto[im]->m.mnt;
+    if (op == VFS_XA_LEGGI)
+        r = ext2_xattr_leggi(mnt, interno, indice, resto, 0, (char *)buf, dim);
+    else if (op == VFS_XA_ELENCA)
+        r = ext2_xattr_leggi(mnt, interno, 0, NULL, visibili, (char *)buf, dim);
+    else
+        r = ext2_xattr_scrivi(mnt, interno, indice, resto,
+                              op == VFS_XA_TOGLI ? NULL : buf, dim, modo);
+    if (r == -1) r = ERR(EIO);                  /* the module's or the journal's plain no */
+    fs_rilascia();
+
+    if (r == 0 && scrive && inotify_attivo()) {
+        if (abs) avvisa_attributi(abs);
+        else {
+            char *p;
+
+            fs_prendi_n("inotify"); p = percorso_h_nl(h); fs_rilascia();
+            if (p) { avvisa_attributi(p); kfree(p); }
+        }
+    }
+    return r;
+}
+
 
 int vfs_fstat(int h, VfsStat *st)
 {

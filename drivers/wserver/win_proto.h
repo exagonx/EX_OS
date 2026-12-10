@@ -193,6 +193,31 @@ static inline void win_nome_servizio(char *out, unsigned int max)
 #define WIN_LATO_BASSO      8
 
 /* =============================================================================
+ * (wserver 0.031, voce 166) A WINDOW ASKS FOR ATTENTION: its taskbar entry
+ * blinks until the window gets the keyboard - a highlight in a chat behind
+ * other windows, as _NET_WM_STATE_DEMANDS_ATTENTION on X11.
+ *
+ * WinRegione: id, x = 1 asks, 0 takes it back. Asked while the window
+ * already has the keyboard it is ignored: the person is looking at it.
+ * The window list carries it as WIN_VOCE_ATTENZIONE.
+ * ============================================================================= */
+#define WIN_MSG_ATTENZIONE  0x571B  /* WinRegione: id, x = 1 / 0 */
+
+/* =============================================================================
+ * (wserver 0.031, voce 168) MAXIMIZE OR RESTORE, ASKED BY THE WINDOW: the
+ * same as the frame's own button - the server keeps the place and size
+ * before, and a later restore goes back there. For the windows that draw
+ * their own title bar (GTK's headerbar, WIN_TELAIO_NUDO: the server's frame
+ * is gone, so is its button). The work area is the screen less the
+ * taskbar, less the frame the window still has. The answer is the usual
+ * WIN_MSG_MISURATA and WIN_MSG_POSTA.
+ *
+ * WinRegione: id, x = 1 maximize, 0 restore. Ignored for a window that
+ * cannot be resized (created without WIN_ST_RIDIM), modal or a pop-up.
+ * ============================================================================= */
+#define WIN_MSG_MASSIMIZZA  0x571C  /* WinRegione: id, x = 1 / 0 */
+
+/* =============================================================================
  * THE POINTER PASSING OVER A WINDOW (wserver 0.008, 29 September 2026,
  * @EXWIN-PASSAGGIO, Exilla stage 3)
  *
@@ -710,6 +735,7 @@ typedef struct {
  * click. */
 #define WIN_VOCE_RIDOTTA    0x0001  /* minimized */
 #define WIN_VOCE_FUOCO      0x0002  /* has the keyboard focus */
+#define WIN_VOCE_ATTENZIONE 0x0004  /* asks for attention (WIN_MSG_ATTENZIONE) */
 #define WIN_ELENCO_MAX      16      /* entries per piece: see WIN_MSG_ELENCO_SEGUE */
 
 typedef struct {

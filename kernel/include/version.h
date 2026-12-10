@@ -1297,7 +1297,19 @@
  * And D20a: MAP_SHARED writable of a file is the file's own pages, one
  * object per file in mm/filemap.c, the same frames in every process,
  * read()/write() through them, SYS_MSYNC 298; it was ENODEV and a libc copy
- * per process. */
+ * per process. D29 (OpenJDK): SYS_TEMPO_CPU 299, SYS_SCARTA 300 (madvise),
+ * SYS_RESIDENTI 301 (mincore), copy-on-write file zones, the load average;
+ * a process's CPU clock keeps the time of its threads that ended;
+ * /proc/PID/maps; named FIFOs (SYS_MKNOD 302, pipe_fifo_apri); a blocking
+ * write() on a pipe ends when all is written, up to PIPE_BUF whole;
+ * extended attributes on ext2/3/4 (SYS_XATTR 303, write module ABI 9);
+ * the umask (SYS_UMASK 304, tagged modes); what a signal carries
+ * (SegDato: si_code, si_pid, si_value), SYS_SEG_CODA 305, SYS_SEG_ATTENDI_INFO
+ * 306, POSIX timers SYS_TIMER 307 on wall and CPU clocks; exec resets the
+ * caught signals; a blocked SIGCHLD stays pending. D44: every process keeps
+ * its end as Unix encodes it too (stato_unix: code << 8, or the signal),
+ * read by SYS_ATTENDI_UNIX 308; SYS_WAITPID keeps the old status for the
+ * programs already built; SIGCHLD says CLD_KILLED for a death by signal. */
 #define EXOS_VERSION    "0.388"
 
 /* Autore e contatto */

@@ -31,14 +31,18 @@ costruisci() {
     local I=$CROSS/$T/include L=$CROSS/$T/lib
     lib_pc "$B/pc" lcms2 2.20 "-I$I" "-L$L -llcms2"
     lib_meson_cross_oggi "$B/pc"
+    # Babl-0.1.gir for GIMP (libgimp includes it), when GI is there
+    lib_gi "$B/pc"
+    local gir=false; [ "$GI" = enabled ] && gir=true
     meson setup "$B/obj" "$SRC" --cross-file "$B/exos.meson" --prefix=/exos --libdir=lib \
         --buildtype=release -Db_ndebug=true --wrap-mode=nodownload -Ddefault_library=shared \
-        -Dwith-docs=false -Denable-gir=false -Denable-vapi=false -Dgi-docgen=disabled \
+        -Dwith-docs=false -Denable-gir=$gir -Denable-vapi=false -Dgi-docgen=disabled \
         -Dwith-lcms=enabled \
         > "$B/configura.log" 2>&1 || { tail -30 "$B/configura.log"; exit 1; }
     ninja -C "$B/obj" -j4 > "$B/costruisci.log" 2>&1 || { grep -m10 -B2 -A5 'rror' "$B/costruisci.log"; exit 1; }
     rm -rf "$DEST"; mkdir -p "$DEST/include" "$DEST/lib"
     DESTDIR="$OUT" meson install -C "$B/obj" --no-rebuild > "$B/installa.log" 2>&1 || { tail -20 "$B/installa.log"; exit 1; }
+    lib_gi_installa Babl-0.1
     rm -rf "$DEST/lib/pkgconfig" "$DEST/share"
     lib_condivisa_sua babl-0.1 0 "-llcms2 -lm"
     ls "$DEST"/lib/babl-0.1/*.so > /dev/null 2>&1 || { echo "babl: nessuna estensione in lib/babl-0.1"; exit 1; }

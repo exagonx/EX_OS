@@ -298,7 +298,7 @@ static long http_prendi(const Indirizzo *a, const char *coda,
     sha256_avvia(&sha);
 
     if (su_file) {
-        fd = open(dove, O_WRONLY | O_CREAT | O_TRUNC);
+        fd = open(dove, O_WRONLY | O_CREAT | O_TRUNC, 0644);
         if (fd < 0) {
             printf("  ! non riesco ad aprire %s (%s)\n", dove, strerror(errno));
             tcp_chiudi(id);

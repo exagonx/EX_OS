@@ -509,7 +509,7 @@ int     rand_r(unsigned int *seme);
  * bin/sh/start.S) e il comando lo interpreta la shell — non una seconda
  * mezza implementazione qui dentro, che divergerebbe dalla prima il giorno
  * stesso. */
-int     system(const char *comando);
+int     system(const char *comando) __asm__("__exos_system_u");      /* D44: see waitpid */
 
 /* Un comando come flusso: "r" per leggere cio' che stampa, "w" per
  * scrivergli sullo stdin. pclose() aspetta il figlio e ne ritorna il
@@ -520,7 +520,7 @@ int     system(const char *comando);
  * fermo a riempire una mentre l'altro aspetta sull'altra. Chi ne ha
  * bisogno usi pipe() e spawn_ex() e decida lui l'ordine delle letture. */
 FILE   *popen(const char *comando, const char *modo);
-int     pclose(FILE *f);
+int     pclose(FILE *f) __asm__("__exos_pclose_u");                 /* D44: see waitpid */
 
 /* =============================================================================
  * Virgola mobile
@@ -2444,10 +2444,10 @@ typedef struct {
  *       anche SIGPIPE, che EX-OS non ha: chi non guarda il valore di
  *       ritorno di write() non se ne accorge.
  *
- * ! 3. LA SCRITTURA PUO' ESSERE PARZIALE. write() ritorna quanti byte ha
- *       preso, e su un buffer da 4 KB una scrittura piu' grande ne prende
- *       una parte: il chiamante deve richiamare. Non c'e' la garanzia di
- *       atomicita' di POSIX per le scritture sotto PIPE_BUF.
+ * ! 3. A BLOCKING write() ENDS WHEN ALL IS WRITTEN (kernel 0.388), as on
+ *       Linux, and one of up to PIPE_BUF bytes never mixes with another
+ *       writer's (POSIX). Until 0.387 it returned what fitted in the 4 KB
+ *       buffer. With O_NONBLOCK: up to PIPE_BUF all or EAGAIN, more in part.
  *
  * PER COLLEGARE DUE PROCESSI serve passare un'estremita' al figlio, e lo
  * si fa con SpawnRedir a `percorso` NULL — vedi il suo commento piu'
@@ -2526,35 +2526,37 @@ int     spawn_su_console(const char *path, char *const argv[],
  * al primo `exit` la console restava chiusa per tutti. */
 int     spawn_utente(const char *path, char *const argv[], char *const envp[],
                      unsigned int uid, unsigned int gid);
-int     waitpid(int pid, int *stato, int opzioni);
-int     wait(int *stato);
+/* ! TWO SYMBOLS EACH (D44, 9 December 2026), as stat: code compiled before
+ * has the old W* macros inside (WEXITSTATUS = s & 0xFF) and calls waitpid,
+ * wait, wait4, system, pclose, which keep the old status (the bare code);
+ * new code is sent to __exos_*_u, the status as Unix encodes it. */
+int     waitpid(int pid, int *stato, int opzioni) __asm__("__exos_waitpid_u");
+int     wait(int *stato) __asm__("__exos_wait_u");
 
 /* =============================================================================
  * Lo stato di un figlio — <sys/wait.h>
  *
- * ! NON E' LA CODIFICA DI UNIX, e la differenza va detta perche' e'
- * invisibile finche' non fa danno. Su Unix `*stato` impacchetta due cose
- * in un intero — codice di uscita negli otto bit ALTI, numero del segnale
- * negli otto bassi — perche' un processo puo' finire in due modi. Qui il
- * modo e' uno solo: EX-OS non consegna segnali, quindi il kernel scrive il
- * codice di uscita e basta.
- *
- * Le macro ci sono lo stesso perche' il codice di terzi le scrive sempre —
- * `if (WIFEXITED(s) && WEXITSTATUS(s) != 0)` e' la forma canonica — e
- * dicono la verita' di questo sistema: si esce sempre "normalmente",
- * nessuno muore mai di segnale. Chi legge `*stato` direttamente (la shell
- * di EX-OS lo fa) ci trova il codice, non il codice spostato di otto bit.
+ * LA CODIFICA DI UNIX (D44, 9 dicembre 2026): codice di uscita negli otto
+ * bit ALTI, numero del segnale nei sette bassi (0x80 = core, 0x7F = fermo).
+ * Fino al kernel 0.387 il kernel scriveva il codice nudo e queste macro
+ * dicevano "nessuno muore mai di segnale" - vero prima che i segnali ci
+ * fossero (0.227). Ora waitpid usa SYS_ATTENDI_UNIX; con un kernel vecchio
+ * la libc trasforma il codice in un'uscita (codice << 8). Chi legge
+ * `*stato` a mano deve passare per le macro, come su Linux.
  * ============================================================================= */
 #define WNOHANG         0x0001
 #define WUNTRACED       0x0002
 
-#define WIFEXITED(s)    ((void)(s), 1)
-#define WEXITSTATUS(s)  ((s) & 0xFF)
-#define WIFSIGNALED(s)  ((void)(s), 0)
-#define WTERMSIG(s)     ((void)(s), 0)
-#define WIFSTOPPED(s)   ((void)(s), 0)
-#define WSTOPSIG(s)     ((void)(s), 0)
-#define WCOREDUMP(s)    ((void)(s), 0)
+#define WEXITSTATUS(s)  (((s) & 0xFF00) >> 8)
+#define WTERMSIG(s)     ((s) & 0x7F)
+#define WSTOPSIG(s)     WEXITSTATUS(s)
+#define WIFEXITED(s)    (WTERMSIG(s) == 0)
+#define WIFSIGNALED(s)  (((signed char)(((s) & 0x7F) + 1) >> 1) > 0)
+#define WIFSTOPPED(s)   (((s) & 0xFF) == 0x7F)
+#define WIFCONTINUED(s) ((s) == 0xFFFF)
+#define WCOREDUMP(s)    ((s) & 0x80)
+#define W_EXITCODE(r, s) ((r) << 8 | (s))
+#define W_STOPCODE(s)   ((s) << 8 | 0x7F)
 
 /* =============================================================================
  * AMBIENTE
@@ -2656,6 +2658,14 @@ int     fstatat(int dirfd, const char *path, struct stat *st, int flag) EXOS_STA
 int     fstatat64(int dirfd, const char *path, struct stat64 *st, int flag) __asm__("__exos_fstatat64_3");
 int     unlinkat(int dirfd, const char *path, int flag);
 int     mkdirat(int dirfd, const char *path, mode_t modo);
+/* named pipes and special files (kernel 0.388, SYS_MKNOD 302): S_IFIFO opens
+ * as one pipe for all its openers, S_IFSOCK a socket's name, S_IFREG an
+ * empty file; S_IFCHR and S_IFBLK EPERM (EX-OS's devices are names, not
+ * inodes). FIFO and socket on ext2/ext4 only, EPERM elsewhere. */
+int     mkfifo(const char *path, mode_t modo);
+int     mkfifoat(int dirfd, const char *path, mode_t modo);
+int     mknod(const char *path, mode_t modo, dev_t dispositivo);
+int     mknodat(int dirfd, const char *path, mode_t modo, dev_t dispositivo);
 int     renameat(int da_fd, const char *da, int a_fd, const char *a);
 int     renameat2(int da_fd, const char *da, int a_fd, const char *a, unsigned int flag);
 ssize_t readlinkat(int dirfd, const char *path, char *buf, size_t n);
@@ -2687,6 +2697,52 @@ int     close_range(unsigned int primo, unsigned int ultimo, int flag);
 #define CLOSE_RANGE_CLOEXEC 4
 int     posix_fallocate(int fd, off_t da, off_t quanti); /* the error is returned, not in errno */
 int     fallocate(int fd, int modo, off_t da, off_t quanti);   /* modo 0 only, else EOPNOTSUPP */
+/* statx, copy_file_range, posix_fadvise (D29, libc.a): java.base. statx
+ * fills STATX_BASIC_STATS (no birth time); copy_file_range copies through
+ * a buffer; posix_fadvise checks and takes no advice (the cache decides). */
+#ifndef STATX_TYPE
+#define STATX_TYPE          0x0001u
+#define STATX_MODE          0x0002u
+#define STATX_NLINK         0x0004u
+#define STATX_UID           0x0008u
+#define STATX_GID           0x0010u
+#define STATX_ATIME         0x0020u
+#define STATX_MTIME         0x0040u
+#define STATX_CTIME         0x0080u
+#define STATX_INO           0x0100u
+#define STATX_SIZE          0x0200u
+#define STATX_BLOCKS        0x0400u
+#define STATX_BASIC_STATS   0x07FFu
+#define STATX_BTIME         0x0800u
+#define STATX_ALL           0x0FFFu
+#define STATX_MNT_ID        0x1000u
+#define AT_STATX_SYNC_AS_STAT 0x0000
+#define AT_STATX_FORCE_SYNC   0x2000
+#define AT_STATX_DONT_SYNC    0x4000
+struct statx_timestamp { long long tv_sec; unsigned int tv_nsec; int __riservato; };
+struct statx {
+    unsigned int stx_mask, stx_blksize;
+    unsigned long long stx_attributes;
+    unsigned int stx_nlink, stx_uid, stx_gid;
+    unsigned short stx_mode, __spare0[1];
+    unsigned long long stx_ino, stx_size, stx_blocks, stx_attributes_mask;
+    struct statx_timestamp stx_atime, stx_btime, stx_ctime, stx_mtime;
+    unsigned int stx_rdev_major, stx_rdev_minor, stx_dev_major, stx_dev_minor;
+    unsigned long long stx_mnt_id;
+    unsigned int stx_dio_mem_align, stx_dio_offset_align;
+    unsigned long long __spare3[12];
+};
+#endif
+int     statx(int dirfd, const char *path, int flag, unsigned int mask, struct statx *sx);
+ssize_t copy_file_range(int in, off64_t *pin, int out, off64_t *pout, size_t n, unsigned int flags);
+#define POSIX_FADV_NORMAL     0
+#define POSIX_FADV_RANDOM     1
+#define POSIX_FADV_SEQUENTIAL 2
+#define POSIX_FADV_WILLNEED   3
+#define POSIX_FADV_DONTNEED   4
+#define POSIX_FADV_NOREUSE    5
+int     posix_fadvise(int fd, off_t da, off_t quanti, int consiglio);   /* the error is returned */
+int     posix_fadvise64(int fd, off64_t da, off64_t quanti, int consiglio);
 /* ! mktemp NON crea il file: da' solo il nome, e fra il nome e l'uso ci
  * puo' entrare qualcun altro. E' cosi' su ogni Unix — si usi mkstemp. */
 char   *mktemp(char *modello);
@@ -2791,6 +2847,21 @@ typedef struct {
             unsigned int si_uid;
             int          si_status;     /* SIGCHLD and waitid: the exit code */
         } _mandato;
+        struct {                        /* sigqueue (0.388): Linux's _rt */
+            int          si_pid;
+            unsigned int si_uid;
+            union sigval si_value;
+        } _coda;
+        struct {                        /* a POSIX timer (0.388): Linux's _timer */
+            int          si_tid;
+            int          si_overrun;
+            union sigval si_sigval;
+        } _timer;
+        struct {                        /* seccomp's SIGSYS (D42): Linux's _sigsys */
+            void        *_call_addr;
+            int          _syscall;
+            unsigned int _arch;
+        } _sigsys;
         int _resto[29];
     } _campi;
 } siginfo_t;
@@ -2798,6 +2869,16 @@ typedef struct {
 #define si_pid   _campi._mandato.si_pid
 #define si_uid   _campi._mandato.si_uid
 #define si_status _campi._mandato.si_status
+#define si_value _campi._coda.si_value
+#define si_int   _campi._coda.si_value.sival_int
+#define si_ptr   _campi._coda.si_value.sival_ptr
+#define si_timerid _campi._timer.si_tid
+#define si_overrun _campi._timer.si_overrun
+#define si_call_addr _campi._sigsys._call_addr
+#define si_syscall   _campi._sigsys._syscall
+#define si_arch      _campi._sigsys._arch
+#define SYS_SECCOMP  1                  /* si_code of seccomp's SIGSYS */
+#define SYS_USER_DISPATCH 2
 
 /* waitid (18/11/2026, kernel 0.348, Qt's forkfd). Only WEXITED reports
  * anything: no process stops or continues on EX-OS. A child killed by a
@@ -3225,7 +3306,7 @@ int traccia_syscall(int livello);
 
 /* wait4: waitpid with the child's resource use - EX-OS keeps none, so *uso
  * comes back zeroed (16 October 2026, LLVM's Program.inc). */
-int wait4(int pid, int *stato, int opzioni, struct rusage *uso);
+int wait4(int pid, int *stato, int opzioni, struct rusage *uso) __asm__("__exos_wait4_u");
 
 /* Sessions: EX-OS has none. A process is the leader of its own: setsid()
  * and getsid() give its pid (getsid(0) = the caller's). For ported code. */
@@ -3244,6 +3325,61 @@ int sigwait(const sigset_t *s, int *sig);
 int sigtimedwait(const sigset_t *s, siginfo_t *info, const struct timespec *t);
 int sigwaitinfo(const sigset_t *s, siginfo_t *info);
 int sigsuspend(const sigset_t *maschera);
+
+/* sigqueue and the POSIX timers (kernel 0.388, D29). Static libc only. A
+ * handler with SA_SIGINFO and sigwaitinfo read si_code, si_pid, si_uid and
+ * si_value as on Linux (kill: SI_USER and the sender). Timers on REALTIME,
+ * MONOTONIC, BOOTTIME and the processor-time clocks (PROCESS_CPUTIME_ID,
+ * THREAD_CPUTIME_ID, pthread_getcpuclockid); SIGEV_SIGNAL, SIGEV_NONE,
+ * SIGEV_THREAD (a new thread per expiry, as glibc), SIGEV_THREAD_ID. The
+ * kernel counts in 10 ms ticks: a timer fires at the first tick after its
+ * time, never before. 32 signals, no SIGRTMIN (D48). */
+#ifndef EXOS_PTHREAD_ATTR_T
+#define EXOS_PTHREAD_ATTR_T             /* also <pthread.h>'s: one type */
+typedef struct {
+    int     staccato;
+    size_t  pila;           /* misura chiesta (la sceglie il kernel) */
+    void   *pila_base;      /* riempiti da pthread_getattr_np */
+    size_t  pila_misura;
+} pthread_attr_t;
+#endif
+typedef void *timer_t;
+#define SI_QUEUE        (-1)
+#define SI_TIMER        (-2)
+#define SIGEV_SIGNAL    0
+#define SIGEV_NONE      1
+#define SIGEV_THREAD    2
+#define SIGEV_THREAD_ID 4
+typedef struct sigevent {
+    union sigval sigev_value;
+    int          sigev_signo;
+    int          sigev_notify;
+    union {
+#if defined(__x86_64__)
+        int      _pad[12];              /* 64 bytes in all, as glibc */
+#else
+        int      _pad[13];
+#endif
+        pid_t    _tid;
+        struct {
+            void            (*_function)(union sigval);
+            pthread_attr_t   *_attribute;
+        } _sigev_thread;
+    } _sigev_un;
+} sigevent_t;
+#define sigev_notify_function   _sigev_un._sigev_thread._function
+#define sigev_notify_attributes _sigev_un._sigev_thread._attribute
+#define sigev_notify_thread_id  _sigev_un._tid
+struct itimerspec {
+    struct timespec it_interval;
+    struct timespec it_value;
+};
+int sigqueue(pid_t pid, int sig, const union sigval valore);
+int timer_create(clockid_t orologio, struct sigevent *ev, timer_t *t);
+int timer_settime(timer_t t, int flag, const struct itimerspec *nuovo, struct itimerspec *vecchio);
+int timer_gettime(timer_t t, struct itimerspec *ora);
+int timer_getoverrun(timer_t t);
+int timer_delete(timer_t t);
 #define CLOCKS_PER_SEC  100
 
 /* Come listdir, ma parte dalla 'start'-esima voce. Serve per percorrere

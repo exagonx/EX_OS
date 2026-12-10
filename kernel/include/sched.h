@@ -516,6 +516,17 @@ typedef struct {
 /* =============================================================================
  * Process Control Block (PCB)
  * ============================================================================= */
+/* What a pending signal carries (0.388, D29): si_code, the sender (or the
+ * timer and its overruns), si_value (or SIGCHLD's status). */
+typedef struct {
+    int32_t  codice;
+    uint32_t pid;           /* SI_TIMER: the timer id */
+    uint32_t uid;           /* SI_TIMER: the overruns */
+    uint32_t vuoto;         /* si_errno: seccomp's RET_DATA (D42), else 0 */
+    uint64_t valore;
+} SegDato;
+struct SegTimer;
+
 typedef struct Process {
     /* --- Identità --- */
     uint32_t        pid;                    /* Process ID (univoco) */
@@ -528,6 +539,8 @@ typedef struct Process {
     uint32_t        quantum;                /* Tick rimasti nel quantum corrente */
     uint32_t        quantum_total;          /* Quantum iniziale (per reset) */
     int32_t         exit_code;             /* Codice uscita (per wait()) */
+    int32_t         stato_unix;            /* D44: the same end as Unix encodes it - code << 8,
+                                            * or the signal number - for SYS_ATTENDI_UNIX */
 
     /* --- Contesto CPU --- */
     CpuContext      ctx;                    /* Stato registri salvato */
@@ -776,6 +789,11 @@ typedef struct Process {
      * ========================================================================= */
     uint32_t        uid;
     uint32_t        gid;
+    /* umask (0.388): the permission bits taken away from what the program
+     * creates - open(O_CREAT), mkdir, mknod. The program's, so read and
+     * written on the group leader (as the signal actions); inherited by
+     * fork and spawn, 022 for the first process. */
+    uint32_t        umask;
 
     /* =========================================================================
      * L'INTERRUZIONE — «smettila», detto da fuori
@@ -824,6 +842,12 @@ typedef struct Process {
      * interval in ticks, 0 = once. fork does not copy it (POSIX). */
     uint32_t        allarme_tick;
     uint32_t        allarme_passo;
+    /* (0.388, D29) the siginfo of each pending signal (segna in segnali.c),
+     * and the POSIX timers on the leader: a table that grows, freed when
+     * the slot is (proc_reap), emptied by exec */
+    SegDato           seg_dati[32];
+    struct SegTimer  *timer;
+    uint32_t          timer_posti;
 
 /* =============================================================================
  * La directory corrente — UNA PER PROCESSO
@@ -872,6 +896,8 @@ typedef struct Process {
 
     /* --- Timing --- */
     uint32_t        ticks_total;            /* Tick CPU totali consumati */
+    uint64_t        ticks_fili_finiti;      /* leader: the ticks of its threads that
+                                             * ended (0.388, CPU clock of the process) */
     uint32_t        sleep_until;            /* Tick di risveglio (PROC_SLEEPING) */
 
     /* Scadenza di un'attesa BLOCCANTE con timeout (0 = attesa senza
@@ -912,6 +938,14 @@ typedef struct Process {
     uint32_t        ipc_rifiuti;            /* refused sends, logged the first 3 */
     uint32_t        sc_ultima;              /* the last syscall (0x10000 = a page fault), for the
                                              * long holds of the kernel's lock (0.360) */
+    /* (D42) seccomp: the filters (newest first, shared with the threads
+     * and children that inherited them), the mode (0 none, 1 strict, 2
+     * filter), no_new_privs, and the registers a TRAP put the Linux view
+     * over (given back at that SIGSYS's sigreturn). kernel/syscall/seccomp.c */
+    struct SeccompFiltro *sc_filtro;
+    struct SeccompTrap   *sc_trap;
+    uint8_t         sc_modo;
+    uint8_t         sc_nnp;
     uint8_t         traccia;                /* SYS_TRACCIA (0.382): 1 = the failed syscalls
                                              * on the serial line, 2 = all; children and
                                              * threads born later inherit it */
@@ -1147,6 +1181,9 @@ int  segnali_interrompono(const Process *p);
 void segnali_manda_locked(Process *p, int sig);
 /* the alarms that are due (the tick, interrupts OFF) */
 void segnali_allarmi_tick(void);
+void segnali_cpu_tick(Process *p);          /* 0.388: CPU-clock timers, after ticks_total++ */
+void segnali_dopo_exec(Process *p);         /* 0.388: caught -> default, timers gone */
+void segnali_timer_libera(Process *p);      /* 0.388: the slot goes */
 void segnali_riavvia(InterruptFrame *f, uint32_t num);
 /* SYS_ALLARME */
 int32_t sys_allarme(InterruptFrame *frame);
@@ -1160,6 +1197,8 @@ void     proc_exit(int32_t exit_code);
  * pid che il padre aspetta. La chiamano i gestori di eccezione e
  * l'interruzione da tastiera; un'uscita volontaria usa proc_exit. */
 void     proc_esci_fatale(int32_t exit_code);
+void     proc_esci_segnale(int32_t exit_code, int sig);  /* D44: a death by signal */
+int      segnali_sigsys(Process *p, const SegDato *d);   /* D42: seccomp's SIGSYS (segnali.c) */
 void     proc_set_ready(Process *proc);   /* BLOCKED → READY, aggiunge alla run queue */
 /* (0.377, voce 143 D8) every thread of p's group to class prio (PRIO_IDLE ..
  * PRIO_HIGH), moved between the run queues; interrupts off inside */

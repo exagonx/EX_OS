@@ -84,7 +84,7 @@ static int rendi_stabile(int col_reset)
     memcpy(nuovo + dove + sizeof(riga) - 1, testo + dove, (unsigned int)(n - dove));
     n += (int)sizeof(riga) - 1;
 
-    fd = open("/boot/kernel.cfg", O_WRONLY | O_CREAT | O_TRUNC);
+    fd = open("/boot/kernel.cfg", O_WRONLY | O_CREAT | O_TRUNC, 0644);
     if (fd < 0) return -1;
     k = (int)write(fd, nuovo, (unsigned int)n);
     close(fd);

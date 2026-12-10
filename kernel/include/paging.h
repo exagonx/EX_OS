@@ -291,6 +291,16 @@ void     paging_switch(PDE *pd);
  * paging_vittima; a table address that is not RAM is skipped. */
 void     paging_conta_utente(PDE *pd, uint32_t *presenti, uint32_t *su_disco);
 
+/* (0.388, D29: /proc/PID/maps) the runs of user pages a space has - in RAM,
+ * promised (PG_PIGRA) or on the swap - each [da, a) with one kind: bit 0
+ * readable, 1 writable (copy-on-write too), 3 shared. Fills at most `posti`
+ * and returns how many there are, so the caller can ask again with room.
+ * Interrupts off while it walks, as paging_conta_utente. */
+#define PAG_TRATTO_W 2u
+#define PAG_TRATTO_S 8u
+typedef struct { uint32_t da, a, tipo; } PagTratto;
+uint32_t paging_tratti_utente(PDE *pd, PagTratto *v, uint32_t posti);
+
 /* =============================================================================
  * THE OTHER PROCESSORS' TLB (0.321, voce 92 b)
  *

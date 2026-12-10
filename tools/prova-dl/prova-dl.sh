@@ -27,7 +27,8 @@ D="${EXOS_FUORI}/cross_build/$MACCHINA/costruzione-prova-dl-$T"
 mkdir -p "$D"
 set -e
 $T-gcc -O2 -fPIC -shared -Wl,-soname,libdue.so -o "$D/libdue.so" tools/prova-dl/libdue.c
-$T-gcc -O2 -fPIC -shared -Wl,-soname,libuno.so -o "$D/libuno.so" tools/prova-dl/libuno.c -L"$D" -ldue
+$T-gcc -O2 -fPIC -shared -Wl,-soname,libuno.so -o "$D/libuno.so" tools/prova-dl/libuno.c -L"$D" -ldue \
+    -Wl,-rpath,'$ORIGIN/sub'           # dlinfo RTLD_DI_SERINFO expands it
 $T-gcc -O2 -o "$D/prova-dl" tools/prova-dl/prova-dl.c -lpthread
 set +e
 uscita=$(EXOS_ARCH=$ARCH SECONDI=15 ALTRI="$D/libuno.so $D/libdue.so" AMBIENTE="LD_LIBRARY_PATH=/disk" \

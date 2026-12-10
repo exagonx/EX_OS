@@ -17,6 +17,9 @@
  *   GTK-MENU           the File menu opened
  *   GTK-ESCI           its item, then the program ends
  *   GTK-FUOCO 1/0      the window got / lost the keys
+ *   GTK-MASSIMA 1/0 wxh  F9 maximizes or restores (gtk_window_maximize:
+ *                      through wserver's WIN_MSG_MASSIMIZZA, voce 168): the
+ *                      state and the size whenever either changes
  *   GTK-ICONA name file nodo/NO   the icon theme (voce 171): a -symbolic SVG
  *                      (GTK 4 draws SVG itself) and a PNG of Adwaita, at 16
  *                      px - the file the theme gave and whether it draws
@@ -26,6 +29,7 @@
 
 static gboolean finito = FALSE;
 static gboolean pronto = FALSE;
+static void misura (GdkSurface *sf, int lw, int lh, gpointer data);
 
 static void
 di (const char *s)
@@ -68,6 +72,7 @@ dopo_il_primo (GtkWidget *w, GdkFrameClock *clock, gpointer data)
   if (pronto || !gtk_widget_get_mapped (w) || gtk_widget_get_width (w) <= 0)
     return G_SOURCE_CONTINUE;
   pronto = TRUE;
+  g_signal_connect (gtk_native_get_surface (GTK_NATIVE (w)), "layout", G_CALLBACK (misura), w);
   g_snprintf (riga, sizeof (riga), "GTK-PRONTO %dx%d",
               gtk_widget_get_width (w), gtk_widget_get_height (w));
   di (riga);
@@ -123,6 +128,38 @@ cerca_popover (GtkWidget *w)
     cerca_popover (c);
 }
 
+/* (voce 168) F9: maximize or restore, as the headerbar's double click */
+static gboolean
+tasto (GtkEventControllerKey *c, guint keyval, guint keycode, GdkModifierType st, gpointer data)
+{
+  GtkWindow *w = GTK_WINDOW (data);
+
+  if (keyval != GDK_KEY_F9)
+    return FALSE;
+  if (gtk_window_is_maximized (w))
+    gtk_window_unmaximize (w);
+  else
+    gtk_window_maximize (w);
+  return TRUE;
+}
+
+/* the state and the size, said when one of them changes: the surface's
+ * layout comes at every configure */
+static void
+misura (GdkSurface *sf, int lw, int lh, gpointer data)
+{
+  static int pw, ph, pm = -1;
+  int m = gtk_window_is_maximized (GTK_WINDOW (data));
+  char riga[64];
+
+  if (lw > 0 && (lw != pw || lh != ph || m != pm))
+    {
+      pw = lw; ph = lh; pm = m;
+      g_snprintf (riga, sizeof (riga), "GTK-MASSIMA %d %dx%d", m, lw, lh);
+      di (riga);
+    }
+}
+
 static gboolean
 chiusa (GtkWindow *w, gpointer data)
 {
@@ -172,6 +209,13 @@ main (void)
   g_signal_connect (win, "notify::is-active", G_CALLBACK (fuoco), NULL);
   g_signal_connect (win, "close-request", G_CALLBACK (chiusa), NULL);
   gtk_widget_add_tick_callback (win, dopo_il_primo, NULL, NULL);
+  {
+    GtkEventController *k = gtk_event_controller_key_new ();
+
+    gtk_event_controller_set_propagation_phase (k, GTK_PHASE_CAPTURE);
+    g_signal_connect (k, "key-pressed", G_CALLBACK (tasto), win);
+    gtk_widget_add_controller (win, k);
+  }
   gtk_window_present (GTK_WINDOW (win));
   /* the menu bar makes its popovers when it gets its model */
   cerca_popover (barra);

@@ -429,7 +429,7 @@ PROGRAMMI_FLOPPY := shell id date_prog chmod shutdown ls mem stack ps_prog kill_
 # =============================================================================
 PROGRAMMI_CD := sync_prog guardia polltest modulo wifid extaskbar prova64 sha256sum cattura grep readlink aggiungi dmesg smpprova cpu ahci cdinstall swaptest libctest filiprova hello netdetect nettest ping ipcfg dhcp host tcptest tcpserv crypttest ftp ftpswap soccorso scarica telnet telnetd sshd senderror netspeed xcp winprova exwincmd audio netupdate wifi blkscan automount eject fbprova memprova gfedit zip_prog tar_prog runbas_prog shmtest help_prog kbprova nice_prog renice_prog traccia_prog ln_prog
 # Le applicazioni grafiche non stanno in PROGRAMMI_CD: hanno un albero loro.
-PROGRAMMI_EXWIN := exwin_so exdlg_so exsuono_so exzip_so exdb_so eximg_so exfont_so exhttp_so exhtml_so excss_so exjs_so exdom_so wserver pm filemgr exeditor term fontprova finestreprova orologio accesso exbrowser exide archivi calctor pennello immagini exklondike exspider excell exmajong exgo explayer exvolume exwifi risorse expackage exilla exbird exoffice vlcapri scegli salvaschermo
+PROGRAMMI_EXWIN := exwin_so exdlg_so exsuono_so exzip_so exdb_so eximg_so exfont_so exhttp_so exhtml_so excss_so exjs_so exdom_so wserver pm filemgr exeditor term fontprova finestreprova orologio accesso exbrowser exide archivi calctor pennello immagini exklondike exspider excell exmajong exgo explayer exvolume exwifi risorse exirc expackage exilla exbird exoffice vlcapri scegli salvaschermo
 
 # I driver, con la stessa regola dei programmi. Quelli di base stanno gia'
 # dentro PROGRAMMI_FLOPPY (floppy_drv, kbd_drv): sul floppy servono a
@@ -529,6 +529,7 @@ KERNEL_ELF  := $(BUILD_DIR)/kernel.elf
 KERNEL_BIN  := $(BUILD_DIR)/kernel.bin
 
 FLOPPY_IMG  := $(DIST_DIR)/floppy.img
+FLOPPY_SERIE := $(DIST_DIR)/floppy-1.img     # the first of the set (D46)
 # Il dischetto della sonda: si avvia, scrive il referto della macchina e si
 # ferma. Vedi tools/mksonda.sh.
 SONDA_IMG   := $(DIST_DIR)/sonda.img
@@ -3006,6 +3007,38 @@ $(RISORSE_BIN): $(RISORSE_SRC) $(RISORSE_LD) $(EXWIN_SO) $(EXLIB_HDR) $(EXWIN_HD
 
 .PHONY: risorse
 risorse: dirs $(RISORSE_BIN)
+
+# --- /exwin/bin/exirc: the IRC client (voce 166, 9 December 2026) ---------------
+# mIRC's way for ExWin: servers, channels, private windows, colours, nick
+# list, DCC. TLS with lib/extls compiled in, as telnet and netupdate.
+EXIRC_SRC := exwin/bin/exirc/exirc.c exwin/bin/exirc/vista.c exwin/bin/exirc/rete.c \
+             exwin/bin/exirc/irc.c exwin/bin/exirc/comandi.c exwin/bin/exirc/config.c \
+             exwin/bin/exirc/dialoghi.c exwin/bin/exirc/dcc.c
+EXIRC_HDR := exwin/bin/exirc/exirc.h
+EXIRC_BIN := $(BUILD_EXWIN_BIN)/exirc
+
+$(EXIRC_BIN): $(EXIRC_SRC) $(EXIRC_HDR) $(EXTLS_CLIENT) $(EXWIN_SO) $(EXDLG_SO) $(EXLIB_HDR) $(EXWIN_HDR) \
+             $(EXDLG_HDR) $(WIN_PROTO) $(LIBC_HDR) $(LIBC_DIN) $(LIBC_START) $(SEGNO_FLAG)
+	@echo "=== Compilazione /exwin/bin/exirc ==="
+	@mkdir -p $(BUILD_EXWIN_BIN) $(BUILD_OBJ)
+	@for f in $(EXIRC_SRC); do \
+	    $(CC) $(CFLAGS_USER) -I lib/include -I lib/exwin -I lib/exdlg -I drivers/wserver -I drivers/kbd $(EXTLS_INC) -c $$f \
+	        -o $(BUILD_OBJ)/exirc_$$(basename $$f .c).o || exit 1; \
+	done
+	@for f in $(EXTLS_CLIENT); do \
+	    $(CC) $(CFLAGS_USER) -I lib/include $(EXTLS_INC) -c $$f \
+	        -o $(BUILD_OBJ)/exirc_tls_$$(basename $$f .c).o || exit 1; \
+	done
+	$(CC) -m32 -c $(LIBC_START)            -o $(BUILD_OBJ)/exirc_start.o
+	$(LD) -m $(CROSS_LD_EMU) -nostdlib --gc-sections $(LD_DIN) \
+	    $(BUILD_OBJ)/exirc_start.o \
+	    $(foreach f,$(EXIRC_SRC),$(BUILD_OBJ)/exirc_$(basename $(notdir $(f))).o) \
+	    $(foreach f,$(EXTLS_CLIENT),$(BUILD_OBJ)/exirc_tls_$(basename $(notdir $(f))).o) \
+	    $(EXWIN_SO) $(EXDLG_SO) $(LIBC_DIN) -o $@
+	@echo "[OK] exirc compilato: $@"
+
+.PHONY: exirc
+exirc: dirs $(EXIRC_BIN)
 
 # --- /exwin/bin/exwifi: the WiFi panel (@WIFI, 2026-10-14) ---------------------
 # Opened by the WiFi icon of the bar, like exvolume.
@@ -6244,6 +6277,8 @@ KERNEL_C_SRC   := $(KERNEL_DIR)/arch/x86/gdt.c \
                   $(KERNEL_DIR)/ipc/pty.c \
                   $(KERNEL_DIR)/syscall/syscall.c \
                   $(KERNEL_DIR)/syscall/syscall_impl.c \
+                  $(KERNEL_DIR)/syscall/seccomp.c \
+                  $(KERNEL_DIR)/syscall/seccomp_linux.c \
                   $(KERNEL_DIR)/fs/fat12.c \
                   $(KERNEL_DIR)/fs/fat.c \
                   $(KERNEL_DIR)/fs/ext2.c \
@@ -6630,20 +6665,29 @@ rdboot: $(RDBOOT_LZ4)
 LOGO_EXL := $(BUILD_DIR)/logo.exl
 $(LOGO_EXL): ex_os_logo/exos_logo_trasparente.png tools/logo-exl.py tools/lz4exos.py | dirs
 	@python3 tools/logo-exl.py ex_os_logo/exos_logo_trasparente.png $@
-# ! THE FLOPPY'S IS LIGHTER (the user: "il logo sul floppy non e'
-# indispensabile, puoi scendere la qualita'"): 312 rows, as the kernel draws
-# it at 800x600, and 32 colours - 31 KB instead of 71 KB.
-LOGO_FLOPPY := $(BUILD_DIR)/logo-floppy.exl
-$(LOGO_FLOPPY): ex_os_logo/exos_logo_trasparente.png tools/logo-exl.py tools/lz4exos.py | dirs
-	@LOGO_ALTEZZA=312 LOGO_COLORI=32 python3 tools/logo-exl.py ex_os_logo/exos_logo_trasparente.png $@
+# (The floppy's lighter copy, 200 rows and 24 colours, went on 10 December
+# 2026: the floppy is 2,88 MB and the set's last disk has room - D46.)
 
-$(FLOPPY_IMG): Makefile $(STAGE1_BIN) $(STAGE2_BIN) $(KERNEL_BIN) $(RDBOOT_LZ4) $(LOGO_FLOPPY) \
+# ! 2,88 MB SINCE 10 DECEMBER 2026 (domande D46, the user: the boot disk
+# "deve diventare da 2.88MB se parte da USB, CDROM, HDD mentre viene
+# ridistribuito in 3 Floppy da 1.44"): dist/floppy.img is what QEMU, the
+# tests and the diagnostic images boot, with the whole logo, its loaders
+# assembled for 36 sectors per track (DISCHETTO=288) and without the volume
+# in RAM, as the CD's; real drives get the set below (FLOPPY_SERIE). The
+# 1,44 image had overflowed four times in one day (D46).
+$(FLOPPY_IMG): Makefile $(STAGE1_BIN) $(STAGE2_ASM_SRC) $(KERNEL_BIN) $(RDBOOT_LZ4) $(LOGO_EXL) \
                boot/kernel.cfg boot/kernel.txt \
                $(TOOLS_DIR)/mkfloppy.sh \
                | dirs
-	@echo "=== Creazione Immagine Floppy FAT12 1.44MB ==="
+	@echo "=== Creazione Immagine Floppy FAT12 2.88MB ==="
+	@mkdir -p $(BUILD_DIR)/avvio
+	$(AS) -f bin -DDISCHETTO=288 bootloader/stage1/boot.asm -o $(BUILD_DIR)/avvio/stage1-288.bin
+	$(AS) -f bin -DSVGAMODO=$(SVGA_MODO) -DRAMDISCO=0 -DDISCHETTO=288 $(STAGE2_ASM_SRC) -o $(BUILD_DIR)/avvio/stage2-288.bin
 	@chmod +x $(TOOLS_DIR)/mkfloppy.sh
-	@$(TOOLS_DIR)/mkfloppy.sh
+	@FLOPPY_KB=2880 FLOPPY_LOGO=$(LOGO_EXL) \
+	    FLOPPY_STAGE1=$(BUILD_DIR)/avvio/stage1-288.bin FLOPPY_STAGE2=$(BUILD_DIR)/avvio/stage2-288.bin \
+	    $(TOOLS_DIR)/mkfloppy.sh
+	@mdir -i $(FLOPPY_IMG) ::/boot 2>/dev/null | grep -qi 'LOGO *EXL' || { echo "[ERRORE] il logo non e' in $(FLOPPY_IMG)"; exit 1; }
 	@# ! SI DICE QUANTO SPAZIO RESTA. E' il numero che avvisa PRIMA che
 	@# l'immagine smetta di contenere tutto, invece di scoprirlo da un
 	@# sistema che si avvia e non trova un file.
@@ -6658,8 +6702,21 @@ $(FLOPPY_IMG): Makefile $(STAGE1_BIN) $(STAGE2_BIN) $(KERNEL_BIN) $(RDBOOT_LZ4) 
 # digita `make floppy` vuole che quello che manca si costruisca; il file, di
 # suo, deve solo sapere quando e' scaduto. Sono due domande diverse, e prima
 # avevano una risposta sola.
-.PHONY: floppy
-floppy: $(PROGRAMMI_FLOPPY) $(FLOPPY_IMG)
+.PHONY: floppy floppy-serie
+floppy: $(PROGRAMMI_FLOPPY) $(FLOPPY_IMG) $(FLOPPY_SERIE)
+floppy-serie: $(FLOPPY_SERIE)
+
+# --- The set of 1,44 MB floppies (D46): tools/mkfloppy-serie.sh ---------------
+# dist/floppy-1.img, -2...: as many as the files need. Its own loaders, at
+# 1,44 and without the volume in RAM: build/stage2.bin is whatever was built
+# last (`make installa` leaves it with RAMDISCO=1).
+$(FLOPPY_SERIE): Makefile $(STAGE1_BIN) $(STAGE2_ASM_SRC) $(KERNEL_BIN) $(RDBOOT_LZ4) $(LOGO_EXL) \
+                 boot/kernel.cfg boot/kernel.txt $(TOOLS_DIR)/mkfloppy-serie.sh | dirs
+	@echo "=== I dischetti da 1,44 MB (la serie) ==="
+	@mkdir -p $(BUILD_DIR)/avvio
+	$(AS) -f bin -DSVGAMODO=$(SVGA_MODO) -DRAMDISCO=0 -DDISCHETTO=144 $(STAGE2_ASM_SRC) -o $(BUILD_DIR)/avvio/stage2-serie.bin
+	@chmod +x $(TOOLS_DIR)/mkfloppy-serie.sh
+	@SERIE_STAGE2=$(BUILD_DIR)/avvio/stage2-serie.bin $(TOOLS_DIR)/mkfloppy-serie.sh $(DIST_DIR)/floppy
 
 # --- Il dischetto della sonda ------------------------------------------------
 #
@@ -8740,7 +8797,7 @@ verifica-dipendenze-cd:
 	fi; \
 	echo "[OK] ogni programma del CD e' fra le dipendenze dell'ISO"
 
-$(ISOX_IMG): Makefile $(FLOPPY_IMG) $(RDBOOT_LZ4) $(MOD_EXT4_OUT) $(MOD_ACPI_OUT) boot/autoexec.sh boot/avvio.sh $(DRIVER_SOLO_CD_OUT) \
+$(ISOX_IMG): Makefile $(FLOPPY_IMG) $(FLOPPY_SERIE) $(RDBOOT_LZ4) $(MOD_EXT4_OUT) $(MOD_ACPI_OUT) boot/autoexec.sh boot/avvio.sh $(DRIVER_SOLO_CD_OUT) \
              $(FONT_TTF) $(FONT_TTF_DIR)/LICENSE $(FONT_TTF_DIR)/LICENSE.DejaVu \
              $(EXWIN_DOC) \
              $(EXWIN_OUT) $(EXWIN_APPLIST) $(EXWIN_TIPI) $(EXWIN_ICONE) $(EXWIN_SUONI) \
@@ -8926,8 +8983,23 @@ $(ISOX_IMG): Makefile $(FLOPPY_IMG) $(RDBOOT_LZ4) $(MOD_EXT4_OUT) $(MOD_ACPI_OUT
 	@# li cerca li' per copiarli su un disco rigido.
 	@cp $(STAGE2_BIN) $(ISOX_ROOT)/LOADER.BIN
 	@cp $(KERNEL_BIN) $(ISOX_ROOT)/KERNEL.BIN
+	@# ! THE BOOT IMAGE IS 2,88 MB SINCE 9 DECEMBER 2026 (voce 164, the
+	@# user: "il 2.88 e' idoneo per la partenza da cdrom con emulazione
+	@# floppy"), as the 64-bit CD since the 7th: the same files as the floppy
+	@# (tools/mkfloppy.sh FLOPPY_KB=2880), the full logo, the loaders
+	@# assembled for 36 sectors per track (DISCHETTO=288) and without the
+	@# volume in RAM. The 1,44 floppy had no room left for the logo; the CD
+	@# took it with it. El Torito media type 3 (tools/mkiso.py).
+	@mkdir -p $(BUILD_DIR)/avvio
+	$(AS) -f bin -DDISCHETTO=288 bootloader/stage1/boot.asm -o $(BUILD_DIR)/avvio/stage1-cd.bin
+	$(AS) -f bin -DSVGAMODO=$(SVGA_MODO) -DRAMDISCO=0 -DDISCHETTO=288 $(STAGE2_ASM_SRC) -o $(BUILD_DIR)/avvio/stage2-cd.bin
+	@FLOPPY_KB=2880 FLOPPY_OUT=$(BUILD_DIR)/avvio/avvio-cd.img FLOPPY_LOGO=$(LOGO_EXL) \
+	    FLOPPY_STAGE1=$(BUILD_DIR)/avvio/stage1-cd.bin FLOPPY_STAGE2=$(BUILD_DIR)/avvio/stage2-cd.bin \
+	    $(TOOLS_DIR)/mkfloppy.sh > $(BUILD_DIR)/avvio/avvio-cd.log 2>&1 || { tail -5 $(BUILD_DIR)/avvio/avvio-cd.log; exit 1; }
+	@grep -q 'LOGO.EXL copiato' $(BUILD_DIR)/avvio/avvio-cd.log || { echo "[ERRORE] il logo non e' nell'immagine di avvio del CD"; exit 1; }
+	@echo "     immagine di avvio del CD: 2,88 MB, liberi $$(mdir -i $(BUILD_DIR)/avvio/avvio-cd.img :: 2>/dev/null | grep -i 'free' | tail -1 | tr -dc '0-9') byte"
 	@python3 $(ISO_MKISO) $(ISOX_IMG) --da $(ISOX_ROOT) \
-	    --avvio $(FLOPPY_IMG) --etichetta "EXOS"
+	    --avvio $(BUILD_DIR)/avvio/avvio-cd.img --etichetta "EXOS"
 	@echo "[OK] CD di EX-OS: $(ISOX_IMG)"
 	@echo "     Provalo senza floppy:  qemu-system-i386 -cdrom $(ISOX_IMG) -boot d -m 32M"
 

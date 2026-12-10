@@ -15,6 +15,7 @@
 #include "syscall.h"
 #include "extaskbar_abi.h"
 #include "sched.h"
+#include "seccomp.h"
 #include "condivise.h"   /* SYS_SO_MAPPA (0.351) */
 #include "vga.h"   /* vga_solo_seriale: SYS_TRACCIA's lines */
 #include "vfs.h"   /* vfs_sync: chi esce interrotto riversa come chi esce da se' */
@@ -110,6 +111,13 @@ void syscall_handler(InterruptFrame *frame)
      * the one nothing cuts */
     FR_NUM(frame) = num;
     if (proc_get_current() != NULL) proc_get_current()->sc_ultima = num;
+    /* D42: the filters first, before even "not implemented", as Linux */
+    if (proc_get_current() != NULL && proc_get_current()->sc_modo) {
+        int esito = seccomp_controlla(frame, num, &ret);
+
+        if (esito == 0) { FR_RET(frame) = (uint32_t)ret; goto uscita; }
+        if (esito < 0) goto uscita;     /* TRAP: the frame holds the Linux view */
+    }
     if (num >= SYSCALL_COUNT || syscall_table[num] == NULL) {
         klog(LOG_WARN, "SYSCALL: %u non implementata (PID %u)",
              num, proc_get_current() ? proc_get_current()->pid : 0);
@@ -166,6 +174,7 @@ void syscall_handler(InterruptFrame *frame)
      * cioe' terminare un processo da dentro un IRQ — proc_exit() fa vfs_sync(),
      * che aspetta il disco: la strada per farlo esiste ma e' un lavoro suo.
      * ========================================================================= */
+uscita:
     /* voce 6: a thread whose group is ending finishes in bkl_esci, a few
      * instructions from here; not as a fault, and with no signal. */
     if (proc_get_current() != NULL && proc_get_current()->da_finire) return;
@@ -177,7 +186,7 @@ void syscall_handler(InterruptFrame *frame)
 
         klog(LOG_INFO, "SYSCALL: PID %u interrotto, esce", p ? p->pid : 0);
         vfs_sync();
-        proc_esci_fatale(130);  /* 128 + 2, come Unix riporta un Ctrl+C */
+        proc_esci_segnale(130, 2);  /* SIGINT: 128 + 2 for SYS_WAITPID, as Unix reports a Ctrl+C */
     }
 
     /* Signals sent to this thread (kill, raise, pthread_kill) come out here,
@@ -374,11 +383,20 @@ void syscall_init(void)
     syscall_table[SYS_LOGO]           = sys_logo;
     syscall_table[SYS_UNIX_PRESA]     = sys_unix_presa;     /* 0.382 */
     syscall_table[SYS_TRACCIA]        = sys_traccia;        /* 0.382 */
+    syscall_table[SYS_SECCOMP]        = sys_seccomp;        /* D42 */
     syscall_table[SYS_COLLEGAMENTO]   = sys_collegamento;   /* 0.382 */
     syscall_table[SYS_EVENTFD]        = sys_eventfd;        /* 0.386 */
     syscall_table[SYS_MSYNC]          = sys_msync_gruppo;   /* 0.388 */
     syscall_table[SYS_TEMPO_CPU]      = sys_tempo_cpu;      /* 0.388 */
     syscall_table[SYS_SCARTA]         = sys_scarta_gruppo;  /* 0.388 */
+    syscall_table[SYS_RESIDENTI]      = sys_residenti_gruppo; /* 0.388 */
+    syscall_table[SYS_MKNOD]          = sys_mknod;            /* 0.388 */
+    syscall_table[SYS_XATTR]          = sys_xattr;            /* 0.388 */
+    syscall_table[SYS_UMASK]          = sys_umask;            /* 0.388 */
+    syscall_table[SYS_SEG_CODA]       = sys_seg_coda;         /* 0.388 */
+    syscall_table[SYS_SEG_ATTENDI_INFO] = sys_seg_attendi_info; /* 0.388 */
+    syscall_table[SYS_TIMER]          = sys_timer;            /* 0.388 */
+    syscall_table[SYS_ATTENDI_UNIX]   = sys_attendi_unix;     /* 0.388, D44 */
     syscall_table[SYS_CONSOLE_CTRLC]  = sys_console_ctrlc;
     syscall_table[SYS_CONSOLE_PRONTO] = sys_console_pronto;
 

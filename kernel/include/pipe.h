@@ -43,13 +43,12 @@
  * invece di farlo emergere subito. Su Linux sono 64 KB, qui 4: la RAM di
  * questo sistema si misura in decine di MB.
  *
- * ! NON C'E' LA GARANZIA DI ATOMICITA' DI POSIX. Su Unix una write di
- * meno di PIPE_BUF byte non si mescola con quella di un altro scrittore.
- * Qui la scrittura puo' essere parziale e piu' scrittori possono
- * intrecciarsi: con un solo filo per processo e nessun uso reale di piu'
- * scrittori sulla stessa pipe, garantirla costerebbe complessita' per
- * nessun beneficio misurabile. Va detto, perche' chi ci conta sopra
- * scriverebbe codice corretto altrove e rotto qui.
+ * ! POSIX'S ATOMICITY, SINCE 0.388 (D29): a write of up to PIPE_BUF bytes
+ * (= PIPE_DIM) waits until it fits whole, so it never mixes with another
+ * writer's - with fork, threads and make -j several writers on one pipe are
+ * the normal case. And a blocking write() goes on until all is written, as
+ * Linux: until 0.387 it returned what fitted, and a program writing 1000
+ * bytes into a full pipe read 96 as an error (tools/prova_fifo.sh).
  * ============================================================================= */
 
 #ifndef PIPE_H
@@ -65,10 +64,16 @@
  * ne' l'anello con quelli abilitati — vedi il commento in pipe.c. Una
  * read piu' grande semplicemente torna con meno byte, che e' il contratto
  * normale di read(). */
-#define PIPE_TRANCHE    1024
+#define PIPE_TRANCHE    PIPE_DIM    /* 0.388: one whole PIPE_BUF write at a time */
 
 /* Handle di pipe: un indice nella tabella, o < 0 se non valido. */
 int  pipe_crea(void);
+/* a named FIFO's end (0.388): the pipe of the file `ident`, made at the first
+ * open; waits as Linux's open() of a FIFO; the handle or -ENXIO/-EINTR */
+#define PIPE_FIFO_R  0
+#define PIPE_FIFO_W  1
+#define PIPE_FIFO_RW 2
+int32_t pipe_fifo_apri(uint32_t ident, int modo, int nonblocca);
 
 /* Contatori delle estremita'. Chi duplica un descrittore che punta a una
  * pipe DEVE incrementare, chi lo chiude DEVE decrementare: e' il conteggio

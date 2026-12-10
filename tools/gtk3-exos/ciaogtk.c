@@ -14,6 +14,9 @@
  *   GTK-MENU           the File menu opened
  *   GTK-ESCI           its item, then the program ends
  *   GTK-FUOCO 1/0      the window got / lost the keys
+ *   GTK-MASSIMA 1/0 wxh  F9 maximizes or restores (gtk_window_maximize:
+ *                      through wserver's WIN_MSG_MASSIMIZZA, voce 168): the
+ *                      state and the size at every configure that changes it
  *   GTK-ICONA name wxh / NO why   the icon theme (voce 171): a -symbolic SVG
  *                      (librsvg's loader) and a PNG of Adwaita, at 16 px
  * ============================================================================= */
@@ -104,6 +107,35 @@ fuoco (GtkWidget *w, GdkEventFocus *e, gpointer data)
   return FALSE;
 }
 
+/* (voce 168) F9: maximize or restore, as the headerbar's double click */
+static gboolean
+tasto (GtkWidget *w, GdkEventKey *e, gpointer data)
+{
+  if (e->keyval != GDK_KEY_F9)
+    return FALSE;
+  if (gdk_window_get_state (gtk_widget_get_window (w)) & GDK_WINDOW_STATE_MAXIMIZED)
+    gtk_window_unmaximize (GTK_WINDOW (w));
+  else
+    gtk_window_maximize (GTK_WINDOW (w));
+  return TRUE;
+}
+
+static gboolean
+misurata (GtkWidget *w, GdkEventConfigure *e, gpointer data)
+{
+  static int pw, ph, pm = -1;
+  int m = (gdk_window_get_state (gtk_widget_get_window (w)) & GDK_WINDOW_STATE_MAXIMIZED) != 0;
+  char riga[64];
+
+  if (e->width != pw || e->height != ph || m != pm)
+    {
+      pw = e->width; ph = e->height; pm = m;
+      g_snprintf (riga, sizeof (riga), "GTK-MASSIMA %d %dx%d", m, e->width, e->height);
+      di (riga);
+    }
+  return FALSE;
+}
+
 int
 main (int argc, char **argv)
 {
@@ -118,6 +150,8 @@ main (int argc, char **argv)
   g_signal_connect (win, "destroy", G_CALLBACK (gtk_main_quit), NULL);
   g_signal_connect (win, "focus-in-event", G_CALLBACK (fuoco), NULL);
   g_signal_connect (win, "focus-out-event", G_CALLBACK (fuoco), NULL);
+  g_signal_connect (win, "key-press-event", G_CALLBACK (tasto), NULL);
+  g_signal_connect (win, "configure-event", G_CALLBACK (misurata), NULL);
 
   fisso = gtk_fixed_new ();
   gtk_container_add (GTK_CONTAINER (win), fisso);

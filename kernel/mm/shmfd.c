@@ -265,3 +265,69 @@ int32_t shmfd_mappa(int h, Process *proc, uint32_t vaddr, uint32_t pagine,
     kfree(t);
     return 0;
 }
+
+/* =============================================================================
+ * read() and write() on the object (D45, 10 December 2026): Linux's memfd is a
+ * tmpfs file - read, write that grows it, lseek, pread. OpenJDK and Chromium
+ * write their memfds; until today only ftruncate + mmap worked here.
+ * ! THROUGH A BOUNCE PAGE: the window keeps interrupts off (paging.c's rule
+ * 1), and the program's buffer may fault in. So user <-> bounce with them
+ * on, bounce <-> frame with them off and the frame read from the object in
+ * the same breath (a shrink cannot free it under us). Bytes copied, 0 at
+ * the end, or -errno.
+ * ============================================================================= */
+static void copia_byte(uint8_t *a, const uint8_t *da, uint32_t n)
+{
+    while (n--) *a++ = *da++;
+}
+
+int32_t shmfd_copia(int h, uint32_t pos, void *buf, uint32_t n, int scrivi)
+{
+    uint8_t  *rimbalzo, *u = (uint8_t *)buf;
+    uint32_t  fatti = 0;
+
+    if (n == 0) return 0;
+    if (scrivi) {
+        uint32_t fine = pos + n;
+
+        if (fine < pos) return ERR(EFBIG);
+        if (fine > shmfd_byte(h)) {
+            int32_t r = shmfd_misura(h, fine);
+
+            if (r < 0) return r;
+        }
+    } else {
+        uint32_t b = shmfd_byte(h);
+
+        if (pos >= b) return 0;
+        if (n > b - pos) n = b - pos;
+    }
+    rimbalzo = (uint8_t *)kmalloc(PAGE_SIZE);
+    if (rimbalzo == NULL) return ERR(ENOMEM);
+
+    while (fatti < n) {
+        uint32_t p   = pos + fatti;
+        uint32_t off = p & (PAGE_SIZE - 1u);
+        uint32_t q   = PAGE_SIZE - off;
+        ShmFd   *s;
+        void    *v;
+
+        if (q > n - fatti) q = n - fatti;
+        if (scrivi) copia_byte(rimbalzo, u + fatti, q);
+        interrupts_disable();
+        s = da_handle(h);
+        if (s == NULL || p / PAGE_SIZE >= s->pagine || (!scrivi && p >= s->byte)) {
+            interrupts_enable();        /* shrunk meanwhile: stop here */
+            break;
+        }
+        v = paging_finestra_apri(s->fisico[p / PAGE_SIZE] + off);
+        if (scrivi) copia_byte((uint8_t *)v, rimbalzo, q);
+        else        copia_byte(rimbalzo, (const uint8_t *)v, q);
+        paging_finestra_chiudi();
+        interrupts_enable();
+        if (!scrivi) copia_byte(u + fatti, rimbalzo, q);
+        fatti += q;
+    }
+    kfree(rimbalzo);
+    return (int32_t)fatti;
+}

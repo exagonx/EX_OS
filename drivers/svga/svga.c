@@ -353,12 +353,12 @@ static int scrivi_cfg(const char *valore)
 
     /* Il file di prima non si perde: stessa regola di hwconfig. */
     {
-        int fo = open(bak, O_WRONLY | O_CREAT | O_TRUNC);
+        int fo = open(bak, O_WRONLY | O_CREAT | O_TRUNC, 0644);
 
         if (fo >= 0) { write(fo, testo, (unsigned int)n); close(fo); }
     }
 
-    fd = open(g_cfg, O_WRONLY | O_CREAT | O_TRUNC);
+    fd = open(g_cfg, O_WRONLY | O_CREAT | O_TRUNC, 0644);
     if (fd < 0) { printf("svga: %s: %s\n", g_cfg, strerror(errno)); return -1; }
     {
         int scritti = 0, w;
@@ -721,7 +721,7 @@ static int prova_scrivi(const char *nuovo)
                  "byte  = %u\nlargo = %u\nalto  = %u\ncfg   = %s\nnuovo = %s\n",
                  immagine[pos_firma + OFF_MODO], ha_cust() ? cust_w() : 0,
                  ha_cust() ? cust_h() : 0, cfg[0] ? cfg : "testo", nuovo);
-    fd = open(PROVA_F, O_WRONLY | O_CREAT | O_TRUNC);
+    fd = open(PROVA_F, O_WRONLY | O_CREAT | O_TRUNC, 0644);
     if (fd < 0 || write(fd, t, (unsigned int)n) != n) {
         printf("svga: non riesco a scrivere %s: %s\n", PROVA_F, strerror(errno));
         if (fd >= 0) close(fd);

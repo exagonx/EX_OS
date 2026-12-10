@@ -118,7 +118,7 @@ D23. __unix__ nel GCC di EX-OS dopo LibreOffice (voce 144): procedo quando
        PRO: riproducibile, come chiedi per tutto (da GitHub a tutto).
        CONTRO: qualche ora di macchina, poi tutti i porting da riprovare.
     CONSIGLIO: 2 subito, poi 3 per il 32 bit.
-    Risposta:
+    Risposta:scelta 2 e poi 3
 
 
 ---------------------------------------------------------------------------
@@ -281,3 +281,106 @@ D43. WEBRTC E ACCESSIBILITA' (gli ultimi due di D20b)
     ci sono); la registrazione audio pero' la farei subito dopo D20a,
     perche' e' piccola e sblocca il microfono.
     Risposta:C
+
+---------------------------------------------------------------------------
+D29 - OPENJDK, PASSO 1 (il sistema): trovato provando, 9/12 mattina
+---------------------------------------------------------------------------
+D45. LA SANDBOX DI EXILLA (D42, risposta A): DUE OSTACOLI TROVATI LEGGENDO
+    IL CODICE, prima di scrivere il kernel.
+    IL PROBLEMA, con un esempio: (a) la sandbox di Firefox (il codice di
+    Chromium che usa) quando il filtro ferma una open() la rifa' da se'
+    con l'istruzione `syscall` e il NUMERO LINUX (2 = open a 64 bit).
+    EX-OS entra con `int 0x80` e i suoi numeri, a 32 e a 64 bit: quella
+    chiamata su EX-OS non arriva da nessuna parte (o fa un'altra cosa). E
+    la syscall() della libc conosce solo gettid. (b) i socket di rete
+    non sono syscall: socket(), connect(), send() sono messaggi a ip.drv;
+    il filtro vedrebbe solo "manda un messaggio", e la politica di Linux
+    che dice "socket AF_INET no, AF_UNIX si'" non avrebbe niente da
+    guardare.
+    1) La libc fa da ponte: syscall() della libc capisce i numeri di
+       Linux (la tabella serve anche a GLib, Python, Rust, che la usano),
+       e nel sorgente di Chromium Syscall::Call chiama quella syscall()
+       invece dell'istruzione (un cambio di una funzione). Per i socket
+       la libc, prima di parlare a ip.drv, fa una syscall "socket" vera
+       con gli argomenti di Linux: il filtro la vede e la puo' fermare;
+       un processo filtrato non puo' scrivere a ip.drv senza averla
+       passata (il kernel lo controlla).
+       PRO: la politica di Linux resta intatta; syscall() vera serve a
+       tutti. CONTRO: tocca una funzione di Chromium (piccola); il
+       controllo IPC per i filtrati e' nuovo nel kernel.
+    2) Nel kernel una seconda porta, le syscall di LINUX (l'istruzione
+       `syscall` a 64 bit, numeri Linux) almeno per quelle che la sandbox
+       usa: Chromium resta com'e'.
+       PRO: zero cambi a Chromium, e un giorno si potrebbero far girare
+       programmi Linux. CONTRO: a 32 bit Linux usa anch'esso int 0x80,
+       lo stesso vettore nostro: li' non si distingue, servirebbe una
+       modalita' per processo; molto piu' grosso.
+    3) Rimandare la sandbox dopo D29 e GIMP.
+    CONSIGLIO: 1 - e' la strada piu' corta che non tocca la politica di
+    Linux, e syscall() con i numeri Linux manca comunque a molto
+    software portato.
+    IN PIU' (trovato dopo, per D29): anche OpenJDK chiama syscall()
+    con i numeri di Linux (SYS_futex, SYS_memfd_create, SYS_membarrier,
+    SYS_get_mempolicy, __NR_newfstatat): la syscall() vera della 1
+    serve anche a Java, sandbox o no.
+    Risposta:1
+    (10/12: FATTA LA PRIMA META', syscall() coi numeri di Linux - vedi
+    in_lavorazione; la seconda, la syscall socket per i filtrati, con D42.)
+
+D51. GIMP VUOLE ANCHE librsvg2-dev SUL PC (9/12 notte, dopo D50)
+    IL PROBLEMA: gimp-data costruisce un programma PER IL PC
+    (colorsvg2png: disegna le icone dagli SVG durante la costruzione),
+    con dependency('librsvg-2.0', native: true). Sul PC c'e' librsvg2-2
+    (la libreria) ma non librsvg2-dev: meson si ferma con
+    "Dependency librsvg-2.0 not found". GEGL col suo .gir e' fatto (D49).
+    1) Lo installi tu: sudo apt install librsvg2-dev (solo sul PC).
+       PRO: un comando. CONTRO: nessuno che io veda.
+    2) Una patch che salta le icone generate.
+       CONTRO: adattare l'applicazione, e GIMP senza icone.
+    tools/gimp-exos/costruisci.sh ora lo dice da solo col rimedio.
+    CONSIGLIO: 1.
+    Risposta:
+
+D52. I DISCHETTI A 64 BIT (10/12/2026, dopo D46)
+    IL PROBLEMA: nella risposta a D46 hai scritto "3 Floppy da 1.44 come il
+    64Bit", ma a 64 bit dischetti da 1,44 non ce ne sono mai stati: il 64
+    parte solo dal CD e dalla chiavetta, con l'immagine da 2,88 (Makefile:
+    "A 64 bit non ci sono dischetti"). A 32 bit la serie ora c'e'
+    (dist/floppy-1.img, -2.img; oggi ne bastano DUE, non tre: il disco 2
+    porta 20 byte del sistema di base e i file di /boot).
+    1) La serie anche a 64 bit (stesso Stage 2, stesso script con i file
+       di build-64): un PC a 64 bit con il lettore di dischetti e senza CD
+       avviabile potrebbe partire. Esempio: kernel 64 + sistema di base
+       sono piu' grandi, forse 3 dischetti.
+       PRO: poco lavoro, il codice c'e'. CONTRO: altri file da pubblicare,
+       e PC a 64 bit con il floppy ma senza USB/CD sono rarissimi.
+    2) A 64 bit niente dischetti, come ora.
+       PRO: niente da fare. CONTRO: nessuno che io veda.
+    CONSIGLIO: 2, a meno che tu abbia una macchina cosi'.
+    Risposta:
+
+D53. IL GCC A 32 BIT NUOVO E' PRONTO: LO METTO AL POSTO DI QUELLO DI AGOSTO?
+    (10/12/2026 notte, D40 risposta "2 e poi 3")
+    IL FATTO: tools/gcc-exos/cross32.sh ha costruito da zero binutils 2.44,
+    GCC (C e C++, con unix/__unix__) e libstdc++ in
+    cross_build/exos-cross32-nuovo, in circa 40 minuti, senza errori.
+    tools/prove/seccompprova.c compilato con lui gira dentro EX-OS a 32
+    bit: 40 controlli su 40. Quello usato oggi (cross_build/exos-cross,
+    cc1 del 3 agosto) non viene da nessuna cartella che esista.
+    Esempio di cosa cambia: `make iso-exos` compilerebbe kernel, libc e
+    tutti i programmi a 32 bit col compilatore nuovo (stessa versione
+    17.0.0 20260801, ma compilato oggi con --enable-checking=release).
+    1) Lo scambio adesso: TC32=.../exos-cross tools/gcc-exos/cross32.sh
+       gcc cxx specs (rifa' solo il compilatore li', le librerie di terzi
+       del sysroot restano), copia del vecchio in exos-cross.agosto;
+       poi make iso-exos e le prove a 32 bit (segnali, attendi, syscall,
+       seccomp, desktop, rete). Poi gcc-fili.sh a 32 per i porting e via
+       la patch di boost.
+       PRO: un compilatore che si sa da dove viene, unix uguale a 64 bit.
+       CONTRO: se una prova a 32 bit si rompe va capito se e' il
+       compilatore (si torna indietro con la copia).
+    2) Aspettare, e intanto usare il nuovo solo per provare.
+       PRO: niente rischi oggi. CONTRO: 32 e 64 restano diversi.
+    CONSIGLIO: 1, con te sveglio per guardare le prove sul ferro.
+    Risposta:
+

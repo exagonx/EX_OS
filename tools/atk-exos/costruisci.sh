@@ -37,14 +37,20 @@ costruisci() {
     # looked for even with atk_only (the bus daemon's, not linked by ATK)
     lib_pc "$B/pc" libxml-2.0 2.15.4 "-I$I/libxml2" "-L$L -lxml2"
     lib_meson_cross_oggi "$B/pc"
+    # Atk-1.0.gir for GIMP, when GI is there
+    lib_gi "$B/pc"
     meson setup "$B/obj" "$SRC" --cross-file "$B/exos.meson" --prefix=/exos --libdir=lib \
-        --buildtype=release -Db_ndebug=true --wrap-mode=nodownload -Ddefault_library=static \
-        -Datk_only=true -Dintrospection=disabled -Ddocs=false -Dx11=disabled \
+        --buildtype=release -Db_ndebug=true --wrap-mode=nodownload -Ddefault_library=shared \
+        -Datk_only=true -Dintrospection=$GI -Ddocs=false -Dx11=disabled \
         > "$B/configura.log" 2>&1 || { tail -30 "$B/configura.log"; exit 1; }
     ninja -C "$B/obj" -j4 > "$B/costruisci.log" 2>&1 || { grep -m10 -B2 -A5 'rror' "$B/costruisci.log"; exit 1; }
     DESTDIR="$OUT" meson install -C "$B/obj" --no-rebuild > "$B/installa.log" 2>&1 || { tail -20 "$B/installa.log"; exit 1; }
+    lib_gi_installa Atk-1.0
     rm -rf "$DEST/share" "$DEST/lib/pkgconfig"
-    lib_condivisa atk-1.0 0 "-lgobject-2.0 -lglib-2.0 -lintl"
+    # ! D36: the .so its own build makes (9 December 2026: the introspection
+    # dumper, linked to the archive, exported none of ATK's types)
+    rm -f "$DEST"/lib/*.a
+    lib_condivisa_sua atk-1.0 0 "-lgobject-2.0 -lglib-2.0 -lintl"
     lib_fine
 }
 lib_tutte "$1"

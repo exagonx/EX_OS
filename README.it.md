@@ -120,14 +120,14 @@ Dentro EX-OS gli stessi manuali sono in `/doc/manuali` (dal CD:
 
 ## Ultime novità
 
+- [Un crash dice che e' stato un segnale ($? 139), syscall() coi numeri di Linux, chi e' collegato, il dischetto a 32 bit su una serie di floppy](manuali/novita.it.md#come-e-finito-un-figlio-syscall-coi-numeri-di-linux-chi-e-collegato-il-dischetto-a-32-bit-su-una-serie-di-floppy-kernel-0388-d44-d45-d46-d47--testato-in-qemu) — *testato in QEMU*
+- [exirc, il client IRC; il CD a 32 bit parte col logo; pipe con nome, attributi estesi, la umask, i timer POSIX](manuali/novita.it.md#exirc-il-client-irc-il-cd-a-32-bit-parte-col-logo-pipe-con-nome-attributi-estesi-la-umask-i-timer-posix-exirc-0001-wserver-0031-exwinso-0045-pm-0039-kernel-0388-voci-166-e-164-d29--testato-in-qemu) — *testato in QEMU*
 - [L'arresto chiede conferma, GTK senza doppia barra, i temi di icone, un file d'ambiente per tutti](manuali/novita.it.md#larresto-chiede-conferma-le-finestre-gtk-come-quelle-di-exwin-i-temi-di-icone-di-gtk-un-file-dambiente-per-tutti-gli-utenti-shutdown-0002-login-0010-accesso-0005-netupdate-0063-voci-168-172--testato-in-qemu) — *testato in QEMU*
 - [Il client telnet per Unix e BBS: TLS, CP437 e ANSI, ZMODEM nei due sensi, XMODEM e YMODEM, rubrica; la console disegna le cornici doppie](manuali/novita.it.md#il-client-telnet-per-unix-e-per-le-bbs-tls-cp437-e-ansi-la-risposta-a-esc6n-zmodem-xmodem-e-ymodem-rubrica-e-cache-la-console-disegna-le-cornici-doppie-telnet-0002-kbddrv-0014-kernel-0387-voce-167--testato-in-qemu) — *testato in QEMU*
 - [Gestione risorse, il task manager; il tasto destro sull'orologio](manuali/novita.it.md#gestione-risorse-il-task-manager-processi-grafici-di-cpu-memoria-disco-rete-e-gpu-utenti-il-tasto-destro-sullorologio-risorse-0001-kernel-0385-ipdrv-0030-wserver-0029-exwinso-0044-orologio-0004-voce-143--testato-in-qemu) — *testato in QEMU*
 - [Il cursore del testo in ExOffice e nella finestra d'accesso; File > Nuovo apre l'altra applicazione](manuali/novita.it.md#il-cursore-del-testo-in-exoffice-e-nella-finestra-daccesso-file--nuovo-apre-laltra-applicazione-calc-scrive-oltre-il-suggerimento-wserver-0028-exwinso-0043-kernel-0384--testato-in-qemu) — *testato in QEMU*
 - [Commenti in fondo alla riga nella shell](manuali/novita.it.md#commenti-in-fondo-alla-riga-nella-shell-sh-0021--testato-in-qemu) — *testato in QEMU*
 - [ExOffice (LibreOffice per EX-OS) nel menu Ufficio, Writer in finestra](manuali/novita.it.md#exoffice-libreoffice-per-ex-os-nel-gruppo-ufficio-del-menu-avvio-writer-si-apre-in-una-finestra-della-scrivania-netupdate-0062-ld-exosso-kernel-0383-voce-144--testato-in-qemu) — *testato in QEMU*
-- [Rust negli aggiornamenti a 64 bit, compila dentro EX-OS](manuali/novita.it.md#rust-negli-aggiornamenti-a-64-bit-rustc-e-la-sua-std-installati-da-netupdate-compilano-dentro-ex-os-rustc-1101-voce-159--testato-in-qemu) — *testato in QEMU*
-- [LibreOffice converte il suo primo documento dentro EX-OS (64 bit)](manuali/novita.it.md#libreoffice-converte-il-suo-primo-documento-dentro-ex-os-una-libreria-si-carica-una-volta-sola-qualunque-sia-il-percorso-che-la-nomina-ld-exosso-kernel-0382-voce-144--testato-in-qemu) — *testato in QEMU*
 
 Tutte le altre, dalla più recente: [Novità](manuali/novita.it.md).
 

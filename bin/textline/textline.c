@@ -343,7 +343,7 @@ static int buf_save(const char *path)
     int fd;
     int i;
 
-    fd = open(path, O_WRONLY | O_CREAT | O_TRUNC);
+    fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0644);
     if (fd < 0) {
         printf("textline: impossibile scrivere '%s' (errore %d)\n", path, fd);
         return -1;
@@ -858,7 +858,7 @@ static int opzione_copia(const char *src, const char *dst)
         return 1;
     }
 
-    fout = open(dst, O_WRONLY | O_CREAT | O_TRUNC);
+    fout = open(dst, O_WRONLY | O_CREAT | O_TRUNC, 0644);
     if (fout < 0) {
         printf("textline: impossibile creare '%s' (errore %d)\n", dst, fout);
         close(fin);

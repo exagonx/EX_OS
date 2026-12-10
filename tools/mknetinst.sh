@@ -727,6 +727,19 @@ N_FILE=$(grep -vc '^#' "$ELE" || true)
 # installasse scaricherebbe zero file credendo di averlo installato.
 CONTI=$(cat "$ELE" "$FUORI"/pacchetti/*.txt 2>/dev/null | grep -v '^#' | cut -f4 | LC_ALL=C sort | uniq -c | sort -rn)
 
+# ! A "vuole" TOWARDS A PACKAGE WITH NO FILE ON THIS ARCHITECTURE GOES (D38,
+# the user's answer 2): librsvg, rust and git are built at 64 bit only, and at
+# 32 bit [icone-adwaita] wanting [librsvg] would make netupdate -check report
+# a package missing for ever. Taken out of the catalog before app.txt is made
+# from it and before the signature; said in the summary.
+VUOLE_TOLTI=""
+for id in $(grep '^\[' "$CAT" | tr -d '[]'); do
+    printf '%s\n' "$CONTI" | awk -v i="$id" '$2 == i { trovato = 1 } END { exit !trovato }' && continue
+    grep -q "^vuole *= *$id *\$" "$CAT" || continue
+    VUOLE_TOLTI="$VUOLE_TOLTI $id"
+    sed -i "/^vuole *= *$id *\$/d" "$CAT"
+done
+
 # --- le verifiche (netupdate 0.044) -----------------------------------------
 #
 # tools/netinst/verifiche/*.sh: the scripts netupdate downloads and runs with
@@ -816,6 +829,10 @@ if [ -n "$VUOTI" ]; then
     echo "    Sono nel catalogo e non possiedono niente: i loro 'solo' non"
     echo "    combaciano con l'albero. Chi li installasse scaricherebbe zero"
     echo "    file credendo di aver installato qualcosa."
+fi
+if [ -n "$VUOLE_TOLTI" ]; then
+    echo ""
+    echo "  vuole tolti (pacchetti senza file a $ARCH, D38):$VUOLE_TOLTI"
 fi
 # =============================================================================
 # IL PUNTO DI RACCOLTA DEI REFERTI — report/

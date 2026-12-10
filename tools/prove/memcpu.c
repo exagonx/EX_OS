@@ -6,6 +6,7 @@
  * DONTNEED brings the file's bytes back, mprotect PROT_READ stops a write
  * even after a DONTNEED), and libc_jdk.c: sysinfo, getloadavg, sendfile,
  * strsep, confstr, mallinfo2, malloc_trim. Lines start with "MP ". Usage: memcpu FILE */
+#include <errno.h>
 #include <fcntl.h>
 #include <pthread.h>
 #include <signal.h>
@@ -91,11 +92,28 @@ int main(int argc, char **argv)
     CONTROLLA(madvise(m, grande, MADV_DONTNEED) == 0, "madvise DONTNEED\n");
     dopo = rss_kb();
     CONTROLLA(prima - dopo > 12000, "la RAM torna: VmRSS %ld -> %ld kB\n", prima, dopo);
+    {
+        unsigned char v[3] = { 9, 9, 9 };
+
+        CONTROLLA(mincore(m, 3 * 4096, v) == 0 && v[0] == 0 && v[1] == 0 && v[2] == 0,
+                  "mincore dopo DONTNEED: %d %d %d (non in RAM)\n", v[0], v[1], v[2]);
+    }
     for (i = 0; i < (int)grande && m[i] == 0; i += 4096) ;
     CONTROLLA(i >= (int)grande, "dopo DONTNEED si leggono zeri\n");
     m[5] = 7;
     CONTROLLA(m[5] == 7, "e si riscrive\n");
+    {
+        unsigned char v[3] = { 9, 9, 9 };
+
+        CONTROLLA(mincore(m, 3 * 4096, v) == 0 && v[0] == 1,
+                  "mincore: la pagina appena toccata e' in RAM (%d)\n", v[0]);
+    }
     munmap(m, grande);
+    {
+        unsigned char v[1];
+
+        CONTROLLA(mincore(m, 4096, v) != 0 && errno == ENOMEM, "mincore dopo munmap: ENOMEM\n");
+    }
 
     /* 3. a private writable file mapping */
     fd = open(nome, O_RDWR | O_CREAT | O_TRUNC, 0644);
@@ -125,7 +143,10 @@ int main(int argc, char **argv)
         _exit(0);
     }
     wait(&st);
-    CONTROLLA(WIFSIGNALED(st) && WTERMSIG(st) == SIGSEGV, "mprotect PROT_READ + DONTNEED: scrivere e' SIGSEGV (%d)\n", st);
+    /* EX-OS still writes -SIG for a death by signal, not Unix's encoding
+     * (domande D44): both mean the write was refused */
+    CONTROLLA((WIFSIGNALED(st) && WTERMSIG(st) == SIGSEGV) || st == -SIGSEGV,
+              "mprotect PROT_READ + DONTNEED: scrivere e' SIGSEGV (stato %d)\n", st);
     munmap(n, 3 * 4096);
     munmap(m, 3 * 4096);
     close(fd);
@@ -140,6 +161,49 @@ int main(int argc, char **argv)
         off_t            pos = 3;
         void            *grandi[64];
 
+        {   /* /proc/self/maps and /proc/self/stat's startstack, as HotSpot reads them */
+            int        fm = open(nome, O_RDONLY), trovato_pila = 0, trovato_anon = 0, trovato_file = 0;
+            int        pila_stat = 0, linee = 0;
+            char      *an = mmap(0, 3 * 4096, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+            char      *fi = fm >= 0 ? mmap(0, 4096, PROT_READ, MAP_PRIVATE, fm, 4096) : MAP_FAILED;
+            char       l[512];
+            FILE      *mf = fopen("/proc/self/maps", "r");
+            unsigned long startstack = 0;
+            FILE      *sf = fopen("/proc/self/stat", "r");
+
+            an[0] = 1;
+            if (sf) {
+                char sb[1024], *z;
+                int  campo = 2;
+
+                if (fgets(sb, sizeof sb, sf) && (z = strrchr(sb, ')')) != 0) {
+                    for (z++; *z && campo < 28; z++) if (*z == ' ') campo++;
+                    startstack = strtoul(z, 0, 10);
+                }
+                fclose(sf);
+            }
+            while (mf && fgets(l, sizeof l, mf)) {
+                unsigned long da, a, off;
+                char          perm[8];
+
+                linee++;
+                if (sscanf(l, "%lx-%lx %7s %lx", &da, &a, perm, &off) != 4) continue;
+                if (strstr(l, "[stack]") && (unsigned long)&k >= da && (unsigned long)&k < a) trovato_pila = 1;
+                if (strstr(l, "[stack]") && startstack >= da && startstack < a) pila_stat = 1;
+                if ((unsigned long)an >= da && (unsigned long)an + 3 * 4096 <= a && perm[0] == 'r' && perm[1] == 'w' && perm[3] == 'p')
+                    trovato_anon = 1;
+                if (fi != MAP_FAILED && (unsigned long)fi >= da && (unsigned long)fi < a && perm[1] == '-' &&
+                    off + ((unsigned long)fi - da) == 4096) trovato_file = 1;
+            }
+            if (mf) fclose(mf);
+            CONTROLLA(mf && linee > 3 && trovato_pila, "/proc/self/maps: %d righe, la variabile locale in [stack]\n", linee);
+            CONTROLLA(pila_stat, "/proc/self/stat startstack %#lx in [stack]\n", startstack);
+            CONTROLLA(trovato_anon, "/proc/self/maps: la mmap anonima rw-p\n");
+            CONTROLLA(trovato_file, "/proc/self/maps: la mappa del file, sola lettura, posizione 4096\n");
+            munmap(an, 3 * 4096);
+            if (fi != MAP_FAILED) munmap(fi, 4096);
+            if (fm >= 0) close(fm);
+        }
         CONTROLLA(sysinfo(&si) == 0 && si.totalram > 0 && si.mem_unit > 0 && si.procs > 0 && si.uptime > 0,
                   "sysinfo: %lu x %u byte di RAM, %u fili, su da %ld s\n",
                   si.totalram, si.mem_unit, si.procs, si.uptime);

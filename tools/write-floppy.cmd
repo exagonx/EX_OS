@@ -39,7 +39,8 @@ if not exist "%PS1%" (
     exit /b 1
 )
 
-rem Primo argomento: unita' (default A:). Secondo: immagine (default ..\dist\floppy.img).
+rem Primo argomento: unita' (default A:). Secondo: immagine (default ..\dist\floppy-1.img,
+rem il primo dischetto della serie; poi ..\dist\floppy-2.img e cosi' via).
 set "DRIVE=%~1"
 if "%DRIVE%"=="" set "DRIVE=A:"
 

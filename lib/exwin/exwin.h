@@ -596,6 +596,7 @@ void        ex_shutdown_desktop(void);
  * ============================================================================= */
 #define EX_WE_MINIMIZED   0x0001      /* minimized */
 #define EX_WE_FOCUSED     0x0002      /* has the keyboard focus */
+#define EX_WE_ATTENTION   0x0004      /* asks for attention: the taskbar blinks it */
 
 typedef struct {
     unsigned int id;
@@ -604,6 +605,12 @@ typedef struct {
     union { char title[48]; char titolo[48]; };
 } ExWindowEntry;
 
+/* (exwin.so 0.045, voce 166) ASKS FOR ATTENTION: the window's taskbar
+ * entry blinks until the window gets the keyboard - a message for someone
+ * looking elsewhere (exirc on a highlight). on = 0 takes it back. Asked
+ * while the window has the keyboard it does nothing. wserver 0.031 or
+ * later; an older server ignores it. */
+void        ex_window_attention(ExWindow f, int on);
 void        ex_track_windows(ExWindow f);
 int         ex_list_windows(ExWindowEntry *v, int max);
 /* The list ONCE, without taking the taskbar's subscription: f receives one

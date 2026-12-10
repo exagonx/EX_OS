@@ -57,7 +57,7 @@ static int copia(const char *src, const char *dst)
 
     fs = open(src, O_RDONLY);
     if (fs < 0) { printf("  %s: %s\n", src, strerror(errno)); return -1; }
-    fd = open(dst, O_WRONLY | O_CREAT | O_TRUNC);
+    fd = open(dst, O_WRONLY | O_CREAT | O_TRUNC, 0644);
     if (fd < 0) { printf("  %s: %s\n", dst, strerror(errno)); close(fs); return -1; }
 
     while ((n = (int)read(fs, g_buf, BLOCCO)) > 0) {
@@ -162,7 +162,7 @@ static int sistema_autoexec(void)
         tot += (int)sizeof(righe) - 1;
     }
 
-    fd = open(AUTOEXEC, O_WRONLY | O_CREAT | O_TRUNC);
+    fd = open(AUTOEXEC, O_WRONLY | O_CREAT | O_TRUNC, 0644);
     if (fd < 0) { printf("aggiungi: %s: %s\n", AUTOEXEC, strerror(errno)); return -1; }
     n = (int)write(fd, g_auto, (unsigned int)tot);
     close(fd);
