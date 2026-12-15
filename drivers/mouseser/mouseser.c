@@ -57,7 +57,7 @@
 
 /* +0.001 a ogni modifica: `mouseser.drv -version` la stampa. Vedi
  * EX_VERSIONE in libc.h. */
-EX_VERSIONE("mouseser.drv", "0.004");
+EX_VERSIONE("mouseser.drv", "0.005");   /* 0.005: one sum and wait per reader (voce 173, gpm) */
 
 /* --- UART 16550, spiazzamenti dalla base --------------------------------- */
 #define U_DATI      0   /* RBR/THR (e DLL quando DLAB e' acceso) */
@@ -82,11 +82,9 @@ static unsigned int g_base = 0x2F8;     /* COM2 */
 static unsigned int g_irq  = 3;
 
 /* Stato consegnato ai client: e' lo stesso di kbd_proto.h. */
-static int          g_dx = 0, g_dy = 0;
 static unsigned int g_bottoni = 0;
-static unsigned int g_persi   = 0;
-static unsigned int g_novita  = 0;
-static unsigned int g_attesa_pid = 0;
+/* (0.005) the sums and the waits are per reader, as kbd.drv's */
+#include "mouse_lettori.h"
 static unsigned int g_visto_M = 0;
 
 static unsigned char g_pkt[3];
@@ -115,11 +113,11 @@ static void byte_arrivato(unsigned char b)
      * ritrovare il passo dopo un byte perso: senza, un solo byte mancante
      * sfaserebbe tutti i pacchetti successivi e il puntatore andrebbe a caso
      * per sempre invece che per un istante. */
-    if (g_pkt_n == 0 && !(b & 0x40)) { g_persi++; return; }
+    if (g_pkt_n == 0 && !(b & 0x40)) { ml_perso(); return; }
     if (g_pkt_n > 0  &&  (b & 0x40)) {
         /* Un primo byte dove ne aspettavo uno di continuazione: il pacchetto
          * di prima era monco. Si ricomincia da questo invece di buttarlo. */
-        g_persi++;
+        ml_perso();
         g_pkt_n = 0;
     }
 
@@ -135,17 +133,14 @@ static void byte_arrivato(unsigned char b)
         if (dx > 127) dx -= 256;
         if (dy > 127) dy -= 256;
 
-        g_dx += dx;
         /* ! LA Y NON SI GIRA QUI. Il protocollo Microsoft la manda gia'
          * positiva verso il BASSO, al contrario del PS/2. Girarla «per
          * simmetria» con l'altro driver darebbe un puntatore che va
          * dalla parte sbagliata solo con il mouse seriale. */
-        g_dy += dy;
-
         g_bottoni = 0;
         if (g_pkt[0] & 0x20) g_bottoni |= MOUSE_BTN_SIN;
         if (g_pkt[0] & 0x10) g_bottoni |= MOUSE_BTN_DES;
-        g_novita = 1;
+        ml_muovi(dx, dy, 0);
         attivita_tocca();   /* the screen stays on (kernel 0.312, dpms.drv) */
     }
 }
@@ -206,23 +201,13 @@ static void uart_init(void)
 /* =============================================================================
  * Servizio
  * ========================================================================== */
-static void rispondi(unsigned int pid)
+/* the device's half of an answer; mouse_lettori.h does the sums */
+static void ml_base(MouseStato *s)
 {
-    MouseStato s;
-
-    s.dx       = g_dx;
-    s.dy       = g_dy;
-    s.bottoni  = g_bottoni;
-    s.presente = 1;                     /* la UART c'e': oltre non si sa */
-    s.persi    = g_persi;
-    s.dz       = 0;                     /* il protocollo Microsoft non ha rotella */
-    s.modificatori = 0;                 /* la tastiera la sa un altro driver */
-
-    if (ipc_send(pid, MOUSE_MSG_STATO, &s, sizeof(s)) < 0) return;
-
-    /* Solo a consegna riuscita: azzerare prima vorrebbe dire buttare uno
-     * spostamento che il client non ha mai ricevuto. */
-    g_dx = 0; g_dy = 0; g_persi = 0; g_novita = 0;
+    s->bottoni  = g_bottoni;
+    s->presente = 1;                    /* la UART c'e': oltre non si sa */
+    s->modificatori = 0;                /* la tastiera la sa un altro driver;
+                                         * dz 0: il protocollo Microsoft non ha rotella */
 }
 
 int main(int argc, char **argv)
@@ -305,11 +290,7 @@ int main(int argc, char **argv)
             svuota_uart();
             irq_done(g_irq);
 
-            if (g_attesa_pid != 0 && g_novita) {
-                unsigned int p = g_attesa_pid;
-                g_attesa_pid = 0;
-                rispondi(p);
-            }
+            ml_servi();
             continue;
         }
 
@@ -319,8 +300,7 @@ int main(int argc, char **argv)
             if (meta.len >= sizeof(unsigned int))
                 memcpy(&attendi, payload, sizeof(unsigned int));
 
-            if (!attendi || g_novita) rispondi(meta.sender_pid);
-            else                      g_attesa_pid = meta.sender_pid;
+            ml_leggi(meta.sender_pid, attendi, 1);
             continue;
         }
     }

@@ -156,6 +156,7 @@
         ex_icon_close;
         ex_textarea_get_view;
         ex_textarea_scroll_to;
+        ex_textarea_set_line_numbers;
         ex_watch_fd;
         ex_tab_content;
         ex_track_windows;

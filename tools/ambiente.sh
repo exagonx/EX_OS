@@ -166,7 +166,7 @@ voce "$T" fac "iso" "GNU make per EX-OS" \
 voce "$T" fac "iso" "NASM per EX-OS" \
     "[ -x $N32/build-nasm/nasm ]" "tools/nasm-exos/prepara-nasm.sh"
 voce "$T" fac "iso" "FreeBASIC per EX-OS (fbc)" \
-    "[ -x $(dentro fb-build-110)/fbc ]" "tools/freebasic-exos/prepara-fb.sh"
+    "[ -x $(dentro fb-build-110)/fbc ]" "tools/freebasic-exos/prepara-fb110.sh 32"
 voce "$T" fac "iso" "ncurses per i386-exos (libncurses.a, terminfo, tic)" \
     "[ -f ${EXOS_FUORI}/cross_build/ncurses-exos32/exos/lib/libncurses.a ]" "tools/ncurses-exos/costruisci.sh 32"
 for l in zlib:libz bzip2:libbz2 xz:liblzma lz4:liblz4 zstd:libzstd pcre2:libpcre2-8 fmt:libfmt ogg:libogg vorbis:libvorbis opus:libopus flac:libFLAC libvpx:libvpx dav1d:libdav1d ffmpeg:libavcodec; do

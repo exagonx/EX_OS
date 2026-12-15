@@ -741,8 +741,11 @@ int32_t pty_scrivi_slave(int h, const void *buf, uint32_t n)
  * waiting list per direction, and a sleeping reader that a writer also
  * wakes would need both. Ten milliseconds is one tick; an ESC alone and the
  * start of an arrow key are told apart by tens of them (ncurses: ESCDELAY).
+ *
+ * O_NONBLOCK (nonblocca, 0.389): what is there, whatever VMIN says, or
+ * EAGAIN - as Linux. FreeBASIC's INKEY in a terminal waited for a key.
  * ========================================================================== */
-int32_t pty_leggi_slave(int h, void *buf, uint32_t n)
+int32_t pty_leggi_slave(int h, void *buf, uint32_t n, int nonblocca)
 {
     uint32_t fl_if = read_eflags();   /* IF given back as found (voce 54) */
     uint8_t  appoggio[PTY_DIM];
@@ -799,6 +802,11 @@ int32_t pty_leggi_slave(int h, void *buf, uint32_t n)
             return 0;
         }
         if (p->in_quanti > 0 && p->master_aperti == 0) break;
+        if (nonblocca) {
+            if (p->in_quanti > 0 && !canonico) break;
+            if (fl_if & 0x200u) interrupts_enable();
+            return ERR(EAGAIN);
+        }
 
         cur = proc_get_current();
         if (!cur) { if (fl_if & 0x200u) interrupts_enable(); return ERR(EAGAIN); }

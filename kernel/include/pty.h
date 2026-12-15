@@ -134,7 +134,7 @@ int32_t pty_proprietario(int h, int32_t uid, int32_t gid, int32_t modo);
 /* Le quattro strade. `h` e' l'handle reso da pty_apri. */
 int32_t pty_leggi_master(int h, void *buf, uint32_t n);
 int32_t pty_scrivi_master(int h, const void *buf, uint32_t n);
-int32_t pty_leggi_slave(int h, void *buf, uint32_t n);
+int32_t pty_leggi_slave(int h, void *buf, uint32_t n, int nonblocca);
 int32_t pty_scrivi_slave(int h, const void *buf, uint32_t n);
 
 /* Chiusura di un'estremita'. `master` dice quale. */

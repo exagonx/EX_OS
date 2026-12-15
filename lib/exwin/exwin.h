@@ -1229,9 +1229,10 @@ void         ex_scroll_set_pos(ExWindow c, unsigned int dove);
  * linguetta a una barra sono la stessa cosa, e due serie di nomi identici
  * sarebbero due serie da tenere d'accordo per sempre.
  *
- * Trentadue voci da trentadue caratteri, in una tabella statica: sono elenchi
- * corti per definizione — i valori di una proprieta', i file aperti — e non un
- * documento. Chi ne ha bisogno di piu' vuole una "lista".
+ * Le voci sono quante ne stanno in memoria e lunghe quanto si vuole
+ * (exwin.so 0.046, voce 175): un testo che non ci sta finisce con "...", la
+ * tendina mostra sedici righe e scorre con la barra, la rotella, le frecce,
+ * PagSu/PagGiu' e le iniziali scritte alla tastiera. Invio ed Esc la chiudono.
  *
  * La scelta arriva come EXM_COMMAND con l'id del controllo e l'INDICE in `lp`.
  * --------------------------------------------------------------------------- */
@@ -1568,6 +1569,9 @@ void         ex_textarea_set_cursor(ExWindow area, unsigned int riga, unsigned i
  * piena, non mezza vuota. */
 unsigned int ex_textarea_get_view(ExWindow area, unsigned int *visibili);
 void         ex_textarea_scroll_to(ExWindow area, unsigned int riga);
+/* Line numbers on the left of the area: 1 on, 0 off (exwin.so 0.046,
+ * voce 176). The caret's line has its number in black. */
+void         ex_textarea_set_line_numbers(ExWindow area, int si);
 /* Tabs (exwin.so 0.022): ex_textarea_set_tab(area, 8) shows a tab as the
  * spaces up to the next multiple of 8; 0 or 1 = one column, the default.
  * ex_textarea_get_column() gives the caret's SCREEN column from 0 (tabs
@@ -1801,6 +1805,7 @@ void ex_screen_size(unsigned int *larghezza, unsigned int *altezza);
 #define ex_area_vai              ex_textarea_set_cursor
 #define ex_area_vista            ex_textarea_get_view
 #define ex_area_mostra_da        ex_textarea_scroll_to
+#define ex_area_numeri_riga      ex_textarea_set_line_numbers
 #define ex_area_riga_metti       ex_textarea_set_line
 #define ex_area_seleziona        ex_textarea_select
 #define ex_area_seleziona_tutto  ex_textarea_select_all

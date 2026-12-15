@@ -149,7 +149,7 @@ done
 for albero in ${EXOS_FUORI}/build/iso/exos dist/netinst/file/exos; do
     [ -d "$albero/include" ] || { echo "        ($albero non c'e': salto)"; continue; }
     diversi=""
-    for f in lib/exwin/exwin.h lib/include/exlib.h lib/include/libc.h lib/exdlg/exdlg.h; do
+    for f in lib/exwin/exwin.h lib/exwin/appmenu.h lib/include/exlib.h lib/include/libc.h lib/exdlg/exdlg.h; do
         cmp -s "$f" "$albero/include/$(basename "$f")" || diversi="$diversi $(basename "$f")"
     done
     [ -z "$diversi" ] && ok "$albero ha gli header di oggi" \

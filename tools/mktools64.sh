@@ -186,7 +186,7 @@ sh tools/ncurses-exos/su-cd.sh "$OUT" 64 | sed 's/^ *//; s/^/mktools64: /'
 # and zlib, bzip2, xz, lz4, zstd, PCRE2, {fmt}: tools/librerie-exos/su-cd.sh
 sh tools/librerie-exos/su-cd.sh "$OUT" 64 | sed 's/^ *//; s/^/mktools64: /'
 
-# --- FreeBASIC, if tools/freebasic-exos/prepara-fb64.sh built it ----------------
+# --- FreeBASIC, if tools/freebasic-exos/prepara-fb110.sh 64 built it ------------
 # (@FB-64, 16 October 2026) The layout of the 32-bit CD, under the target name
 # fbc composes itself: bin/fbc, include/freebasic, lib/freebasic/exos-x86_64.
 # At 64 bit fbc goes through C (-gen gcc), so it wants the gcc group as well.
@@ -197,10 +197,11 @@ if [ -x "$F/fbc" ] && [ -f "$F/libfb.a" ] && [ -f "$F/fbrt0.o" ]; then
     cp -rp ${EXOS_FUORI}/cross_build/fb64/albero/inc/. "$E/include/freebasic/"
     cp -p "$F/libfb.a" "$F/fbrt0.o" "$E/lib/freebasic/exos-x86_64/"
     [ -f "$F/fbextra.x" ] && cp -p "$F/fbextra.x" "$E/lib/freebasic/exos-x86_64/"
+    [ -f "$F/libfbmt.a" ] && cp -p "$F/libfbmt.a" "$E/lib/freebasic/exos-x86_64/"   # fbc -mt (voce 173)
     cp tools/freebasic-exos/prova64.bas "$OUT/prova-fb.bas"
     echo "mktools64: FreeBASIC $("$F/../albero/bin/fbc" -version | sed -n 's/.*Version \([0-9.]*\).*/\1/p') - fbc, libfb, $(ls "$E/include/freebasic" | wc -l) voci di .bi"
 else
-    manca "FreeBASIC a 64 bit ($F)" "tools/freebasic-exos/prepara-fb64.sh"
+    manca "FreeBASIC a 64 bit ($F)" "tools/freebasic-exos/prepara-fb110.sh 64"
 fi
 
 # --- Rust, if tools/rust-exos/rustc-nativo/costruisci-exos.sh built it -----------
@@ -232,6 +233,14 @@ STUB=$(sed -n '/^ESOS_STUB :=/,/^$/p' Makefile | sed 's/^ESOS_STUB :=//; s/\\//g
 [ -n "$STUB" ] || fail "ESOS_STUB not found in the Makefile"
 for f in $STUB lib/exwin/exwin.hpp lib/exwin/exwin.bi drivers/wserver/win_proto.h; do
     cp -p "$f" "$E/include/" || fail "missing $f"
+done
+# ! EVERY QUOTED #include OF THEM MUST BE THERE TOO (voce 174, 14 December
+# 2026): exwin.h includes "appmenu.h", the list lacked it, and ExIDE on the
+# .253 stopped on "appmenu.h: no such file" for three weeks.
+for f in $STUB lib/exwin/exwin.hpp; do
+    for h in $(sed -n 's/^[[:space:]]*#[[:space:]]*include[[:space:]]*"\([^"]*\)".*/\1/p' "$f"); do
+        [ -f "$E/include/$h" ] || fail "$(basename "$f") includes \"$h\", not in the tools: add it to ESOS_STUB"
+    done
 done
 cp -p lib/start.S "$E/start.S"
 [ -f ${EXOS_FUORI}/build-64/ld/libexos_avvio.a ] || fail "missing ${EXOS_FUORI}/build-64/ld/libexos_avvio.a: make utente64"

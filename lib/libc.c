@@ -250,6 +250,7 @@ typedef char stat_56_byte[sizeof(Stat) == 56 ? 1 : -1];
 #define SYS_WAITPID      7
 #define SYS_ATTENDI_UNIX 308     /* D44, kernel 0.388: the status as Unix encodes it */
 #define SYS_SECCOMP      309     /* D42: seccomp, no_new_privs (kernel/syscall/seccomp.c) */
+#define SYS_IOPERM       310     /* voce 173: ioperm, iopl (root's ports) */
 /* I fili (4 settembre 2026): stessi numeri di kernel/include/syscall.h. */
 #define SYS_THREAD_CREA    201
 #define SYS_THREAD_ESCI    202
@@ -2461,11 +2462,47 @@ int __fsetlocking(FILE *f, int tipo) { (void)f; (void)tipo; return 1; /* INTERNA
 void _flushlbf(void)         { fflush(NULL); }
 
 
+/* ! THE WHOLE MODE STRING, NOT TWO CHARACTERS (voce 180 A, 15 December
+ * 2026): "rb+", "wb+" and "ab+" are C's own spellings of "r+b"..., and
+ * looking at modo[1] alone opened "rb+" READ-ONLY - every write failed. After
+ * the first letter any order of + b x e, up to ",ccs=..." (no wide streams
+ * here); other letters are skipped as glibc and musl skip them ("rt" of code
+ * from Windows must open), a bad first letter is EINVAL. 'x' is C11's O_EXCL,
+ * 'e' POSIX 2024's O_CLOEXEC. *apri gets open()'s flags, the return the
+ * stream's own (_F_*), 0 for a bad mode. */
+static unsigned int modo_flusso(const char *modo, int *apri)
+{
+    unsigned int fl;
+    int          o, piu = 0, excl = 0, cloexec = 0;
+    const char  *c;
+
+    if (modo == NULL) { errno = EINVAL; return 0; }
+    for (c = modo + 1; *c && *c != ','; c++) {
+        if      (*c == '+') piu = 1;
+        else if (*c == 'x') excl = 1;
+        else if (*c == 'e') cloexec = 1;
+    }
+    switch (modo[0]) {
+    case 'r': o = piu ? O_RDWR : O_RDONLY;                          fl = _F_LETT;  break;
+    case 'w': o = (piu ? O_RDWR : O_WRONLY) | O_CREAT | O_TRUNC;    fl = _F_SCRIT; break;
+    case 'a': o = (piu ? O_RDWR : O_WRONLY) | O_CREAT | O_APPEND;   fl = _F_SCRIT | _F_APPEND; break;
+    default:  errno = EINVAL; return 0;
+    }
+    if (excl) o |= 0x80;                 /* O_EXCL (<fcntl.h>, kernel 0.330) */
+    if (cloexec) o |= 0x80000;           /* O_CLOEXEC (kernel 0.349) */
+    if (piu) fl |= (modo[0] == 'r') ? _F_SCRIT : _F_LETT;
+    if (apri) *apri = o;
+    return fl;
+}
+
 FILE *fdopen(int fd, const char *modo)
 {
-    FILE *f;
+    FILE        *f;
+    unsigned int fl;
 
-    if (fd < 0 || modo == NULL) return NULL;
+    if (fd < 0) { errno = EBADF; return NULL; }
+    fl = modo_flusso(modo, NULL);
+    if (fl == 0) return NULL;
 
     f = (FILE *)malloc(sizeof(FILE));
     if (f == NULL) return NULL;
@@ -2487,9 +2524,7 @@ FILE *fdopen(int fd, const char *modo)
     f->mem = 0;
     f->mem_cap = f->mem_fine = f->mem_pos = 0;
 
-    if (modo[0] == 'r') f->flag |= _F_LETT  | (modo[1] == '+' ? _F_SCRIT : 0);
-    if (modo[0] == 'w') f->flag |= _F_SCRIT | (modo[1] == '+' ? _F_LETT  : 0);
-    if (modo[0] == 'a') f->flag |= _F_SCRIT | _F_APPEND | (modo[1] == '+' ? _F_LETT : 0);
+    f->flag |= fl;
 
     registra_flusso(f);
     return f;
@@ -2501,20 +2536,8 @@ FILE *fopen(const char *path, const char *modo)
     int   fd;
     FILE *f;
 
-    if (path == NULL || modo == NULL) return NULL;
-
-    switch (modo[0]) {
-        case 'r': flags = (modo[1] == '+') ? O_RDWR : O_RDONLY;          break;
-        case 'w':
-            flags = (modo[1] == '+') ? (O_RDWR | O_CREAT | O_TRUNC)
-                                     : (O_WRONLY | O_CREAT | O_TRUNC);
-            break;
-        case 'a':
-            flags = (modo[1] == '+') ? (O_RDWR | O_CREAT | O_APPEND)
-                                     : (O_WRONLY | O_CREAT | O_APPEND);
-            break;
-        default:  return NULL;
-    }
+    if (path == NULL) { errno = EINVAL; return NULL; }
+    if (modo_flusso(modo, &flags) == 0) return NULL;
 
     fd = _syscall3(SYS_OPEN, (uintptr_t)path, (uint32_t)flags, 0);
     if (fd < 0) { errno = -fd; return NULL; }
@@ -2542,41 +2565,74 @@ FILE *fopen(const char *path, const char *modo)
  * scrive altrove. Farlo davvero vorrebbe dire una dup2 dopo l'apertura, e
  * si potra' fare adesso che dup2 c'e'; non lo si e' fatto perche' nessuno
  * dei due casi d'uso in vista mescola i due livelli. */
+int dup3(int vecchio, int nuovo, int flag);
+int fcntl(int fd, int cmd, ...);
+
+/* ! THE STREAM KEEPS ITS DESCRIPTOR NUMBER (voce 180 B, 15 December 2026), as
+ * glibc's freopen: the new file is opened, then dup3 puts it on the old
+ * number. Before, freopen("log", "w", stderr) left descriptor 2 on the
+ * terminal and stderr on a new 3 - every child (and write(2, ...)) still
+ * wrote to the screen. ISO C: the old stream is closed even when the open
+ * fails, and NULL comes back. path NULL changes the mode of the same file
+ * (POSIX): the access the descriptor has must allow it (EBADF otherwise),
+ * O_APPEND follows the mode. */
 FILE *freopen(const char *path, const char *modo, FILE *f)
 {
-    FILE *nuovo;
+    unsigned int fl;
+    int          apri, vecchio, nuovo;
 
-    if (f == NULL || modo == NULL) return NULL;
+    if (f == NULL || modo == NULL) { errno = EINVAL; return NULL; }
+    fl = modo_flusso(modo, &apri);
+    if (fl == 0) return NULL;
 
-    /* Quel che era in sospeso va fuori PRIMA di perdere il descrittore:
-     * riaprire un flusso non e' un motivo per buttare via cio' che ci si
-     * era scritto dentro. */
+    /* what was waiting goes out BEFORE the descriptor changes */
     flockfile(f);
     scarica(f);
-    if (path == NULL) { funlockfile(f); return NULL; }   /* la variante POSIX "cambia i modi" no */
+    vecchio = f->fd;
 
-    if (f->fd > 2) _syscall1(SYS_CLOSE, (uint32_t)f->fd);
+    if (path == NULL) {
+        int ora = fcntl(vecchio, 3 /* F_GETFL */);
+        int acc = ora & 3;
+        if (ora < 0 || ((fl & _F_LETT) && acc == O_WRONLY) || ((fl & _F_SCRIT) && acc == O_RDONLY)) {
+            funlockfile(f);
+            if (ora >= 0) errno = EBADF;
+            return NULL;
+        }
+        fcntl(vecchio, 4 /* F_SETFL */, (ora & ~O_APPEND) | (apri & O_APPEND));
+        if (apri & 0x80000) fcntl(vecchio, 2 /* F_SETFD */, 1 /* FD_CLOEXEC */);
+    } else {
+        nuovo = (int)_syscall3(SYS_OPEN, (uintptr_t)path, (uint32_t)apri, 0);
+        if (nuovo < 0) {
+            errno = -nuovo;
+            if (vecchio >= 0) _syscall1(SYS_CLOSE, (uint32_t)vecchio);
+            f->fd = -1;
+            f->flag |= _F_ERR;
+            funlockfile(f);
+            return NULL;
+        }
+        if (vecchio >= 0 && nuovo != vecchio) {
+            if (dup3(nuovo, vecchio, apri & 0x80000) < 0) {
+                int e = errno;
+                _syscall1(SYS_CLOSE, (uint32_t)nuovo);
+                _syscall1(SYS_CLOSE, (uint32_t)vecchio);
+                f->fd = -1;
+                f->flag |= _F_ERR;
+                funlockfile(f);
+                errno = e;
+                return NULL;
+            }
+            _syscall1(SYS_CLOSE, (uint32_t)nuovo);
+        } else {
+            vecchio = nuovo;
+        }
+    }
 
-    /* fopen registers the new stream in the list: not while holding f. */
-    funlockfile(f);
-    nuovo = fopen(path, modo);
-    if (nuovo == NULL) return NULL;
-    flockfile(f);
-
-    /* Si copia il contenuto e si getta il guscio: quello che il chiamante
-     * ha in mano e' `f`, e deve restare valido. Il buffer vecchio resta
-     * dov'e' — e' di `f` — quindi si scarta quello nuovo. */
-    f->fd      = nuovo->fd;
-    f->flag    = (nuovo->flag & ~(unsigned)_F_MIO) | (f->flag & _F_MIO);
+    f->fd      = vecchio;
+    f->flag    = fl | (f->flag & (_F_MIO | _F_AUTO));
     f->pos     = 0;
     f->fine    = 0;
     f->rimessi = 0;
     funlockfile(f);
-
-    dimentica_flusso(nuovo);
-    free(nuovo->buf);
-    free(nuovo);
-
     return f;
 }
 
@@ -3594,7 +3650,8 @@ static int scan_intero(const char **pp, int base, int larghezza,
  * consumato: senza, leggere da un FILE vorrebbe dire riscrivere tutto lo
  * scanner con una sorgente diversa. */
 static int scan_stringa(const char *s, const char *fmt,
-                        __builtin_va_list args, const char **fine_out)
+                        __builtin_va_list args, const char **fine_out,
+                        const char **fmt_out)
 {
     const char *p = s;
     int         assegnate = 0;
@@ -3772,12 +3829,13 @@ static int scan_stringa(const char *s, const char *fmt,
 
 fine:
     if (fine_out != NULL) *fine_out = p;
+    if (fmt_out != NULL) *fmt_out = fmt;
     return assegnate;
 }
 
 int vsscanf(const char *s, const char *fmt, __builtin_va_list args)
 {
-    return scan_stringa(s, fmt, args, NULL);
+    return scan_stringa(s, fmt, args, NULL, NULL);
 }
 
 /* =============================================================================
@@ -3804,6 +3862,61 @@ int vsscanf(const char *s, const char *fmt, __builtin_va_list args)
  * ============================================================================= */
 #define SCANF_FINESTRA 1024
 
+/* ! A STREAM THAT CANNOT SEEK - a terminal, a pipe (14 December 2026, voce
+ * 173): it read a whole line with fgets and lost the rest. FreeBASIC asks
+ * the terminal ESC[6n and reads the answer ESC[row;colR with
+ * scanf("%d;%dR"): no newline ever comes, and the program hung for good.
+ * Now as glibc: one character at a time, as many as the conversion needs,
+ * the one that ended it put back. The scanner works on a string, so it runs
+ * again over what was read at each new character (a copy of the arguments
+ * each time, the last run is the one that counts): it is done when it
+ * stopped before the end of what was read, or when the format is over -
+ * unless the format ended with white space, which wants the next
+ * non-blank, as in glibc. No ceiling: the buffer grows. */
+static int scan_flusso(FILE *f, const char *fmt, __builtin_va_list args)
+{
+    char       *buf = NULL;
+    size_t      n = 0, posto = 0;
+    int         r = EOF;
+
+    flockfile(f);
+    for (;;) {
+        int         c = fgetc_unlocked(f);
+        const char *fine, *fq;
+        __builtin_va_list copia;
+
+        if (c >= 0) {
+            if (n + 2 > posto) {
+                size_t nuovo = posto ? posto * 2 : 64;
+                char  *b = (char *)realloc(buf, nuovo);
+                if (!b) { c = -1; }
+                else { buf = b; posto = nuovo; }
+            }
+            if (c >= 0) { buf[n++] = (char)c; buf[n] = '\0'; }
+        }
+        if (c < 0 && n == 0) break;                   /* nothing at all: EOF */
+        if (c == '\0') {                              /* the scanner's end mark */
+            r = 0; break;
+        }
+
+        __builtin_va_copy(copia, args);
+        r = scan_stringa(buf, fmt, copia, &fine, &fq);
+        __builtin_va_end(copia);
+        if (c < 0) break;                             /* the stream is over */
+        if (fine < buf + n) {                         /* stopped inside: put back */
+            const char *q;
+            for (q = buf + n; q > fine; q--)
+                if (f->rimessi < 4) f->pila[f->rimessi++] = (unsigned char)q[-1];
+            f->flag &= ~(unsigned)_F_EOF;
+            break;
+        }
+        if (*fq == '\0' && (fq == fmt || !isspace((unsigned char)fq[-1]))) break;
+    }
+    funlockfile(f);
+    free(buf);
+    return r;
+}
+
 int vfscanf(FILE *f, const char *fmt, __builtin_va_list args)
 {
     char        buf[SCANF_FINESTRA];
@@ -3818,10 +3931,8 @@ int vfscanf(FILE *f, const char *fmt, __builtin_va_list args)
     partenza = ftell(f);
 
     if (partenza < 0) {
-        /* Non posizionabile: una riga, e quella e'. */
-        if (fgets(buf, sizeof(buf), f) == NULL) { funlockfile(f); return EOF; }
         funlockfile(f);
-        return scan_stringa(buf, fmt, args, NULL);
+        return scan_flusso(f, fmt, args);
     }
 
     letti = fread(buf, 1, sizeof(buf) - 1, f);
@@ -3829,7 +3940,7 @@ int vfscanf(FILE *f, const char *fmt, __builtin_va_list args)
     buf[letti] = '\0';
     finito = feof(f);
 
-    n = scan_stringa(buf, fmt, args, &fine);
+    n = scan_stringa(buf, fmt, args, &fine, NULL);
     /* EOF from the scanner: the window ran out before the first conversion,
      * so all it held was blanks, and they are consumed */
     if (n == EOF) fine = buf + letti;
@@ -8173,7 +8284,7 @@ int rename(const char *da, const char *a)
 #define AVVIO_MAX       (64u * 1024u)
 
 int file_sostituisci(const char *path, const char *testo, unsigned int k);
-int getuid(void);
+uid_t getuid(void);
 
 /* il testo di avvio.sh, terminato da '\0'; NULL se non si legge */
 static char *avvio_leggi(unsigned int *n)
@@ -9618,11 +9729,11 @@ int usleep(unsigned int us)
  * setuid sui file: e' quel bit a creare la differenza fra «chi sono» e «con
  * quali diritti sto girando», e senza di lui distinguere due numeri sempre
  * uguali sarebbe fingere una cosa che non c'e'. */
-int getuid(void)  { return (int)_syscall1(SYS_GETUID, 0); }
+uid_t getuid(void)  { return (uid_t)_syscall1(SYS_GETUID, 0); }
 int proc_uid(int pid) { int r = (int)_syscall1(SYS_PROC_UID, (uintptr_t)pid); if (r < 0) { errno = -r; return -1; } return r; }
-int geteuid(void) { return (int)_syscall1(SYS_GETUID, 0); }
-int getgid(void)  { return (int)_syscall1(SYS_GETUID, 0); }
-int getegid(void) { return (int)_syscall1(SYS_GETUID, 0); }
+uid_t geteuid(void) { return (uid_t)_syscall1(SYS_GETUID, 0); }
+gid_t getgid(void)  { return (gid_t)_syscall1(SYS_GETUID, 0); }
+gid_t getegid(void) { return (gid_t)_syscall1(SYS_GETUID, 0); }
 
 /* -----------------------------------------------------------------------------
  * setuid — scendere a un utente, e non si torna su
@@ -11589,6 +11700,59 @@ int clock_getres(int orologio, struct timespec *ts)
     if (orologio < 0 || orologio > 7) { errno = EINVAL; return -1; }
     if (ts) { ts->tv_sec = 0; ts->tv_nsec = 10000000; }   /* il tick: 10 ms */
     return 0;
+}
+
+/* The clock set from UTC (voce 173): the CMOS keeps local time, to the
+ * second - the zone of this instant applied, as date -ntp does. */
+static int orologio_metti(long utc)
+{
+    struct tm m;
+    RtcTime   t;
+    time_t    x = (time_t)(utc + fuso_scarto(utc, NULL));
+    int       r;
+
+    if (gmtime_r(&x, &m) == NULL) { errno = EINVAL; return -1; }
+    t.anno = (unsigned int)m.tm_year + 1900u; t.mese = (unsigned int)m.tm_mon + 1u;
+    t.giorno = (unsigned int)m.tm_mday;
+    t.ora = (unsigned int)m.tm_hour; t.minuto = (unsigned int)m.tm_min;
+    t.secondo = (unsigned int)m.tm_sec;
+    r = time_set(&t);
+    if (r < 0) { errno = -r; return -1; }
+    return 0;
+}
+
+int settimeofday(const struct timeval *tv, const void *fuso)
+{
+    (void)fuso;
+    if (tv == NULL) return 0;
+    if (tv->tv_usec < 0 || tv->tv_usec >= 1000000) { errno = EINVAL; return -1; }
+    return orologio_metti((long)tv->tv_sec + (tv->tv_usec >= 500000 ? 1 : 0));
+}
+
+int clock_settime(int orologio, const struct timespec *ts)
+{
+    if (orologio != 0) { errno = EINVAL; return -1; }       /* REALTIME only */
+    if (ts == NULL) { errno = EFAULT; return -1; }
+    if (ts->tv_nsec < 0 || ts->tv_nsec >= 1000000000L) { errno = EINVAL; return -1; }
+    return orologio_metti((long)ts->tv_sec + (ts->tv_nsec >= 500000000L ? 1 : 0));
+}
+
+/* ioperm and iopl (voce 173): see <sys/io.h>. iopl 0-2 close every port,
+ * 3 opens all of them; past 3 EINVAL, as Linux. */
+int ioperm(unsigned long from, unsigned long num, int turn_on)
+{
+    long r;
+
+    if (from > 0x10000ul || num > 0x10000ul - from) { errno = EINVAL; return -1; }
+    r = (long)(int32_t)_syscall3(SYS_IOPERM, (uint32_t)from, (uint32_t)num, turn_on ? 1u : 0u);
+    if (r < 0) { errno = (int)-r; return -1; }
+    return 0;
+}
+
+int iopl(int level)
+{
+    if (level < 0 || level > 3) { errno = EINVAL; return -1; }
+    return ioperm(0, 0x10000ul, level == 3);
 }
 
 int console_switch(unsigned int n)
@@ -15745,7 +15909,9 @@ int madvise(void *addr, size_t lung, int consiglio)
     if ((uintptr_t)addr & 4095u) { errno = EINVAL; return -1; }
     if (consiglio != 4 && consiglio != 8) return 0;        /* DONTNEED, FREE */
     r = _syscall2(300, (uintptr_t)addr, (uintptr_t)lung);
-    if (r == -EINVAL) { errno = EINVAL; return -1; }
+    /* an older kernel's ENOSYS: advice not taken, as before; any other
+     * error is the caller's (a seccomp filter's ERRNO too) */
+    if (r < 0 && r != -ENOSYS) { errno = (int)-r; return -1; }
     return 0;
 }
 
@@ -18441,6 +18607,18 @@ static void intf_scheda(Intf *e, unsigned int k, const PIpConfig *c, const unsig
 /* the interfaces now, in *out (malloc'ed, the caller frees it): how many,
  * 0 with no stack (*out NULL). *gen: the stack's generation (see
  * IP_ASPETTA_RETE), 0 from a stack that does not count it. */
+/* (D42 step 3) Linux's socket() for a seccomp filter to judge, before an
+ * inet or netlink socket that is only messages to ip.drv: the kernel's
+ * SYS_PRESA 311 creates nothing, it answers 0 or the filter's errno, and
+ * opens ip.drv's door to a filtered process. A kernel before it: ENOSYS,
+ * nothing to judge. */
+static int presa_permessa(int dominio, int tipo, int protocollo)
+{
+    long r = _syscall3(311, (uint32_t)dominio, (uint32_t)tipo, (uint32_t)protocollo);
+
+    return (r < 0 && r != -ENOSYS) ? (int)r : 0;
+}
+
 static int intf_elenco(Intf **out, unsigned int *gen)
 {
     PInterfacce   l;
@@ -18605,10 +18783,14 @@ char *if_indextoname(unsigned int indice, char *nome)
 struct if_nameindex *if_nameindex(void)
 {
     Intf                *v = NULL;
-    int                  n = intf_elenco(&v, NULL), i;
-    struct if_nameindex *e = calloc(1, (size_t)(n + 1) * sizeof(*e) + (size_t)n * 16u);
+    int                  n, i;
+    struct if_nameindex *e;
     char                *nomi;
 
+    /* glibc asks a netlink socket: the same question for the filter */
+    if ((n = presa_permessa(16 /* AF_NETLINK */, 3 /* SOCK_RAW */ | 02000000, 0)) < 0) { errno = -n; return NULL; }
+    n = intf_elenco(&v, NULL);
+    e = calloc(1, (size_t)(n + 1) * sizeof(*e) + (size_t)n * 16u);
     if (!e) { free(v); errno = ENOMEM; return NULL; }
     nomi = (char *)(e + n + 1);
     for (i = 0; i < n; i++) {
@@ -18645,6 +18827,8 @@ int getifaddrs(struct ifaddrs **out)
     IfaVoce *b;
 
     if (!out) { errno = EFAULT; return -1; }
+    /* glibc asks a netlink socket: the same question for the filter */
+    if ((n = presa_permessa(16 /* AF_NETLINK */, 3 /* SOCK_RAW */ | 02000000, 0)) < 0) { errno = -n; return -1; }
     n = intf_elenco(&v, NULL);
     b = calloc((size_t)(2 * n + 1), sizeof(IfaVoce));
     if (!b) { free(v); errno = ENOMEM; return -1; }
@@ -19605,6 +19789,7 @@ static int nl_crea(int tipo, int protocollo)
 
     if (base != S_SOCK_RAW && base != S_SOCK_DGRAM) return presa_errore(E_PROTONOSUPP);
     if (protocollo != 0 /* NETLINK_ROUTE */) return presa_errore(E_PROTONOSUPP);
+    if ((fd = presa_permessa(S_AF_NETLINK, tipo, protocollo)) < 0) return presa_errore(fd);
     nl = (Netlink *)calloc(1, sizeof(Netlink));
     if (!nl) return presa_errore(ENOMEM);
     g_nl = &ops;
@@ -19752,6 +19937,7 @@ int socket(int dominio, int tipo, int protocollo)
     }
     if (dominio != S_AF_INET) return presa_errore(E_AFNOSUPPORT);
     if (base != S_SOCK_STREAM && base != S_SOCK_DGRAM) return presa_errore(E_PROTONOSUPP);
+    if ((fd = presa_permessa(dominio, tipo, protocollo)) < 0) return presa_errore(fd);
     fd = presa_nuova(base);
     if (fd < 0) return presa_errore(fd);
     presa_di(fd)->nonblocc = (tipo & S_SOCK_NONBLOCK) != 0;

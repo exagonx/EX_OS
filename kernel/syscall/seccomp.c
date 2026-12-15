@@ -295,6 +295,7 @@ void seccomp_eredita(Process *figlio, const Process *padre)
 {
     figlio->sc_modo  = padre->sc_modo;
     figlio->sc_nnp   = padre->sc_nnp;
+    figlio->sc_rete  = padre->sc_rete;     /* its sockets come along too */
     figlio->sc_trap  = NULL;
     figlio->sc_filtro = padre->sc_filtro;
     if (figlio->sc_filtro) __sync_add_and_fetch(&figlio->sc_filtro->conta, 1u);
@@ -317,6 +318,7 @@ void seccomp_libera(Process *p)
     p->sc_filtro = NULL;
     p->sc_modo = 0;
     p->sc_nnp = 0;
+    p->sc_rete = 0;
     trap_libera(p);
     lascia(f);
 }
@@ -561,6 +563,44 @@ static int32_t metti_filtro(Process *self, uint32_t flag, const void *uprog)
     self->sc_filtro = f;
     self->sc_modo = 2;
     return 0;
+}
+
+/* --- the sockets of ip.drv (step 3) ------------------------------------------- */
+
+/* the filter already judged it as socket(domain, type, protocol): reaching
+ * here means it passed, so the family is the process's to use */
+int32_t sys_presa(InterruptFrame *frame)
+{
+    Process *self = proc_get_current();
+    Process *capo = proc_get_by_pid(self->tgid);
+    uint32_t dom = FR_A1(frame), bit;
+
+    if (dom == 2 || dom == 10) bit = PRESA_RETE_INET;          /* AF_INET, AF_INET6 */
+    else if (dom == 16)        bit = PRESA_RETE_NETLINK;       /* AF_NETLINK */
+    else return ERR(EAFNOSUPPORT);
+    self->sc_rete |= (uint8_t)bit;
+    if (capo != NULL && capo != self && capo->tgid == self->tgid) capo->sc_rete |= (uint8_t)bit;
+    return 0;
+}
+
+/* ! THE DOOR, NOT THE POLICY: a filtered process that skipped the libc and
+ * wrote to ip.drv straight would have a network its filter never saw. epoll
+ * lives in ip.drv too (INS_*) and is no network: always allowed. The cards'
+ * list and state, ARP and the wait are what netlink reads; the rest
+ * (TCP, UDP, config...) wants an inet socket that passed. Unfiltered
+ * processes never get here. */
+int seccomp_rete_ammette(const Process *p, uint32_t tipo)
+{
+    const Process *capo;
+    uint32_t       rete;
+
+    if (p->sc_modo == 0) return 1;
+    capo = proc_get_by_pid(p->tgid);
+    rete = p->sc_rete | (capo != NULL && capo->tgid == p->tgid ? capo->sc_rete : 0u);
+    if (tipo >= 19 && tipo <= 23) return 1;                 /* IP_MSG_INS_*: epoll */
+    if (tipo == 2 || tipo == 4 || tipo == 18 || tipo == 28)  /* STATO, ARP, TCP_ASPETTA, INTERFACCE */
+        return rete != 0;
+    return (rete & PRESA_RETE_INET) != 0;
 }
 
 int32_t sys_seccomp(InterruptFrame *frame)

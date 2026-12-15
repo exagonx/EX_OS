@@ -84,5 +84,8 @@ void    seccomp_dopo_exec(struct Process *p);
 /* at the end of a sigreturn: a TRAP's registers back (seccomp.c) */
 void    seccomp_dopo_ritorno(InterruptFrame *f);
 int32_t sys_seccomp(InterruptFrame *frame);
+int32_t sys_presa(InterruptFrame *frame);
+/* may this process send message `tipo` to ip.drv? 1 yes (sys_ipc_send) */
+int     seccomp_rete_ammette(const struct Process *p, uint32_t tipo);
 
 #endif

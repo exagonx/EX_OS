@@ -131,6 +131,8 @@ if [ "$QUALE" = "intero" ]; then
     cp ${EXOS_FUORI}/build-64/ld/ld-exos.so "$RADICE/lib/"
     # /lib/libresolv.so.2: names the libc, where res_query is (Thunderbird, Qt)
     cp ${EXOS_FUORI}/build-64/ld/libresolv.so.2 "$RADICE/lib/"
+    # /lib/libgpm.so.2: gpm's client side (voce 173, FreeBASIC's GETMOUSE)
+    cp ${EXOS_FUORI}/build-64/ld/libgpm.so.2 "$RADICE/lib/"
     # libm.so.4 (openlibm, 3 November 2026): programs linked to shared
     # objects and the libraries they load take their math from it
     # (lib/libc_dl.c). Only the file DT_NEEDED names: no symbolic links here.

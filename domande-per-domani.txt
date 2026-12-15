@@ -3,56 +3,10 @@ DOMANDE PER DOMANI (3/12/2026) - una per voce della coda
 Rispondi accanto a ogni domanda (basta il numero dell'opzione, o "consiglio").
 Le voci che posso fare da solo sono in fondo, con quello che faro'.
 
------------------------------------------------------------------------
-VOCE 101 - PIU' SCHEDE DI RETE INSIEME
----------------------------------------------------------------------------
-D16. Posso cominciare (in QEMU con due ne2k e una e1000) nell'ordine scritto
-    nella voce: driver che guidano tutte le loro schede (rete0, rete1...),
-    ip.drv con piu' interfacce e un solo gateway, dhcp/ipcfg per interfaccia,
-    hwconfig che scrive un driver per modello? E il DHCP:
-    1) su tutte le schede col cavo. 2) solo sulla prima, le altre da ipcfg.
-    CONSIGLIO: 1.
-    Risposta:accetto il consiglio 1
-
 ---------------------------------------------------------------------------
 LE DOMANDE RIMASTE DAI GIORNI SCORSI
 ---------------------------------------------------------------------------
 D20. VOCE 103: LE TRE DECISIONI RIMASTE (spiegate meglio, come chiesto)
-
-  D20a. DUE PROGRAMMI CHE SCRIVONO NELLO STESSO FILE MAPPATO (MAP_SHARED)
-    Il problema, con un esempio: Exbird e Exilla (o due copie di sqlite3)
-    aprono lo stesso database in modo WAL. SQLite mette un file piccolo,
-    places.sqlite-shm, in memoria con mmap(MAP_SHARED) e lo usa come
-    lavagna comune: chi scrive segna li' "la pagina 12 e' cambiata", e
-    l'altro processo lo legge subito senza passare dal disco. Su Linux le
-    due mmap sono LA STESSA memoria fisica. Su EX-OS oggi ognuna e' una
-    COPIA del file, che torna su disco solo a msync/munmap: il secondo
-    programma non vede la lavagna del primo, e il database puo' rovinarsi
-    o restare "occupato" (NS_ERROR_STORAGE_BUSY visto in Exbird). Dentro un
-    solo processo non succede (misurato con tools/prove/sqliteio.c). Lo
-    stesso limite ha fatto togliere a LibreOffice il suo "doppio mmap"
-    (voce 144) e lo incontreranno PostgreSQL, i database di Qt, chi usa
-    memoria condivisa via file.
-    A) NEL KERNEL, COME LINUX: ogni file aperto ha UN oggetto con le sue
-       pagine in memoria (la "page cache"); mmap MAP_SHARED mette quelle
-       pagine, le stesse, nei due processi; read e write passano dalle
-       stesse pagine (chi legge con read vede quello che l'altro ha scritto
-       nella mmap); le pagine sporche tornano su disco a msync, a munmap,
-       alla chiusura e ogni tanto da sole. Va rifatta la filecache del
-       kernel (oggi e' una fotografia del file con chiave nome+dimensione+
-       data: ogni scrittura ne fa una nuova).
-       PRO: corretto per tutti i programmi, di oggi e futuri, senza toccarli;
-       anche piu' veloce (un file letto da due programmi sta in RAM una
-       volta). CONTRO: lavoro grosso nel kernel (una-due settimane), da
-       provare bene con ext4 e i dischi veri (rischio di perdere dati se
-       sbagliato: prove con e2fsck dopo ogni giro).
-    B) NELLA LIBC: la libc finge la condivisione copiando avanti e indietro.
-       Funziona solo dentro un processo: e' un ripiego, vietato dalla tua
-       regola "niente ripieghi".
-    C) NON FARE NIENTE: i due programmi sullo stesso database restano
-       rischiosi.
-    CONSIGLIO: A.
-    Risposta: A come su linux
 
   D20b. LE FUNZIONI SPENTE NEI MOZCONFIG DI EXILLA ED EXBIRD
     Esempio: un video di YouTube in Exilla non ha audio, perche' Exilla e'
@@ -73,52 +27,6 @@ D20. VOCE 103: LE TRE DECISIONI RIMASTE (spiegate meglio, come chiesto)
     accessibilita'. Va bene l'ordine? Ne togli qualcuna?
     Risposta: si va bene ľordine
 
-  D20c. LO STATO DELLA RETE PER FIREFOX (netlink)
-    Esempio: stacchi il cavo e lo riattacchi, o il DHCP cambia indirizzo;
-    Firefox su Linux lo sa subito (riprova le pagine, chiude le connessioni
-    morte) perche' ascolta il kernel con una presa AF_NETLINK. Su EX-OS non
-    lo sa: aspetta che le connessioni scadano da sole (decine di secondi).
-    A) AF_NETLINK nel kernel. CONTRO: la rete di EX-OS non e' nel kernel
-       (sta in ip.drv): il kernel dovrebbe chiedere tutto a ip.drv.
-    B) Nella libc: socket(AF_NETLINK) apre un canale verso ip.drv, che
-       risponde con gli elenchi (schede, indirizzi, rotte) e avvisa quando
-       dhcp/ifconfig/route cambiano qualcosa; il descrittore si sveglia nel
-       poll come una presa vera. Stessa strada delle prese TCP di oggi.
-    In tutti e due i casi Firefox vede netlink esattamente come su Linux.
-    CONSIGLIO: B (coerente con come EX-OS fa gia' la rete). Si lega alla
-    voce 101 (piu' schede): ip.drv con piu' interfacce sapra' gia' dire
-    quali ci sono.
-    Risposta: si fai la B nella libc
-
-D23. __unix__ nel GCC di EX-OS dopo LibreOffice (voce 144): procedo quando
-    LibreOffice converte un documento?
-    Risposta:si ma anche prima se è necessario
-    
-    D40 (9/12 notte, dopo la tua risposta): mi sono fermato prima di
-    ricostruire, per un dubbio. Esempio: il GCC a 32 bit installato
-    (cross_build/exos-cross, cc1 e cc1plus del 3 agosto) NON viene da
-    nessuna cartella di costruzione che c'e' oggi: gcc-build-cxx (16/11, C e
-    C++) ha un cc1 diverso e non e' mai stato installato; gcc-build ha solo
-    il C. Il 64 bit invece e' quello di gcc-build-64 (16/11). Ricostruire il
-    32 bit vuol dire quindi cambiare compilatore, non solo aggiungere tre
-    nomi.
-    1) Aggiungo __unix__, __unix e unix a exos.h ed exos64.h, ricostruisco
-       e installo da gcc-build-cxx (32) e gcc-build-64 (64), copia dei
-       vecchi cc1/cc1plus/xgcc tenuta a parte; poi tolgo la patch di boost e
-       riprovo i porting (prove di gtk3, gtk4, glade, python, exoffice...).
-       PRO: un GCC solo, fatto da una cartella che si conosce.
-       CONTRO: il 32 bit cambia da agosto a novembre in un colpo: se un
-       porting si rompe non si sa se per __unix__ o per il compilatore.
-    2) Prima solo il 64 bit (stessa cartella, nessun altro cambiamento),
-       riprovo i porting a 64; il 32 dopo, con te sveglio.
-       PRO: un cambiamento alla volta, il guasto ha un nome.
-       CONTRO: per un po' 32 e 64 vedono __unix__ in modo diverso.
-    3) Rifaccio da capo il GCC a 32 bit con uno script come cross64.sh
-       (cross32.sh), cosi' si sa sempre da dove viene.
-       PRO: riproducibile, come chiedi per tutto (da GitHub a tutto).
-       CONTRO: qualche ora di macchina, poi tutti i porting da riprovare.
-    CONSIGLIO: 2 subito, poi 3 per il 32 bit.
-    Risposta:scelta 2 e poi 3
 
 
 ---------------------------------------------------------------------------
@@ -168,35 +76,14 @@ D37. LIBRSVG (LE IMMAGINI SVG: GIMP LE VUOLE, E ANCHE LE ICONE DI GTK) E' IN RUS
     CONSIGLIO: 1 (a 64 bit subito, a 32 con Rust a 32 bit).
     Risposta: 1
 
-D38. VOCE 171: CHI PORTA IL LETTORE SVG QUANDO SI INSTALLA GTK 3 (8/12/2026 notte)
-    IL PROBLEMA: le icone dei bottoni di GTK (tema Adwaita, nuovo pacchetto
-    [icone-adwaita], voluto da gtk3 e gtk4) sono SVG. GTK 4 li disegna da
-    solo; GTK 3 li legge con il caricatore di librsvg (ora costruito:
-    lib/gdk-pixbuf-2.0/.../libpixbufloader_svg.so, nel pacchetto [librsvg]).
-    Ma librsvg c'e' solo a 64 bit (Rust a 32: voce 159) e oggi nessun
-    pacchetto la vuole.
-    Esempio: sulla .253 (64 bit) si installa Glade -> arriva gtk3 e
-    Adwaita ma non librsvg -> le frecce e le X dei campi restano il
-    quadrato "immagine mancante" finche' non si installa anche GIMP.
-    1. [icone-adwaita] vuole [librsvg] in tutti e due i cataloghi.
-       PRO: a 64 bit tutto arriva da solo. CONTRO: a 32 bit vuole un
-       pacchetto vuoto (gia' oggi "PACCHETTI SENZA NESSUN FILE: librsvg"):
-       netupdate -check lo darebbe sempre per mancante.
-    2. mknetinst toglie, per la sola architettura, i "vuole" verso un
-       pacchetto senza file (a 32 bit: librsvg, rust, git), e li dice nel
-       riassunto.
-       PRO: il 64 completo e il 32 pulito, vale anche per i casi futuri.
-       CONTRO: una regola in piu' in mknetinst.sh (mezz'ora con la prova).
-    3. Niente "vuole": librsvg la porta chi la installa (GIMP, a mano).
-       PRO: nessun cambio. CONTRO: Glade/gtk3-demo a 64 bit senza icone SVG.
-    CONSIGLIO: 2 (poi 1 senza il contro).
-    Risposta:2
-
 D39. VOCE 169 SULLA .253: la prova dell'arresto dal vero (Spegni con un
     programma aperto, reboot da telnet con Esc) aspetta che la .253 sia
     accesa. Quando la riaccendi, la faccio io via telnet: dimmi solo
     "accesa". Non e' una scelta, solo un promemoria.
     Risposta:ok
+    [15/12] Fatto da telnet: reboot chiede, n annulla, lasciato scadere
+    riavvia. Resta Spegni dal desktop con un programma aperto: serve
+    qualcuno davanti al .253.
 
 ---------------------------------------------------------------------------
 QUELLO CHE FACCIO DA SOLO (niente domande)
@@ -208,24 +95,6 @@ QUELLO CHE FACCIO DA SOLO (niente domande)
   (lo stesso errore corretto in mktools64.sh): lo correggo nel Makefile.
 - 137, 113, 110: aspettano te (accesso Google dal .253, la segnalazione a
   Mozilla da inviare, piu' agenti rimandata da te).
-
----------------------------------------------------------------------------
-VOCE 101 - PIU' SCHEDE DI RETE (fatta stanotte, 4 passi)
----------------------------------------------------------------------------
-D41. Tutti e 4 i passi sono fatti e provati in QEMU a 32 e 64 bit (tre
-    schede su tre reti: tre DHCP, ogni ping dalla sua scheda; le prove
-    telnet 63 su 63 con una scheda sola). Sul ferro non l'ho provata: il
-    .253 era spento. Cambia lo stack (ip.drv 0.031), dhcp, ipcfg, netdetect,
-    hwconfig e i sei driver di rete.
-    1) Prima la provo sul .253 con te (netupdate dal server locale,
-       ipcfg, telnet, Exilla), POI repo-update.
-       PRO: sul ferro si vede subito se l'nforce o il portatile (sis900)
-       si comportano come in QEMU. CONTRO: un giro in piu'.
-    2) repo-update subito con il resto.
-       PRO: veloce. CONTRO: se lo stack nuovo ha un guasto sul ferro, lo
-       scopre chi aggiorna.
-    CONSIGLIO: 1 (niente regressioni sul ferro).
-    Risposta:1
 
 ---------------------------------------------------------------------------
 D20b - LE FUNZIONI SPENTE DI EXILLA ED EXBIRD (stanotte audio e parental)
@@ -327,60 +196,93 @@ D45. LA SANDBOX DI EXILLA (D42, risposta A): DUE OSTACOLI TROVATI LEGGENDO
     (10/12: FATTA LA PRIMA META', syscall() coi numeri di Linux - vedi
     in_lavorazione; la seconda, la syscall socket per i filtrati, con D42.)
 
-D51. GIMP VUOLE ANCHE librsvg2-dev SUL PC (9/12 notte, dopo D50)
-    IL PROBLEMA: gimp-data costruisce un programma PER IL PC
-    (colorsvg2png: disegna le icone dagli SVG durante la costruzione),
-    con dependency('librsvg-2.0', native: true). Sul PC c'e' librsvg2-2
-    (la libreria) ma non librsvg2-dev: meson si ferma con
-    "Dependency librsvg-2.0 not found". GEGL col suo .gir e' fatto (D49).
-    1) Lo installi tu: sudo apt install librsvg2-dev (solo sul PC).
-       PRO: un comando. CONTRO: nessuno che io veda.
-    2) Una patch che salta le icone generate.
-       CONTRO: adattare l'applicazione, e GIMP senza icone.
-    tools/gimp-exos/costruisci.sh ora lo dice da solo col rimedio.
-    CONSIGLIO: 1.
+D54. MULTIKEY DI FREEBASIC NEL TERMINALE DI ExWin: COME?
+    (14/12/2026, voce 173)
+    IL FATTO: sulla console di testo MULTIKEY ora va come su Linux
+    (kbd.drv 0.015 da' i codici grezzi, K_MEDIUMRAW). Nel Terminale di
+    ExWin invece FreeBASIC fa come in un xterm: per sapere quali tasti sono
+    giu' chiede a libX11 (XOpenDisplay, XQueryKeymap). Su EX-OS libX11 non
+    c'e', quindi li' MULTIKEY rende sempre 0. INKEY, GETKEY, LOCATE, COLOR,
+    CLS e GETMOUSE nel Terminale vanno (exwin.so 0.046 parla xterm).
+    Esempio: un giochino che muove una nave con MULTIKEY(SC_LEFT) gira
+    sulla console, nel Terminale la nave sta ferma. Su Linux succede lo
+    stesso in un terminale senza X (ssh, la console di un server).
+    1) Una libX11.so di EX-OS piccola, con le sei funzioni che FreeBASIC
+       chiede, sopra il server a finestre: wserver dice quali tasti sono
+       giu' per la finestra che ha la tastiera (un messaggio nuovo).
+       PRO: il programma non cambia, gira uguale sulla console e nel
+       Terminale. CONTRO: una "libX11" che fa sei cose su cento: un altro
+       programma che la trova puo' credere di avere X e fallire peggio.
+    2) Nel Terminale, il protocollo di tastiera di kitty (CSI > 1 u: il
+       terminale dice anche i rilasci) e in FreeBASIC un ramo HOST_EXOS
+       che lo usa quando EXWIN_TERMINALE e' impostato.
+       PRO: niente libX11 finta, il protocollo e' pubblico e lo parlano
+       kitty, foot, WezTerm. CONTRO: si tocca FreeBASIC (regola: si adatta
+       il sistema), e serve anche il ramo nel terminale.
+    3) Lasciare cosi': MULTIKEY solo sulla console, come Linux fuori da X.
+       PRO: nessun lavoro, comportamento noto. CONTRO: chi programma nel
+       Terminale di ex-ide non ha MULTIKEY.
+    CONSIGLIO: 1, ma con il nome giusto per non ingannare nessuno: la
+    libreria si chiama libX11.so.6 solo perche' FreeBASIC la cerca cosi',
+    e XOpenDisplay riesce SOLO se c'e' EXWIN_TERMINALE (altrove dice no,
+    come senza DISPLAY). Prima pero' finisco e provo il resto della voce.
     Risposta:
 
-D52. I DISCHETTI A 64 BIT (10/12/2026, dopo D46)
-    IL PROBLEMA: nella risposta a D46 hai scritto "3 Floppy da 1.44 come il
-    64Bit", ma a 64 bit dischetti da 1,44 non ce ne sono mai stati: il 64
-    parte solo dal CD e dalla chiavetta, con l'immagine da 2,88 (Makefile:
-    "A 64 bit non ci sono dischetti"). A 32 bit la serie ora c'e'
-    (dist/floppy-1.img, -2.img; oggi ne bastano DUE, non tre: il disco 2
-    porta 20 byte del sistema di base e i file di /boot).
-    1) La serie anche a 64 bit (stesso Stage 2, stesso script con i file
-       di build-64): un PC a 64 bit con il lettore di dischetti e senza CD
-       avviabile potrebbe partire. Esempio: kernel 64 + sistema di base
-       sono piu' grandi, forse 3 dischetti.
-       PRO: poco lavoro, il codice c'e'. CONTRO: altri file da pubblicare,
-       e PC a 64 bit con il floppy ma senza USB/CD sono rarissimi.
-    2) A 64 bit niente dischetti, come ora.
-       PRO: niente da fare. CONTRO: nessuno che io veda.
-    CONSIGLIO: 2, a meno che tu abbia una macchina cosi'.
+D57. SANDBOX DI EXILLA, PASSO 4: QUANDO IL BROKER RISPONDE AL POSTO DEL
+    KERNEL (15/12/2026, D42 passi 2 e 3 fatti e provati)
+    IL FATTO: la politica di Firefox non nega stat() e open() del processo
+    di una pagina: le INTERCETTA (SIGSYS) e le fa fare al processo padre (il
+    broker), poi scrive il risultato nel buffer della chiamata. Su Linux quel
+    buffer e' una struct stat. Su EX-OS la libc chiede al kernel una
+    struttura sua (Stat, 56 byte, altro ordine) e poi la converte: il broker
+    scriverebbe una struct stat dove la libc si aspetta Stat, e il programma
+    leggerebbe numeri sbagliati. Stesso problema per readdir: EX-OS elenca
+    una cartella per PERCORSO, Linux apre la cartella e legge dal descrittore
+    (getdents64), quindi la politica non ha niente da giudicare.
+    Esempio: la pagina chiede la dimensione di un font; Firefox intercetta,
+    il padre risponde "12345 byte" nel formato di Linux; la libc lo legge
+    come Stat e crede che il file sia di 0 byte o che sia una cartella.
+    1) Il kernel da' direttamente le strutture della libc (Linux) per le
+       chiamate che un broker puo' fare al posto nostro: stat/fstatat/lstat
+       con la struct stat della libc (32 e 64 bit), statfs, e una getdents64
+       su descrittore (readdir della libc passa da li'). Le chiamate vecchie
+       restano per i programmi gia' costruiti.
+       PRO: qualunque broker o emulatore (Chromium, e domani altri) scrive
+       esattamente cio' che il programma aspetta; la vista Linux diventa
+       esatta. CONTRO: nuove chiamate nel kernel e nella libc, due formati
+       (32 e 64); qualche giorno con le prove.
+    2) Cambiare i gestori della sandbox dentro Gecko per convertire Stat.
+       PRO: meno kernel. CONTRO: si adatta l'applicazione (regola contraria);
+       ogni versione nuova di Firefox va riletta.
+    3) Fermarsi qui: filtri e socket pronti, sandbox di Exilla spenta.
+       PRO: niente lavoro. CONTRO: le pagine restano senza sandbox.
+    CONSIGLIO: 1. E' la stessa regola "si adatta il sistema", e chiude anche
+    il buco di readdir. Poi il passo 4 vero (Exilla --enable-sandbox,
+    Syscall::Call sulla syscall() della libc, la prova con una pagina).
     Risposta:
 
-D53. IL GCC A 32 BIT NUOVO E' PRONTO: LO METTO AL POSTO DI QUELLO DI AGOSTO?
-    (10/12/2026 notte, D40 risposta "2 e poi 3")
-    IL FATTO: tools/gcc-exos/cross32.sh ha costruito da zero binutils 2.44,
-    GCC (C e C++, con unix/__unix__) e libstdc++ in
-    cross_build/exos-cross32-nuovo, in circa 40 minuti, senza errori.
-    tools/prove/seccompprova.c compilato con lui gira dentro EX-OS a 32
-    bit: 40 controlli su 40. Quello usato oggi (cross_build/exos-cross,
-    cc1 del 3 agosto) non viene da nessuna cartella che esista.
-    Esempio di cosa cambia: `make iso-exos` compilerebbe kernel, libc e
-    tutti i programmi a 32 bit col compilatore nuovo (stessa versione
-    17.0.0 20260801, ma compilato oggi con --enable-checking=release).
-    1) Lo scambio adesso: TC32=.../exos-cross tools/gcc-exos/cross32.sh
-       gcc cxx specs (rifa' solo il compilatore li', le librerie di terzi
-       del sysroot restano), copia del vecchio in exos-cross.agosto;
-       poi make iso-exos e le prove a 32 bit (segnali, attendi, syscall,
-       seccomp, desktop, rete). Poi gcc-fili.sh a 32 per i porting e via
-       la patch di boost.
-       PRO: un compilatore che si sa da dove viene, unix uguale a 64 bit.
-       CONTRO: se una prova a 32 bit si rompe va capito se e' il
-       compilatore (si torna indietro con la copia).
-    2) Aspettare, e intanto usare il nuovo solo per provare.
-       PRO: niente rischi oggi. CONTRO: 32 e 64 restano diversi.
-    CONSIGLIO: 1, con te sveglio per guardare le prove sul ferro.
+D58. OPENJDK 27 (D29 PASSO 2): COPIA os_exos O IL CODICE LINUX COM'E'?
+    (15/12/2026; il JDK 26 per costruire c'e' gia' in
+    cross_build/strumenti/jdk-avvio, il port non e' cominciato)
+    IL FATTO: il piano scritto dice "src/hotspot/os/exos, da linux+posix".
+    Contato oggi: src/hotspot/os/linux sono 35 file, 10360 righe di C++;
+    il sistema di costruzione chiede "isTargetOs, linux" 36 volte in 23
+    file; HotSpot ha 388 righe con __linux__/LINUX. Il passo 1 (fatto) ha
+    dato a EX-OS proprio cio' che quel codice Linux usa: /proc/self/maps,
+    mincore, madvise, timer, syscall() coi numeri Linux, futex, statx...
+    1) Costruire OpenJDK come bersaglio LINUX col compilatore di EX-OS
+       (x86_64-exos): in make/autoconf/platform.m4 il triplet *exos*
+       diventa VAR_OS=linux (una riga); HotSpot e le librerie del JDK
+       restano quelle di Linux, e cio' che manca si aggiunge al sistema.
+       PRO: la regola "si adatta il sistema"; nessuna copia di 10 mila
+       righe da tenere allineata a ogni versione. CONTRO: dove Linux usa
+       una cosa che EX-OS non ha (cgroup, /proc/self/status di certi
+       campi, perf, numa) va fatta nel sistema, non saltata; il JDK si
+       crede su Linux (System.getProperty("os.name") = "Linux", a meno di
+       cambiarlo nella sola stringa).
+    2) La copia os_exos come scritto nel piano.
+       PRO: il nome giusto ovunque. CONTRO: 10 mila righe forkate,
+       ogni JDK nuovo da riallineare a mano; contro la regola.
+    CONSIGLIO: 1, con os.name "EX-OS" cambiato solo nella stringa che il
+    JDK riporta (una riga in java_props), se lo vuoi.
     Risposta:
-

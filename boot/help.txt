@@ -103,6 +103,19 @@ pulisce lo schermo
 [pwd]
 dice in quale directory sei
 
+[chmod chown]
+cambiano i permessi e il proprietario dei file
+
+  chmod 755 file...        permessi in ottale (il padrone del file o root)
+  chown mario file...      il proprietario, il gruppo resta (solo root)
+  chown mario:staff file   proprietario e gruppo
+  chown mario: file        mario e il suo gruppo
+  chown :staff file        solo il gruppo
+  chown 1000:1000 file     anche per numero (uid e gid)
+
+Nomi da /boot/utenti: ogni utente ha un gruppo col suo nome. Su FAT e
+ISO 9660 i proprietari non ci sono e chown lo dice.
+
 [cd]
 cambia directory
 
@@ -2676,6 +2689,48 @@ un header assente.
 
 ld avvisa "missing .note.GNU-stack" e "fbextra.x contains output
 sections": nessuno dei due e' un errore, il programma si collega e parte.
+
+LA CONSOLE (dalla 0.389 del kernel, kbd.drv 0.015): INKEY, GETKEY,
+MULTIKEY, LOCATE, COLOR, CLS, CSRLIN, POS e WIDTH vanno come su Linux,
+alla console di testo e nel Terminale di ExWin. La libreria di FreeBASIC
+e' quella di Linux: chiede alla console i codici dei tasti (K_MEDIUMRAW)
+e la posizione del cursore (ESC[6n), e EX-OS risponde.
+
+!! MULTIKEY NEL TERMINALE DI ExWin rende 0: li' FreeBASIC chiede i tasti
+a X11, che EX-OS non ha (domanda D54). Alla console va.
+
+!! GETMOUSE ALLA CONSOLE vuole gpm acceso (`gpm`, o `gpm -install` per
+averlo a ogni avvio): senza rende -1, come su Linux senza gpm. Nel Terminale
+di ExWin il mouse va sempre (ESC[?1000h).
+
+[gpm mouse console]
+il mouse alla console di testo, per i programmi
+
+  gpm              parte in sottofondo
+  gpm -install     parte a ogni avvio (/boot/avvio.sh)
+  gpm -remove      non parte piu'
+
+Come gpm di Linux: legge il mouse e lo passa, in caselle di testo, ai
+programmi della console che si vede, su /dev/gpmctl. I programmi lo
+chiedono a /lib/libgpm.so.2: GETMOUSE di FreeBASIC, mc, links.
+
+Non ruba il mouse alla scrivania: ogni programma che legge il mouse ne ha
+una copia sua (kbd.drv 0.015). gpm non disegna un puntatore sulla console:
+lo mostra il programma, se vuole.
+
+[terminale xterm TERM colori]
+il Terminale di ExWin parla xterm
+
+Dalla exwin.so 0.046 il Terminale fa cio' che fa un xterm: colori (16, 256
+e RGB), grassetto, sottolineato, inverso, il cursore dove lo mette il
+programma, la regione che scorre, il secondo schermo (quello di less, vi,
+mc), il mouse per chi lo chiede. Ai programmi dice TERM=xterm-256color.
+
+  Shift + trascinare    seleziona anche quando il programma usa il mouse
+  F1..F12, Ins, frecce  arrivano come da xterm
+
+Un programma che scriveva codici di colore e vedeva solo il testo ora li
+vede: se le scritte escono troppo colorate, e' il programma a mandarle.
 
 [libctest]
 la prova della libreria C

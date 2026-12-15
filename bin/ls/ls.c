@@ -74,7 +74,7 @@
 #include "libc.h"
 
 /* +0.001 a ogni modifica: `ls -version` la stampa. Vedi EX_VERSIONE in libc.h. */
-EX_VERSIONE("ls", "0.005");
+EX_VERSIONE("ls", "0.006");
 
 /* Il blocco per chiamata e' LISTDIR_MAX_BATCH e non un numero scelto qui:
  * il kernel non ne consegna di piu' comunque, e chiederne 32 per poi
@@ -307,12 +307,27 @@ static void stampa_semplice(const DirEntry *e)
  * Si scrive un `?` al posto dei permessi e `-` al posto dei nomi, cosi' chi
  * guarda vede subito che la domanda non si applica a quel disco.
  * ============================================================================= */
-static void permessi(char *out, unsigned short modo, int e_dir)
+/* the type letter as Linux's ls: a socket (gpm's /dev/gpmctl), a fifo, a
+ * device were all '-' up to ls 0.005 */
+static char tipo_di(unsigned int m, int e_dir)
+{
+    switch (m & 0170000u) {
+    case 0140000u: return 's';
+    case 0010000u: return 'p';
+    case 0020000u: return 'c';
+    case 0060000u: return 'b';
+    case 0120000u: return 'l';
+    case 0040000u: return 'd';
+    default:       return e_dir ? 'd' : '-';
+    }
+}
+
+static void permessi(char *out, unsigned short modo, char tipo)
 {
     static const char R[] = "rwxrwxrwx";
     int i;
 
-    out[0] = e_dir ? 'd' : '-';
+    out[0] = tipo;
     for (i = 0; i < 9; i++)
         out[i + 1] = (modo & (1u << (8 - i))) ? R[i] : '-';
     /* the sticky bit as Linux writes it: t over x, T without x (/tmp is
@@ -372,13 +387,13 @@ static void stampa_lungo(const char *dir, const DirEntry *e)
 
     if (sp.modo == 0) {
         /* Il volume non ha proprietari: si dice, non si inventa. */
-        perm[0] = e->is_dir ? 'd' : '-';
+        perm[0] = tipo_di((unsigned int)st.st_mode, e->is_dir);
         memset(perm + 1, '?', 9);
         perm[10] = '\0';
         strcpy(ut, "-");
         strcpy(gr, "-");
     } else {
-        permessi(perm, sp.modo, e->is_dir);
+        permessi(perm, sp.modo, tipo_di((unsigned int)st.st_mode, e->is_dir));
         chi(ut, sizeof(ut), sp.uid);
         chi(gr, sizeof(gr), sp.gid);
     }

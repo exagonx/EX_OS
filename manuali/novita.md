@@ -6,6 +6,9 @@
 
 **Contents**
 
+- [GIMP 3.2.8 installs from the network, every GTK program finds its fonts, fopen with rb+ writes (fontconfig 2.18.4, voci 178-181) — tested in QEMU and on the .253](#gimp-328-installs-from-the-network-every-gtk-program-finds-its-fonts-fopen-with-rb-writes-fontconfig-2184-voci-178-181--tested-in-qemu-and-on-the-253)
+- [ExIDE's projects build at 64 bit, line numbers in its editor, drop-down lists that scroll, chown user:group (exide 0.032, exwin.so 0.046, exirc 0.002, chmod 0.002, voci 174-176) — tested in QEMU](#exides-projects-build-at-64-bit-line-numbers-in-its-editor-drop-down-lists-that-scroll-chown-usergroup-exide-0032-exwinso-0046-exirc-0002-chmod-0002-voci-174-176--tested-in-qemu)
+- [FreeBASIC programs read the keyboard and draw at the console and in the Terminale, which now speaks xterm (kernel 0.389, kbd.drv 0.015, exwin.so 0.046, voce 173) — tested in QEMU](#freebasic-programs-read-the-keyboard-and-draw-at-the-console-and-in-the-terminale-which-now-speaks-xterm-kernel-0389-kbddrv-0015-exwinso-0046-voce-173--tested-in-qemu)
 - [How a child ended, syscall() with Linux's numbers, who is logged in, the 32-bit boot disk on a set of floppies (kernel 0.388, D44, D45, D46, D47) — tested in QEMU](#how-a-child-ended-syscall-with-linuxs-numbers-who-is-logged-in-the-32-bit-boot-disk-on-a-set-of-floppies-kernel-0388-d44-d45-d46-d47--tested-in-qemu)
 - [exirc, the IRC client; the 32-bit CD boots with the logo; named pipes, extended attributes, the umask, POSIX timers (exirc 0.001, wserver 0.031, exwin.so 0.045, pm 0.039, kernel 0.388, voci 166 and 164, D29) — tested in QEMU](#exirc-the-irc-client-the-32-bit-cd-boots-with-the-logo-named-pipes-extended-attributes-the-umask-posix-timers-exirc-0001-wserver-0031-exwinso-0045-pm-0039-kernel-0388-voci-166-and-164-d29--tested-in-qemu)
 - [The shutdown asks first, GTK windows as ExWin windows, GTK's icon themes, one environment file for every user (shutdown 0.002, login 0.010, accesso 0.005, netupdate 0.063, voci 168-172) — tested in QEMU](#the-shutdown-asks-first-gtk-windows-as-exwin-windows-gtks-icon-themes-one-environment-file-for-every-user-shutdown-0002-login-0010-accesso-0005-netupdate-0063-voci-168-172--tested-in-qemu)
@@ -312,6 +315,38 @@
 - [Compilation chain](#compilation-chain)
 
 ---
+
+## GIMP 3.2.8 installs from the network, every GTK program finds its fonts, fopen with rb+ writes (fontconfig 2.18.4, voci 178-181) — tested in QEMU and on the .253
+
+15 December 2026: the user's "complete GIMP, so it ends up in the repository and can finally be installed".
+
+- **GIMP 3.2.8 at 64 bit** (Grafica menu): `netupdate -install:gimp` brings it with the 56 packages it needs. Script-Fu works, also in batch mode (`gimp-console-3.2 -i -b ...`); the 104 C and Scheme plug-ins register. The Python plug-ins are left out until PyGObject is ported. At 32 bit GIMP waits for Rust (librsvg).
+- **Fonts for every program installed from the network**: fontconfig looked for its configuration in `/exwin/lib/fontconfig`, but its package installs it in `/exos/fontconfig`. GIMP, Glade and every GTK program printed "Fontconfig error: Cannot load default config file" and drew with a fallback font. Now the library looks in `/exos/fontconfig`; `FONTCONFIG_PATH` is no longer needed.
+- **`fopen("rb+")` writes** (voce 180): fopen and fdopen read only the second letter, so "rb+", "wb+" and "ab+" opened read-only. The whole mode is read now, with `x` (O_EXCL) and `e` (close-on-exec). `freopen` keeps the descriptor number: after `freopen(..., stderr)` child processes write into the file too.
+- Queued: the FileZilla port (voce 178), the kernel and libc reviews (voci 179-180), disk drivers out of the kernel (voce 181).
+- Tested: tools/gimp-exos/prova-netinst.sh 12 of 12 (a disk installed from the CD, GIMP and its packages from the network, the menu line, a Script-Fu PNG read back from the disk, the window, Ctrl+Q); tools/gimp-exos/prova.sh 7 of 7; tools/prova_stdio.sh 3 of 3 at 32 and 64 bit. On the .253 the whole system updated with netupdate, GIMP installed: "Gimp sembra funzionare".
+
+## ExIDE's projects build at 64 bit, line numbers in its editor, drop-down lists that scroll, chown user:group (exide 0.032, exwin.so 0.046, exirc 0.002, chmod 0.002, voci 174-176) — tested in QEMU
+
+The user's requests of 13 and 14 December 2026, from the codice fiscale program written with ExIDE on the .253.
+
+- **ExIDE's projects compile at 64 bit** (voce 174): `exwin.h` includes `appmenu.h`, which the 64-bit system never received - every project stopped at the first line. netupdate now brings it; the tools ISO stops if a header it copies includes one that is missing.
+- **Line and column numbers in ExIDE's editor** (voce 176): a strip of line numbers on the left of the code (exwin.so `ex_textarea_set_line_numbers`, also for your own programs) and "Riga N, Col M" at the bottom right.
+- **Drop-down lists (combo) without limits** (voce 175): entries of any length (they were cut at 31 characters), the text ends with "..." inside the control, the open list shows at most 16 rows and scrolls - scroll bar (arrows, a click in the gutter for a page, the thumb dragged), wheel, PgUp/PgDn, the first letters typed ("rom" finds Roma among eight thousand towns); Enter and Esc close it. Over an open list and over a text area's scroll bars the pointer is the arrow, not the text I-beam.
+- **exirc 0.002**: the channel list's buttons follow the window when it grows, the list is drawn at once (it opened grey), the text's scroll bar follows new lines.
+- **`chown user:group`** (chmod 0.002): `mario:staff`, `mario:` (his own group), `:staff`, names or numbers; it answered "utente sconosciuto", and a bare user set the group to the uid's number.
+- The ExIDE guide explains how to copy to the clipboard and how to fill a list at start.
+- Tested at 32 and 64 bit: tools/prova_elenco.sh 12 of 12, tools/prova_exide_righe.sh, tools/prova_irc.sh 15 of 15, tools/prova_chown.sh 9 of 9; on the .253 the user's program shows the 7896 towns and exirc shows the other users' lines.
+
+## FreeBASIC programs read the keyboard and draw at the console and in the Terminale, which now speaks xterm (kernel 0.389, kbd.drv 0.015, exwin.so 0.046, voce 173) — tested in QEMU
+
+The user, 14 December 2026: a FreeBASIC program stopped at the link on `fb_ConsoleKeyHit`, `fb_ConsoleInkey` and `fb_ConsoleGetkey` - "possibly by implementing in the kernel and in the console the calls it needs to work natively".
+
+- **FreeBASIC's library is now Linux's own**, and EX-OS answers what it asks: the console gives the raw key codes (`K_MEDIUMRAW`, kbd.drv 0.015) and the keymap (`KDGKBENT`), the cursor position to `ESC[6n`, and the virtual-terminal calls (`VT_GETSTATE`, `VT_ACTIVATE`). `INKEY`, `GETKEY`, `MULTIKEY`, `LOCATE`, `COLOR`, `CLS`, `CSRLIN` and `WIDTH` work at the console as on Linux. `scanf` on a terminal or a pipe reads only the characters it needs, as glibc (it read a whole line, and FreeBASIC waited for ever).
+- **The Terminale speaks xterm** (exwin.so 0.046): colours (16, 256, RGB), bold, underline, reverse, the cursor where the program puts it, the scroll region, the second screen of `less` and `vi`, F1-F12, the mouse for the programs that ask for it (Shift + drag still selects). Programs see `TERM=xterm-256color`. Until now it swallowed every escape sequence.
+- **A crash says the right signal**: a program killed by an exception was always reported as SIGILL; now SIGSEGV for a protection fault, and the others as Linux. `ioperm` survives `exec`, as on Linux.
+- Not yet: `MULTIKEY` inside the Terminale (FreeBASIC asks X11 there - question D54); `GETMOUSE` at the console needs gpm.
+- Tested at 32 and 64 bit: tools/prova_freebasic.sh 3 of 3 (10 checks, GETKEY and MULTIKEY from QEMU's keyboard), tools/prova_xterm.sh 2 of 2 (the answers, a mouse click reported in SGR, the red block on the screen photo), tools/prova_porte.sh 28 checks.
 
 ## How a child ended, syscall() with Linux's numbers, who is logged in, the 32-bit boot disk on a set of floppies (kernel 0.388, D44, D45, D46, D47) — tested in QEMU
 

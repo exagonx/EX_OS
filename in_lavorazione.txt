@@ -226,6 +226,8 @@ GRUPPO  VOCI             COSA
  --     61 76            solo se ricompare (76: orologio in FAULT, 3/11)
  --     77               seguiti del 3-4/11: H.264 Firefox, Firefox 32, repo 64 da
                          pubblicare, ExPackage sul portatile, statici rimasti
+ --     173 174          (13/12, URGENTI, da correzioni.txt) FreeBASIC: fb_Console*
+                         mancanti; exide sul .253: exwin.h e appmenu.h mancanti
  --     139              (30/11) Puntatori del mouse di cristallo, meno squadrati
  --     138              (30/11) VLC dal menu: solo la finestra Apri (vlcapri con
                          -I dummy), l'interfaccia Qt c'e' ma non si usa - FATTA
@@ -10863,6 +10865,8 @@ tools/netinst/velocita tolto da netinst.
          /var/run/utmp: prima chi scrive, poi chi legge), dlinfo e
          dl_iterate_phdr veri (libc_dl.c ha i moduli; link.h dice ancora
          "programmi statici"), /proc/self/maps (HotSpot lo legge).
+         [15/12] PASSO 2 ASPETTA D58 (copia os_exos o bersaglio linux col
+         compilatore exos); jdk 26 di avvio in cross_build/strumenti.
          PASSO 2: il port os_exos di HotSpot (src/hotspot/os/exos, da
          linux+posix), make/autoconf per OPENJDK_TARGET_OS=exos.
       Poi GIMP 3.2.8 (l'utente, 8/12/2026: "Gimp verra' destinato al gruppo
@@ -11089,6 +11093,411 @@ tools/netinst/velocita tolto da netinst.
       funziona". Per vederlo: cattura 0.002 (EXWIN_DISPLAY, la zona 0666 per
       il server di un altro utente) e senderror 0.002 (-da N: un file oltre
       64 KB a pezzi), help cattura.
+
+  179. KERNEL: LE PROPOSTE DI hydrogen.txt CONTROLLATE SUL CODICE (l'utente,
+      15/12/2026: "dimmi cosa va bene e cosa e' controproducente, le cose
+      buone spiegale meglio e aggiungile nelle cose da fare"). Ogni punto
+      verificato nei sorgenti di oggi; in ordine di lavoro consigliato.
+      A. -EFAULT INVECE DI UCCIDERE (1.1, vero: paging.c ~2740 chiama
+         proc_esci_segnale(-14, 11)). Oggi un puntatore sbagliato passato a
+         una chiamata di sistema fa morire il programma DENTRO il kernel, a
+         volte con il lucchetto del VFS in mano (vfs.c lo "ruba" al morto).
+         Si fa come Linux: le poche funzioni che toccano la memoria utente
+         (copia_da_utente, copia_a_utente, stringa_da_utente) hanno le loro
+         istruzioni in una tabella (.ex_table); un fault su una di quelle
+         salta al ramo d'errore, la chiamata lascia i lucchetti e torna
+         -EFAULT. Poi le chiamate passano a quelle funzioni, a gruppi (prima
+         open/stat/exec: i percorsi, cosi' sparisce anche il TOCTOU di due
+         fili che cambiano la stringa a meta').
+      B. CR0.WP (1.4, vero: paging.c ~2223). Il kernel spegne WP e scrive
+         in una pagina che il programma ha messo in sola lettura (read() in
+         un buffer PROT_READ). Dopo A: solo le pagine copy-on-write si
+         copiano, le altre danno -EFAULT come su Linux.
+      C. LUNGHEZZE A 64 BIT (1.2, vero: syscall_verify_ptr e
+         vm_precarica_utente prendono uint32_t). A 64 bit read(fd, b,
+         0x100000001) si controlla come 1 byte. size_t nelle firme e nei
+         punti che leggono FR_A2/FR_A3: piccolo, senza costo a 32 bit.
+      D. PAGINA DI GUARDIA SOTTO LE PILE DEL KERNEL A 32 BIT (1.3, vero:
+         paging_pile_base() e' 0 a 32 bit). Un trabocco oggi sporca in
+         silenzio la memoria vicina; con la pagina vuota sotto diventa un
+         fault con nome e cognome. NO invece alla riduzione da 128 a 16-32
+         KB: prima si misura il picco vero (proc_pila_massimo) sotto carico.
+      E. TLB (2.3, vero: smp.c ~833). Se un processore non risponde in
+         200 milioni di giri si va avanti lo stesso, con una traduzione
+         vecchia che puo' puntare a una pagina gia' data a un altro: mai in
+         silenzio - si dice chi e' bloccato e si ferma. Poi invlpg mirati
+         per poche pagine invece di ricaricare tutto CR3.
+      F. GPT (5.4, vero: blk.c 130 e 1458 scartano tutto cio' che non e'
+         MBR). Dischi e chiavette moderne sono GPT: oggi invisibili. Lettura
+         dell'intestazione (CRC32, copia di riserva), voci a 64 bit: codice
+         piccolo e isolato.
+      G. LUCCHETTO DEL VFS PER VOLUME (5.1, vero): un CD lento ferma anche
+         /proc e il ramdisk. Prima i 5 buffer statici di ext2.c per
+         operazione, poi un lucchetto per volume.
+      H. ATTESE CON PIU' ASPETTANTI (4.4, vero a meta': epoll c'e' gia' -
+         libc + ip.drv - ma pipe, tty, pty, eventfd hanno UN posto d'attesa,
+         e il secondo poll() gira ogni 10 ms). Una lista di aspettanti.
+      I. NX A 64 BIT (1.6): EFER.NXE e il bit 63 sulle pagine senza
+         PROT_EXEC. Da provare con Exilla, OpenJDK e i trampolini di gcc
+         prima di pubblicarlo. ASLR/PIE dopo, non ora.
+      J. TIMER FINE (4.2): APIC in un colpo solo dove c'e', PIT a 100 Hz
+         dove manca: 10 ms di risoluzione pesano su audio, video, wserver.
+      K. Poi, i grandi: allocatore a classi per kmalloc (3.1), buddy e zone
+         fisiche per il PMM (3.2), OOM che sceglie il processo piu' grosso
+         (3.3: oggi muore chi fa il fault, paging.c ~2292), I/O APIC con
+         noapic in kernel.cfg (2.2), AHCI a interrupt e PRDT (5.2), messaggi
+         IPC corti (4.5), klib (6.1), via il BKL (2.1, gia' Tappa 4), UEFI
+         (6.2), ACPICA a 64 bit (6.3), spazio utente oltre 4 GB e SYSCALL
+         con int 0x80 tenuto per i programmi vecchi (2.4).
+      NON SI FA (controproducente o sbagliato):
+      - 4.3 come scritto: EINTR c'e' gia' (segnali.c ~705, ~737) e kill
+        raggiunge chi calcola (sched_uscita_ring3, 0.386); resta solo il
+        gestore catturato per un filo che non entra mai nel kernel. Il
+        commento in cima a segnali.c dice ancora "no EINTR": da correggere.
+        I segnali real-time sono D48.
+      - 5.3 write-back della cache dei blocchi: piu' veloce ma con le prove
+        che riavviano e il ferro vecchio vuol dire dati persi; le mappe
+        condivise hanno gia' il loro write-back (filemap.c). Non ora.
+      - 1.5 capability per i .drv e IOMMU: un .drv serve gia' uid 0, e root
+        puo' tutto comunque; complessita' senza guadagno, IOMMU assente sul
+        ferro di EX-OS.
+      - 4.1 code per processore: utile solo dopo il BKL; prima no.
+
+  181. I DRIVER DEI DISCHI FUORI DAL KERNEL, A TAPPE (l'utente, 15/12/2026:
+      "mettila in coda con la B"). Il vantaggio non e' lo spazio (il codice
+      passa da KERNEL.BIN al rdboot, piu' la sua libc): e' che un driver
+      guasto non e' piu' un panic. La strada c'e' gia': blkr3.c (USB).
+      1. PAGINE MAI NELLO SWAP per un processo (il driver del disco non deve
+         aspettare se stesso per una sua pagina) e il driver dal rdboot.
+      2. blkr3 PIU' LARGO: oggi 8 settori (4 KB) per richiesta, due cambi
+         di processo e una copia; un'area condivisa da 64 KB e oltre.
+      3. ahci.drv (kernel/block/ahci.c, 913 righe) su blkr3, prova in QEMU e
+         sul .253; il codice nel kernel si toglie solo a driver provato.
+      4. Poi ATA e ATAPI, il floppy per ultimo (oggi il kernel lo sonda
+         per KERNEL.CFG prima dei processi). All'arresto il sync prima di
+         fermare il driver; nel panic il kernel non puo' chiedere a nessuno.
+      RESTANO NEL KERNEL per ora ext2/ext4 del disco di sistema: il kernel
+      li usa per sapere cosa caricare. PIU' AVANTI (idea dell'utente): un
+      bootloader che crea il ramdrive, ci carica l'immagine e avvia il
+      kernel, che prende tutto il necessario dal ramdrive; allora anche
+      ext2/ext4 potranno andare in userspace. "Per adesso va bene cosi'".
+      COME ARRIVARCI: (a) kernel.cfg e il logo dentro il ramdrive (lo
+      Stage 2 carica gia' RDBOOT.LZ4 col BIOS da ogni supporto): il kernel
+      parte senza disco; (b) i driver dei dischi, punti 1-4; (c) ext2/ext4
+      fuori: ogni pagina mancante di un programma su disco passa dal
+      processo del filesystem, che deve stare sempre in RAM; un giro di
+      messaggi in piu' per file, da misurare sul ferro vecchio.
+
+  180. LIBC: LE PROPOSTE DI hydrogen_libc.txt CONTROLLATE SUL CODICE (stessa
+      richiesta della 179). In ordine di lavoro consigliato.
+      FATTI A e B (15/12): modo_flusso() in libc.c, freopen con dup3;
+      tools/prova_stdio.sh 32/64 3 su 3, stdioprova.c 26 su 26 anche su Linux.
+      A. fopen("rb+") APRE IN SOLA LETTURA (1.1, VERO E GRAVE: fopen e
+         fdopen guardano solo modo[1] == '+'). "rb+", "wb+", "ab+" sono C
+         standard: oggi le scritture falliscono. Leggere tutti i caratteri:
+         + b x (O_EXCL) e (O_CLOEXEC), il resto EINVAL. Una prova che passa
+         anche su Linux.
+      B. freopen SU stderr (1.2, vero): non chiude il 2, il nuovo file
+         prende il 3, e i figli scrivono ancora sul terminale. Aprire, poi
+         dup2 sul numero vecchio; freopen(NULL, modo, f) con fcntl.
+      C. fork E I LUCCHETTI DI stdio (1.6, vero): fork prende 6 lucchetti,
+         non quelli dei FILE: un altro filo in printf al momento del fork
+         lascia il figlio bloccato per sempre al primo printf (glibc li
+         prende tutti). E g_prese_padre saltato se pipe() fallisce.
+      D. pthread_create E I FILI STACCATI (1.4, vero a meta'): un filo
+         staccato che finisce subito libera il suo Filo, un'altra
+         pthread_create lo riusa, e il padre ci scrive sopra il tid vecchio.
+         Il tid va scritto prima che il filo parta. (Falsa la parte su
+         pthread_self: il trampolino scrive tp per prima cosa.)
+      E. getenv/setenv DA PIU' FILI (1.5, vero): nessun lucchetto, realloc
+         di g_env_mio sotto chi legge, getenv_buf statico condiviso. Un
+         lucchetto (anche nel giro di fork). Le stringhe vecchie NON si
+         liberano: un puntatore avuto da getenv deve restare buono (glibc
+         fa cosi').
+      F. syscall() NELLA libc CONDIVISA (4.4, vero): libc_linux.c (D45) e'
+         solo in libc.a; un programma dinamico (GLib, Exilla, Rust) che
+         chiama syscall(SYS_futex) riceve ENOSYS. Da portare in ld-exos.so.
+         Il BITSET ignorato invece va bene (risvegli in piu' sono permessi).
+      G. printf CON %1$s (4.1, vero: formatta() non conosce '$'). Le
+         traduzioni (gettext, GTK, GIMP, ExOffice in italiano!) scambiano
+         spesso l'ordine: oggi esce "%1" e gli argomenti si sfasano. Un
+         primo passaggio solo quando c'e' '$'. NIENTE %n (veicolo di
+         attacchi).
+      H. setlocale("it_IT.UTF-8") DA' NULL (4.3, vero: loc_nome conosce solo
+         C, POSIX, C.UTF-8). Accettare ogni nome .UTF-8 per LC_CTYPE,
+         senza fingere numeri e date italiani; tabelle ISO-8859-x e
+         Windows-125x in iconv.
+      I. pthread_mutex_timedlock (2.3, vero): riprova ogni 10 ms. Il futex
+         a tre stati come mutex_prendi, con la scadenza.
+      J. errno E pthread_self IN UN COLPO (2.1, vero: __errno_dove scorre la
+         tabella a ogni errno). I campi a offset fisso dal puntatore del
+         filo; un kernel vecchio ha il ripiego. Stessa cosa per
+         __tls_get_addr con un DTV per filo (2.4), e dl_tls_lascia sotto
+         lucchetto.
+      K. malloc GRANDI CON mmap (2.2, vero: con un filo nato,
+         heap_restituisci non restituisce piu' niente). Sopra 128-256 KB
+         mmap/munmap; la cache per filo dopo.
+      L. Piccoli: dlerror per filo (1.8), canarino della pila da SYS_RANDOM
+         (3.2, mai bloccante), controllo di trabocco in ctl_marca (1.7),
+         dlpi_tls_data (4.5), /boot/hosts + TCP se TC=1 + CNAME seguiti in
+         dns.c (4.2), %p con larghezza (1.9).
+      NON SI FA ORA:
+      - 1.3 e 3.3 (tp e _syscall a 64 bit, SYSCALL): oggi lo spazio utente
+        a 64 bit sta sotto i 4 GB, non e' un guasto; vanno con la 179 K
+        (spazio oltre 4 GB), insieme.
+      - 3.1 spezzare libc.c: rischio grande, guadagno di comodita'. Si fa
+        solo la parte utile: le strutture ABI in un header comune con
+        _Static_assert.
+      - RTLD_LOCAL vero e lazy binding (4.5): il primo puo' rompere i
+        pacchetti gia' fatti, da provare uno per uno; il secondo non serve.
+
+  178. PORTING DI FILEZILLA (l'utente, 15/12/2026: "metti in coda anche il
+      porting di filezilla"). IN CODA, non iniziato. Da vedere prima:
+      FileZilla 3 vuole wxWidgets 3.2 (con GTK 3: c'e' gia'), libfilezilla
+      (C++17, nettle, GnuTLS - EX-OS ha OpenSSL: GnuTLS e nettle da
+      portare), sqlite (c'e'), libidn/pugixml; SFTP dal suo fzsftp (PuTTY).
+      Pacchetto a parte, gruppo Internet, 32 e 64 bit.
+
+  177. KERNEL 64: PANIC ALL'AVVIO IN blk_registra_ram (visto una volta,
+      14/12/2026, prova_exide_righe.sh 64 in QEMU): dopo [PASSO 13a] ATAPI,
+      "Page Fault non gestito in ring0 a 0x00600003 (EIP=0x0016da41)",
+      scrittura su pagina assente; EIP in blk_registra_ram (kernel-intero.elf),
+      la chiamata del volume in RAM (kernel_main.c:1017/1022). Lo stesso CD
+      e' partito prima e dopo. blk.c non cambia dal 27/11. Seriale in
+      /tmp/exos-prove/panico-blk-64-seriale.txt. DA FARE: capire che cosa
+      rende nuovo() o info->rd_addr sbagliati una volta su tante.
+      STUDIATO (14/12 notte): nel kernel di oggi (stesso blk.c) 0x16da41 e'
+      "sub $0x8,%rsp" dopo le quattro push d'ingresso di blk_registra_ram:
+      un'istruzione che non tocca la memoria, quindi NON e' nuovo() ne'
+      un BlkDev sbagliato. Codice 2 = scrittura, ring 0, pagina assente,
+      a 0x600003 (non allineato). Le interruzioni a 64 bit usano la pila
+      corrente (IST solo per il doppio errore) e la pila era buona (la push
+      di rbx appena fatta): la spiegazione non e' ancora certa.
+      RIPROVATO: 40 avvii del CD a 64 bit in QEMU (128 MB, disco da 32 MB,
+      KVM) - 39 al prompt, 1 solo col prompt mescolato da automount, 0
+      panic; poi 60 avvii con l'host tutto occupato (il panic era venuto
+      durante make iso64): 60 su 60 al prompt, 0 panic. In tutto 100
+      avvii senza guasto: resta aperta, da guardare se ricompare (la
+      seriale vecchia resta in /tmp/exos-prove/panico-blk-64-seriale.txt).
+
+  176. EX-IDE: NUMERI DI RIGA E COLONNA NELL'EDITOR DEL CODICE (l'utente,
+      14/12/2026: "non ci sono i numeri di riga e le colonne nel editor del
+      codice di ex-ide").
+      FATTO: exwin.so 0.046 (stessa versione, non pubblicata)
+      ex_textarea_set_line_numbers - una striscia a sinistra con i numeri
+      (cifre dell'ultima riga, almeno tre; quello del cursore in nero), le
+      colonne ricalcolate dalla larghezza, un clic sul numero porta a
+      colonna 0; exwin.h/.ver/.bi, mappa inglese ex_area_numeri_riga.
+      exide 0.032: i due editor (Sorgente e Files) coi numeri, e "Riga N,
+      Col M" in fondo a destra (un timer di 200 ms, ridisegno solo se cambia;
+      la colonna e' quella a video, i tab contano fino allo stop).
+      verifica sistema.sh: exide 0.032 su exwin.so prima della 0.046.
+      exide.html: sotto Area codice.
+      PROVATO: tools/prova_exide_righe.sh (nuova) a 32 e 64 bit - Riga 1,
+      Col 1 all'apertura, Riga 3, Col 11 dopo Giu' Giu' Fine, il 12 a
+      sinistra di riga12 e l'1 di a1 sulle foto. ! ex_textarea_get_cursor
+      conta gia' da 1 (la prima prova diceva Riga 2 su una riga sola).
+
+  175. TOOLKIT: IL TESTO DI UN ELENCO (combo) ESCE DAL CONTROLLO (l'utente,
+      14/12/2026: "nel toolkit il select se ha un testo esce fuori dal suo
+      interno se e' lungo"). exwin.c CL_COMBO e combo_sopra disegnano il
+      testo senza ritaglio. Visto sul codice fiscale dell'utente, nello
+      stesso controllo: la tendina non scorre (alta n * 16 pixel: con gli
+      ~8000 comuni le voci oltre la finestra non si raggiungono) e ogni voce
+      e' tagliata a 31 caratteri (VOCI_TESTO_MAX 32, un tetto fisso; e
+      exwin.h dice ancora "trentadue voci", ma crescono dal 19/11).
+      Anche: chown graziano:graziano sul .253 risponde "utente sconosciuto"
+      (chown graziano va).
+      DOCUMENTAZIONE (14/12, l'utente: "nella documentazione manca come copiare
+      negli appunti", "non appare l'elenco dei comuni"): FATTO exide.html,
+      sezione appunti di sistema (ex_clipboard_set/get/take, Copia e Incolla)
+      e nota sotto Elenco: riempito dopo window_create non si vede finche'
+      non si ridisegna (il suo main non chiama EXM_PAINT dopo le voci).
+      Arriva sulla .253 con la pubblicazione della 175.
+      SORGENTI DELL'UTENTE (14/12, "correggi i sorgenti"): FATTO sul .253,
+      src/finestra.c (l'originale in src/finestra.c.prima): ridisegno dopo
+      gli elenchi, Copia con ex_clipboard_set dell'ultimo codice calcolato
+      (mai un messaggio), vocali accentate UTF-8 contate, codice_nome senza
+      il tetto di 63 byte, TextBox1_Changed e TXT_LEN tolti, commenti
+      ripuliti; inc/comuni.h con i 7896 comuni ISTAT (nome + sigla, codice
+      catastale; dall'elenco ufficiale del 14/12). Compila senza avvisi;
+      la logica provata sull'host (RSSMRA80A01H501U, accenti = senza).
+      FATTO exwin.so 0.046 (non pubblicata, stessa versione): voci senza
+      tetto di lunghezza (char * con strdup, la tabella dei puntatori resta
+      al posto riusato), testo del combo chiuso e della tendina con "...",
+      tendina di al piu' 16 righe (VOCI_TENDINA_RIGHE: aspetto, non tetto)
+      sotto, sopra o dal lato piu' grande, barra di scorrimento (frecce,
+      gola), rotella, PagSu/PagGiu', iniziali scritte entro un secondo
+      (combo_lettera), Invio/Esc chiudono, lo spazio apre e chiude;
+      exwin.h senza "trentadue voci"; exide.html lo dice.
+      PROVATO: tools/prova_elenco.sh (nuova, finestreprova 0.008 -e) 11/11
+      a 32 e 64 bit; prova_exide_schede.sh a 32 (linguette) OK con 128 MB -
+      con i 32 MB di serie exide moriva per RAM finita all'avvio anche con
+      l'exwin.so di prima (misurato: 4312 kB contro 4316): lo script ora
+      chiede 128 MB. ATTENZIONE: prova_exide_schede.sh vuole una cartella
+      di lavoro, non 32/64 (ha creato ./32 e ./64, spostate in /tmp).
+      FATTO (14/12 sera): chown utente:gruppo - chmod 0.002 legge
+      utente, utente:gruppo, utente: (il suo gruppo), :gruppo, nomi o numeri
+      (getpwnam/getgrnam su /boot/utenti); prima tutto il testo era un nome
+      e il gruppo diventava l'uid. Il valore non dato si legge col stat (la
+      chown del kernel per percorso non prende -1). help [chmod chown].
+      PROVATO: tools/prova_chown.sh 32 e 64, 9 su 9 (disco installato senza
+      login, debugfs legge i proprietari, e2fsck pulito).
+      SULLA .253 (14/12 sera, l'utente: "il mouse cambia forma e diventa
+      modalita' testo anche quando si trova sulla barra di scorrimento ...
+      non trascina la barra mentre il click sulla barra per saltare le
+      pagine funziona"): TROVATO - la tendina aperta copre la casella del
+      codice fiscale e il server teneva la zona I della casella (le zone
+      erano solo dei controlli, nessuna per le tendine); le aree di testo
+      avevano la zona I anche sulle barre; il cursore della barra della
+      tendina non si trascinava (la gola saltava a quel punto).
+      FATTO: zone_tendine (freccia sopra combo e menu aperti, ultima: vince),
+      zona I dell'area senza le barre; combo_trascina (g_combo_presa, al
+      rilascio -1), la gola ora va di una pagina come nelle aree.
+      PROVATO: prova_elenco.sh 32 e 64, 12 su 12 (gola = una pagina, il
+      cursore trascinato di 100 pixel porta a Voce 154-169; finestreprova -e
+      ha una casella sotto la tendina: nella foto il puntatore sulla barra e'
+      la freccia). Pubblicato sul server locale (netinst_64).
+      EXIRC SUL .253 (l'utente, stessa sera: "non ricevo i messaggi degli
+      altri utenti solo quelli del server"): in QEMU NON si riproduce -
+      irc_prova.py ora fa parlare "anna" nel canale senza nominarti, anche
+      con i tag di Libera (@account;msgid): prova_irc.sh 64 14 su 14, le
+      righe nella finestra e nel registro. Serve il caso vero: quale rete e
+      canale, e log=1 in exirc.cfg per leggere cosa e' arrivato.
+      ELENCO DEI CANALI (l'utente: "i pulsanti filtra e aggiorna ed entra
+      rimangono nella stessa posizione anche quando viene allargata la
+      finestra"): exirc 0.002 - EXM_SIZE sposta Filtra, Aggiorna, Entra;
+      TROVATO CON LA PROVA: la finestra si apriva grigia e vuota
+      (ex_redraw su una finestra risponde 0 e non disegna: anche il dialogo
+      dei modi dopo "Togli il ban"), ora dlg_ridisegna; "Filtro:" tagliato
+      in "Fil..."; la barra di scorrimento del testo non seguiva le righe
+      nuove (ex_redraw su una barra: 0). prova_irc.sh: /list, Alt+F10.
+      L'UTENTE SUL .253 CON exirc 0.002 (14/12 sera): "Irc sta funzionando
+      vedo i messaggi del canale di altri utenti" - chiuso. La causa di
+      prima non e' certa (forse un canale quieto: nella prova in QEMU gli
+      altri si vedevano anche con la 0.001).
+
+  174. URGENTE - EX-IDE: exwin.h E appmenu.h MANCANTI (l'utente, 13/12/2026,
+      da correzioni.txt: "sembra che i file exwin.h e appmenu.h sono mancanti
+      all'interno della directory su 253 /home/graziano/sviluppo/ex-ide/
+      codicefiscale troverai i log dell'ultimo tentativo di compilazione,
+      scopri dove sta il problema e fai che expackage o netupdate lo risolve
+      in automatico").
+      TROVATO (14/12, sul .253): obj/compila.log dice "exwin.h:1502:
+      appmenu.h: file o directory inesistente". A 32 bit gli header di
+      ExWin vanno interi sulla ISO strumenti; a 64 (mktools64.sh) solo la
+      lista ESOS_STUB del Makefile, che appmenu.h non l'aveva.
+      FATTO: appmenu.h in ESOS_STUB (netupdate lo porta in /exos/include,
+      pacchetto base); mktools64.sh si ferma se un #include "..." degli
+      header copiati manca; verifica sistema.sh lo dice; prova_exide_genera
+      lo confronta.
+      PROVATO sul .253 (14/12): con appmenu.h copiato in inc/ del progetto
+      l'errore di exwin.h sparisce (copia tolta dopo la prova). Il progetto
+      si ferma poi sul SUO codice: src/finestra.c usa TextBox1 (righe 185 e
+      285), nel modulo quel campo e' TbCodiceFiscale - detto all'utente,
+      il sorgente e' suo.
+      DA FARE: make tools64 + netinst64 alla prossima pubblicazione, poi
+      netupdate -check sul .253 deve portare /exos/include/appmenu.h.
+
+  173. URGENTE - FREEBASIC: undefined reference a fb_ConsoleKeyHit,
+      fb_ConsoleInkey, fb_ConsoleGetkey (l'utente, 13/12/2026, da
+      correzioni.txt: "il compilatore freebasic nella console di exwin e forse
+      anche nella console normale mostra errore durante la compilazione ...
+      possibilmente implementando nel kernel e nella console le chiamate
+      necessarie a farlo funzionare nativamente").
+      MISURATO (14/12): libfb.a a 32 (12/8) e a 64 (16/11) chiama 38
+      funzioni di piattaforma che nessuno definisce - CLS, COLOR, LOCATE,
+      CSRLIN/POS, INKEY, GETKEY, WIDTH, MULTIKEY, SCREEN (pagine),
+      GETMOUSE, LINE INPUT, TIMER, SLEEP, SETDATE/SETTIME, DIR, BEEP,
+      stampante, porte seriali, il reset dei file: ogni programma che ne usa
+      una non si collega. Lo strato src/rtlib/exos/ (agosto, modellato su
+      dos/) ne fa 4. Era cosi' perche' ad agosto EX-OS non aveva termios,
+      segnali, thread, offset a 64 bit; oggi li ha.
+      DECISIONE (regola: si adatta il sistema): FreeBASIC usa gli strati
+      unix/ e linux/ come su Linux. Compilati contro gli header di oggi a
+      64 bit falliscono solo 6 file, per: settimeofday, <sys/io.h>
+      (ioperm), CRTSCTS, <linux/kd.h>, gpm.h. In piu' manca /dev/tty
+      (unix/hinit.c lo apre sempre) e serve termcap (c'e': ncurses 6.6).
+      PASSI:
+      1. kernel: /dev/tty = il terminale di controllo (console N o pty);
+         libc settimeofday (UTC -> locale col fuso, SYS_TIME_SET, root);
+         ioperm/iopl sopra SYS_IOPORT_BIND + SYS_IOPORT_DIRETTO, per root
+         come Linux (CAP_SYS_RAWIO), non solo per i *.drv; <sys/io.h> con
+         inb/outb; CRTSCTS e il resto di termios per le seriali.
+      2. tastiera Linux sulla console: KDGKBMODE/KDSKBMODE (K_XLATE,
+         K_MEDIUMRAW, K_RAW, K_UNICODE), KDGKBENT (la mappa di kbd.drv),
+         VT_GETSTATE, VT_ACTIVATE, KDSETMODE - kbd.drv da' i codici
+         grezzi nel flusso di byte a chi li chiede; <linux/kd.h>, <linux/vt.h>.
+      3. mouse: libgpm.so.2 di EX-OS sopra il driver del mouse (Gpm_Open,
+         Gpm_GetEvent, gpm_fd) per la console; nel Terminale di ExWin le
+         sequenze del mouse di xterm (SEQ_INIT_XMOUSE, ESC[?1000h).
+      4. FreeBASIC: bersaglio-exos(-110).py e applica.py - exos prende
+         unix/ e linux/ (HOST_LINUX/HOST_UNIX), via lo strato exos/ (resta
+         cio' che serve: percorsi /exos), ENABLE_MT e libfbmt.a, fbc collega
+         -lncurses -lpthread come su Linux; ricostruire libfb e fbc a 32 e
+         64 (D53: il 32 col compilatore nuovo).
+      5. prova: tools/prova_freebasic.sh 32/64 - un programma con INKEY,
+         GETKEY, MULTIKEY, LOCATE, COLOR, CLS, TIMER, SLEEP, DIR, OPEN COM
+         su una seriale di QEMU, compilato DENTRO EX-OS da fbc, sulla console
+         e nel Terminale di ExWin.
+      FATTO (14/12, da provare in QEMU coi CD di stanotte):
+      1. kernel 0.389: /dev/tty (FD_TTY sulla console, il pty se 0-2 sono
+         un pty), O_NONBLOCK sulla console e sul pty (EAGAIN), fstat/stat
+         della console come dispositivo a caratteri; SYS_IOPERM 310 (root
+         o driver, finestre di porte, ereditate da fork/spawn/fili, tenute
+         da exec solo se date da ioperm); libc settimeofday, clock_settime,
+         ioperm, iopl; <sys/io.h>; termios B230400..B4000000, CRTSCTS,
+         CMSPAR. Prova: tools/prova_porte.sh 32/64 (tools/prove/porteprova.c,
+         passa su Linux a 32 e 64).
+      2. kbd.drv 0.015: K_MEDIUMRAW (codici Linux, E0 -> 96-127, Pausa 119,
+         bit 7 al rilascio) e K_RAW (gli scancode) nel flusso di byte della
+         console, niente Alt+Fn in quei modi, coda svuotata al cambio di
+         modo; KBD_MSG_VOCE: KDGKBENT dalla mappa attiva (KT_LETTER,
+         KT_LATIN col byte CP437, KT_PAD, KT_FN, KT_CUR, KT_SHIFT, KT_CONS,
+         KT_META) e i LED. Kernel: KDGKBMODE, KDSKBMODE, KDGKBENT, KDGETLED,
+         KDGKBLED, KDGKBTYPE, KDSETMODE, KDGETMODE, VT_GETSTATE,
+         VT_ACTIVATE, VT_WAITACTIVE. <linux/kd.h>, <linux/keyboard.h>,
+         <linux/vt.h>.
+      3. <gpm.h> con l'ABI di gpm 1.20.7: io_mouse.c compila; senza
+         libgpm.so.2 GETMOUSE sulla console da' -1, come Linux senza gpm.
+         DA FARE: il servizio gpm (demone su /dev/gpmctl, socket unix, gli
+         eventi solo al programma della console in primo piano) e
+         libgpm.so.2; ! kbd.drv ha UN solo lettore del mouse (l'ultimo
+         vince): con wserver acceso si ruberebbero gli spostamenti - va
+         reso per console, come la tastiera.
+      4. applica.py riscritto: __exos__ -> HOST_EXOS + HOST_LINUX +
+         HOST_UNIX, via lo strato exos/ di agosto; TERM=vga e' console se
+         KDGKBMODE risponde. bersaglio-exos-110.py: fbc collega ncurses m
+         dl pthread c gcc come Linux. tools/freebasic-exos/prepara-fb110.sh
+         32|64 (libfb.a, libfbmt.a, fbrt0.o, fbc con -gen gcc; la vecchia
+         fb-build-110 costruita dentro EX-OS resta in .prima-173). Misurato
+         a 64 bit: 478 file su 478 compilano con gli header di oggi.
+         Albero fb64: tolte le modifiche di agosto (copia in
+         albero.prima-173), messe le nuove.
+      5. exwin.so 0.046: il Terminale parla xterm (prima ingoiava ogni
+         sequenza ESC): colori 16/256/RGB, attributi, CUP e compagnia,
+         ED/EL col fondo, ICH/DCH/IL/DL/ECH, SU/SD, DECSTBM, tabulazioni,
+         DECSC/DECRC, schermo alternativo ?47/?1047/?1048/?1049, ?7, IRM,
+         ?25, linee DEC in ASCII, RIS, DECSTR, OSC/DCS scartati; risposte a
+         6n, 5n, c, >c; tasti ?1, Ins, F1-F12; mouse ?1000/?1002/?1003 X10
+         e SGR ?1006, rotella, destro, Shift seleziona; TERM=xterm-256color
+         al figlio. Kernel 0.389: la console risponde a 6n, 5n, c (coda
+         delle risposte davanti ai tasti, come respond_string di Linux).
+      6. ! scanf su un terminale o una pipe leggeva una riga con fgets:
+         FreeBASIC legge ESC[5;10R con scanf("%d;%dR") e CSRLIN restava
+         appeso per sempre. Ora un carattere alla volta, quello che chiude
+         rimesso indietro, come glibc (libc scan_flusso).
+      7. ! isr.c: un'eccezione in modo utente uccideva sempre con SIGILL;
+         ora il segnale vero (SIGSEGV per #GP). exec buttava via le
+         finestre di porte: ora le tiene se date da ioperm, come Linux.
+      PROVATO (14/12, CD della mattina): prova_porte.sh 32/64 28 controlli
+      (la prima volta 4 MALE: SIGILL e porte perse a exec), prova_freebasic.sh
+      32/64 3 su 3 (la prima volta appeso al primo CSRLIN: scanf),
+      prova_xterm.sh 32/64 2 su 2.
+      DA FARE: il servizio gpm (punto 3); fbc nativo dentro EX-OS (il CD
+      strumenti con fb-build-110 e fb64, libncurses/libpthread/libdl/libffi
+      in /exos/lib); vecchi prepara-fb.sh/prepara-fb64.sh e i documenti
+      PORTING e MODIFICHE-FBC; MULTIKEY nel Terminale: domanda D54.
 
   172. I NOMI CON # E % NEGLI INDIRIZZI (trovato l'8/12/2026 dalla verifica
       di repo-update: 9 DIVERSO e 2 MANCA (400), tutti pennelli di mypaint,
@@ -17762,7 +18171,147 @@ tools/netinst/velocita tolto da netinst.
   - In ordine di lavoro: GIMP, D44 = 1, D47 = 2, D45 = 1, D40 = 2 poi 3,
     D46 (32 bit come il 64: 2,88 MB da USB/CD/disco e tre floppy da 1,44),
     D42 = A, D29 passo 2; D43 = C (dopo GIMP, 164, 166).
-  - GIMP: aspetta D51 (librsvg2-dev sul PC: sudo apt install librsvg2-dev).
+  - GIMP: D51 RISPOSTA "Installato 1" (13/12): librsvg2-dev c'e' sul PC,
+    si riprende tools/gimp-exos/costruisci.sh dopo le voci urgenti 173/174.
+  - D52 RISPOSTA (13/12): a 64 bit niente dischetti; la serie a 32 resta di 2
+    (write_floppy.sh scrive quanti floppy-N.img trova: un terzo, se il
+    sistema cresce, entra senza toccare gli script).
+  - FBC NATIVO SI BLOCCA (l'utente 14/12 notte: "neanche si avvia piu
+    si blocca proprio"). MISURATO sul .253 via telnet: con l'uscita su file
+    fbc finisce (codice 0, c.bas compilato, ./c stampa ciao); sul
+    terminale manda ESC[6n e resta in read(0) (/proc/PID/task/PID/syscall
+    "3 0x0 ... 0x200"); rispondendo ESC[5;1R resta li', con ESC[5;1R + CR
+    riparte. E' lo scanf vecchio (fgets di una riga, voce 173 punto 6):
+    fbc 64 collegato alle 08:06, fbc 32 alle 08:10, la libc corretta nei
+    compilatori alle 08:33. Un programma FB collegato sul .253 dopo (c)
+    va. RIMEDIO: prepara-fb110.sh 64 fbc e 32 fbc con la libc di oggi.
+    ! tools/telnet-comandi.py toglie le sequenze ESC[..: la prima prova
+    sembrava un blocco prima di scrivere; telnet-grezzo nello scratchpad.
+  - VOCE 173, LA CODA: prepara-fb.sh (la 1.07.3 in fb-build-exos, che il
+    Makefile non prende piu') ora passa a prepara-fb110.sh 32, come
+    prepara-fb64.sh a 64; Makefile, ambiente.sh, mktools64.sh e
+    prova-fb64-nativo.sh nominano prepara-fb110.sh. PORTING e
+    MODIFICHE-FBC erano gia' aggiornati il 14/12. Resta D54 (MULTIKEY).
+  - PROVE EXOFFICE 64 (15/12 notte, ExOffice ricostruito): 4 su 6 e 0 su 3.
+    MISURATO: netupdate -install:exoffice non scaricava 84 file con + o @
+    nel nome (share/mime/application/rss+xml.xml, locale/be@latin...):
+    netupdate 0.063 li codifica (%2B, %40, voce 172) e il server di prova
+    tools/prova_netupdate_http.py cercava il nome codificato sul disco.
+    Errore della prova, non di netupdate (un server vero decodifica): ora
+    unquote. Senza quei file niente registro e niente /boot/tipi.cfg.
+    Con la prova corretta, 15/12 mattina: prova-pacchetto.sh 6 su 6 e
+    prova-cursore.sh 3 su 3 a 64 E a 32 bit (make netinst rifatto per
+    il 32). netinst_64 pubblicato sul server locale (rdboot e 10
+    librerie di ExOffice cambiate); il server locale non ha un albero
+    a 32 bit, non creato.
+  - prova-fb64-nativo.sh (15/12): passa - gcc e fbc dentro EX-OS 64 dal
+    disco /disk, p64 stampa 385, 3.16227766016838, SOaxE e la riga del
+    file. La prima volta: cc1 (dinamico dal D40) non trovava libz.so.1
+    in /disk/lib (sul disco installato sta in /exos/lib, che il
+    caricatore conosce: [base] vuole zlib e zstd) e 32 MB di RAM
+    finivano. Ora LD_LIBRARY_PATH=/disk/lib ed EXOS_RAM 1024M.
+  - GIMP 64 (15/12 notte, tools/gimp-exos/costruisci.sh): 2612 passi su
+    2641, fermo su gimp-splash.png - DOMANDA D56 (GIMP la fa eseguendo
+    se stesso con python-fu-eval: in EX-OS manca PyGObject). Trovati:
+    (1) i .pc scritti a mano senza Requires: (gegl.h senza glib-2.0);
+    (2) un ld incrociato senza sysroot non cerca le DT_NEEDED in -rpath
+    (genscripts.sh di binutils: USE_LIBPATH solo nativo o con sysroot,
+    uguale per Linux): g-ir-scanner-exos fa -rpath-link di ogni cartella
+    di librerie, 266 simboli di GimpUi risolti; (3) il dumper in EX-OS
+    moriva in babl_fatal (CIE LCH(ab) float): estensioni di babl e
+    operazioni di GEGL mandate con EXOS_ESEGUI_COPIA, BABL_PATH/GEGL_PATH;
+    (4) gegl-0.4.pc senza -lgegl-npd-0.4 (lo strumento N punti).
+    D56 RISPOSTA (15/12): l'utente ha installato GIMP sul PC (3.0.4) =
+    proposta 2. FATTO: lo splash lo disegna il gimp-console-3.0 del PC
+    (meson.build: il ramo del GIMP nativo, forzato perche' il nostro
+    exe_wrapper c'e'; un file nativo da' gimp-console-3.0 per la 3.2;
+    export-splash.py con la 3.0 vuole il profilo sRGB per nome, non None).
+    GIMP 64 costruito tutto, 2641 passi, 162 MB. RESTA: il pacchetto
+    [gimp] (Grafica), l'icona, la prova che parta dentro EX-OS; poi
+    PyGObject come voce sua (proposta 1, i plug-in Python).
+  - [15/12] GUASTO SUL .253 (foto dell'utente, 4 processori): grep e un
+    pm appena partito morti su una pagina di libc.so mai toccata, mentre
+    un altro processo usciva. CAUSA (dal codice): il raccoglitore init
+    chiude eseguibile e zone di uno zombie con vfs_close, che dorme sul
+    lucchetto del VFS; intanto il padre raccoglie lo zombie e il posto
+    del PCB va a un processo nuovo, e init continuava su quel puntatore
+    svuotando le zone del NUOVO. Kernel 0.389: zone_tutte_via stacca la
+    lista prima di dormire; init ricontrolla pid e stato dopo ogni
+    attesa; il rapporto del fault elenca le zone. tools/prova_zone_carico.sh
+    (in QEMU la finestra non si apre: passava anche prima).
+    SUL .253 (15/12): netupdate dal server locale, sha256 del kernel
+    uguale al server, riavvio da telnet (51 s), 4 netupdate -verifica di
+    fila tutte a posto, dmesg senza FAULT ne' ZONE.
+  - D39 (arresto sul .253): da telnet reboot chiede, n annulla, lasciato
+    scadere riavvia. RESTA: Spegni dal desktop con un programma aperto
+    (serve qualcuno davanti alla macchina).
+  - D41 RISPOSTA 1: fatto sul .253 (una scheda nforce, ip.drv 0.031):
+    netupdate, ipcfg, telnet, verifiche exilla/exbird a posto. Si puo'
+    fare repo-update quando decide l'utente.
+  - GIMP DENTRO EX-OS (tools/gimp-exos/prova.sh): gimp-console parte,
+    ma Script-Fu mancava (meson.build lo esclude in ogni cross build:
+    ora costruito) e i 12 plug-in Python morivano all'interrogazione
+    (#!/usr/bin/env python3, niente PyGObject): tolti dal pacchetto.
+    Pacchetto [gimp] in strumenti.txt (Grafica/GIMP), su-cd.sh, icone.
+    Poi: typelib Gimp/GimpUi nel pacchetto (Script-Fu li legge), file
+    interpreters/gimp-script-fu-interpreter.interp (niente /usr/bin/env),
+    goat-exercise-py3.py tolto. In QEMU: batch -> PNG rosso, finestra,
+    Esc sul benvenuto, Ctrl+Q codice 0. RESTA: make tools64/netinst64
+    per pubblicare [gimp]; PyGObject (D56 proposta 1) per i plug-in Python.
+    FATTO (15/12 pomeriggio): tools64 e netinst64 con [gimp];
+    tools/gimp-exos/prova-netinst.sh 12 su 12 (installato dalla rete con le
+    sue 56 dipendenze, menu, batch, finestra, Ctrl+Q). Trovato: fontconfig
+    cercava /exwin/lib/fontconfig, il pacchetto e' in /exos/fontconfig:
+    ricostruito per /exos/fontconfig a 32 e 64 bit. GIMP pronto: si
+    pubblica con repo-update (lo decide l'utente).
+    .253 (15/12 sera, l'utente: "si aggiorna tutto anche kernel e il
+    resto"): netinst_64 sul server locale, -check -yesall 472 file, riavvio,
+    0.389 in 30 s, -verifica a posto, -list:gimp lo mostra.
+    RESTA A 32 BIT: [gegl] vuoto nel netinst - la costruzione del 9/12
+    a 32 bit si e' fermata su Gegl-0.4.gir ("Couldn't find include
+    'Babl-0.1.gir'": babl 32 senza la sua .gir); a 64 si e' ricostruito
+    con LIB_GI=no. Non e' una regressione (era gia' vuoto); da rifare con
+    LIB_GI=no o con la .gir di babl a 32 bit.
+  - ls 0.006: la lettera del tipo da st_mode come Linux (s p c b l): il
+    socket /dev/gpmctl e /dev/null erano '-' (trovato da prova_gpm.sh).
+  - D55 RISPOSTA (14/12 notte, l'utente "vai con gpm": la 1 consigliata):
+    kernel 0.389 (stessa versione) - i nomi dei socket sotto /dev in sola
+    lettura li tiene il kernel, come devtmpfs (kernel/fs/vfs.c, "Ombra"):
+    vfs_mknod su EROFS crea il nome, stat/lstat/access/readdir di /dev lo
+    vedono come socket, unlink lo toglie (il padrone o root), chmod e
+    chown lo cambiano (gpm lo fa 0666); solo /dev/NOME, solo socket, solo
+    se /dev non si scrive: sul disco installato niente cambia.
+    tools/prova_gpm.sh: ls -l /dev (srw-rw-rw-) e rm /dev/gpmctl.
+  - D53 RISPOSTA "si scambialo adesso" (13/12): FATTO il 14/12 -
+    cross_build/exos-cross ha il compilatore di cross32.sh (gcc cxx specs,
+    log cross_build/d53-scambio.log), la copia di agosto e' in
+    cross_build/exos-cross.agosto. Con lui make iso-exos e a 32 bit:
+    attendi, segnali, seccomp, syscall, timer, eintr, appunti,
+    telnet_client 63/63, ambiente 12/12, porte, freebasic, xterm: tutte
+    buone. RESTA: gcc-fili.sh 32 (il compilatore dei porting,
+    cross_build/<macchina>/exos-cross) e via la patch di boost.
+    FATTO (14/12 notte, con l'utente sveglio): gcc-fili.sh 32 -
+    cross_build/nasi5deb/exos-cross con unix/__unix/__unix__ e i fili
+    posix, la copia di prima in exos-cross.prima-di-unix. TROVATO: make
+    install lascia il compilatore SENZA il file specs (tutto -static: GTK 3
+    a 32 "have you installed the static version of the glib-2.0 library?");
+    rimesso con specs-condivise.sh (uguale a quello di prima), e
+    gcc-fili.sh ora lo scrive da se' (a 64 era stato rimesso a mano il
+    10/12). tools/gtk3-exos/prova.sh 32: 13 su 13. Patch di boost TOLTA
+    dal clone libreoffice/ e da tools/libreoffice-exos/exos-26.8.3.1.patch
+    (copia in scratchpad): gli header di boost senza la riga __exos__ col
+    nuovo i386-exos-g++ e col x86_64-exos-g++ dicono "Generic Unix" e
+    BOOST_HAS_UNISTD_H; col vecchio i386 #error. RESTA: ricostruire
+    ExOffice per riprovarlo intero (ore).
+    RICOSTRUZIONE (l'utente: "si ricostruisci exoffice"): la prima a 64 si
+    e' fermata su librevenge, "libstdc++.a(class_type_info.o): relocation
+    R_X86_64_32S ... recompile with -fPIC" - make install di gcc-fili.sh
+    riscrive libstdc++.la senza la .so (library_names='', a 64 dal 10/12),
+    e libtool metteva la .a nelle librerie condivise. Rifatto
+    cxx-condivise.sh 64 e 32 (libgcc_s.so, libstdc++.so dalla costruzione
+    nuova, la .la giusta, gli specs); gcc-fili.sh ora chiama
+    cxx-condivise.sh alla fine. Ricostruzione ripartita (log
+    cross_build/libreoffice-d53-<bit>.log).
   - D44 = 1 - FATTO il 9-10/12: kernel 0.388 stato_unix e SYS_ATTENDI_UNIX
     308, macro W* come Linux, waitpid/wait/wait4/system/pclose due simboli
     (i vecchi per i programmi gia' costruiti), la shell $? = 139 dopo un
@@ -17822,14 +18371,58 @@ tools/netinst/velocita tolto da netinst.
     stat/fstat (stat64 a 32), lseek (_llseek a 32), pread64, socketpair,
     sendmsg/recvmsg (UNIX_*), prctl, madvise, ... Le chiamate solo di
     EX-OS (IPC, driver, console) = 1000 + numero.
+    PASSO 2 FATTO (14/12 prima parte, 15/12 seconda): la vista Linux di
+    thread (clone 0x3d0f00, la ClonePolicy di Firefox), attese (futex
+    WAIT/WAKE, privato o no, WAIT_BITSET col tempo), segnali (rt_sigaction,
+    rt_sigprocmask, rt_sigpending, rt_sigreturn, sigaltstack,
+    rt_sigtimedwait, rt_sigsuspend), ppoll, socketpair e socket unix con
+    nome (socket, bind, connect, listen, accept4, getsockname,
+    getpeername, shutdown, getsockopt), sendmsg/recvmsg coi flag, madvise,
+    msync, mincore, mknodat, le 12 xattr, timer_*, clock_gettime per gli
+    orologi CPU e il monotono, inotify, memfd_create, get/setpriority,
+    sched_get/setaffinity, getcpu, prlimit64/ugetrlimit, readlink,
+    symlink, link, lstat, statfs, utimensat, posix_spawn (clone VFORK),
+    getpid. MISURATO nella glibc 2.41 di Debian (disassemblata): open e'
+    openat a 32 e 64; stat e' newfstatat a 64, a 32 statx (Firefox: ENOSYS)
+    poi fstatat64; pipe e' pipe2; a 32 le chiamate col tempo _time64
+    prima; i socket a 32 passano da socketcall, ma la politica di Firefox
+    li spacchetta nelle chiamate separate: la vista da' quelle. Il modo di
+    open/mkdir senza l'etichetta EXOS_MODO_DATO. libc: madvise ora rende
+    l'errore (perdeva l'ERRNO di un filtro). seccompprova.c tabella2 (17
+    controlli): passa su Linux a 64 e 32, e dentro EX-OS (prova_seccomp.sh
+    69 controlli a 32 e 64). RESTA PER IL PASSO 4: SYS_READDIR va per
+    percorso e Linux non ha un gemello (open della cartella + getdents64):
+    resta 1000+141, come le chiamate solo di EX-OS (IPC, driver, console);
+    e una Trap che emula (il broker) scrive strutture Linux nei nostri
+    buffer: da decidere col passo 4.
     PASSO 3: il socket vero per i processi filtrati (D45 seconda meta'):
     la libc fa una syscall "socket" con gli argomenti di Linux prima di
     parlare a ip.drv; il kernel rifiuta IPC verso ip.drv a un filtrato
     che non l'ha passata.
+    PASSO 3 FATTO (15/12): SYS_PRESA 311 (il filtro la vede come
+    socket(dominio, tipo, protocollo) di Linux, anche a 32: chiamata
+    separata); la libc la fa prima di un socket AF_INET o AF_NETLINK, e in
+    getifaddrs e if_nameindex (glibc li' apre un netlink); passata, il
+    processo segna sc_rete (INET o NETLINK, sul filo e sul capogruppo,
+    ereditato col fork come i socket). sys_ipc_send verso "ip" da un
+    processo filtrato: INS_* (epoll) sempre; STATO, ARP, TCP_ASPETTA,
+    INTERFACCE con INET o NETLINK; il resto solo con INET; se no EPERM.
+    Un kernel vecchio: ENOSYS, la libc va avanti. seccompprova.c
+    tabella3/3b; prova_seccomp.sh 83 controlli a 32 e 64, su Linux
+    passa a 64 e a 32 (i socket a 32 su Linux non controllati: socketcall);
+    prova_netlink.sh 32/64 tutto a posto.
+    PASSO 4 ASPETTA D57 (15/12): il broker di Firefox scrive struct stat
+    nel buffer della chiamata, la libc di EX-OS si aspetta Stat del kernel
+    (56 byte, altro ordine): consiglio le strutture della libc dal kernel
+    e getdents64 su descrittore.
     PASSO 4: Exilla con --enable-sandbox: Syscall::Call di Chromium
     chiama la syscall() della libc (D45 risposta 1); provare la pagina.
     Differenze da Linux scritte in seccomp.c: niente NEW_LISTENER,
     KILL_THREAD sul primo filo porta via il gruppo.
+  - [15/12] col kernel di oggi il CD a 32 bit e' arrivato al prompt 40
+    volte su 40 con l'host calmo e 40 su 40 con tutti i processori
+    dell'host occupati (QEMU con KVM, 128 MB): non riprodotto, resta
+    aperto come la voce 177.
   - GUASTO APERTO (10/12 notte): l'avvio a 32 bit in QEMU non finisce, 2
     volte su 8 di tools/prova_attendi.sh 32, sempre con l'host carico (CD in
     costruzione, cross32.sh): una volta fermo dopo il caricatore ("PJK",

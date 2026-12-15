@@ -905,14 +905,25 @@ static void init_reaper_task(void)
              * not come off. A zombie never runs again, so it never faults
              * again; once no thread of its group is alive either, the file
              * goes now. proc_reap_zombie finds exe_handle = -1 and skips it. */
-            if (p->exe_handle >= 0 && p->tgid == p->pid && proc_gruppo_vivi(p->tgid) == 0) {
-                int h = PROC_EXE_PRENDI(p);
+            /* ! vfs_close SLEEPS ON THE VFS LOCK, and meanwhile the parent may
+             * reap this zombie and its slot go to a new process (15/12/2026,
+             * the .253: grep and pm lost their zones of libc.so). After each
+             * sleep, the same pid still a zombie, or hands off. */
+            {
+                uint32_t chi = p->pid;
 
-                p->n_vma = 0;
-                if (h >= 0) vfs_close(h);
+                if (p->exe_handle >= 0 && p->tgid == p->pid && proc_gruppo_vivi(p->tgid) == 0) {
+                    int h = PROC_EXE_PRENDI(p);
+
+                    p->n_vma = 0;
+                    if (h >= 0) vfs_close(h);
+                    if (p->pid != chi || p->state != PROC_ZOMBIE) continue;
+                }
+                if (p->n_zone && p->tgid == p->pid && proc_gruppo_vivi(p->tgid) == 0) {
+                    zone_tutte_via(p);          /* the same, for its zones (0.371) */
+                    if (p->pid != chi || p->state != PROC_ZOMBIE) continue;
+                }
             }
-            if (p->n_zone && p->tgid == p->pid && proc_gruppo_vivi(p->tgid) == 0)
-                zone_tutte_via(p);              /* the same, for its zones (0.371) */
 
             /* ! E ANCHE I FILI DI UN GRUPPO CHE NON C'E' PIU'. Un filo non e'
              * figlio di nessuno fuori dal suo gruppo (vedi proc_thread_crea e
@@ -2792,6 +2803,7 @@ int proc_thread_crea(uint32_t entry, uint32_t arg)
     filo->uid            = capo->uid;
     filo->traccia        = capo->traccia;          /* SYS_TRACCIA (0.382) */
     seccomp_eredita(filo, g_current);              /* D42: the creating thread's filters */
+    ioport_eredita(filo, g_current);               /* ioperm's ports (0.389) */
     filo->gid            = capo->gid;
     filo->heap_start     = capo->heap_start;
     filo->heap_end       = capo->heap_end;

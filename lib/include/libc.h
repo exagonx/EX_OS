@@ -1143,6 +1143,11 @@ time_t     mktime(struct tm *tm);
 /* timegm: mktime in UTC, senza fuso. */
 time_t     timegm(struct tm *tm);
 int        gettimeofday(struct timeval *tv, void *fuso);
+/* settimeofday (voce 173, FreeBASIC's SETDATE/SETTIME): root sets the clock
+ * as Linux; the CMOS keeps local time to the second, so the zone is applied
+ * and the microseconds rounded. The second argument is ignored, as Linux
+ * ignores all but its obsolete use. EPERM for others. */
+int        settimeofday(const struct timeval *tv, const void *fuso);
 /* <sys/timeb.h> (1 December 2026, LibreOffice's clucene): the old BSD clock,
  * on gettimeofday; timezone in minutes west of UTC, dstflag 0 */
 struct timeb {
@@ -1203,6 +1208,8 @@ typedef int clockid_t;
 #define CLOCK_MONOTONIC_COARSE    6
 #define CLOCK_BOOTTIME            7
 int        clock_gettime(clockid_t orologio, struct timespec *ts);
+/* CLOCK_REALTIME only (the others cannot be set, EINVAL as Linux); root */
+int        clock_settime(clockid_t orologio, const struct timespec *ts);
 int        clock_getres(clockid_t orologio, struct timespec *ts);
 int        clock_getcpuclockid(int pid, clockid_t *orologio);   /* 0.388 */
 /* (19/11/2026, voce 105) POSIX: returns the error, not -1. TIMER_ABSTIME
@@ -1248,13 +1255,15 @@ int        chown(const char *percorso, unsigned int uid, unsigned int gid);
  * ! Dal kernel 0.359 e' di root e di chi siede a una console (login): a un
  * utente arrivato da telnet rende 0 con errno EPERM. */
 void      *fb_map(void);
-int        getuid(void);
+/* uid_t and gid_t as POSIX (voce 173: they were int, and FreeBASIC's
+ * st_uid == geteuid() compared signed with unsigned); the same register */
+uid_t      getuid(void);
 /* The uid of another process (kernel 0.250); -1 and ESRCH if there is none.
  * A service uses it to know who sent a message: IPC does not carry it. */
 int        proc_uid(int pid);
-int        geteuid(void);
-int        getgid(void);
-int        getegid(void);
+uid_t      geteuid(void);
+gid_t      getgid(void);
+gid_t      getegid(void);
 
 /* Formatta una data secondo `fmt`. Ritorna i caratteri scritti (NUL
  * escluso), o 0 se non ci stavano — nel qual caso il contenuto di `buf`

@@ -8,6 +8,7 @@
 #
 #     tools/libreoffice-exos/prova-pacchetto.sh                  64 bit
 #     EXOS_ARCH=i386 tools/libreoffice-exos/prova-pacchetto.sh   32 bit
+#     tools/libreoffice-exos/prova-pacchetto.sh 32|64 [/folder]  the same
 #
 # On a disk installed from the CD, with dist/netinst(_64) served at
 # 10.0.2.100 by tools/prova_netupdate_http.py:
@@ -22,6 +23,18 @@
 #   5. netupdate -remove:exoffice -yes: the Ufficio entries go away.
 # Photos in <dir>/foto.
 # =============================================================================
+# ! 32 AND 64 ARE THE BITS, NOT A FOLDER (15 December 2026): "prova-pacchetto.sh
+# 32" made ./32 inside the project - a 6 GB disk and a whole netinst, 1.8 GB
+# each for 32 and 64, staged by git add. A folder must be absolute: this
+# script runs rm -rf on it, and a relative name lands in the project.
+case "${1:-}" in
+    32) EXOS_ARCH=i386; shift ;;
+    64) EXOS_ARCH=x86_64; shift ;;
+esac
+case "${1:-/}" in
+    /*) ;;
+    *) echo "uso: $0 [32|64] [/cartella/assoluta]  (non \"$1\": rm -rf la cancella)" >&2; exit 1 ;;
+esac
 cd "$(dirname "$0")/../.." || exit 1
 RADICE=$PWD
 ARCH="${EXOS_ARCH:-x86_64}"

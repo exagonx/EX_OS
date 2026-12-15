@@ -6,6 +6,9 @@
 
 **Indice**
 
+- [GIMP 3.2.8 si installa dalla rete, ogni programma GTK trova i suoi caratteri, fopen con rb+ scrive (fontconfig 2.18.4, voci 178-181) — testato in QEMU e sul .253](#gimp-328-si-installa-dalla-rete-ogni-programma-gtk-trova-i-suoi-caratteri-fopen-con-rb-scrive-fontconfig-2184-voci-178-181--testato-in-qemu-e-sul-253)
+- [I progetti di ExIDE si compilano a 64 bit, i numeri di riga nel suo editor, elenchi a tendina che scorrono, chown utente:gruppo (exide 0.032, exwin.so 0.046, exirc 0.002, chmod 0.002, voci 174-176) — testato in QEMU](#i-progetti-di-exide-si-compilano-a-64-bit-i-numeri-di-riga-nel-suo-editor-elenchi-a-tendina-che-scorrono-chown-utentegruppo-exide-0032-exwinso-0046-exirc-0002-chmod-0002-voci-174-176--testato-in-qemu)
+- [I programmi FreeBASIC leggono la tastiera e disegnano alla console e nel Terminale, che ora parla xterm (kernel 0.389, kbd.drv 0.015, exwin.so 0.046, voce 173) — testato in QEMU](#i-programmi-freebasic-leggono-la-tastiera-e-disegnano-alla-console-e-nel-terminale-che-ora-parla-xterm-kernel-0389-kbddrv-0015-exwinso-0046-voce-173--testato-in-qemu)
 - [Come e' finito un figlio, syscall() coi numeri di Linux, chi e' collegato, il dischetto a 32 bit su una serie di floppy (kernel 0.388, D44, D45, D46, D47) — testato in QEMU](#come-e-finito-un-figlio-syscall-coi-numeri-di-linux-chi-e-collegato-il-dischetto-a-32-bit-su-una-serie-di-floppy-kernel-0388-d44-d45-d46-d47--testato-in-qemu)
 - [exirc, il client IRC; il CD a 32 bit parte col logo; pipe con nome, attributi estesi, la umask, i timer POSIX (exirc 0.001, wserver 0.031, exwin.so 0.045, pm 0.039, kernel 0.388, voci 166 e 164, D29) — testato in QEMU](#exirc-il-client-irc-il-cd-a-32-bit-parte-col-logo-pipe-con-nome-attributi-estesi-la-umask-i-timer-posix-exirc-0001-wserver-0031-exwinso-0045-pm-0039-kernel-0388-voci-166-e-164-d29--testato-in-qemu)
 - [L'arresto chiede conferma, le finestre GTK come quelle di ExWin, i temi di icone di GTK, un file d'ambiente per tutti gli utenti (shutdown 0.002, login 0.010, accesso 0.005, netupdate 0.063, voci 168-172) — testato in QEMU](#larresto-chiede-conferma-le-finestre-gtk-come-quelle-di-exwin-i-temi-di-icone-di-gtk-un-file-dambiente-per-tutti-gli-utenti-shutdown-0002-login-0010-accesso-0005-netupdate-0063-voci-168-172--testato-in-qemu)
@@ -312,6 +315,38 @@
 - [Catena di compilazione](#catena-di-compilazione)
 
 ---
+
+## GIMP 3.2.8 si installa dalla rete, ogni programma GTK trova i suoi caratteri, fopen con rb+ scrive (fontconfig 2.18.4, voci 178-181) — testato in QEMU e sul .253
+
+15 dicembre 2026: la richiesta dell'utente "completa gimp cosi alla fine risulta nel repository e si puo finalmente installare".
+
+- **GIMP 3.2.8 a 64 bit** (menu Grafica): `netupdate -install:gimp` lo porta con i 56 pacchetti che gli servono. Script-Fu funziona, anche senza finestra (`gimp-console-3.2 -i -b ...`); i 104 plug-in in C e Scheme si registrano. Quelli in Python restano fuori finché non c'è PyGObject. A 32 bit GIMP aspetta Rust (librsvg).
+- **I caratteri per ogni programma installato dalla rete**: fontconfig cercava la configurazione in `/exwin/lib/fontconfig`, ma il suo pacchetto la installa in `/exos/fontconfig`. GIMP, Glade e ogni programma GTK scrivevano "Fontconfig error: Cannot load default config file" e disegnavano con un carattere di ripiego. Ora la libreria guarda in `/exos/fontconfig`; `FONTCONFIG_PATH` non serve più.
+- **`fopen("rb+")` scrive** (voce 180): fopen e fdopen guardavano solo la seconda lettera, così "rb+", "wb+" e "ab+" aprivano in sola lettura. Ora leggono tutta la modalità, con `x` (O_EXCL) ed `e` (chiusura all'exec). `freopen` tiene il numero del descrittore: dopo `freopen(..., stderr)` anche i processi figli scrivono nel file.
+- In coda: il porting di FileZilla (voce 178), le revisioni del kernel e della libc (voci 179-180), i driver dei dischi fuori dal kernel (voce 181).
+- Testato: tools/gimp-exos/prova-netinst.sh 12 su 12 (un disco installato dal CD, GIMP e i suoi pacchetti dalla rete, la riga del menu, un PNG di Script-Fu riletto dal disco, la finestra, Ctrl+Q); tools/gimp-exos/prova.sh 7 su 7; tools/prova_stdio.sh 3 su 3 a 32 e 64 bit. Sul .253 tutto il sistema aggiornato con netupdate, GIMP installato: "Gimp sembra funzionare".
+
+## I progetti di ExIDE si compilano a 64 bit, i numeri di riga nel suo editor, elenchi a tendina che scorrono, chown utente:gruppo (exide 0.032, exwin.so 0.046, exirc 0.002, chmod 0.002, voci 174-176) — testato in QEMU
+
+Le richieste dell'utente del 13 e 14 dicembre 2026, dal programma del codice fiscale scritto con ExIDE sul .253.
+
+- **I progetti di ExIDE si compilano a 64 bit** (voce 174): `exwin.h` include `appmenu.h`, che il sistema a 64 bit non riceveva - ogni progetto si fermava alla prima riga. Ora lo porta netupdate; la ISO strumenti si ferma se un header copiato ne include uno che manca.
+- **Numeri di riga e colonna nell'editor di ExIDE** (voce 176): una striscia coi numeri a sinistra del codice (exwin.so `ex_textarea_set_line_numbers`, anche per i tuoi programmi) e "Riga N, Col M" in basso a destra.
+- **Elenchi a tendina (combo) senza limiti** (voce 175): voci lunghe quanto vuoi (erano tagliate a 31 caratteri), il testo finisce con "..." dentro il controllo, la tendina mostra al piu' 16 righe e scorre - barra (frecce, clic nella gola per una pagina, il cursore trascinato), rotella, PagSu/PagGiu', le iniziali scritte ("rom" trova Roma fra ottomila comuni); Invio ed Esc la chiudono. Sopra una tendina aperta e sulle barre di un'area di testo il puntatore e' la freccia, non la I del testo.
+- **exirc 0.002**: i pulsanti dell'elenco dei canali seguono la finestra quando si allarga, l'elenco si disegna subito (si apriva grigio), la barra di scorrimento del testo segue le righe nuove.
+- **`chown utente:gruppo`** (chmod 0.002): `mario:staff`, `mario:` (il suo gruppo), `:staff`, nomi o numeri; rispondeva "utente sconosciuto", e un utente da solo metteva come gruppo il numero dell'uid.
+- La guida di ExIDE spiega come copiare negli appunti e come riempire un elenco all'avvio.
+- Provato a 32 e 64 bit: tools/prova_elenco.sh 12 su 12, tools/prova_exide_righe.sh, tools/prova_irc.sh 15 su 15, tools/prova_chown.sh 9 su 9; sul .253 il programma dell'utente mostra i 7896 comuni ed exirc le righe degli altri utenti.
+
+## I programmi FreeBASIC leggono la tastiera e disegnano alla console e nel Terminale, che ora parla xterm (kernel 0.389, kbd.drv 0.015, exwin.so 0.046, voce 173) — testato in QEMU
+
+L'utente, 14 dicembre 2026: un programma FreeBASIC si fermava al collegamento su `fb_ConsoleKeyHit`, `fb_ConsoleInkey` e `fb_ConsoleGetkey` - "possibilmente implementando nel kernel e nella console le chiamate necessarie a farlo funzionare nativamente".
+
+- **La libreria di FreeBASIC ora e' quella di Linux**, ed EX-OS risponde a cio' che chiede: la console da' i codici grezzi dei tasti (`K_MEDIUMRAW`, kbd.drv 0.015) e la mappa della tastiera (`KDGKBENT`), la posizione del cursore a `ESC[6n`, e le chiamate dei terminali virtuali (`VT_GETSTATE`, `VT_ACTIVATE`). `INKEY`, `GETKEY`, `MULTIKEY`, `LOCATE`, `COLOR`, `CLS`, `CSRLIN` e `WIDTH` vanno alla console come su Linux. `scanf` su un terminale o una pipe legge solo i caratteri che le servono, come glibc (leggeva una riga intera, e FreeBASIC aspettava per sempre).
+- **Il Terminale parla xterm** (exwin.so 0.046): colori (16, 256, RGB), grassetto, sottolineato, inverso, il cursore dove lo mette il programma, la regione che scorre, il secondo schermo di `less` e `vi`, F1-F12, il mouse per i programmi che lo chiedono (Shift + trascinare seleziona sempre). I programmi vedono `TERM=xterm-256color`. Finora inghiottiva ogni sequenza di escape.
+- **Un crash dice il segnale giusto**: un programma ucciso da un'eccezione risultava sempre SIGILL; ora SIGSEGV per un errore di protezione, e gli altri come Linux. `ioperm` sopravvive a `exec`, come su Linux.
+- Non ancora: `MULTIKEY` dentro il Terminale (li' FreeBASIC chiede a X11 - domanda D54); `GETMOUSE` alla console vuole gpm.
+- Testato a 32 e 64 bit: tools/prova_freebasic.sh 3 su 3 (10 controlli, GETKEY e MULTIKEY dalla tastiera di QEMU), tools/prova_xterm.sh 2 su 2 (le risposte, un clic del mouse riferito in SGR, il blocco rosso sulla foto dello schermo), tools/prova_porte.sh 28 controlli.
 
 ## Come e' finito un figlio, syscall() coi numeri di Linux, chi e' collegato, il dischetto a 32 bit su una serie di floppy (kernel 0.388, D44, D45, D46, D47) — testato in QEMU
 

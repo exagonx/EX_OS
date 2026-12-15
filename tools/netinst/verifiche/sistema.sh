@@ -903,6 +903,18 @@ fi
 # turn on a dedicated video driver. The netupdate running this check may be
 # the old one (it updates itself among the files, and the old process goes
 # on): then the cards were not looked at. 0.061 says NETUPDATE_SCHEDE=1.
+# ! LINE NUMBERS IN EXIDE (voce 176, 14 December 2026): exide 0.032 calls
+# ex_textarea_set_line_numbers of exwin.so 0.046 and does not start without it.
+if [ -f /bin/grep ] && [ -f /exwin/lib/exwin.so ] && [ -f /exwin/bin/exide ]; then
+    grep "ex_textarea_set_line_numbers" /exwin/bin/exide > /dev/null
+    if [ $? = 0 ]; then
+        grep "ex_textarea_set_line_numbers" /exwin/lib/exwin.so > /dev/null
+        if [ $? != 0 ]; then
+            echo "  - /exwin/lib/exwin.so e' di prima della 0.046: exide 0.032 non parte."
+            echo "    netupdate -check -yes"
+        fi
+    fi
+fi
 # ! EXIRC (voce 166, 9 December 2026): the IRC client in Avvio > Internet,
 # irc:// and ircs:// in tipi.txt. Its taskbar entry blinks on a highlight
 # with wserver 0.031, exwin.so 0.045 (ex_window_attention: exirc does not
@@ -1015,6 +1027,34 @@ if [ -f /bin/grep ] && [ -f /bin/telnet ]; then
             echo "    telnet) scrive ']'. netupdate -check -yes, poi riavvia"
         fi
     fi
+fi
+# ! FREEBASIC'S CONSOLE (voce 173, 14 December 2026): INKEY, GETKEY and
+# MULTIKEY at the console need kbd.drv 0.015 (Linux's K_MEDIUMRAW and
+# KDGKBENT); LOCATE, COLOR and CLS in ExWin's terminal need exwin.so 0.046,
+# which speaks xterm (an older one swallows every escape sequence).
+if [ -f /bin/grep ]; then
+    if [ -f /dev/kbd.drv ]; then
+        /dev/kbd.drv -version | grep "0\.01[0-4]" > /dev/null
+        if [ $? = 0 ]; then
+            echo "  - kbd.drv e' di prima della 0.015: i programmi FreeBASIC alla console"
+            echo "    non leggono MULTIKEY. netupdate -check -yes, poi riavvia"
+        fi
+    fi
+    if [ -f /exwin/lib/exwin.so ]; then
+        grep "xterm-256color" /exwin/lib/exwin.so > /dev/null
+        if [ $? != 0 ]; then
+            echo "  - /exwin/lib/exwin.so e' di prima della 0.046: il Terminale non ha"
+            echo "    colori ne' posizioni (LOCATE, COLOR, ncurses). netupdate -check -yes"
+        fi
+    fi
+fi
+# ! exwin.h WITHOUT appmenu.h (voce 174, 14 December 2026): exwin.h includes
+# it, the tools never carried it, and every ExWin program compiled inside
+# EX-OS (ExIDE's projects) stopped on "appmenu.h: no such file". The tools'
+# package carries it since; netupdate brings it as a new file.
+if [ -f /exos/include/exwin.h ] && [ ! -f /exos/include/appmenu.h ]; then
+    echo "  - /exos/include/appmenu.h manca: i programmi ExWin compilati qui"
+    echo "    (ExIDE) si fermano su exwin.h. netupdate -check -yes lo porta"
 fi
 # ! THE SHUTDOWN ASKS FIRST (voce 169, 8 December 2026): shutdown 0.002 waits
 # 3 s at a terminal (Esc cancels), reboot/halt/poweroff are its copies.

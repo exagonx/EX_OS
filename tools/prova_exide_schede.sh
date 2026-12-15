@@ -24,6 +24,9 @@ SFDISK=$(command -v sfdisk || echo /usr/sbin/sfdisk)
 DEBUGFS=$(command -v debugfs || echo /usr/sbin/debugfs)
 
 export EXOS_ISTANZA=ideschede EXOS_NO_FLOPPY=1 EXOS_CDROM=dist/exos.iso
+# 32 MB no longer hold the desktop and exide (14 December 2026: the system
+# alone takes 22 MB, exide died out of memory at start - not a bug of its own)
+export EXOS_RAM="${EXOS_RAM:-128M}"
 export EXOS_QEMU_EXTRA="-drive file=$IMG,format=raw,if=ide"
 
 rm -f "$IMG"

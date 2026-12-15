@@ -43,10 +43,10 @@ done
 
 cp -a "$I" "$S/lo"
 # ! FONTCONFIG'S OWN FILES (4 December 2026): the package puts them in
-# /exwin/lib/fontconfig, the live CD has none - "Fontconfig error: Cannot load
+# /exos/fontconfig, the live CD has none - "Fontconfig error: Cannot load
 # default config file" and soffice left without a PDF. The fonts are the
 # CD's, /exwin/font, which fonts.conf names.
-FC=$TC/costruzione-fontconfig/exos$BIT/inst/exwin/lib/fontconfig
+FC=$TC/costruzione-fontconfig/exos$BIT/inst/exos/fontconfig
 [ -f "$FC/fonts.conf" ] || { echo "manca $FC/fonts.conf (tools/fontconfig-exos)" >&2; exit 1; }
 cp -aL "$FC" "$S/fontconfig"     # conf.d is links: EX-OS follows none
 # ICU's data: without them no collator ("CollatorWrapper: loadDefaultCollator

@@ -116,13 +116,20 @@
  * "BORDI finestra WxH" and "BORDI figlia WxH" at every EXM_SIZE, and at F9,
  * the timer or closing "BORDI colonna W" and "BORDI fine".
  * tools/prova_lati.sh drives it.
+ *
+ * -e [sec] (voce 175, exwin.so 0.046): a combo of 300 entries longer than
+ * the control, "Roma (RM)" and "Romano (BG)" at 250 and 251, a 69-letter one
+ * last, a text box under the list. It writes "ELENCO pronto", "ELENCO scelta N TEXT" at every choice,
+ * and at F9, the timer or closing "ELENCO fine sel N lunga L" (L: the
+ * length of the last entry as the library gives it back).
+ * tools/prova_elenco.sh drives it.
  * ============================================================================= */
 
 #include "libc.h"
 #include "exwin.h"
 #include "win_proto.h"     /* -f: the protocol itself */
 
-#define VERSIONE_APP "0.007"
+#define VERSIONE_APP "0.008"
 EX_VERSIONE("finestreprova", VERSIONE_APP);
 
 static ExWindow    *g_fin = 0;
@@ -846,6 +853,74 @@ static int albero_prova(int tieni_ms)
     return 0;
 }
 
+/* --- -e: a long combo (voce 175) ------------------------------------------- */
+static ExWindow g_e_fin, g_e_cb;
+
+static void e_fine(void)
+{
+    char r[96];
+
+    snprintf(r, sizeof(r), "ELENCO fine sel %u lunga %u", ex_item_get_selected(g_e_cb),
+             (unsigned int)strlen(ex_item_text(g_e_cb, 299)));
+    a_riga(r);
+}
+
+static long proc_elenco(ExWindow f, unsigned int msg, unsigned int wp, long lp)
+{
+    char r[160];
+
+    switch (msg) {
+    case EXM_COMMAND:
+        if (wp == 7) {
+            snprintf(r, sizeof(r), "ELENCO scelta %ld %s", lp, ex_item_text(g_e_cb, (unsigned int)lp));
+            a_riga(r);
+        }
+        return 0;
+    case EXM_KEY:
+        if ((wp & 0xFFFF) == 0x0118u) { e_fine(); return EX_NO_REDRAW; }
+        break;
+    case EXM_TIMER:
+    case EXM_CLOSE:
+        e_fine();
+        ex_quit(0);
+        return 0;
+    }
+    return ex_default_proc(f, msg, wp, lp);
+}
+
+static int elenco_prova(int tieni_ms)
+{
+    ExMsg        msg;
+    unsigned int i;
+    char         t[96];
+
+    g_e_fin = ex_create("window", "Elenco", EX_CAPTION | EX_BORDER | EX_CLOSEBOX,
+                        60, 60, 400, 330, 0, 0, proc_elenco);
+    if (!g_e_fin) { a_riga("ELENCO fine (niente finestra)"); return 1; }
+    ex_create("label", "COMBO", EX_CHILD, 10, 13, 56, 16, g_e_fin, 6, 0);
+    g_e_cb = ex_create("combo", "", EX_CHILD, 70, 10, 180, 22, g_e_fin, 7, 0);
+    ex_create("label", "ACCANTO", EX_CHILD, 260, 13, 80, 16, g_e_fin, 8, 0);
+    /* a text box under the drop-down: its I-beam must not show through
+     * the open list's scroll bar (14/12, the user on the .253) */
+    ex_create("textbox", "", EX_CHILD, 70, 150, 250, 22, g_e_fin, 9, 0);
+    if (!g_e_cb) { a_riga("ELENCO fine (niente combo)"); return 1; }
+    for (i = 0; i < 300; i++) {
+        if (i == 250)      snprintf(t, sizeof(t), "Roma (RM)");
+        else if (i == 251) snprintf(t, sizeof(t), "Romano (BG)");
+        else if (i == 299) snprintf(t, sizeof(t), "Ultima voce, settanta lettere: %s",
+                                    "abcdefghijklmnopqrstuvwxyz0123456789ab");
+        else               snprintf(t, sizeof(t), "Voce %03u con un nome molto lungo che non sta", i);
+        ex_item_add(g_e_cb, t);
+    }
+    ex_item_select(g_e_cb, 0);
+    ex_set_focus(g_e_cb);
+    ex_default_proc(g_e_fin, EXM_PAINT, 0, 0);
+    a_riga("ELENCO pronto");
+    ex_set_timer(g_e_fin, (unsigned int)tieni_ms);
+    while (ex_get_message(&msg)) ex_dispatch(&msg);
+    return 0;
+}
+
 /* --- -b: resizing by the sides (voce 142) ----------------------------------- */
 static ExWindow g_b_a, g_b_b, g_b_fig, g_b_gr;
 static int      g_b_w = 300, g_b_h = 180;
@@ -1183,7 +1258,7 @@ int main(int argc, char **argv)
     if (argc > 1 && (strcmp(argv[1], "-c") == 0 || strcmp(argv[1], "-t") == 0 ||
                      strcmp(argv[1], "-s") == 0 || strcmp(argv[1], "-g") == 0 ||
                      strcmp(argv[1], "-d") == 0 || strcmp(argv[1], "-a") == 0 ||
-                     strcmp(argv[1], "-b") == 0)) {
+                     strcmp(argv[1], "-b") == 0 || strcmp(argv[1], "-e") == 0)) {
         unsigned int w0 = 0, h0 = 0;
         int          ms = (argc > 2 && atoi(argv[2]) > 0) ? atoi(argv[2]) * 1000 : 5000;
 
@@ -1196,6 +1271,7 @@ int main(int argc, char **argv)
         if (argv[1][1] == 'g') return griglia_prova(ms);
         if (argv[1][1] == 'a') return albero_prova(ms);
         if (argv[1][1] == 'b') return bordi_prova(ms);
+        if (argv[1][1] == 'e') return elenco_prova(ms);
         if (argv[1][1] == 'd') return db_prova(ms, argc > 3 ? argv[3] : "127.0.0.1");
         return argv[1][1] == 'c' ? controlli(ms) : tasti(ms);
     }

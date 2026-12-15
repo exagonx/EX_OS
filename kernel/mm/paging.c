@@ -2649,6 +2649,7 @@ void page_fault_handler(InterruptFrame *frame)
                      (fault_addr >= mappa->vma[i].vstart &&
                       fault_addr <  mappa->vma[i].vend) ? "   <-- QUI" : "");
             }
+            zone_racconta(p, (uint32_t)fault_addr);  /* the .so live here (15/12/2026) */
 
             /* ! WHO CALLED (kernel 0.282, Apache's crash at -k stop): the
              * words on the user stack that point into the program's

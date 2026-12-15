@@ -658,3 +658,12 @@ __pycache__/
 /gtk4/
 /openjdk/
 /glade/
+# report tecnico locale di analisi del kernel (escluso da GitHub)
+/hydrogen.txt
+/hydrogen_libc.txt
+
+# ! 32/ E 64/ NELLA RADICE: avanzi di una prova lanciata coi bit al posto
+# della cartella (prova-pacchetto.sh 32, 15/12/2026: un disco da 6 GB e un
+# netinst intero ciascuna). Lo script ora rifiuta le cartelle relative.
+/32/
+/64/

@@ -52,7 +52,7 @@
 
 /* +0.001 a ogni modifica, aggiunta o prova: `exide -version` la stampa.
  * Vedi EX_VERSIONE in libc.h; la stessa stringa la mostra «Informazioni su». */
-#define VERSIONE_APP "0.031"
+#define VERSIONE_APP "0.032"   /* 0.032: line numbers and "Riga N, Col M" in both editors (voce 176) */
 EX_VERSIONE("exide", VERSIONE_APP);
 
 /* -----------------------------------------------------------------------------
@@ -3263,7 +3263,33 @@ static int handler_assicura(const Ctrl *c)
  * chiuso l'editor di un progetto suo e' una domanda a cui si risponde sempre
  * si': una domanda che ha una sola risposta e' una domanda da non fare.
  * ============================================================================= */
-static ExWindow g_ed, g_ed_cod, g_ed_funz, g_ed_tab, g_ed_stato;
+static ExWindow g_ed, g_ed_cod, g_ed_funz, g_ed_tab, g_ed_stato, g_ed_pos;
+
+/* =============================================================================
+ * (voce 176, the user: "non ci sono i numeri di riga e le colonne nel editor
+ * del codice di ex-ide") WHERE THE CARET IS: the area draws its line numbers
+ * itself (ex_textarea_set_line_numbers); line and column go in a label at
+ * the right of the status line. The caret moves inside the toolkit, which
+ * tells nobody, so a timer looks every 200 ms and repaints only on a change.
+ * The column is the screen's (a tab counts to its stop), from 1 as the line.
+ * ============================================================================= */
+#define POS_W 150       /* "Riga 12345, Col 1234" */
+
+static int posizione_aggiorna(ExWindow area, ExWindow etichetta)
+{
+    unsigned int r = 0, c = 0, col;
+    char         t[48];
+    const char  *ora;
+
+    if (!area || !etichetta) return 0;
+    ex_textarea_get_cursor(area, &r, &c);
+    col = ex_textarea_get_column(area, 0);
+    snprintf(t, sizeof(t), "Riga %u, Col %u", r, col + 1);   /* the line counts from 1 already */
+    ora = ex_get_text(etichetta);
+    if (ora && strcmp(ora, t) == 0) return 0;
+    ex_set_text(etichetta, t);
+    return 1;
+}
 static int        g_ed_file = 0;        /* quale linguetta */
 
 static const char *const g_ed_nomi[3] = {
@@ -3501,6 +3527,9 @@ static long proc_ed(ExWindow f, unsigned int msg, unsigned int wp, long lp)
 {
     switch (msg) {
 
+    case EXM_TIMER:
+        return posizione_aggiorna(g_ed_cod, g_ed_pos) ? 0 : EX_NO_REDRAW;
+
     /* Resized: the code takes the room, the function list keeps its width. */
     case EXM_SIZE: {
         int w = EX_X(lp), h = EX_Y(lp);
@@ -3511,7 +3540,8 @@ static long proc_ed(ExWindow f, unsigned int msg, unsigned int wp, long lp)
         ex_resize(g_ed_funz, 200, h - 100);
         ex_resize(g_ed_cod, w - 214, h - 100);
         ex_move(g_ed_stato, 6, h - 44);
-        ex_resize(g_ed_stato, w - 20, 16);
+        ex_resize(g_ed_stato, w - 20 - POS_W, 16);
+        ex_move(g_ed_pos, w - 8 - POS_W, h - 44);
         ex_default_proc(f, EXM_PAINT, 0, 0);
         return EX_NO_REDRAW;
     }
@@ -3658,10 +3688,14 @@ static void editor_apri(int quale, int riga, int dentro)
                         g_ed, ID_ED_FUNZ, 0);
     g_ed_cod  = ex_create("codearea", "", EX_CHILD, 208, 50, w - 214, h - 100,
                         g_ed, ID_ED_CODICE, 0);
-    g_ed_stato = ex_create("label", "", EX_CHILD, 6, h - 44, w - 20, 16,
+    g_ed_stato = ex_create("label", "", EX_CHILD, 6, h - 44, w - 20 - POS_W, 16,
+                         g_ed, 0, 0);
+    g_ed_pos = ex_create("label", "", EX_CHILD, w - 8 - POS_W, h - 44, POS_W, 16,
                          g_ed, 0, 0);
 
     ex_textarea_set_highlighter(g_ed_cod, ex_highlight_c, 0);
+    ex_textarea_set_line_numbers(g_ed_cod, 1);
+    ex_set_timer(g_ed, 200);
 
     /* ! UN EDITOR VUOTO NON DICE NIENTE A NESSUNO. Se il file non c'e' — e non
      * c'e' quando il progetto non si e' potuto scrivere — si chiude e si dice
@@ -5347,7 +5381,7 @@ static void progetto_scheda_apri(void)
  * libera (vedi il perche' in exwin.c) — e se non si azzera il coloritore un
  * file .txt aperto dopo un .c si vede colorato come se fosse C.
  * ============================================================================= */
-static ExWindow g_fe_f, g_fe_cod, g_fe_stato, g_fe_tab;
+static ExWindow g_fe_f, g_fe_cod, g_fe_stato, g_fe_tab, g_fe_pos;
 static ExWindow g_fe_btn[5];      /* Salva, Cerca, Sostituisci, Chiudi, Apri */
 static char       g_fe_nome[64] = "";     /* relativo a <progetto>/src */
 
@@ -5451,6 +5485,8 @@ static void fe_apri_altro(void);
 static long proc_fe(ExWindow f, unsigned int msg, unsigned int wp, long lp)
 {
     switch (msg) {
+    case EXM_TIMER:
+        return posizione_aggiorna(g_fe_cod, g_fe_pos) ? 0 : EX_NO_REDRAW;
     /* Resized: the code takes the room, the buttons stay under it. */
     case EXM_SIZE: {
         static const int bx[5] = { 4, 102, 200, 318, 416 };
@@ -5462,7 +5498,8 @@ static long proc_fe(ExWindow f, unsigned int msg, unsigned int wp, long lp)
         ex_resize(g_fe_cod, w - 8, h - 84);
         for (i = 0; i < 5; i++) ex_move(g_fe_btn[i], bx[i], h - 52);
         ex_move(g_fe_stato, 4, h - 20);
-        ex_resize(g_fe_stato, w - 10, 16);
+        ex_resize(g_fe_stato, w - 10 - POS_W, 16);
+        ex_move(g_fe_pos, w - 6 - POS_W, h - 20);
         ex_default_proc(f, EXM_PAINT, 0, 0);
         return EX_NO_REDRAW;
     }
@@ -5616,7 +5653,10 @@ static void file_editor_apri(const char *nome)
                           g_fe_f, ID_FE_SOSTIT, 0);
     g_fe_btn[3] = ex_create("button", "Chiudi", EX_CHILD, 318, 408, 90, 26, g_fe_f, ID_FE_CHIUDI, 0);
     g_fe_btn[4] = ex_create("button", "Apri...", EX_CHILD, 416, 408, 90, 26, g_fe_f, ID_FE_APRI, 0);
-    g_fe_stato = ex_create("label", "", EX_CHILD, 4, 440, 630, 16, g_fe_f, 0, 0);
+    g_fe_stato = ex_create("label", "", EX_CHILD, 4, 440, 630 - POS_W, 16, g_fe_f, 0, 0);
+    g_fe_pos = ex_create("label", "", EX_CHILD, 634 - POS_W, 440, POS_W, 16, g_fe_f, 0, 0);
+    ex_textarea_set_line_numbers(g_fe_cod, 1);
+    ex_set_timer(g_fe_f, 200);
 
     fe_scheda(nome);
     fe_carica(nome);

@@ -25,7 +25,9 @@ while True:
     if not r or r in (b"\r\n", b"\n"):
         break
 parti = riga.split()
-perc = parti[1].split("?")[0] if len(parti) > 1 else "/"
+# netupdate percent-encodes names (#, %, +, @...) as a real server expects
+from urllib.parse import unquote
+perc = unquote(parti[1].split("?")[0] if len(parti) > 1 else "/")
 f = os.path.normpath(os.path.join(radice, perc.lstrip("/")))
 with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "httpino.log"), "a") as lg:
     lg.write(perc + "\n")

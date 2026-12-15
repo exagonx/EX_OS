@@ -117,6 +117,12 @@ cmp -n "$(stat -c %s "$D/rdboot.lz4")" "$D/rdboot.lz4" "$D/rdboot-scritto.lz4" |
     { echo "rdboot.lz4 non scritto nei suoi blocchi" >&2; exit 1; }
 echo "  login nuovo nel rdboot del disco (stessi blocchi)"
 metti "$B/exwin/bin/accesso" /exwin/bin/accesso 0100755
+# ! accesso is on /lib/ld-exos.so, and the build's accesso wants the build's
+# libc: since D44 (9 December) it calls __exos_waitpid_u, and on the older
+# installed disk "accesso: __exos_waitpid_u: undefined symbol" left only the
+# text login (found 14 December). The libc keeps the old names: the disk's
+# other programs run on it as before.
+metti "$B/lib/ld-exos.so" /lib/ld-exos.so 0100755
 cat > "$D/ambiente.cfg" <<'FINE'
 # voce 170, tools/prova_ambiente.sh
 PROVA_SISTEMA=uno

@@ -246,9 +246,12 @@ void ui_flush(void)
     if (g_sporco_tutto || g_titolo_sporco || g_utenti_sporchi) { disegna(); return; }
     if (g_sporco) {
         scorri_limiti();
+        /* (14/12) ex_redraw does no scroll bar (it answers 0): the thumb
+         * stayed where it was while lines came; the controls into the
+         * buffer, then the text over them, the bar sent with the text */
+        ex_draw_children(g_f);
         disegna_testo();
-        ex_redraw(g_scorri);
-        ex_update_rect(g_f, g_vx - 1, g_vy - 1, g_vw + 2, g_vh + 2);
+        ex_update_rect(g_f, g_vx - 1, g_vy - 1, g_vw + 2 + SB_W, g_vh + 2);
         g_sporco = 0;
     }
 }

@@ -14,6 +14,9 @@
  *     chmod 755 file [file...]      cambia i permessi
  *     chown mario file [file...]    cambia il proprietario (solo root)
  *     chown 1000 file              ... anche per numero
+ *     chown mario:mario file       proprietario e gruppo
+ *     chown mario: file            mario e il suo gruppo
+ *     chown :mario file            solo il gruppo
  *
  * ! UN BINARIO CON DUE NOMI, come id/whoami: guarda argv[0]. Le due funzioni
  * condividono la lettura di /boot/utenti e il ciclo sui file; separarle
@@ -28,39 +31,46 @@
  * ============================================================================= */
 
 #include "libc.h"
+#include <pwd.h>
+#include <grp.h>
 
 /* +0.001 a ogni modifica: `chmod -version` la stampa. Vedi EX_VERSIONE in libc.h. */
-EX_VERSIONE("chmod", "0.001");
+EX_VERSIONE("chmod", "0.002");   /* 0.002: chown utente:gruppo, utente:, :gruppo (14/12/2026); il gruppo non diventa piu' l'uid */
 
-/* Legge /boot/utenti — nome:uid:gid, il file PUBBLICO — e traduce un nome in
- * un numero. Rende -1 se il nome non c'e'. */
-static int uid_di_nome(const char *nome)
+/* A name or a number: 1 and *out when found. Names through the libc, which
+ * reads /boot/utenti (nome:uid:gid - every user has a group of the same
+ * name); a number is taken as it is (a volume just mounted may carry uids
+ * no file here knows). */
+static int tutto_cifre(const char *s)
 {
-    static char testo[4096];
-    int fd, n, i = 0;
+    if (!*s) return 0;
+    for (; *s; s++) if (*s < '0' || *s > '9') return 0;
+    return 1;
+}
 
-    fd = open("/boot/utenti", O_RDONLY, 0);
-    if (fd < 0) return -1;
-    n = (int)read(fd, testo, sizeof(testo) - 1);
-    close(fd);
-    if (n < 0) n = 0;
-    testo[n] = '\0';
+static int utente_di(const char *nome, unsigned int *uid, unsigned int *gid)
+{
+    struct passwd *pw = getpwnam(nome);
 
-    while (i < n) {
-        int p = i, due = -1;
+    if (pw) { *uid = (unsigned int)pw->pw_uid; if (gid) *gid = (unsigned int)pw->pw_gid; return 1; }
+    if (!tutto_cifre(nome)) return 0;
+    *uid = (unsigned int)atoi(nome);
+    if (gid) {
+        struct passwd *q = getpwuid((uid_t)*uid);
 
-        while (i < n && testo[i] != '\n') {
-            if (testo[i] == ':' && due < 0) due = i;
-            i++;
-        }
-        if (i < n) i++;
-        if (due < 0) continue;
-
-        testo[due] = '\0';
-        if (strcmp(testo + p, nome) == 0) return atoi(testo + due + 1);
-        testo[due] = ':';
+        *gid = q ? (unsigned int)q->pw_gid : *uid;
     }
-    return -1;
+    return 1;
+}
+
+static int gruppo_di(const char *nome, unsigned int *gid)
+{
+    struct group *gr = getgrnam(nome);
+
+    if (gr) { *gid = (unsigned int)gr->gr_gid; return 1; }
+    if (!tutto_cifre(nome)) return 0;
+    *gid = (unsigned int)atoi(nome);
+    return 1;
 }
 
 /* Un numero in base otto. Rende -1 se non lo e'.
@@ -84,7 +94,12 @@ static void uso(const char *chi)
 {
     printf("uso: %s ", chi);
     if (strcmp(chi, "chown") == 0) {
-        printf("<utente|uid> <file> [file...]\n\n");
+        printf("<utente>[:[gruppo]] | :<gruppo> <file> [file...]\n\n");
+        printf("  mario         il proprietario, il gruppo resta\n");
+        printf("  mario:staff   proprietario e gruppo\n");
+        printf("  mario:        mario e il suo gruppo\n");
+        printf("  :staff        solo il gruppo\n");
+        printf("Nomi o numeri (uid, gid).\n\n");
         printf("Cambia il proprietario. SOLO root: se un utente potesse\n");
         printf("regalare i propri file potrebbe anche prendersi quelli\n");
         printf("che trova.\n");
@@ -103,7 +118,8 @@ static void uso(const char *chi)
 int main(int argc, char **argv)
 {
     const char *chi = argv[0] ? argv[0] : "chmod";
-    int  e_chown, i, errori = 0, valore;
+    int  e_chown, i, errori = 0, valore = 0;
+    unsigned int uid = 0xFFFFFFFFu, gid = 0xFFFFFFFFu;   /* ~0: unchanged */
 
     {
         const char *s;
@@ -114,21 +130,24 @@ int main(int argc, char **argv)
     if (argc < 3) { uso(chi); return 1; }
 
     if (e_chown) {
-        /* Prima si prova come nome, poi come numero: un utente che si chiama
-         * «1000» e' improbabile, ma un uid battuto a mano e' normale quando il
-         * file degli utenti non c'e' — su un volume appena montato. */
-        valore = uid_di_nome(argv[1]);
-        if (valore < 0) {
-            const char *s = argv[1];
-            int tutto_cifre = (*s != '\0');
+        /* (14/12/2026, on the .253: "chown graziano:graziano" answered
+         * "utente sconosciuto" - the whole text was taken as a user's name;
+         * and a bare user set the group to the uid's number) */
+        char  spec[256], *due;
 
-            for (; *s; s++) if (*s < '0' || *s > '9') tutto_cifre = 0;
-            if (!tutto_cifre) {
-                printf("chown: utente sconosciuto: %s\n", argv[1]);
-                return 1;
-            }
-            valore = atoi(argv[1]);
+        strncpy(spec, argv[1], sizeof(spec) - 1);
+        spec[sizeof(spec) - 1] = 0;
+        due = strchr(spec, ':');
+        if (due) *due++ = 0;
+        if (spec[0] && !utente_di(spec, &uid, (due && !*due) ? &gid : 0)) {
+            printf("chown: utente sconosciuto: %s\n", spec);
+            return 1;
         }
+        if (due && *due && !gruppo_di(due, &gid)) {
+            printf("chown: gruppo sconosciuto: %s\n", due);
+            return 1;
+        }
+        if (!spec[0] && !(due && *due)) { uso(chi); return 1; }
     } else {
         valore = ottale(argv[1]);
         if (valore < 0) {
@@ -139,8 +158,21 @@ int main(int argc, char **argv)
     }
 
     for (i = 2; i < argc; i++) {
-        int r = e_chown ? chown(argv[i], (unsigned int)valore, (unsigned int)valore)
-                        : chmod(argv[i], (unsigned int)valore);
+        int r;
+
+        if (e_chown) {
+            /* what is not given stays: the kernel's chown by path takes no
+             * -1, so the file's own values are read first */
+            unsigned int u = uid, g = gid;
+            struct stat  st;
+
+            if ((u == 0xFFFFFFFFu || g == 0xFFFFFFFFu) && stat(argv[i], &st) == 0) {
+                if (u == 0xFFFFFFFFu) u = (unsigned int)st.st_uid;
+                if (g == 0xFFFFFFFFu) g = (unsigned int)st.st_gid;
+            }
+            r = (u == 0xFFFFFFFFu || g == 0xFFFFFFFFu) ? (errno = ENOENT, -1) : chown(argv[i], u, g);
+        } else
+            r = chmod(argv[i], (unsigned int)valore);
 
         if (r != 0) {
             /* ! IL MOTIVO SI DICE PER ESTESO. «operazione non riuscita» su un

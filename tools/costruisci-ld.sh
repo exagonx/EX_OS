@@ -70,4 +70,16 @@ gcc $m -shared -nostdlib -Wl,-soname,libresolv.so.2 -Wl,--no-as-needed -Wl,--has
 readelf -dW "$D/libresolv.so.2" | grep -q 'NEEDED.*ld-exos.so' ||
     { echo "[NO] libresolv.so.2 a $bit bit non nomina ld-exos.so" >&2; exit 1; }
 printf '/* -lresolv: the resolver is in the shared libc */\nGROUP ( ld-exos.so )\n' > "$D/libresolv.so"
+# ! /lib/libgpm.so.2 (voce 173, 14 December 2026): the client side of gpm
+# (lib/libgpm.c, gpm 1.20.7's interface; the server is bin/gpm). FreeBASIC's
+# GETMOUSE opens it with dlopen; libgpm.so is for the linker (-lgpm).
+gcc $CF -fPIC -Ilib/include -c lib/libgpm.c -o "$T/libgpm.o" 2> "$T/gpm.log" &&
+gcc $m -shared -nostdlib -Wl,-soname,libgpm.so.2 -Wl,--no-as-needed -Wl,--hash-style=both \
+    -Wl,-z,noexecstack -Wl,-z,defs "$T/libgpm.o" "$T/ld-exos.so" -o "$D/libgpm.so.2" ||
+    { cat "$T/gpm.log" >&2; echo "[NO] libgpm.so.2 a $bit bit" >&2; exit 1; }
+for s in Gpm_Open Gpm_Close Gpm_GetEvent gpm_fd; do
+    nm -D --defined-only "$D/libgpm.so.2" | grep -qw "$s" ||
+        { echo "[NO] libgpm.so.2 a $bit bit non offre $s" >&2; exit 1; }
+done
+printf '/* -lgpm: the console mouse, /lib/libgpm.so.2 */\nGROUP ( libgpm.so.2 )\n' > "$D/libgpm.so"
 echo "[OK] ld-exos.so a $bit bit: $(wc -c < "$D/ld-exos.so") byte, in $D"

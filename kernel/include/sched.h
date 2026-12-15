@@ -400,6 +400,10 @@ typedef enum {
      * the handle of kernel/ipc/eventfd.c, counted per descriptor like
      * FD_INOTIFY. */
     FD_EVENTFD  = 16,
+    /* ! /dev/tty ON A CONSOLE (0.389, voce 173: FreeBASIC's unix layer
+     * opens it at every start): the process's console both ways - read as
+     * FD_STDIN, written as FD_STDOUT. On a pty /dev/tty is FD_PTY_S. */
+    FD_TTY      = 17,
 } FDType;
 
 typedef struct {
@@ -946,6 +950,7 @@ typedef struct Process {
     struct SeccompTrap   *sc_trap;
     uint8_t         sc_modo;
     uint8_t         sc_nnp;
+    uint8_t         sc_rete;                /* PRESA_RETE_*: socket families a filter let through */
     uint8_t         traccia;                /* SYS_TRACCIA (0.382): 1 = the failed syscalls
                                              * on the serial line, 2 = all; children and
                                              * threads born later inherit it */
@@ -979,6 +984,11 @@ typedef struct Process {
      * and `out` in ring 3, no system call (SYS_IOPORT_DIRETTO, 0.324; see
      * gdt.h). Off again at every exec (elf_load). */
     uint32_t        io_diretto;
+    /* 1 = the windows come from ioperm/iopl (SYS_IOPERM 310, 0.389): root's
+     * ports as Linux, claimed from nobody, kept across exec and copied to
+     * fork's child and new threads (ioport_eredita); a driver's claimed
+     * windows never are. */
+    uint32_t        io_ioperm;
 
     /* --- E' un driver? Il varco verso l'hardware, in un campo solo ---
      *
@@ -1107,6 +1117,7 @@ typedef struct Process {
 
 /* The TSS I/O bitmap of this processor for p (syscall_impl.c, 0.324). */
 void ioport_mappa_per(const Process *p);
+void ioport_eredita(Process *figlio, const Process *padre);   /* 0.389, ioperm */
 
 /* Processor affinity and reservations (0.319, voce 92): sched.c. */
 void     sched_aff_eredita(Process *figlio, const Process *da, int intera);

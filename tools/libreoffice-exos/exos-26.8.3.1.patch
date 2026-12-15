@@ -161,20 +161,6 @@ index 2808e0113..380a3f85b 100644
  $(eval $(call gb_Executable_add_libs,oosplash,\
      -lX11 \
  ))
-diff --git a/external/boost/UnpackedTarball_boost.mk b/external/boost/UnpackedTarball_boost.mk
-index aa080dcd2..65047527e 100644
---- a/external/boost/UnpackedTarball_boost.mk
-+++ b/external/boost/UnpackedTarball_boost.mk
-@@ -38,6 +38,9 @@ boost_patches += 0001-Allow-fallthrough-of-Android-to-128-bit-float.patch.1
- 
- boost_patches += unreachable_code.patch.1
- 
-+# EX-OS: a POSIX system boost does not know, its generic unix branch
-+boost_patches += exos.patch.0
-+
- $(eval $(call gb_UnpackedTarball_UnpackedTarball,boost))
- 
- $(eval $(call gb_UnpackedTarball_set_tarball,boost,$(BOOST_TARBALL)))
 diff --git a/external/box2d/UnpackedTarball_box2d.mk b/external/box2d/UnpackedTarball_box2d.mk
 index fa23b5b97..5a523b568 100644
 --- a/external/box2d/UnpackedTarball_box2d.mk
@@ -801,22 +787,6 @@ index c87ecf451..c8d027bc9 100644
  }
 +
 +#endif // QT_CONFIG(opengl)
-diff --git a/external/boost/exos.patch.0 b/external/boost/exos.patch.0
-new file mode 100644
-index 000000000..395503eeb
---- /dev/null
-+++ b/external/boost/exos.patch.0
-@@ -0,0 +1,10 @@
-+--- boost/config/detail/select_platform_config.hpp
-++++ boost/config/detail/select_platform_config.hpp
-+@@ -97,6 +97,7 @@
-+ 
-+ #  if defined(unix) \
-+       || defined(__unix) \
-++      || defined(__exos__) \
-+       || defined(_XOPEN_SOURCE) \
-+       || defined(_POSIX_SOURCE)
-+ 
 diff --git a/external/box2d/nosse2.patch b/external/box2d/nosse2.patch
 new file mode 100644
 index 000000000..8a4e721fe

@@ -39,4 +39,21 @@ if [ -n "$GIRDIR" ] && [ -d "$GIRDIR" ]; then
     export XDG_DATA_DIRS="${GIRDIR%/gir-1.0}" XDG_DATA_HOME="${GIRDIR%/gir-1.0}/nessuno-host"
     set -- --add-include-path="$GIRDIR" "$@"
 fi
+# ! A CROSS ld WITHOUT A SYSROOT IGNORES -rpath WHEN IT LOOKS FOR THE
+# LIBRARIES OF A LIBRARY (binutils' genscripts.sh: USE_LIBPATH only native or
+# with a sysroot; a cross ld for Linux does the same). The dumper of GimpUi
+# links -lgimpui-3.0, whose DT_NEEDED libgimpbase & co sit in build folders:
+# 266 undefined references (15 December 2026). Every library folder the
+# scanner is given becomes an -rpath-link too, which the scanner passes to
+# its link through LDFLAGS. EX-OS's own ld is native and searches them anyway.
+for a in "$@"; do
+    case "$a" in
+        --library-path=*) d=${a#--library-path=} ;;
+        -L?*) d=${a#-L} ;;
+        *) continue ;;
+    esac
+    case "$d" in /*) ;; *) d="$PWD/$d" ;; esac
+    LDFLAGS="${LDFLAGS:+$LDFLAGS }-Wl,-rpath-link,$d"
+done
+[ -n "${LDFLAGS:-}" ] && export LDFLAGS
 exec "$GIH/bin/g-ir-scanner" --use-binary-wrapper="$QUI/esegui" --use-ldd-wrapper="$QUI/ldd" "$@"

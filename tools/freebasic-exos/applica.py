@@ -6,7 +6,7 @@
 # Copyright (C) 2026 Graziano Falcone <exagonx@hotmail.com>
 # SPDX-License-Identifier: GPL-2.0-or-later
 # =============================================================================
-"""Mette (o toglie) il bersaglio EX-OS in un albero dei sorgenti di FreeBASIC.
+"""Mette (o toglie) il bersaglio EX-OS nella runtime di un albero di FreeBASIC.
 
     python3 tools/freebasic-exos/applica.py <albero-fb> [--togli]
 
@@ -14,27 +14,27 @@
 qualcuno tocca una riga vicina alle nostre. Qui si sostituiscono stringhe
 ESATTE: sopravvive a tutto cio' che non tocca proprio quelle righe, e
 quando invece le tocca LO DICE, invece di applicarsi a meta'. E' anche
-idempotente — rilanciarlo non fa danni.
+idempotente: rilanciarlo non fa danni.
 
-Che cosa cambia, e perche' cosi' poco:
+! DAL 14 DICEMBRE 2026 (voce 173) EX-OS PRENDE GLI STRATI DI LINUX,
+src/rtlib/unix/ e src/rtlib/linux/, come un Linux qualunque. Ad agosto
+EX-OS non aveva termios, segnali, thread ne' offset a 64 bit, e la runtime
+aveva uno strato suo (src/rtlib/exos/, modellato su dos/) con 4 funzioni di
+console: libfb.a chiamava 38 funzioni di piattaforma che nessuno definiva
+(INKEY, GETKEY, MULTIKEY, LOCATE, COLOR, CLS, TIMER, SLEEP, SETDATE...), e
+ogni programma che ne usava una non si collegava ("undefined reference to
+fb_ConsoleKeyHit"). Oggi il sistema ha cio' che quegli strati chiedono
+(/dev/tty, termios, i KD*/VT* della console Linux, ioperm, settimeofday,
+pthread): e' il sistema che si adatta alla runtime, non il contrario.
 
-  src/rtlib/fb_config.h        riconosce __exos__ -> HOST_EXOS
-  src/rtlib/fb.h               include exos/fb_exos.h
-  src/rtlib/fb_private_thread.h  struct _FBTHREAD anche senza thread
-  src/rtlib/exos/              NUOVA: lo strato di sistema, tutto nostro
+Che cosa cambia:
 
-! NON si definisce HOST_UNIX. Quella macro tira dentro termios, i
-segnali, i thread e _FILE_OFFSET_BITS=64, e di quei quattro EX-OS non ha
-niente. Lo strato in exos/ e' modellato su dos/, che e' l'unico scritto
-per un sistema a un flusso solo.
+  src/rtlib/fb_config.h   __exos__ -> HOST_EXOS, HOST_LINUX, HOST_UNIX
+  src/rtlib/unix/hinit.c  TERM=vga (la console di EX-OS) e' una console
+                          come "linux", se la console risponde a KDGKBMODE
 
-Licenze: i file modificati appartengono a FreeBASIC — il compilatore e'
-GPL v2, la runtime (src/rtlib/) e' LGPL v2.1 con eccezione di
-collegamento. I file NUOVI sotto src/rtlib/exos/ sono nostri e sono
-LGPL v2.1 o successiva, cioe' la stessa licenza della runtime in cui
-entrano: una runtime con dentro un pezzo GPL costringerebbe alla GPL ogni
-programma compilato con fbc, che e' esattamente cio' che l'eccezione di
-collegamento esiste per evitare.
+Licenze: i file modificati appartengono a FreeBASIC: la runtime
+(src/rtlib/) e' LGPL v2.1 con eccezione di collegamento.
 """
 
 import os
@@ -51,36 +51,38 @@ MODIFICHE = [
 	#define HOST_LINUX
 	#define HOST_UNIX""",
         """#elif defined __exos__
-	/* EX-OS. ! NON si definisce HOST_UNIX: quella macro tira dentro
-	   termios, i segnali, i thread e _FILE_OFFSET_BITS=64, e qui non
-	   c'e' nessuno dei quattro. Lo strato di sistema sta in
-	   src/rtlib/exos/ ed e' modellato su dos/. */
+	/* EX-OS (voce 173, 14/12/2026): the Linux layers, unix/ and linux/;
+	   the system answers what they ask. HOST_EXOS for the few lines
+	   that are EX-OS's own. */
 	#define HOST_EXOS
+	#define HOST_LINUX
+	#define HOST_UNIX
 #elif defined __linux__
 	#define HOST_LINUX
 	#define HOST_UNIX""",
     ),
     (
-        "src/rtlib/fb.h",
-        """#if defined HOST_DOS
-	#include "dos/fb_dos.h\"""",
-        """#if defined HOST_EXOS
-	#include "exos/fb_exos.h"
-#elif defined HOST_DOS
-	#include "dos/fb_dos.h\"""",
+        "src/rtlib/unix/hinit.c",
+        """	if ((!strcmp(term, "console")) || (!strncmp(term, "linux", 5)))
+		__fb_con.inited = INIT_CONSOLE;""",
+        """	if ((!strcmp(term, "console")) || (!strncmp(term, "linux", 5)))
+		__fb_con.inited = INIT_CONSOLE;
+#ifdef HOST_EXOS
+	/* EX-OS's console is TERM=vga, and it answers the Linux console's
+	   KD* ioctls; a pty inheriting TERM=vga does not, so ask it. */
+	else if (!strcmp(term, "vga") && ioctl(STDIN_FILENO, KDGKBMODE, &i) == 0)
+		__fb_con.inited = INIT_CONSOLE;
+#endif""",
     ),
     (
-        "src/rtlib/fb_private_thread.h",
-        """struct _FBTHREAD {
-#if defined HOST_DOS && defined ENABLE_MT""",
-        """struct _FBTHREAD {
-/* EX-OS: un flusso di esecuzione solo. ! La struttura deve comunque
-   ESISTERE — il codice comune la nomina — ma un suo puntatore non sara'
-   mai valido: qui i thread non si creano. */
-#if defined HOST_EXOS
-	int id;
-	void *opaque;
-#elif defined HOST_DOS && defined ENABLE_MT""",
+        "src/rtlib/unix/hinit.c",
+        """#include <sys/ioctl.h>
+#include <fcntl.h>""",
+        """#include <sys/ioctl.h>
+#include <fcntl.h>
+#ifdef HOST_EXOS
+#include <linux/kd.h>
+#endif""",
     ),
 ]
 
@@ -108,76 +110,19 @@ def applica(albero):
         print("  + %s" % rel)
         fatti += 1
 
-    # Lo strato di sistema: file nuovi, si copiano interi.
-    dest = os.path.join(albero, "src/rtlib/exos")
-    os.makedirs(dest, exist_ok=True)
+    # ! lo strato di agosto, se l'albero lo ha ancora: con HOST_LINUX le sue
+    # funzioni sarebbero doppie di quelle di unix/
+    vecchio_strato = os.path.join(albero, "src/rtlib/exos")
+    if os.path.isdir(vecchio_strato):
+        shutil.rmtree(vecchio_strato)
+        print("  - src/rtlib/exos/ (lo strato di agosto: ora unix/ e linux/)")
 
-    # =========================================================================
-    # ! NESSUN NOME PUO' COLLIDERE CON IL LIVELLO COMUNE, e il controllo sta
-    # qui perche' senza di lui il difetto e' INVISIBILE.
-    #
-    # Il makefile di FreeBASIC appiattisce gli oggetti in una directory sola:
-    #
-    #     LIBFB_C := $(sort $(foreach i,$(RTLIB_DIRS), %.c -> obj/%.o))
-    #     VPATH   = $(RTLIB_DIRS)          # src/rtlib  src/rtlib/exos  ...
-    #
-    # Due sorgenti con lo STESSO nome in due directory diverse danno lo stesso
-    # oggetto; `$(sort)` li fonde in uno solo, e VPATH cerca in ordine —
-    # trovando prima `src/rtlib/`. Il nostro file non viene compilato MAI, e
-    # nessuno lo dice: libfb.a esce semplicemente senza i suoi simboli.
-    #
-    # E' successo l'11 agosto 2026 con `exos/sys_exec.c`, gemello di
-    # `src/rtlib/sys_exec.c`. Il link di fbc si e' fermato su
-    #
-    #     libfb.a(sys_exec.o): undefined reference to `fb_ExecEx'
-    #
-    # cioe' accusando il file comune, che era innocente. La correzione e'
-    # stata dividere in sys_execex.c + sys_hshell.c, che e' come si chiamano
-    # in unix/, dos/, win32/ e xbox/ — la convenzione c'era gia'.
-    #
-    # ! E NON SI VEDE COSTRUENDO IN CROCE: prepara-fb.sh compila `exos/*.c`
-    # a mano dando agli oggetti il prefisso `exos_`, quindi li' lo scontro non
-    # esiste. La libfb.a del CD era completa e quella del makefile no — due
-    # strade per lo stesso risultato, e una sola sbagliata. Un controllo che
-    # gira solo su una delle due non avrebbe trovato niente.
-    # =========================================================================
-    comuni = set()
-    for d in ("src/rtlib", "src/rtlib/x86"):
-        p = os.path.join(albero, d)
-        if os.path.isdir(p):
-            comuni.update(n for n in os.listdir(p) if n.endswith(".c"))
-
-    scontri = [f for f in sorted(os.listdir(os.path.join(QUI, "exos")))
-               if f.endswith(".c") and f in comuni]
-    if scontri:
-        print("  ! nomi che collidono con il livello comune: %s"
-              % ", ".join(scontri), file=sys.stderr)
-        print("    Il makefile compilerebbe quello comune e non il nostro, in",
-              file=sys.stderr)
-        print("    silenzio. Rinominare come fanno unix/ e win32/ (per esempio",
-              file=sys.stderr)
-        print("    sys_exec.c -> sys_execex.c + sys_hshell.c).", file=sys.stderr)
-        sys.exit(1)
-
-    # ! SI TOGLIE CIO' CHE NON E' PIU' NOSTRO. Senza, un file rinominato
-    # lascerebbe in giro la versione vecchia — e con lo stesso scontro di nomi
-    # di prima, che e' esattamente il difetto che si sta chiudendo.
-    nostri = set(os.listdir(os.path.join(QUI, "exos")))
-    for f in os.listdir(dest):
-        if f not in nostri:
-            os.remove(os.path.join(dest, f))
-            print("  - src/rtlib/exos/%s (non e' piu' nostro)" % f)
-
-    for f in sorted(nostri):
-        shutil.copy2(os.path.join(QUI, "exos", f), os.path.join(dest, f))
-    print("  + src/rtlib/exos/ (%d file)" % len(os.listdir(dest)))
-
-    print("\nApplicazione: %d file modificati, %d gia' a posto." % (fatti, posto))
+    print("\nApplicazione: %d modifiche, %d gia' a posto." % (fatti, posto))
 
 
 def togli(albero):
     tolti = 0
-    for rel, vecchio, nuovo in MODIFICHE:
+    for rel, vecchio, nuovo in reversed(MODIFICHE):
         p = os.path.join(albero, rel)
         testo = open(p, encoding="utf-8").read()
         if nuovo not in testo:
@@ -186,12 +131,7 @@ def togli(albero):
         print("  - %s" % rel)
         tolti += 1
 
-    dest = os.path.join(albero, "src/rtlib/exos")
-    if os.path.isdir(dest):
-        shutil.rmtree(dest)
-        print("  - src/rtlib/exos/")
-
-    print("\nRimozione: %d file riportati com'erano." % tolti)
+    print("\nRimozione: %d modifiche tolte." % tolti)
 
 
 def main():

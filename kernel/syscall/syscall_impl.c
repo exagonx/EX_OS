@@ -539,9 +539,21 @@ int32_t sys_read(InterruptFrame *frame)
      * kernel (drivers/tty/tty.c, inizializzato al PASSO 14 con
      * extern drv_init() -- non e' un modulo dinamico nel driver manager,
      * quindi le sue funzioni sono simboli globali del kernel). */
-    if (FDV(proc, fd).type == FD_STDIN) {
+    if (FDV(proc, fd).type == FD_STDIN || FDV(proc, fd).type == FD_TTY) {
         extern int drv_read(void *buf, size_t n);
         uint32_t fg = sched_console_fg(proc->console);
+
+        /* ! O_NONBLOCK (0.389, voce 173): nothing waiting = EAGAIN, as
+         * Linux - FreeBASIC's INKEY reads so and returned only at a key */
+        if (FDV(proc, fd).flags & O_NONBLOCK) {
+            uint32_t fl = read_eflags();
+            int      c;
+
+            interrupts_disable();
+            c = tty_input_pronto_locked(proc->console);
+            if (fl & 0x200u) interrupts_enable();
+            if (!c) return ERR(EAGAIN);
+        }
 
         /* =================================================================
          * JOB CONTROL: la tastiera e' di chi sta in primo piano.
@@ -609,7 +621,8 @@ int32_t sys_read(InterruptFrame *frame)
         return pty_leggi_master((int)FDV(proc, fd).inode, buf, count);
     if (FDV(proc, fd).type == FD_PTY_S) {
         if ((FDV(proc, fd).flags & 3u) == O_WRONLY) return ERR(EBADF);
-        return pty_leggi_slave((int)FDV(proc, fd).inode, buf, count);
+        return pty_leggi_slave((int)FDV(proc, fd).inode, buf, count,
+                               (FDV(proc, fd).flags & O_NONBLOCK) != 0);
     }
 
     /* file FAT12 */
@@ -852,7 +865,7 @@ int32_t sys_write(InterruptFrame *frame)
      * disegnare nel proprio buffer e si ritrova lo schermo intatto
      * quando l'utente ci torna sopra con Alt+Fn. */
     if (FDV(proc, fd).type == FD_STDOUT ||
-        FDV(proc, fd).type == FD_STDERR) {
+        FDV(proc, fd).type == FD_STDERR || FDV(proc, fd).type == FD_TTY) {
         if (extb_cattura(proc, buf, count)) return (int32_t)count;
         for (i = 0; i < count; i++) {
             vga_putchar_su(proc->console, buf[i]);
@@ -989,6 +1002,28 @@ int32_t sys_open(InterruptFrame *frame)
             FDV(proc, free_fd).type = FD_UNUSED;
             fd_rilasciato(proc, free_fd);
             return ERR(EINVAL);
+        }
+        /* ! /dev/tty (0.389, voce 173): the controlling terminal, by the
+         * rule /proc's tty_nr uses - a pty's slave among fds 0-2, else the
+         * process's console. Every process has one: never ENXIO here. */
+        if (nome_e(abs, "/dev/tty")) {
+            int k;
+
+            for (k = 0; k < 3 && k < FD_N(proc); k++)
+                if (FDV(proc, k).type == FD_PTY_S) break;
+            if (k < 3 && k < FD_N(proc)) {
+                pty_apri_riferimento((int)FDV(proc, k).inode, 0);
+                FDV(proc, free_fd).type = FD_PTY_S;
+                FDV(proc, free_fd).inode = FDV(proc, k).inode;
+            } else {
+                FDV(proc, free_fd).type = FD_TTY;
+                FDV(proc, free_fd).inode = proc->console;
+            }
+            FDV(proc, free_fd).flags       = (uint32_t)flags;
+            FDV(proc, free_fd).offset      = 0;
+            FDV(proc, free_fd).inode2      = 0;
+            FDV(proc, free_fd).driver_data = NULL;
+            return free_fd;
         }
         if (dev_speciale(abs) >= 0) {
             FDV(proc, free_fd).type   = FD_NULL;
@@ -1197,7 +1232,7 @@ static int32_t fd_riferimento(const FileDescriptor *d)
     case FD_UNIX_PRESA: unixn_apri((int)d->inode);             return 0;
     case FD_PTY_M:  pty_apri_riferimento((int)d->inode, 1);    return 0;
     case FD_PTY_S:  pty_apri_riferimento((int)d->inode, 0);    return 0;
-    case FD_NULL: case FD_STDIN: case FD_STDOUT: case FD_STDERR: return 0;
+    case FD_NULL: case FD_STDIN: case FD_STDOUT: case FD_STDERR: case FD_TTY: return 0;
     default:        return ERR(EOPNOTSUPP);    /* FD_SERVIZIO, FD_DRIVER */
     }
 }
@@ -2362,6 +2397,7 @@ int32_t sys_fork(InterruptFrame *frame)
     figlio->umask      = umask_di(capo);           /* (0.388) */
     figlio->traccia    = io->traccia;               /* SYS_TRACCIA (0.382) */
     seccomp_eredita(figlio, io);                    /* D42: the filters */
+    ioport_eredita(figlio, io);                     /* ioperm's ports (0.389) */
     figlio->gid        = capo->gid;
     figlio->console    = io->console;
     figlio->sottofondo = io->sottofondo;
@@ -3418,7 +3454,7 @@ int32_t sys_ioctl(InterruptFrame *frame)
 
     /* I tre descrittori standard sono tutti la console: non c'è ancora
      * un concetto di terminale distinto dal TTY del kernel. */
-    is_tty = (FDV(proc, fd).type == FD_STDIN  ||
+    is_tty = (FDV(proc, fd).type == FD_STDIN  || FDV(proc, fd).type == FD_TTY ||
               FDV(proc, fd).type == FD_STDOUT ||
               FDV(proc, fd).type == FD_STDERR);
 
@@ -3444,6 +3480,79 @@ int32_t sys_ioctl(InterruptFrame *frame)
             return 0;       /* the keys wait in kbd.drv; nothing held here */
         case PTY_TIOCSWINSZ:
             return 0;       /* the console's size is the screen's */
+        default:
+            break;
+    }
+
+    /* =====================================================================
+     * THE LINUX CONSOLE'S KD* AND VT* (0.389, voce 173: FreeBASIC's
+     * MULTIKEY, and anything that drives a VT as on Linux). The numbers
+     * and structures are Linux's (<linux/kd.h>, <linux/vt.h>). The
+     * keyboard mode and KDGKBENT go through kbd.drv (tty.c).
+     * ===================================================================== */
+    switch (request) {
+        case 0x4B44:                                    /* KDGKBMODE */
+            if (!syscall_verify_ptr((void *)arg, sizeof(int32_t))) return ERR(EFAULT);
+            *(int32_t *)arg = (int32_t)tty_kbmodo(proc->console);
+            return 0;
+        case 0x4B45: {                                  /* KDSKBMODE */
+            int r = tty_kbmodo_metti(proc->console, (uint32_t)arg);
+            return r < 0 ? r : 0;
+        }
+        case 0x4B46: {                                  /* KDGKBENT */
+            uint8_t *e = (uint8_t *)arg;                /* kb_table, kb_index, kb_value */
+            uint32_t v, l;
+            int      r;
+
+            if (!syscall_verify_ptr(e, 4)) return ERR(EFAULT);
+            r = tty_kbd_voce(e[0], e[1], &v, &l);
+            if (r < 0) return ERR(EINVAL);
+            *(uint16_t *)(e + 2) = (uint16_t)v;
+            return 0;
+        }
+        case 0x4B31:                                    /* KDGETLED */
+        case 0x4B64: {                                  /* KDGKBLED: the flags follow the lights */
+            uint32_t l;
+
+            if (!syscall_verify_ptr((void *)arg, 1)) return ERR(EFAULT);
+            if (tty_kbd_voce(0, 0, NULL, &l) < 0) return ERR(EINVAL);
+            *(uint8_t *)arg = (uint8_t)(request == 0x4B64 ? (l | (l << 4)) : l);
+            return 0;
+        }
+        case 0x4B33:                                    /* KDGKBTYPE: KB_101 */
+            if (!syscall_verify_ptr((void *)arg, 1)) return ERR(EFAULT);
+            *(uint8_t *)arg = 0x02;
+            return 0;
+        case 0x4B3A: {                                  /* KDSETMODE */
+            int r = tty_kdmodo_metti(proc->console, (uint32_t)arg);
+            return r < 0 ? r : 0;
+        }
+        case 0x4B3B:                                    /* KDGETMODE */
+            if (!syscall_verify_ptr((void *)arg, sizeof(int32_t))) return ERR(EFAULT);
+            *(int32_t *)arg = (int32_t)tty_kdmodo(proc->console);
+            return 0;
+        case 0x5603: {                                  /* VT_GETSTATE */
+            uint16_t *st = (uint16_t *)arg;             /* v_active, v_signal, v_state */
+            uint32_t  i;
+
+            if (!syscall_verify_ptr(st, 3 * sizeof(uint16_t))) return ERR(EFAULT);
+            st[0] = (uint16_t)(vga_visible_console() + 1u);
+            st[1] = 0;
+            st[2] = 0;
+            for (i = 0; i < VGA_N_CONSOLE && i < 15u; i++) st[2] |= (uint16_t)(1u << (i + 1u));
+            return 0;
+        }
+        case 0x5606:                                    /* VT_ACTIVATE */
+            if (arg == 0 || arg > VGA_N_CONSOLE) return ERR(ENXIO);
+            if (vga_switch_console((uint32_t)arg - 1u) != 0) return ERR(ENXIO);
+            return 0;
+        case 0x5607:                                    /* VT_WAITACTIVE */
+            if (arg == 0 || arg > VGA_N_CONSOLE) return ERR(ENXIO);
+            while (vga_visible_console() != (uint32_t)arg - 1u) {
+                sched_sleep(10);
+                if (proc_da_interrompere()) return ERR(EINTR);
+            }
+            return 0;
         default:
             break;
     }
@@ -4002,7 +4111,10 @@ static int32_t exec_con_argv(const char *kpath, char **uargv, char **uenvp)
      * at birth: no windows, no claims, no IRQ, the I/O bitmap closed on this
      * processor now (elf_load already put io_diretto to 0). The MMIO
      * windows went with the old space above. */
-    proc->io_finestre_n = 0;
+    /* ! BUT ioperm's PORTS STAY (0.389): Linux keeps them across execve
+     * (ioperm(2)); a root program that opened them and exec'd another lost
+     * them here (tools/prova_porte.sh). A driver's ports still go. */
+    if (!proc->io_ioperm) proc->io_finestre_n = 0;
     hw_risorse_rilascia(proc->tgid ? proc->tgid : proc->pid);
     irq_unbind_process(proc->pid);
     {
@@ -4322,6 +4434,7 @@ return ERR(ENOMEM); }
     child->umask = umask_di(parent);                /* (0.388) */
     child->traccia = parent->traccia;               /* SYS_TRACCIA (0.382) */
     seccomp_eredita(child, parent);                 /* D42: the filters */
+    ioport_eredita(child, parent);                  /* ioperm's ports (0.389) */
 
     if (ha_extra && (kex.flag & SPAWN_F_UTENTE) != 0) {
         child->uid = kex.uid;
@@ -5139,6 +5252,11 @@ int32_t sys_stat(InterruptFrame *frame)
             st->st_mode = STAT_S_IFCHR | 0666u;
             return 0;
         }
+        if (nome_e(abs, "/dev/tty")) {      /* 0.389: Linux's 5,0 */
+            stat_dispositivo(st, 0x20u);
+            st->st_mode = STAT_S_IFCHR | 0666u;
+            return 0;
+        }
         if (n == -1) { stat_dispositivo(st, 1); return 0; }
         if (n >= 0) {
             uint32_t u, g, m;
@@ -5245,6 +5363,13 @@ int32_t sys_fstat(InterruptFrame *frame)
             st->st_gid  = g;
             st->st_mode = STAT_S_IFCHR | m;
         }
+        return 0;
+    }
+    /* (0.389, voce 173) a console is a character device, as on Linux (it
+     * said ENOSYS); /dev/tty opened on one is /dev/tty */
+    if (FDV(proc, fd).type == FD_STDIN || FDV(proc, fd).type == FD_STDOUT ||
+        FDV(proc, fd).type == FD_STDERR || FDV(proc, fd).type == FD_TTY) {
+        stat_dispositivo(st, FDV(proc, fd).type == FD_TTY ? 0x20u : 0x40u + proc->console);
         return 0;
     }
     if (FDV(proc, fd).type == FD_NULL) {
@@ -5659,13 +5784,7 @@ int32_t sys_mknod(InterruptFrame *frame)
  * most 64 KB (Linux's XATTR_SIZE_MAX: bigger E2BIG on a set, cut to it on a
  * read). The rules are vfs_xattr's.
  * ============================================================================= */
-typedef struct {
-    uint32_t op;                /* 0 get, 1 set, 2 list, 3 remove */
-    int32_t  fd;                /* -1: by path */
-    uint32_t segui;             /* 0: the l* calls, the link itself */
-    uint32_t flags;             /* XATTR_CREATE 1, XATTR_REPLACE 2 */
-    uint64_t percorso, nome, buf, dim;
-} XattrChiesta;
+/* XattrChiesta lives in syscall.h: seccomp's Linux view reads it too */
 
 #define XA_DIM_MAX 65536u
 
@@ -7448,6 +7567,16 @@ int32_t sys_ipc_send(InterruptFrame *frame)
         }
     }
 
+    /* (D42 step 3) a filtered process talks to ip.drv only in the socket
+     * families its filter let through (seccomp_rete_ammette) */
+    {
+        Process *self = proc_get_current();
+
+        if (self->sc_modo != 0 && (int32_t)dest_pid == ipc_lookup("ip") &&
+            !seccomp_rete_ammette(self, type))
+            return ERR(EPERM);
+    }
+
     int32_t ret = ipc_send(dest_pid, type, data, len);
     klog(LOG_DEBUG, "SYSCALL ipc_send(dest=%u, type=%u, len=%u) -> %d",
          dest_pid, type, len, ret);
@@ -8080,6 +8209,103 @@ int32_t sys_ioport_diretto(InterruptFrame *frame)
     return 0;
 }
 
+/* ioperm's windows: room for one more (they double) - false = no memory */
+static int ioperm_posto(Process *p)
+{
+    IoFinestra *nuove, *vecchie;
+    uint32_t    posti, i;
+    uintptr_t   flag;
+
+    if (p->io_finestre_n < p->io_finestre_posti) return 1;
+    posti = p->io_finestre_posti ? p->io_finestre_posti * 2u : 4u;
+    nuove = (IoFinestra *)kmalloc(posti * sizeof(IoFinestra));
+    if (nuove == NULL) return 0;
+    flag = read_eflags();
+    interrupts_disable();
+    for (i = 0; i < p->io_finestre_n; i++) nuove[i] = p->io_finestre[i];
+    vecchie = p->io_finestre;
+    p->io_finestre = nuove;
+    p->io_finestre_posti = posti;
+    if (flag & 0x200u) interrupts_enable();
+    if (vecchie) kfree(vecchie);
+    return 1;
+}
+
+/* SYS_IOPERM (310): see syscall.h */
+int32_t sys_ioperm(InterruptFrame *frame)
+{
+    uint32_t  da = FR_A1(frame), n = FR_A2(frame), su = FR_A3(frame) ? 1u : 0u;
+    uint32_t  a, i;
+    Process  *self = proc_get_current();
+    uintptr_t flag;
+
+    if (self == NULL) return ERR(ESRCH);
+    if (da > 0x10000u || n > 0x10000u - da) return ERR(EINVAL);
+    if (self->uid != 0) return ERR(EPERM);
+    /* a driver's claimed windows are not ioperm's to cut or to hand down */
+    if (self->is_driver) return ERR(EPERM);
+    if (n == 0) return 0;
+    a = da + n;
+
+    if (su) {
+        for (i = 0; i < self->io_finestre_n; i++)
+            if (self->io_finestre[i].base <= da &&
+                self->io_finestre[i].base + self->io_finestre[i].count >= a) break;
+        if (i == self->io_finestre_n) {
+            if (!ioperm_posto(self)) return ERR(ENOMEM);
+            self->io_finestre[self->io_finestre_n].base  = da;
+            self->io_finestre[self->io_finestre_n].count = n;
+            self->io_finestre_n++;
+        }
+    } else {
+        /* every window loses [da, a): the part before stays, the part
+         * after becomes a window of its own */
+        for (i = 0; i < self->io_finestre_n; ) {
+            uint32_t b = self->io_finestre[i].base;
+            uint32_t e = b + self->io_finestre[i].count;
+
+            if (e <= da || b >= a) { i++; continue; }
+            if (b < da && e > a) {
+                if (!ioperm_posto(self)) return ERR(ENOMEM);
+                self->io_finestre[self->io_finestre_n].base  = a;
+                self->io_finestre[self->io_finestre_n].count = e - a;
+                self->io_finestre_n++;
+                self->io_finestre[i].count = da - b;
+                i++;
+            } else if (b < da) {
+                self->io_finestre[i].count = da - b; i++;
+            } else if (e > a) {
+                self->io_finestre[i].base = a; self->io_finestre[i].count = e - a; i++;
+            } else {
+                self->io_finestre[i] = self->io_finestre[--self->io_finestre_n];
+            }
+        }
+    }
+    flag = read_eflags();
+    interrupts_disable();
+    self->io_ioperm = self->io_finestre_n != 0;
+    self->io_diretto = self->io_finestre_n != 0;
+    ioport_mappa_per(self);         /* on this processor, now */
+    if (flag & 0x200u) interrupts_enable();
+    klog(LOG_INFO, "SYSCALL ioperm(0x%x, %u, %u) PID=%u, %u finestre", da, n, su,
+         self->pid, self->io_finestre_n);
+    return 0;
+}
+
+/* fork, spawn and a new thread take ioperm's windows, as Linux (0.389) */
+void ioport_eredita(Process *figlio, const Process *padre)
+{
+    uint32_t i;
+
+    if (figlio == NULL || padre == NULL || !padre->io_ioperm) return;
+    for (i = 0; i < padre->io_finestre_n; i++) {
+        if (!ioperm_posto(figlio)) return;          /* no memory: no ports */
+        figlio->io_finestre[figlio->io_finestre_n++] = padre->io_finestre[i];
+    }
+    figlio->io_ioperm = 1;
+    figlio->io_diretto = 1;
+}
+
 /* Verifica che 'port' stia in UNA delle finestre rivendicate dal chiamante */
 static int ioport_allowed(Process *p, uint16_t port)
 {
@@ -8564,7 +8790,7 @@ int32_t sys_pty_ctl(InterruptFrame *frame)
      * it keeps the pid for the keyboard driver, which asks before stopping.
      * Everything else stays ENOTTY: a console has no size to set here and
      * no line discipline of the kernel's. */
-    if (FDV(proc, fd).type == FD_STDIN && cmd == PTY_CTL_FG) {
+    if ((FDV(proc, fd).type == FD_STDIN || FDV(proc, fd).type == FD_TTY) && cmd == PTY_CTL_FG) {
         sched_set_console_ctrlc(proc->console, arg);
         return 0;
     }
@@ -9086,6 +9312,10 @@ static int poll_guarda(Process *self, struct pollfd *v)
         case FD_STDIN:
             if (tty_input_pronto_locked(self->console)) pronto |= POLLIN;
             break;
+        case FD_TTY:                    /* both ways: written at once */
+            if (tty_input_pronto_locked(self->console)) pronto |= POLLIN;
+            pronto |= POLLOUT;
+            break;
 
         /* ! LE DUE ESTREMITA' DEL PTY GUARDANO BUFFER DIVERSI, e sono le
          * funzioni del pty a saperlo: qui non si sbircia dentro la struttura.
@@ -9184,7 +9414,7 @@ static int poll_registra(Process *self, struct pollfd *v, uint32_t n)
         } else if (d->type == FD_PIPE_W && (v[i].events & POLLOUT)) {
             if (!pipe_attesa_registra_locked((int)d->inode, 0, self->pid))
                 tutte = 0;
-        } else if (d->type == FD_STDIN && (v[i].events & POLLIN)) {
+        } else if ((d->type == FD_STDIN || d->type == FD_TTY) && (v[i].events & POLLIN)) {
             if (!tty_attesa_registra_locked(self->pid))
                 tutte = 0;
         } else if (d->type == FD_PTY_M && (v[i].events & POLLIN)) {
@@ -9229,7 +9459,7 @@ static void poll_disregistra(Process *self, struct pollfd *v, uint32_t n)
 
         if      (d->type == FD_PIPE_R) pipe_attesa_togli_locked((int)d->inode, 1, self->pid);
         else if (d->type == FD_PIPE_W) pipe_attesa_togli_locked((int)d->inode, 0, self->pid);
-        else if (d->type == FD_STDIN)  tty_attesa_togli_locked(self->pid);
+        else if (d->type == FD_STDIN || d->type == FD_TTY) tty_attesa_togli_locked(self->pid);
         else if (d->type == FD_PTY_M)  pty_attesa_togli_locked((int)d->inode, 1, self->pid);
         else if (d->type == FD_PTY_S)  pty_attesa_togli_locked((int)d->inode, 0, self->pid);
         else if (d->type == FD_INOTIFY) inotify_attesa_togli_locked((int)d->inode, self->pid);

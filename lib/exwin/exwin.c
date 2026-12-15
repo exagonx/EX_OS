@@ -13,6 +13,7 @@
  * ============================================================================= */
 
 #include "libc.h"
+#include <stdint.h>     /* the terminal's cell looks (0.046) */
 #include "kbd_proto.h"
 #include "win_proto.h"
 #include "exwin.h"
@@ -167,8 +168,8 @@ typedef struct {
  * l'area e il terminale hanno una tabella laterale perche' hanno megabyte di
  * roba dentro; la spunta, il radio e la barra hanno tre interi, e stanno in
  * Oggetto. Le voci di un combo o di una barra di tab stanno in una tabella
- * piccola e statica (Voci, qui sotto): sono trentadue stringhe corte, non un
- * documento.
+ * piccola (Voci, qui sotto): stringhe che crescono a richiesta, non un
+ * documento con le sue righe e il suo cursore.
  * ============================================================================= */
 
 /* =============================================================================
@@ -206,8 +207,31 @@ typedef struct {
     /* ! LA RIGA IN COSTRUZIONE NON STA PIU' QUI: sta nel pty, dove la tiene la
      * disciplina di linea. Erano i due campi che facevano di questo controllo
      * una line discipline scritta a mano — vedi term_tasto(). */
-    /* 0 = testo normale, 1 = appena visto ESC, 2 = dentro una CSI */
+    /* 0 text, 1 after ESC, 2 inside a CSI, 4/5 an OSC or DCS (to BEL or
+     * ST), 6/7 a charset's designator (0.046) */
     int          ansi;
+    /* (0.046) xterm: each cell's look next to its letter (TA_*), the other
+     * screen (?1049), the pen, the saved cursor, the region, the modes, the
+     * CSI being read, the tab stops (one per column) */
+    uint32_t    *attr;
+    char        *alt_g;
+    uint32_t    *alt_a;
+    int          alt_su;
+    uint32_t     cur_attr;
+    unsigned int s_cx, s_cy;
+    uint32_t     s_attr;
+    int          s_g0, s_awm;
+    unsigned int rtop, rbot;
+    int          awm, cur_vis, decckm, irm, g0_linee, wrap;
+    int          mouse, mouse_sgr;      /* 0, 1000, 1002, 1003; ?1006 */
+    int          par[16];
+    unsigned int npar;
+    int          privata, maggiore;
+    char         par_c;
+    unsigned char *tab;
+    unsigned int tab_n;
+    unsigned int m_ult;                 /* the cell of the last motion report */
+    int          m_giu;                 /* a button down, reported */
     /* ! IL PROGRAMMA DENTRO PUO' USCIRE, e prima non lo diceva nessuno: la
      * finestra restava aperta con dentro una shell morta. `finito` lo segna,
      * `detto` fa si' che l'applicazione lo senta UNA volta sola — un
@@ -439,16 +463,25 @@ static unsigned int g_lista_posti = 0;
  * ============================================================================= */
 #define VOCI_INIZIO      6      /* combos and tabs: the first slots, then doubling */
 #define VOCI_N_INIZIO    8      /* entries per control: the first, then doubling (were 32) */
-#define VOCI_TESTO_MAX  32
 #define VOCI_RIGA_H     16      /* l'altezza di una riga nella tendina */
+/* (voce 175) a drop-down shows at most this many rows and scrolls the rest:
+ * a look, not a limit - the entries are as many as memory holds. 7896
+ * comuni in one tall column ran 126000 pixels off the window, unreachable. */
+#define VOCI_TENDINA_RIGHE 16
+#define VOCI_BARRA      16      /* the drop-down's scroll bar, when it has one */
 
 typedef struct {
     unsigned int usato;
     ExWindow   ogg;
     unsigned int n;
     unsigned int sel;
-    char       (*testo)[VOCI_TESTO_MAX];   /* testo_posti rows, kept when the slot is reused */
+    /* (voce 175) one malloc'd string per entry, any length: they were rows of
+     * 32 bytes and a comune like "San Valentino in Abruzzo Citeriore" lost
+     * its tail. The pointer table is kept when the slot is reused. */
+    char       **testo;                 /* testo_posti pointers */
     unsigned int testo_posti;
+    unsigned int cima;                  /* the drop-down's first visible row */
+    unsigned int segui;                 /* 1: bring the choice into view at the next drawing */
     /* LE SCHEDE DI DOCUMENTI (29 settembre 2026, @TOOLKIT-SCHEDE): una X su
      * ogni linguetta, le frecce quando non ci stanno tutte (`primo` e' la
      * prima che si vede), Ctrl+Tab e Ctrl+W dalla finestra intera. Vedi
@@ -469,6 +502,7 @@ static unsigned int g_voci_posti = 0;
  * due rettangoli sovrapposti in cui il clic finisce in quello sbagliato. Con un
  * handle solo la domanda «quale?» non esiste. */
 static ExWindow g_combo_aperto = 0;
+static int      g_combo_presa = -1;  /* (14/12) where the drop-down's thumb was taken, -1 none */
 
 /* A che punto del cursore si e' posato il dito: senza, il cursore salterebbe
  * col suo inizio sotto il puntatore al primo pixel di trascinamento. */
@@ -592,6 +626,7 @@ typedef struct {
     void          *colora_dato;
     unsigned char *stato;               /* uno per riga, o 0 se non si colora */
     unsigned int   stati_validi;        /* quante righe di `stato` valgono */
+    unsigned int   numeri;              /* (voce 176) 1: line numbers on the left */
 } Area;
 
 static Area       **g_area = 0;
@@ -3649,6 +3684,32 @@ static void etichetta_riga(Oggetto *o, int x, int y, const char *t, unsigned int
     ex_draw_text(o->padre, x, y, b, TC.testo);
 }
 
+/* (voce 175) One line inside w pixels, "..." when it does not fit: the
+ * combo's choice and its drop-down rows wrote past the button and out of
+ * the window. Whole UTF-8 letters only, as etichetta_riga. */
+static void testo_puntini(ExWindow f, int x, int y, const char *t, int w, unsigned int colore)
+{
+    static char        *b = 0;
+    static unsigned int posti = 0;
+    unsigned int        k, n = 0;
+    int                 tre;
+
+    if (!t || !*t || w <= 0) return;
+    if (larg(t) <= w) { ex_draw_text(f, x, y, t, colore); return; }
+    k = (unsigned int)strlen(t);
+    tre = larg_n("...", 3);
+    if (!buf_cresci(&b, &posti, k + 4)) return;
+    while (n < k) {
+        unsigned int d = u8_dopo(t, n);
+
+        if (d > k || larg_n(t, d) + tre > w) break;
+        n = d;
+    }
+    memcpy(b, t, n);
+    memcpy(b + n, "...", 4);
+    ex_draw_text(f, x, y, b, colore);
+}
+
 static void etichetta_testo(Oggetto *o, int x, int y, int w)
 {
     const char  *t = o->titolo;
@@ -3936,6 +3997,15 @@ static void zone_controlli(Oggetto *r, ExWindow fig, WinPuntZona *z, unsigned in
         if (mdi_di((ExWindow)(i + 1)) != fig) continue;
         if (o->classe == CL_GRIGLIA) { griglia_zone(o, z, n); continue; }
         origine(o, &ox, &oy);
+        /* (14/12/2026, the user: the I stayed over the scroll bars) a text
+         * area's bars keep the arrow: the I only over the text */
+        if (o->classe == CL_AREA) {
+            int b = 14 + 1;             /* AREA_BARRA, defined later, and the edge */
+
+            zona_metti(z, n, ox + o->x, oy + o->y, o->w - b, o->h - b, WIN_PUNT_TESTO,
+                       ox + o->x, oy + o->y, o->w, o->h);
+            continue;
+        }
         zona_metti(z, n, ox + o->x, oy + o->y, o->w, o->h, WIN_PUNT_TESTO,
                    ox + o->x, oy + o->y, o->w, o->h);
     }
@@ -3972,6 +4042,30 @@ static void zone_mdi(Oggetto *r, Oggetto *c, ExWindow fig, WinPuntZona *z, unsig
     } else
         zona_metti(z, n, x0, y0, x1 - x0, y1 - y0, WIN_PUNT_FRECCIA, cx, cy, c->w, c->h);
     zone_controlli(r, fig, z, n);
+}
+
+static int combo_tendina_dove(Oggetto *o, int *tx, int *ty, int *tw, int *th,
+                              unsigned int *righe);
+static int menu_tendina_dove(Menu *M, int *tx, int *ty, int *tw, int *th);
+static Menu *menu_della_finestra(ExWindow f);
+
+/* (14/12/2026, the user: "il mouse ... diventa modalita' testo anche quando
+ * si trova sulla barra di scorrimento") An open drop-down covers what is
+ * under it, a text box too, and the server showed the box's I over the
+ * drop-down's scroll bar: an arrow zone over an open combo's list and an
+ * open menu, last, so it wins. */
+static void zone_tendine(Oggetto *r, WinPuntZona *z, unsigned int *n)
+{
+    Oggetto     *c = ogg(g_combo_aperto);
+    Menu        *M = menu_della_finestra((ExWindow)(r->maniglia));
+    int          tx, ty, tw, th;
+    unsigned int righe;
+
+    if (c && c->classe == CL_COMBO && radice(c->padre) == r &&
+        combo_tendina_dove(c, &tx, &ty, &tw, &th, &righe))
+        zona_metti(z, n, tx, ty, tw, th, WIN_PUNT_FRECCIA, 0, 0, (int)r->w, (int)r->h);
+    if (M && menu_tendina_dove(M, &tx, &ty, &tw, &th))
+        zona_metti(z, n, tx, ty, tw, th, WIN_PUNT_FRECCIA, 0, 0, (int)r->w, (int)r->h);
 }
 
 /* =============================================================================
@@ -4016,6 +4110,7 @@ static void punt_zone(Oggetto *r)
             zone_mdi(r, c, (ExWindow)(scelto + 1), z, &n);
         }
     }
+    zone_tendine(r, z, &n);
     for (k = 0; k < n * sizeof(WinPuntZona); k++)
         imp = (imp ^ ((unsigned char *)z)[k]) * 16777619u;
     imp = (imp ^ n) | 1u;               /* never 0: 0 is "nothing sent yet" */
@@ -4226,6 +4321,27 @@ static int lampeggia_casella(Oggetto *o)
 
 /* The scroll bars of a text area (30 September 2026): see area_barre_disegna. */
 #define AREA_BARRA  14
+
+/* (voce 176) The line numbers' strip: as many digits as the last line has,
+ * three at least (so the text does not hop at line 10 and 100), a letter
+ * and a half of air. 0 without numbers. */
+static int area_margine(const Area *A)
+{
+    unsigned int n, cifre = 1;
+
+    if (!A || !A->numeri) return 0;
+    for (n = A->n; n >= 10; n /= 10) cifre++;
+    if (cifre < 3) cifre = 3;
+    return (int)cifre * AREA_CAR_W + 12;
+}
+
+/* The columns that fit, the strip and the bar taken away. */
+static void area_colonne(Area *A, int w)
+{
+    int c = (w - 4 - AREA_BARRA - area_margine(A)) / AREA_CAR_W;
+
+    A->cols = (c > 0) ? (unsigned int)c : 1;
+}
 static void area_barre_disegna(const Oggetto *o, Area *A, int x, int y);
 static int  g_area_barra = 0;       /* 1 vertical, 2 horizontal: a thumb dragged */
 static int  g_area_presa = 0;       /* where the thumb was taken */
@@ -4426,20 +4542,546 @@ static Terminale *term_di(const Oggetto *o)
     return 0;
 }
 
-/* Fa scorrere la griglia di una riga. Il terminale piu' semplice che esista
- * fa questo e basta: niente storia, niente selezione. */
+/* =============================================================================
+ * THE TERMINAL SPEAKS XTERM (exwin.so 0.046, voce 173)
+ *
+ * Until 0.045 every ESC sequence was swallowed: the grid had letters and no
+ * place, colour or screen of its own, so FreeBASIC's LOCATE, COLOR and CLS,
+ * ncurses, the shell's coloured prompt did nothing in here - while they
+ * worked on the console. Now the child gets TERM=xterm-256color and this
+ * does what that entry promises (ncurses' terminfo, every capability):
+ *   cursor     CUP HVP CUU CUD CUF CUB CNL CPL CHA HPA VPA, ESC 7/8, CSI s/u,
+ *              IND RI NEL, tabs (HT, CBT, CHT, HTS, TBC)
+ *   erase      ED EL ECH, ICH DCH IL DL, SU SD, DECSTBM (the region)
+ *   colour     SGR 0-9 21-29, 30-37 39 40-47 49 90-97 100-107, 38/48;5;N,
+ *              38/48;2;R;G;B (to the nearest of the 256)
+ *   modes      DECCKM (?1), DECAWM (?7), DECTCEM (?25), the alternate
+ *              screen (?47, ?1047, ?1048, ?1049), IRM (4), the mouse:
+ *              ?1000 ?1002 ?1003 with ?1006 (SGR) or the old X10 bytes
+ *   answers    DSR 5n 6n, DA c and >c (FreeBASIC asks 6n at start and
+ *              waits for ever without an answer)
+ *   charsets   ESC ( 0 the DEC line drawing, as ASCII + - | (the font is
+ *              Latin-1)
+ *   OSC        ESC ] ... BEL/ST swallowed (titles)
+ * The wrap is xterm's: the last column waits for the next letter.
+ * ============================================================================= */
+
+/* a cell's look: bits 0-8 fg, 9-17 bg (0-255, 256 = default), then flags */
+#define TA_DEF        256u
+#define TA_FG(a)      ((a) & 0x1FFu)
+#define TA_BG(a)      (((a) >> 9) & 0x1FFu)
+#define TA_BOLD       (1u << 18)
+#define TA_UNDER      (1u << 19)
+#define TA_REV        (1u << 20)
+#define TA_INVIS      (1u << 21)
+#define TA_DIM        (1u << 22)
+#define TA_NORMALE    (TA_DEF | (TA_DEF << 9))
+#define TA_FAI(fg, bg, f) (((fg) & 0x1FFu) | (((bg) & 0x1FFu) << 9) | (f))
+
+#define TERM_PAR_MAX  16
+
+/* xterm's 256 colours: 16 of the system, the 6x6x6 cube, 24 greys */
+static uint32_t term_colore(unsigned int n)
+{
+    static const uint32_t base[16] = {
+        0x000000, 0xCD0000, 0x00CD00, 0xCDCD00, 0x0000EE, 0xCD00CD, 0x00CDCD, 0xE5E5E5,
+        0x7F7F7F, 0xFF0000, 0x00FF00, 0xFFFF00, 0x5C5CFF, 0xFF00FF, 0x00FFFF, 0xFFFFFF
+    };
+    static const unsigned char liv[6] = { 0, 95, 135, 175, 215, 255 };
+
+    if (n < 16) return base[n];
+    if (n < 232) {
+        n -= 16;
+        return ((uint32_t)liv[n / 36] << 16) | ((uint32_t)liv[(n / 6) % 6] << 8) | liv[n % 6];
+    }
+    if (n < 256) { uint32_t g = 8u + (n - 232u) * 10u; return (g << 16) | (g << 8) | g; }
+    return 0;
+}
+
+/* 38;2;R;G;B: the nearest of the cube or the greys */
+static unsigned int term_rgb256(unsigned int r, unsigned int g, unsigned int b)
+{
+    unsigned int ri = r < 48 ? 0 : r < 115 ? 1 : (r - 35) / 40;
+    unsigned int gi = g < 48 ? 0 : g < 115 ? 1 : (g - 35) / 40;
+    unsigned int bi = b < 48 ? 0 : b < 115 ? 1 : (b - 35) / 40;
+    unsigned int m = (r + g + b) / 3;
+
+    if (ri == gi && gi == bi && m > 8 && m < 238) return 232u + (m - 8u) / 10u;
+    return 16u + ri * 36u + gi * 6u + bi;
+}
+
+/* the cell at the cursor's row, column x */
+#define TC_I(t, y, x)  ((y) * (t)->cols + (x))
+
+static void term_pulisci(Terminale *t, unsigned int da, unsigned int a)
+{
+    unsigned int i, n = t->cols * t->righe;
+
+    if (a > n) a = n;
+    for (i = da; i < a; i++) {
+        t->griglia[i] = ' ';
+        t->attr[i] = TA_FAI(TA_DEF, TA_BG(t->cur_attr), 0);   /* erase with the ground (xterm's bce) */
+    }
+}
+
+/* the region [top, bot] moves up by n rows (new rows blank at the bottom) */
+static void term_su(Terminale *t, unsigned int top, unsigned int bot, unsigned int n)
+{
+    unsigned int c = t->cols, h;
+
+    if (bot >= t->righe || top > bot) return;
+    h = bot - top + 1;
+    if (n > h) n = h;
+    memmove(t->griglia + top * c, t->griglia + (top + n) * c, (h - n) * c);
+    memmove(t->attr + top * c, t->attr + (top + n) * c, (size_t)(h - n) * c * sizeof(uint32_t));
+    term_pulisci(t, (bot + 1 - n) * c, (bot + 1) * c);
+    /* the selected text moves up with the rest of the whole screen; else gone */
+    if (t->sel) {
+        if (top != 0 || bot != t->righe - 1 || t->sa < n * c || t->sb < n * c) t->sel = 0;
+        else { t->sa -= n * c; t->sb -= n * c; }
+    }
+}
+
+static void term_giu(Terminale *t, unsigned int top, unsigned int bot, unsigned int n)
+{
+    unsigned int c = t->cols, h;
+
+    if (bot >= t->righe || top > bot) return;
+    h = bot - top + 1;
+    if (n > h) n = h;
+    memmove(t->griglia + (top + n) * c, t->griglia + top * c, (h - n) * c);
+    memmove(t->attr + (top + n) * c, t->attr + top * c, (size_t)(h - n) * c * sizeof(uint32_t));
+    term_pulisci(t, top * c, (top + n) * c);
+    t->sel = 0;
+}
+
+/* Fa scorrere la griglia di una riga: dentro la regione, se il cursore ci sta */
 static void term_scorri(Terminale *t)
 {
-    unsigned int i, n = t->cols * (t->righe - 1);
+    term_su(t, t->rtop, t->rbot, 1);
+}
 
-    for (i = 0; i < n; i++) t->griglia[i] = t->griglia[i + t->cols];
-    for (i = n; i < t->cols * t->righe; i++) t->griglia[i] = ' ';
-    if (t->cy > 0) t->cy--;
-    /* the selected text moves up with the rest; off the top, it's gone */
-    if (t->sel) {
-        if (t->sa < t->cols || t->sb < t->cols) t->sel = 0;
-        else { t->sa -= t->cols; t->sb -= t->cols; }
+static void term_a_capo(Terminale *t)          /* LF, IND */
+{
+    if (t->cy == t->rbot) term_scorri(t);
+    else if (t->cy + 1 < t->righe) t->cy++;
+}
+
+static void term_risali(Terminale *t)          /* RI */
+{
+    if (t->cy == t->rtop) term_giu(t, t->rtop, t->rbot, 1);
+    else if (t->cy > 0) t->cy--;
+}
+
+static void term_rispondi(Terminale *t, const char *s)
+{
+    if (t->fd_in >= 0) write(t->fd_in, s, strlen(s));
+}
+
+static void term_salva(Terminale *t)
+{
+    t->s_cx = t->cx; t->s_cy = t->cy; t->s_attr = t->cur_attr;
+    t->s_g0 = t->g0_linee; t->s_awm = t->awm;
+}
+
+static void term_riprendi(Terminale *t)
+{
+    t->cx = t->s_cx < t->cols ? t->s_cx : t->cols - 1;
+    t->cy = t->s_cy < t->righe ? t->s_cy : t->righe - 1;
+    t->cur_attr = t->s_attr; t->g0_linee = t->s_g0; t->awm = t->s_awm;
+    t->wrap = 0;
+}
+
+/* the alternate screen: the other buffer pair, swapped in place */
+static void term_alterno(Terminale *t, int si, int pulisci)
+{
+    char     *g;
+    uint32_t *a;
+
+    if (!!si == t->alt_su) return;
+    if (!t->alt_g) {
+        t->alt_g = (char *)malloc(t->cols * t->righe);
+        t->alt_a = (uint32_t *)malloc((size_t)t->cols * t->righe * sizeof(uint32_t));
+        if (!t->alt_g || !t->alt_a) {
+            free(t->alt_g); free(t->alt_a); t->alt_g = 0; t->alt_a = 0;
+            return;                     /* no memory: one screen, as a vt100 */
+        }
+        memset(t->alt_g, ' ', t->cols * t->righe);
+        { unsigned int i; for (i = 0; i < t->cols * t->righe; i++) t->alt_a[i] = TA_NORMALE; }
     }
+    g = t->griglia; t->griglia = t->alt_g; t->alt_g = g;
+    a = t->attr;    t->attr    = t->alt_a; t->alt_a = a;
+    t->alt_su = !!si;
+    t->sel = 0;
+    if (pulisci) term_pulisci(t, 0, t->cols * t->righe);
+}
+
+static unsigned int term_par(const Terminale *t, unsigned int i, unsigned int predef)
+{
+    return (i < t->npar && t->par[i] > 0) ? (unsigned int)t->par[i] : predef;
+}
+
+static void term_sgr(Terminale *t)
+{
+    unsigned int i, p, fg = TA_FG(t->cur_attr), bg = TA_BG(t->cur_attr);
+    uint32_t     f = t->cur_attr & ~0x3FFFFu;
+
+    if (t->npar == 0) { t->cur_attr = TA_NORMALE; return; }
+    for (i = 0; i < t->npar; i++) {
+        p = (unsigned int)t->par[i];
+        if (p == 0) { fg = bg = TA_DEF; f = 0; }
+        else if (p == 1) f |= TA_BOLD;
+        else if (p == 2) f |= TA_DIM;
+        else if (p == 4 || p == 21) f |= TA_UNDER;
+        else if (p == 7) f |= TA_REV;
+        else if (p == 8) f |= TA_INVIS;
+        else if (p == 22) f &= ~(TA_BOLD | TA_DIM);
+        else if (p == 24) f &= ~TA_UNDER;
+        else if (p == 27) f &= ~TA_REV;
+        else if (p == 28) f &= ~TA_INVIS;
+        else if (p >= 30 && p <= 37) fg = p - 30;
+        else if (p == 39) fg = TA_DEF;
+        else if (p >= 40 && p <= 47) bg = p - 40;
+        else if (p == 49) bg = TA_DEF;
+        else if (p >= 90 && p <= 97) fg = p - 90 + 8;
+        else if (p >= 100 && p <= 107) bg = p - 100 + 8;
+        else if ((p == 38 || p == 48) && i + 1 < t->npar) {
+            unsigned int c = TA_DEF;
+
+            if (t->par[i + 1] == 5 && i + 2 < t->npar) {
+                c = (unsigned int)t->par[i + 2] & 0xFFu; i += 2;
+            } else if (t->par[i + 1] == 2 && i + 4 < t->npar) {
+                c = term_rgb256((unsigned)t->par[i + 2] & 0xFF, (unsigned)t->par[i + 3] & 0xFF,
+                                (unsigned)t->par[i + 4] & 0xFF);
+                i += 4;
+            } else break;
+            if (p == 38) fg = c; else bg = c;
+        }
+        /* 3 italic, 5 6 blink, 9 strike: the bitmap font has none; ignored */
+    }
+    t->cur_attr = TA_FAI(fg, bg, f);
+}
+
+static void term_modo(Terminale *t, int su)
+{
+    unsigned int i;
+
+    for (i = 0; i < t->npar; i++) {
+        int p = t->par[i];
+
+        if (!t->privata) {
+            if (p == 4) t->irm = su;
+            continue;
+        }
+        switch (p) {
+        case 1:    t->decckm = su; break;
+        case 7:    t->awm = su; break;
+        case 25:   t->cur_vis = su; break;
+        case 1000: case 1002: case 1003:
+            t->mouse = su ? p : 0; break;
+        case 1006: t->mouse_sgr = su; break;
+        case 47: case 1047:
+            if (!su && p == 1047) term_pulisci(t, 0, t->cols * t->righe);
+            term_alterno(t, su, 0);
+            break;
+        case 1048: if (su) term_salva(t); else term_riprendi(t); break;
+        case 1049:
+            if (su) { term_salva(t); term_alterno(t, 1, 1); }
+            else    { term_alterno(t, 0, 0); term_riprendi(t); }
+            break;
+        default: break;
+        }
+    }
+}
+
+static void term_csi(Terminale *t, char f)
+{
+    unsigned int n = term_par(t, 0, 1), c = t->cols, i;
+    unsigned int riga = t->cy * c;
+
+    t->wrap = 0;
+    if (t->maggiore) {                  /* CSI > c: the secondary DA */
+        if (f == 'c') term_rispondi(t, "\033[>0;276;0c");
+        return;
+    }
+    switch (f) {
+    case 'A': {                         /* CUU: not above the region's top if inside it */
+        unsigned int lim = t->cy >= t->rtop ? t->rtop : 0;
+
+        t->cy = t->cy >= lim + n ? t->cy - n : lim;
+        break;
+    }
+    case 'B': {                         /* CUD: not below the region's bottom if inside it */
+        unsigned int lim = t->cy <= t->rbot ? t->rbot : t->righe - 1;
+
+        t->cy = t->cy + n <= lim ? t->cy + n : lim;
+        break;
+    }
+    case 'C': t->cx = t->cx + n < c ? t->cx + n : c - 1; break;
+    case 'D': t->cx = t->cx >= n ? t->cx - n : 0; break;
+    case 'E': t->cy = t->cy + n < t->righe ? t->cy + n : t->righe - 1; t->cx = 0; break;
+    case 'F': t->cy = t->cy >= n ? t->cy - n : 0; t->cx = 0; break;
+    case 'G': case '`': t->cx = n - 1 < c ? n - 1 : c - 1; break;
+    case 'd': t->cy = n - 1 < t->righe ? n - 1 : t->righe - 1; break;
+    case 'H': case 'f': {
+        unsigned int r = term_par(t, 0, 1) - 1, k = term_par(t, 1, 1) - 1;
+
+        t->cy = r < t->righe ? r : t->righe - 1;
+        t->cx = k < c ? k : c - 1;
+        break;
+    }
+    case 'J': {
+        unsigned int m = t->npar ? (unsigned int)t->par[0] : 0;
+
+        if (m == 0)      term_pulisci(t, riga + t->cx, c * t->righe);
+        else if (m == 1) term_pulisci(t, 0, riga + t->cx + 1);
+        else             term_pulisci(t, 0, c * t->righe);
+        if (m >= 2) t->sel = 0;
+        break;
+    }
+    case 'K': {
+        unsigned int m = t->npar ? (unsigned int)t->par[0] : 0;
+
+        if (m == 0)      term_pulisci(t, riga + t->cx, riga + c);
+        else if (m == 1) term_pulisci(t, riga, riga + t->cx + 1);
+        else             term_pulisci(t, riga, riga + c);
+        break;
+    }
+    case 'X': term_pulisci(t, riga + t->cx, riga + (t->cx + n < c ? t->cx + n : c)); break;
+    case '@': case 'P': {
+        unsigned int resto = c - t->cx;
+
+        if (n > resto) n = resto;
+        if (f == '@') {
+            memmove(t->griglia + riga + t->cx + n, t->griglia + riga + t->cx, resto - n);
+            memmove(t->attr + riga + t->cx + n, t->attr + riga + t->cx, (resto - n) * sizeof(uint32_t));
+            term_pulisci(t, riga + t->cx, riga + t->cx + n);
+        } else {
+            memmove(t->griglia + riga + t->cx, t->griglia + riga + t->cx + n, resto - n);
+            memmove(t->attr + riga + t->cx, t->attr + riga + t->cx + n, (resto - n) * sizeof(uint32_t));
+            term_pulisci(t, riga + c - n, riga + c);
+        }
+        break;
+    }
+    case 'L': if (t->cy >= t->rtop && t->cy <= t->rbot) term_giu(t, t->cy, t->rbot, n); t->cx = 0; break;
+    case 'M': if (t->cy >= t->rtop && t->cy <= t->rbot) term_su(t, t->cy, t->rbot, n);  t->cx = 0; break;
+    case 'S': term_su(t, t->rtop, t->rbot, n); break;
+    case 'T': if (t->npar <= 1) term_giu(t, t->rtop, t->rbot, n); break;
+    case 'r': {
+        unsigned int a = term_par(t, 0, 1) - 1, b = term_par(t, 1, t->righe) - 1;
+
+        if (b >= t->righe) b = t->righe - 1;
+        if (a < b) { t->rtop = a; t->rbot = b; t->cx = 0; t->cy = 0; }
+        break;
+    }
+    case 's': term_salva(t); break;
+    case 'u': term_riprendi(t); break;
+    case 'm': term_sgr(t); break;
+    case 'h': term_modo(t, 1); break;
+    case 'l': term_modo(t, 0); break;
+    case 'n':
+        if (t->privata) break;
+        if (n == 5) term_rispondi(t, "\033[0n");
+        else if (n == 6) {
+            char r[32];
+
+            snprintf(r, sizeof(r), "\033[%u;%uR", t->cy + 1, t->cx + 1);
+            term_rispondi(t, r);
+        }
+        break;
+    case 'c': if (!t->privata && term_par(t, 0, 0) == 0) term_rispondi(t, "\033[?62;22c"); break;
+    case 'g':
+        if (term_par(t, 0, 0) == 0 && t->cx < t->tab_n) t->tab[t->cx] = 0;
+        else if (term_par(t, 0, 0) == 3) for (i = 0; i < t->tab_n; i++) t->tab[i] = 0;
+        break;
+    case 'I':
+        while (n--) { do t->cx++; while (t->cx < c - 1 && !(t->cx < t->tab_n && t->tab[t->cx])); }
+        if (t->cx >= c) t->cx = c - 1;
+        break;
+    case 'Z': while (n--) { while (t->cx > 0) { t->cx--; if (t->cx < t->tab_n && t->tab[t->cx]) break; } } break;
+    default: break;                     /* not ours: gone, as xterm */
+    }
+}
+
+/* the DEC line drawing set, as the Latin-1 font can draw it */
+static char term_linee(char c)
+{
+    switch (c) {
+    case 'j': case 'k': case 'l': case 'm': case 'n':
+    case 't': case 'u': case 'v': case 'w': return '+';
+    case 'q': return '-';
+    case 'x': return '|';
+    case 'a': return '#';
+    case '`': return '*';
+    case 'f': return (char)0xB0;        /* degree */
+    case 'g': return (char)0xB1;        /* plus-minus */
+    case '~': return (char)0xB7;        /* bullet */
+    case 'y': return '<';
+    case 'z': return '>';
+    case '{': return 'p';
+    case '|': return '!';
+    case '}': return (char)0xA3;        /* pound */
+    default:  return c;
+    }
+}
+
+static void term_stampa(Terminale *t, char c)
+{
+    unsigned int i;
+
+    if (t->g0_linee && (unsigned char)c >= 0x5F && (unsigned char)c <= 0x7E) c = term_linee(c);
+    if (t->wrap) {                      /* xterm: the last column waits */
+        t->wrap = 0;
+        t->cx = 0;
+        term_a_capo(t);
+    }
+    i = TC_I(t, t->cy, t->cx);
+    if (t->irm && t->cx + 1 < t->cols) {
+        memmove(t->griglia + i + 1, t->griglia + i, t->cols - t->cx - 1);
+        memmove(t->attr + i + 1, t->attr + i, (t->cols - t->cx - 1) * sizeof(uint32_t));
+    }
+    t->griglia[i] = c;
+    t->attr[i] = t->cur_attr;
+    if (t->cx + 1 < t->cols) t->cx++;
+    else if (t->awm) t->wrap = 1;
+}
+
+static void term_carattere(Terminale *t, char c)
+{
+    unsigned char u = (unsigned char)c;
+
+    /* OSC (titles) and DCS: to BEL or ST, swallowed */
+    if (t->ansi == 4) {
+        if (u == 0x07) t->ansi = 0;
+        else if (u == 0x1B) t->ansi = 5;
+        return;
+    }
+    if (t->ansi == 5) { t->ansi = (u == '\\') ? 0 : 4; return; }
+
+    /* the C0 controls act inside a sequence too, as on a vt100 */
+    switch (u) {
+    case 0x07: return;                  /* BEL */
+    case 0x08: if (t->cx > 0) t->cx--; t->wrap = 0; return;
+    case 0x09:
+        do t->cx++; while (t->cx < t->cols - 1 && !(t->cx < t->tab_n && t->tab[t->cx]));
+        if (t->cx >= t->cols) t->cx = t->cols - 1;
+        return;
+    case 0x0A: case 0x0B: case 0x0C: term_a_capo(t); t->wrap = 0; return;
+    case 0x0D: t->cx = 0; t->wrap = 0; return;
+    case 0x0E: case 0x0F: return;       /* SO/SI: G1 is never set */
+    case 0x18: case 0x1A: t->ansi = 0; return;
+    case 0x1B: t->ansi = 1; return;
+    default: break;
+    }
+
+    if (t->ansi == 1) {                 /* right after ESC */
+        t->ansi = 0;
+        switch (c) {
+        case '[': t->ansi = 2; t->npar = 0; t->par[0] = 0; t->privata = 0;
+                  t->maggiore = 0; t->par_c = 0; return;
+        case ']': case 'P': case '_': case '^': t->ansi = 4; return;
+        case '(': t->ansi = 6; return;
+        case ')': case '*': case '+': t->ansi = 7; return;
+        case '7': term_salva(t); return;
+        case '8': term_riprendi(t); return;
+        case 'D': term_a_capo(t); return;
+        case 'E': t->cx = 0; term_a_capo(t); return;
+        case 'M': term_risali(t); return;
+        case 'H': if (t->cx < t->tab_n) t->tab[t->cx] = 1; return;
+        case 'c':                       /* RIS: everything back */
+            term_alterno(t, 0, 0);
+            t->cur_attr = TA_NORMALE; t->rtop = 0; t->rbot = t->righe - 1;
+            t->awm = 1; t->cur_vis = 1; t->decckm = 0; t->mouse = 0; t->mouse_sgr = 0;
+            t->irm = 0; t->g0_linee = 0; t->cx = t->cy = 0; t->wrap = 0;
+            term_pulisci(t, 0, t->cols * t->righe);
+            return;
+        default: return;                /* ESC = ESC > and the rest: nothing to do */
+        }
+    }
+    if (t->ansi == 6) { t->ansi = 0; t->g0_linee = (c == '0'); return; }
+    if (t->ansi == 7) { t->ansi = 0; return; }
+
+    if (t->ansi == 2) {                 /* inside a CSI */
+        if (c >= '0' && c <= '9') {
+            if (t->npar == 0) t->npar = 1;
+            if (t->npar <= TERM_PAR_MAX && t->par[t->npar - 1] < 100000)
+                t->par[t->npar - 1] = t->par[t->npar - 1] * 10 + (c - '0');
+            return;
+        }
+        if (c == ';' || c == ':') {
+            if (t->npar == 0) t->npar = 1;
+            if (t->npar < TERM_PAR_MAX) t->par[t->npar++] = 0;
+            return;
+        }
+        if (c == '?') { t->privata = 1; return; }
+        if (c == '>') { t->maggiore = 1; return; }
+        if (c == '<' || c == '=') { t->maggiore = 2; return; }
+        if (u >= 0x20 && u <= 0x2F) { t->par_c = c; return; }   /* intermediates: ' ' '$' '!'... */
+        if (u >= 0x40 && u <= 0x7E) {
+            t->ansi = 0;
+            if (t->npar > TERM_PAR_MAX) t->npar = TERM_PAR_MAX;
+            if (t->par_c == 0 && t->maggiore != 2) term_csi(t, c);
+            else if (t->par_c == '!' && c == 'p') {          /* DECSTR, the soft reset */
+                t->cur_attr = TA_NORMALE; t->rtop = 0; t->rbot = t->righe - 1;
+                t->awm = 1; t->cur_vis = 1; t->decckm = 0; t->irm = 0; t->g0_linee = 0;
+            }
+            return;
+        }
+        return;
+    }
+
+    if (u < 0x20) return;               /* the other C0 bytes: nothing */
+    term_stampa(t, c);
+}
+
+static void term_riga_disegna(ExWindow f, const Terminale *t, int x, int ry, unsigned int r,
+                              unsigned int a, unsigned int b)
+{
+    unsigned int i0 = r * t->cols, c = 0;
+    char         linea[129];
+
+    while (c < t->cols) {
+        unsigned int i = i0 + c, k = 0, fg, bg;
+        uint32_t     at = t->attr[i];
+        int          sel = (a <= b && i >= a && i <= b);
+        uint32_t     cf, cb;
+
+        /* a run: the same look, the same side of the selection */
+        while (c + k < t->cols && k < 128 && t->attr[i + k] == at &&
+               (a <= b && i + k >= a && i + k <= b) == sel) {
+            linea[k] = t->griglia[i + k];
+            k++;
+        }
+        linea[k] = '\0';
+        fg = TA_FG(at); bg = TA_BG(at);
+        if ((at & TA_BOLD) && fg < 8) fg += 8;      /* xterm's bright bold */
+        cf = fg == TA_DEF ? EX_WHITE : term_colore(fg);
+        cb = bg == TA_DEF ? EX_BLACK : term_colore(bg);
+        if (at & TA_DIM) cf = (cf >> 1) & 0x7F7F7Fu;
+        if (!!(at & TA_REV) != sel) { uint32_t s = cf; cf = cb; cb = s; }
+        if (cb != EX_BLACK) ex_fill_rect(f, x + (int)c * 8, ry, (int)k * 8, 16, cb);
+        if (!(at & TA_INVIS)) ex_draw_text(f, x + (int)c * 8, ry, linea, cf);
+        if (at & TA_UNDER) ex_fill_rect(f, x + (int)c * 8, ry + 15, (int)k * 8, 1, cf);
+        c += k;
+    }
+}
+
+/* the mouse as xterm reports it: SGR (?1006) or the X10 bytes */
+/* b: 0 left, 1 middle, 2 right, 3 release (X10), 64/65 wheel; +32 motion */
+static void term_mouse_manda(Terminale *t, unsigned int k, unsigned int b, int rilascio)
+{
+    char         s[40];
+    unsigned int col = k % t->cols + 1, riga = k / t->cols + 1;
+
+    if (t->mouse_sgr)
+        snprintf(s, sizeof(s), "\033[<%u;%u;%u%c", b, col, riga, rilascio ? 'm' : 'M');
+    else {
+        if (col > 223) col = 223;
+        if (riga > 223) riga = 223;
+        snprintf(s, sizeof(s), "\033[M%c%c%c", (char)(32 + (rilascio ? 3 : b)),
+                 (char)(32 + col), (char)(32 + riga));
+    }
+    term_rispondi(t, s);
 }
 
 /* =============================================================================
@@ -4508,20 +5150,6 @@ static void term_sel_parola(Terminale *t, unsigned int k)
 }
 
 /* one piece of a row, in chunks: no ceiling on the width */
-static void term_pezzo(ExWindow f, int x, int y, const char *r,
-                       unsigned int da, unsigned int a, unsigned int col)
-{
-    char         linea[129];
-    unsigned int k;
-
-    while (da < a) {
-        for (k = 0; da + k < a && k < 128; k++) linea[k] = r[da + k];
-        linea[k] = '\0';
-        ex_draw_text(f, x + (int)da * 8, y, linea, col);
-        da += k;
-    }
-}
-
 /* =============================================================================
  * CAMBIARE MISURA A UN TERMINALE
  *
@@ -4537,96 +5165,59 @@ static void term_pezzo(ExWindow f, int x, int y, const char *r,
  * questa riga continuerebbe a disegnare 80x25 dentro un'area piu' grande, che
  * e' esattamente il difetto che si sta togliendo.
  * ============================================================================= */
+/* one screen (letters and looks) into a new size, the bottom rows kept */
+static int term_coppia(char **g, uint32_t **a, unsigned int vc, unsigned int vr,
+                       unsigned int cols, unsigned int righe)
+{
+    char        *ng = (char *)malloc(cols * righe);
+    uint32_t    *na = (uint32_t *)malloc((size_t)cols * righe * sizeof(uint32_t));
+    unsigned int nr = righe < vr ? righe : vr, nc = cols < vc ? cols : vc;
+    unsigned int sy = vr - nr, dy = righe - nr, r, c, i;
+
+    if (!ng || !na) { free(ng); free(na); return 0; }
+    memset(ng, ' ', cols * righe);
+    for (i = 0; i < cols * righe; i++) na[i] = TA_NORMALE;
+    for (r = 0; r < nr; r++)
+        for (c = 0; c < nc; c++) {
+            ng[(dy + r) * cols + c] = (*g)[(sy + r) * vc + c];
+            na[(dy + r) * cols + c] = (*a)[(sy + r) * vc + c];
+        }
+    free(*g); free(*a);
+    *g = ng; *a = na;
+    return 1;
+}
+
 static void term_misura(Terminale *t, unsigned int cols, unsigned int righe)
 {
-    char *nuova;
-    unsigned int nr, nc, sy, dy, r, c;
+    unsigned int   sy, k;
+    unsigned char *nt;
 
     if (!t->usato || cols == 0 || righe == 0) return;
     if (cols == t->cols && righe == t->righe) return;
 
-    nuova = (char *)malloc(cols * righe);
-    if (!nuova) return;                 /* niente memoria: si resta com'era */
-    memset(nuova, ' ', cols * righe);
+    nt = (unsigned char *)malloc(cols);
+    if (!nt) return;                    /* niente memoria: si resta com'era */
+    if (!term_coppia(&t->griglia, &t->attr, t->cols, t->righe, cols, righe)) { free(nt); return; }
+    if (t->alt_g && !term_coppia(&t->alt_g, &t->alt_a, t->cols, t->righe, cols, righe)) {
+        free(t->alt_g); free(t->alt_a); t->alt_g = 0; t->alt_a = 0;
+    }
+    for (k = 0; k < cols; k++) nt[k] = (k < t->tab_n) ? t->tab[k] : (k % 8 == 0);
+    free(t->tab);
+    t->tab = nt; t->tab_n = cols;
 
-    nr = (righe < t->righe) ? righe : t->righe;
-    nc = (cols  < t->cols)  ? cols  : t->cols;
-    sy = t->righe - nr;                 /* le ULTIME righe della vecchia */
-    dy = righe - nr;                    /* in fondo alla nuova */
-
-    for (r = 0; r < nr; r++)
-        for (c = 0; c < nc; c++)
-            nuova[(dy + r) * cols + c] = t->griglia[(sy + r) * t->cols + c];
-
-    free(t->griglia);
-    t->griglia = nuova;
-
-    t->cy = (t->cy >= sy) ? (t->cy - sy) + dy : dy;
+    sy = t->righe > righe ? t->righe - righe : 0;       /* rows gone from the top */
+    t->cy = t->cy >= sy ? t->cy - sy + (righe > t->righe ? righe - t->righe : 0) : 0;
     if (t->cy >= righe) t->cy = righe - 1;
     if (t->cx >= cols)  t->cx = cols - 1;
+    t->wrap  = 0;
+    t->rtop  = 0;                       /* xterm forgets the region at a resize */
+    t->rbot  = righe - 1;
 
     t->cols  = cols;
     t->righe = righe;
     t->sel   = 0;                       /* cells changed place */
 
     pty_ctl(t->fd_in, PTY_CTL_MISURA, (righe << 16) | cols);
-}
-
-static void term_carattere(Terminale *t, char c)
-{
-    /* =========================================================================
-     * ! LE SEQUENZE ANSI SI INGOIANO INTERE, NON UN CARATTERE PER VOLTA.
-     *
-     * Il commento qui sotto diceva che i caratteri di controllo si buttano, ed
-     * era vero e insufficiente: di ESC [ 9 2 m l'unico carattere sotto 0x20 e'
-     * ESC. Il resto sono lettere e cifre normali, che finivano dritte nella
-     * griglia — la prima riga di ogni terminale in finestra era
-     *
-     *     [92mex-os[97m:[96m/[97m>
-     *
-     * cioe' il prompt colorato della shell, letto alla lettera. Sembrava che
-     * la shell mandasse spazzatura, e invece mandava esattamente quello che
-     * manda a qualunque terminale: eravamo noi a non saperlo leggere.
-     *
-     * ! SI INGOIA, NON SI INTERPRETA. Fingere di avere i colori vorrebbe dire
-     * un attributo per cella e un secondo posto in cui decidere come si
-     * disegna il testo. Buttare la sequenza da' un prompt in bianco e nero —
-     * che e' esattamente quello che questa griglia sa fare.
-     * ========================================================================= */
-    if (t->ansi) {
-        /* Una sequenza CSI finisce al primo byte fra '@' e '~': fino a li' ci
-         * sono solo cifre, ';' e '?'. */
-        if (t->ansi == 1) {
-            /* Appena dopo ESC: '[' apre una CSI, qualunque altra cosa e' una
-             * sequenza breve che finisce subito. */
-            t->ansi = (c == '[') ? 2 : 0;
-            return;
-        }
-        if ((unsigned char)c >= '@' && (unsigned char)c <= '~') t->ansi = 0;
-        return;
-    }
-    if (c == 0x1B) { t->ansi = 1; return; }
-
-    if (c == '\n') { t->cx = 0; t->cy++; }
-    else if (c == '\r') { t->cx = 0; }
-    /* (0.029) a backspace moves, it does not erase: as on a VT100 and an
-     * xterm. The pty erases with "\b \b" (ECHOE); the shell's editor moves
-     * the cursor with it, and an erasing one ate the letters it passed. */
-    else if (c == '\b') { if (t->cx > 0) t->cx--; }
-    else if (c == '\t') { t->cx = (t->cx + 8) & ~7u; }
-    else if ((unsigned char)c >= 0x20) {
-        t->griglia[t->cy * t->cols + t->cx] = c;
-        t->cx++;
-    } else {
-        /* ! I CARATTERI DI CONTROLLO SI BUTTANO, non si disegnano. Una shell
-         * che manda una sequenza ANSI per colorare il prompt riempirebbe la
-         * griglia di simboli senza senso: qui non c'e' un interprete ANSI, e
-         * fingere di averlo e' peggio che non averlo. */
-        return;
-    }
-
-    if (t->cx >= t->cols) { t->cx = 0; t->cy++; }
-    while (t->cy >= t->righe) term_scorri(t);
 }
 
 /* Legge cio' che la shell ha scritto, se c'e'. Rende 1 se qualcosa e'
@@ -4695,6 +5286,17 @@ static int term_uscite(void)
     return uscito;
 }
 
+/* (0.046) a motion over a terminal that asked for it (?1002 with a button,
+ * ?1003 always: FreeBASIC's GETMOUSE): once per cell, not per pixel */
+static void term_mouse_moto(Terminale *t, Oggetto *co, int x, int y, unsigned int b)
+{
+    unsigned int k = term_cella(co, t, x, y);
+
+    if (k == t->m_ult) return;
+    t->m_ult = k;
+    term_mouse_manda(t, k, b, 0);
+}
+
 /* Un tasto dentro il terminale: eco nella griglia, e alla shell si manda solo
  * la riga finita. Rende 1 se il tasto e' stato consumato. */
 /* ! IL TASTO SI MANDA E BASTA, E QUESTA FUNZIONE E' DIVENTATA TRE RIGHE.
@@ -4717,16 +5319,32 @@ static int term_tasto(Terminale *t, unsigned int c)
     if (c > 0xFF) {
         const char *seq = 0;
 
+        /* (0.046) DECCKM (?1): the arrows, Home and End as SS3, as xterm */
+        int app = t->decckm;
+
         switch (c) {
-        case KBD_K_UP:    seq = "\033[A";  break;
-        case KBD_K_DOWN:  seq = "\033[B";  break;
-        case KBD_K_RIGHT: seq = "\033[C";  break;
-        case KBD_K_LEFT:  seq = "\033[D";  break;
-        case KBD_K_HOME:  seq = "\033[H";  break;
-        case KBD_K_END:   seq = "\033[F";  break;
+        case KBD_K_UP:    seq = app ? "\033OA" : "\033[A";  break;
+        case KBD_K_DOWN:  seq = app ? "\033OB" : "\033[B";  break;
+        case KBD_K_RIGHT: seq = app ? "\033OC" : "\033[C";  break;
+        case KBD_K_LEFT:  seq = app ? "\033OD" : "\033[D";  break;
+        case KBD_K_HOME:  seq = app ? "\033OH" : "\033[H";  break;
+        case KBD_K_END:   seq = app ? "\033OF" : "\033[F";  break;
+        case KBD_K_INS:   seq = "\033[2~"; break;
         case KBD_K_DEL:   seq = "\033[3~"; break;
         case KBD_K_PGUP:  seq = "\033[5~"; break;
         case KBD_K_PGDN:  seq = "\033[6~"; break;
+        case KBD_K_F(1):  seq = "\033OP";   break;
+        case KBD_K_F(2):  seq = "\033OQ";   break;
+        case KBD_K_F(3):  seq = "\033OR";   break;
+        case KBD_K_F(4):  seq = "\033OS";   break;
+        case KBD_K_F(5):  seq = "\033[15~"; break;
+        case KBD_K_F(6):  seq = "\033[17~"; break;
+        case KBD_K_F(7):  seq = "\033[18~"; break;
+        case KBD_K_F(8):  seq = "\033[19~"; break;
+        case KBD_K_F(9):  seq = "\033[20~"; break;
+        case KBD_K_F(10): seq = "\033[21~"; break;
+        case KBD_K_F(11): seq = "\033[23~"; break;
+        case KBD_K_F(12): seq = "\033[24~"; break;
         default: return 0;
         }
         write(t->fd_in, seq, strlen(seq));
@@ -5940,6 +6558,7 @@ static void disegna_oggetto_nudo(Oggetto *o)
         Oggetto *r = radice(o->padre);
         unsigned int k;
         int col_fuoco;
+        int gx = 0;             /* (voce 176) the line numbers' strip */
 
         ex_fill_rect(o->padre, x, y, o->w, o->h, EX_WHITE);
         col_fuoco = (r && r->fuoco == (ExWindow)(o->maniglia));
@@ -5951,6 +6570,22 @@ static void disegna_oggetto_nudo(Oggetto *o)
         {
             unsigned int sy1 = 0, sx1 = 0, sy2 = 0, sx2 = 0;
             int c_e_sel = area_sel_ordina(A, &sy1, &sx1, &sy2, &sx2);
+            /* (voce 176) the numbers' strip: the text starts after it, and
+             * the columns follow its width (999 -> 1000 lines: one digit more) */
+            gx = area_margine(A);
+            area_colonne(A, o->w);
+            if (gx) {
+                ex_fill_rect(o->padre, x + 2, y + 2, gx - 4, o->h - 4 - AREA_BARRA, TC.fondo_alt);
+                ex_fill_rect(o->padre, x + 2 + gx - 4, y + 2, 1, o->h - 4 - AREA_BARRA, TC.ombra);
+                for (k = 0; k < A->righe && A->top + k < A->n; k++) {
+                    char nr[16];
+                    int  l = snprintf(nr, sizeof(nr), "%u", A->top + k + 1);
+
+                    ex_draw_text(o->padre, x + 2 + gx - 8 - l * AREA_CAR_W,
+                                 y + 2 + (int)k * AREA_RIGA_H, nr,
+                                 A->top + k == A->cy ? TC.testo : TC.ombra);
+                }
+            }
 
             /* Prima di disegnare, la catena dei colori deve arrivare fin dove
              * si guarda: vedi area_stati(). */
@@ -6047,7 +6682,7 @@ static void disegna_oggetto_nudo(Oggetto *o)
                     if (e_ > d) {
                         da = (int)(d - A->left);
                         a  = (int)(e_ - A->left);
-                        ex_fill_rect(o->padre, x + 2 + da * AREA_CAR_W, ry - 1,
+                        ex_fill_rect(o->padre, x + 2 + gx + da * AREA_CAR_W, ry - 1,
                                   (a - da) * AREA_CAR_W, AREA_RIGA_H, EX_BLUE);
                     }
                 }
@@ -6088,7 +6723,7 @@ static void disegna_oggetto_nudo(Oggetto *o)
 
                         memcpy(pezzo, vis + vo[p], vo[q] - vo[p]);
                         pezzo[vo[q] - vo[p]] = '\0';
-                        ex_draw_text(o->padre, x + 2 + p * AREA_CAR_W, ry, pezzo, col);
+                        ex_draw_text(o->padre, x + 2 + gx + p * AREA_CAR_W, ry, pezzo, col);
                         p = q;
                     }
                 }
@@ -6102,7 +6737,7 @@ static void disegna_oggetto_nudo(Oggetto *o)
             unsigned int col = area_vcol(A, rc, A->cx);
 
             if (col >= A->left && col < A->left + A->cols) {
-                int cx = x + 2 + (int)(col - A->left) * AREA_CAR_W;
+                int cx = x + 2 + gx + (int)(col - A->left) * AREA_CAR_W;
                 int cy = y + 2 + (int)(A->cy - A->top) * AREA_RIGA_H;
                 char sotto[5];
                 unsigned int nb = u8_dopo(rc, A->cx) - A->cx;
@@ -6235,29 +6870,15 @@ static void disegna_oggetto_nudo(Oggetto *o)
         if (!t) break;
         if (t->sel == 2) term_sel_ordina(t, &a, &b);
 
-        for (r = 0; r < t->righe; r++) {
-            const char  *riga = t->griglia + r * t->cols;
-            unsigned int i0 = r * t->cols, da = 0, fino = 0;
-            int          ry = y + (int)r * 16;
-
-            /* the selected part of this row: [da, fino) */
-            if (a <= b && b >= i0 && a < i0 + t->cols) {
-                da   = a > i0 ? a - i0 : 0;
-                fino = b < i0 + t->cols ? b - i0 + 1 : t->cols;
-            }
-            term_pezzo(o->padre, x, ry, riga, 0, da, EX_WHITE);
-            if (fino > da) {
-                ex_fill_rect(o->padre, x + (int)da * 8, ry, (int)(fino - da) * 8, 16, EX_WHITE);
-                term_pezzo(o->padre, x, ry, riga, da, fino, EX_BLACK);
-            }
-            term_pezzo(o->padre, x, ry, riga, fino > da ? fino : da, t->cols, EX_WHITE);
-        }
+        for (r = 0; r < t->righe; r++)
+            term_riga_disegna(o->padre, t, x, y + (int)r * 16, r, a, b);
 
         /* Il cursore: un blocchetto, non un trattino. Su un fondo nero un
          * trattino sottile a volte non si vede, e un terminale in cui non si
-         * sa dove si sta scrivendo non e' un terminale. */
-        ex_fill_rect(o->padre, x + (int)t->cx * 8, y + (int)t->cy * 16 + 14,
-                  8, 2, EX_WHITE);
+         * sa dove si sta scrivendo non e' un terminale. (0.046) ?25l hides it. */
+        if (t->cur_vis)
+            ex_fill_rect(o->padre, x + (int)t->cx * 8, y + (int)t->cy * 16 + 14,
+                         8, 2, EX_WHITE);
         break;
     }
 
@@ -6393,8 +7014,8 @@ static void disegna_oggetto_nudo(Oggetto *o)
             ex_draw_rect(o->padre, x + 2, y + 2, o->w - 4, o->h - 4, TC.accento);
 
         if (V && V->sel < V->n)
-            ex_draw_text(o->padre, x + 4, y + (o->h - 16) / 2, V->testo[V->sel],
-                      TC.campo_testo);
+            testo_puntini(o->padre, x + 4, y + (o->h - 16) / 2, V->testo[V->sel],
+                          o->w - bw - 8, TC.campo_testo);
 
         tasto_tema(o->padre, x + o->w - bw - 2, y + 2, bw, o->h - 4, 0);
         triangolino(o->padre, x + o->w - bw + 2, y + (o->h - 8) / 2, 8, 1, TC.testo);
@@ -6426,7 +7047,8 @@ static void disegna_oggetto_nudo(Oggetto *o)
             for (i = V->schede ? V->primo : 0; i < V->n; i++) {
                 int  lw = tab_larg(V, i);
                 int  su = (i == V->sel) ? 0 : 2;
-                char t[VOCI_TESTO_MAX];
+                static char        *t = 0;      /* (voce 175) as long as the title */
+                static unsigned int t_posti = 0;
 
                 if (px + lw > fine) break;      /* quel che non ci sta non c'e' */
 
@@ -6440,8 +7062,8 @@ static void disegna_oggetto_nudo(Oggetto *o)
                     ex_fill_rect(o->padre, px, y + o->h - 1, lw, 1, TC.ombra);
 
                 /* un titolo troppo lungo si taglia con «~» */
-                strncpy(t, V->testo[i], sizeof(t) - 1);
-                t[sizeof(t) - 1] = '\0';
+                if (!buf_cresci(&t, &t_posti, (unsigned int)strlen(V->testo[i]) + 1)) break;
+                strcpy(t, V->testo[i]);
                 if (V->schede) {
                     int spazio = lw - 16 - TAB_CHIUDI_W;
                     size_t l = strlen(t);
@@ -6571,11 +7193,21 @@ static void disegna_oggetto_nudo(Oggetto *o)
  * — sta sempre in cima alla finestra — un combo si', perche' in un pannello di
  * proprieta' l'ultimo della colonna e' a un pixel dal bordo di sotto.
  * ============================================================================= */
-static int combo_tendina_dove(Oggetto *o, int *tx, int *ty, int *tw, int *th)
+static void barra_geo(int lun, int sp, unsigned int massimo, unsigned int pagina,
+                      unsigned int valore, int *gola, int *cp, int *cl);
+static void barra_disegna(ExWindow f, int x, int y, int lun, int sp, int oriz,
+                          unsigned int massimo, unsigned int pagina, unsigned int valore);
+
+/* (voce 175) WHERE AND HOW MANY ROWS: below if VOCI_TENDINA_RIGHE (or all,
+ * when fewer) fit, else above if they fit there, else the side with more
+ * room and as many rows as it holds - never off the window. With fewer
+ * rows than entries a scroll bar takes the right edge. */
+static int combo_tendina_dove(Oggetto *o, int *tx, int *ty, int *tw, int *th,
+                              unsigned int *righe)
 {
     Voci    *V = voci_di(o);
     Oggetto *r = radice(o->padre);
-    int ox, oy, x, y, alt;
+    int ox, oy, x, y, sotto, sopra, voglio, alt;
 
     if (!V || V->n == 0 || !r) return 0;
 
@@ -6583,42 +7215,115 @@ static int combo_tendina_dove(Oggetto *o, int *tx, int *ty, int *tw, int *th)
     x = ox + o->x;
     y = oy + o->y;
 
-    alt = (int)V->n * VOCI_RIGA_H + 4;
+    voglio = (V->n < VOCI_TENDINA_RIGHE) ? (int)V->n : VOCI_TENDINA_RIGHE;
+    sotto  = ((int)r->h - (y + o->h) - 4) / VOCI_RIGA_H;
+    sopra  = (y - 4) / VOCI_RIGA_H;
 
     *tx = x;
     *tw = o->w;
-    if (y + o->h + alt <= r->h) *ty = y + o->h;   /* sotto, come si aspetta */
-    else if (y - alt >= 0)      *ty = y - alt;    /* sopra, se sotto non ci sta */
-    else                        *ty = y + o->h;   /* ne' l'uno ne' l'altro: si taglia */
+    if (sotto >= voglio || sotto >= sopra) {
+        if (voglio > sotto) voglio = sotto;
+        if (voglio < 1) voglio = 1;             /* a window shorter than a row: cut */
+        alt = voglio * VOCI_RIGA_H + 4;
+        *ty = y + o->h;
+    } else {
+        if (voglio > sopra) voglio = sopra;
+        alt = voglio * VOCI_RIGA_H + 4;
+        *ty = y - alt;
+    }
     *th = alt;
+    *righe = (unsigned int)voglio;
     return 1;
+}
+
+/* The view kept inside the entries, and the choice inside the view when a
+ * key or the opening asked for it (segui): the wheel moves the view alone. */
+static void combo_vista(Voci *V, unsigned int righe)
+{
+    unsigned int max = (V->n > righe) ? V->n - righe : 0;
+
+    if (V->segui && V->sel < V->n) {
+        if (V->sel < V->cima)               V->cima = V->sel;
+        else if (V->sel >= V->cima + righe) V->cima = V->sel - righe + 1;
+    }
+    V->segui = 0;
+    if (V->cima > max) V->cima = max;
 }
 
 static void combo_sopra(ExWindow f)
 {
     Oggetto     *o = ogg(g_combo_aperto);
     Voci        *V;
-    int          tx, ty, tw, th;
-    unsigned int i;
+    int          tx, ty, tw, th, larga;
+    unsigned int i, righe;
 
     if (!o || o->classe != CL_COMBO) return;
     if (radice(o->padre) != ogg(f)) return;      /* aperto in un'altra finestra */
-    if (!combo_tendina_dove(o, &tx, &ty, &tw, &th)) return;
+    if (!combo_tendina_dove(o, &tx, &ty, &tw, &th, &righe)) return;
 
     V = voci_di(o);
+    combo_vista(V, righe);
+    larga = tw - 4 - (V->n > righe ? VOCI_BARRA : 0);
     ex_fill_rect(f, tx, ty, tw, th, EX_WHITE);
     ex_draw_raised(f, tx, ty, tw, th);
 
-    for (i = 0; i < V->n; i++) {
-        int ry = ty + 2 + (int)i * VOCI_RIGA_H;
+    for (i = V->cima; i < V->n && i < V->cima + righe; i++) {
+        int ry = ty + 2 + (int)(i - V->cima) * VOCI_RIGA_H;
         unsigned int colore = EX_BLACK;
 
         if (i == V->sel) {
-            ex_fill_rect(f, tx + 2, ry, tw - 4, VOCI_RIGA_H, EX_BLUE);
+            ex_fill_rect(f, tx + 2, ry, larga, VOCI_RIGA_H, EX_BLUE);
             colore = EX_WHITE;
         }
-        ex_draw_text(f, tx + 4, ry, V->testo[i], colore);
+        testo_puntini(f, tx + 4, ry, V->testo[i], larga - 4, colore);
     }
+    if (V->n > righe)
+        barra_disegna(f, tx + tw - 2 - VOCI_BARRA, ty + 2, th - 4, VOCI_BARRA, 0,
+                      V->n - righe, righe, V->cima);
+}
+
+/* (14/12/2026, the user: "non trascina la barra") The drop-down's thumb
+ * follows the pointer while the button is down. 1 if it moved. */
+static int combo_trascina(ExWindow f, int y)
+{
+    Oggetto     *o = ogg(g_combo_aperto);
+    Voci        *V;
+    int          tx, ty, tw, th, gola, cp, cl, libero, nuovo;
+    unsigned int righe, max, prima;
+
+    if (g_combo_presa < 0 || !o || o->classe != CL_COMBO || radice(o->padre) != ogg(f)) return 0;
+    if (!combo_tendina_dove(o, &tx, &ty, &tw, &th, &righe)) return 0;
+    V = voci_di(o);
+    if (!V || V->n <= righe) return 0;
+    max = V->n - righe;
+    barra_geo(th - 4, VOCI_BARRA, max, righe, V->cima, &gola, &cp, &cl);
+    libero = gola - cl;
+    if (libero <= 0) return 0;
+    nuovo = (y - (ty + 2)) - VOCI_BARRA - g_combo_presa;
+    if (nuovo < 0) nuovo = 0;
+    if (nuovo > libero) nuovo = libero;
+    prima = V->cima;
+    V->cima = (unsigned int)(((long)nuovo * (long)max + libero / 2) / libero);
+    return V->cima != prima;
+}
+
+/* (voce 175) The wheel over an open drop-down scrolls it. 1 if it took it. */
+static int combo_rotella(ExWindow f, int scatti)
+{
+    Oggetto     *o = ogg(g_combo_aperto);
+    Voci        *V;
+    int          tx, ty, tw, th;
+    unsigned int righe;
+    long         v;
+
+    if (!o || o->classe != CL_COMBO || radice(o->padre) != ogg(f)) return 0;
+    if (!combo_tendina_dove(o, &tx, &ty, &tw, &th, &righe)) return 0;
+    V = voci_di(o);
+    v = (long)V->cima + (long)scatti * EX_WHEEL_LINES;
+    if (v < 0) v = 0;
+    V->cima = (unsigned int)v;
+    combo_vista(V, righe);                  /* the top end */
+    return 1;
 }
 
 /* =============================================================================
@@ -6629,6 +7334,10 @@ static void combo_sopra(ExWindow f)
  * quel che si trova sotto; e se quel che c'e' sotto fosse «Esci» se ne
  * accorgerebbe tardi.
  *
+ * (voce 175) Sulla barra di scorrimento la tendina resta aperta: le frecce
+ * muovono di una riga, la gola di una pagina, il cursore della barra si
+ * trascina (combo_trascina: con ottomila voci e' cosi' che si arriva).
+ *
  * Rende 1 se il clic era della tendina — cioe' se ce n'era una aperta. `scelto`
  * rende l'indice della voce scelta AUMENTATO DI UNO, cosi' che zero voglia dire
  * «nessuna»: la voce zero e' una voce come le altre e non puo' fare da «no».
@@ -6636,23 +7345,39 @@ static void combo_sopra(ExWindow f)
 static int combo_clic(ExWindow f, int x, int y, unsigned int *id, int *scelto,
                       ExWindow *quale)
 {
-    Oggetto *o = ogg(g_combo_aperto);
-    Voci    *V;
-    int      tx, ty, tw, th;
+    Oggetto     *o = ogg(g_combo_aperto);
+    Voci        *V;
+    int          tx, ty, tw, th, larga;
+    unsigned int righe;
 
     *scelto = 0;
     *quale  = g_combo_aperto;
     if (!o || o->classe != CL_COMBO) return 0;
     if (radice(o->padre) != ogg(f)) return 0;
 
+    if (!combo_tendina_dove(o, &tx, &ty, &tw, &th, &righe)) { g_combo_aperto = 0; return 1; }
+    V = voci_di(o);
+    if (!V) { g_combo_aperto = 0; return 1; }
+    combo_vista(V, righe);
+    larga = tw - 4 - (V->n > righe ? VOCI_BARRA : 0);
+
+    if (V->n > righe && x >= tx + 2 + larga && x < tx + tw - 2 && y >= ty + 2 && y < ty + th - 2) {
+        int lun = th - 4, pos = y - (ty + 2), gola, cp, cl;
+        unsigned int max = V->n - righe;
+
+        barra_geo(lun, VOCI_BARRA, max, righe, V->cima, &gola, &cp, &cl);
+        if (pos < VOCI_BARRA)                     { if (V->cima > 0) V->cima--; }
+        else if (pos >= lun - VOCI_BARRA)         { if (V->cima < max) V->cima++; }
+        else if (pos < VOCI_BARRA + cp)           V->cima = (V->cima > righe) ? V->cima - righe : 0;
+        else if (pos >= VOCI_BARRA + cp + cl)     V->cima = (V->cima + righe < max) ? V->cima + righe : max;
+        else g_combo_presa = pos - VOCI_BARRA - cp;   /* the thumb: dragged from here */
+        return 1;                           /* still open */
+    }
+
     g_combo_aperto = 0;                     /* comunque vada, si chiude */
 
-    if (!combo_tendina_dove(o, &tx, &ty, &tw, &th)) return 1;
-    V = voci_di(o);
-    if (!V) return 1;
-
-    if (x >= tx && x < tx + tw && y >= ty + 2 && y < ty + th - 2) {
-        unsigned int i = (unsigned int)((y - ty - 2) / VOCI_RIGA_H);
+    if (x >= tx && x < tx + 2 + larga && y >= ty + 2 && y < ty + th - 2) {
+        unsigned int i = V->cima + (unsigned int)((y - ty - 2) / VOCI_RIGA_H);
 
         if (i < V->n) {
             V->sel  = i;
@@ -7144,7 +7869,7 @@ ExWindow ex_create(const char *classe, const char *titolo, unsigned int stile,
         A->righe_max = rmax;
         A->col_max   = cmax;
         A->righe = (unsigned int)((h - AREA_BARRA) / AREA_RIGA_H);
-        A->cols  = (unsigned int)((w - 4 - AREA_BARRA) / AREA_CAR_W);
+        A->cols  = (unsigned int)((w - 4 - AREA_BARRA) / AREA_CAR_W);   /* no numbers yet */
         if (A->righe == 0 || A->cols == 0) { o->usato = 0; return 0; }
 
         A->testo = avanzo ? avanzo : (char *)malloc(A->righe_max * A->col_max);
@@ -7194,9 +7919,11 @@ ExWindow ex_create(const char *classe, const char *titolo, unsigned int stile,
         if (!V) { o->usato = 0; return 0; }
 
         {
-            char       (*tieni)[VOCI_TESTO_MAX] = V->testo;
+            char       **tieni = V->testo;
             unsigned int tieni_posti = V->testo_posti;
+            unsigned int k;
 
+            for (k = 0; k < V->n; k++) free(V->testo[k]);  /* the last owner's strings */
             memset(V, 0, sizeof(*V));
             V->testo = tieni;
             V->testo_posti = tieni_posti;
@@ -7319,6 +8046,7 @@ ExWindow ex_create(const char *classe, const char *titolo, unsigned int stile,
         int j, pin[2], pout[2];
         SpawnRedir red[3];
         char *sh_argv[2];
+        char *term_prima;
 
         for (j = 0; j < (int)g_term_posti; j++) if (!g_term[j]->usato) { t = g_term[j]; break; }
         if (!t) {
@@ -7336,8 +8064,23 @@ ExWindow ex_create(const char *classe, const char *titolo, unsigned int stile,
         if (t->cols == 0 || t->righe == 0) { o->usato = 0; return 0; }
 
         t->griglia = (char *)malloc(t->cols * t->righe);
-        if (!t->griglia) { o->usato = 0; return 0; }
+        t->attr    = (uint32_t *)malloc((size_t)t->cols * t->righe * sizeof(uint32_t));
+        t->tab     = (unsigned char *)malloc(t->cols);
+        if (!t->griglia || !t->attr || !t->tab) {
+            free(t->griglia); free(t->attr); free(t->tab); o->usato = 0; return 0;
+        }
         memset(t->griglia, ' ', t->cols * t->righe);
+        /* (0.046) xterm's state at power on */
+        for (j = 0; j < (int)(t->cols * t->righe); j++) t->attr[j] = TA_NORMALE;
+        for (j = 0; j < (int)t->cols; j++) t->tab[j] = (j % 8 == 0);
+        t->tab_n    = t->cols;
+        t->cur_attr = TA_NORMALE;
+        t->rtop     = 0;
+        t->rbot     = t->righe - 1;
+        t->awm      = 1;
+        t->cur_vis  = 1;
+        t->s_attr   = TA_NORMALE;
+        t->s_awm    = 1;
 
         /* ! DUE PIPE SONO DIVENTATE UN PTY, ED E' TUTTA LA DIFFERENZA FRA UN
          * TUBO E UNA SESSIONE. Fino al 18 agosto 2026 qui c'erano `pipe(pin)`
@@ -7348,7 +8091,7 @@ ExWindow ex_create(const char *classe, const char *titolo, unsigned int stile,
          * Adesso in mezzo c'e' la disciplina di linea, e quelle tre cose le fa
          * il kernel. */
         if (pty_apri(pin) != 0) {
-            free(t->griglia); o->usato = 0; return 0;
+            free(t->griglia); free(t->attr); free(t->tab); o->usato = 0; return 0;
         }
         pout[0] = pin[0];               /* si legge e si scrive lo stesso capo */
 
@@ -7373,19 +8116,28 @@ ExWindow ex_create(const char *classe, const char *titolo, unsigned int stile,
          * an EMPTY environment, not ours (kernel/syscall/syscall_impl.c), so
          * the mark would never arrive - nor did HOME or USER until now. */
         setenv("EXWIN_TERMINALE", "1", 1);
+        /* (0.046) what this terminal speaks now; the old value back after */
+        {
+            const char *v = getenv("TERM");
+
+            term_prima = v ? strdup(v) : 0;
+            setenv("TERM", "xterm-256color", 1);
+        }
         /* ex_terminal_create: the whole argv, not only the title (0.037) */
         if (g_term_argv && g_term_argv[0])
             t->pid = spawn_ex(g_term_argv[0], g_term_argv, environ, red, 3);
         else
             t->pid = spawn_ex(sh_argv[0], sh_argv, environ, red, 3);
         unsetenv("EXWIN_TERMINALE");
+        if (term_prima) { setenv("TERM", term_prima, 1); free(term_prima); }
+        else unsetenv("TERM");
 
         /* ! SI CHIUDE LO SLAVE, per la stessa ragione delle pipe: finche' lo
          * teniamo aperto noi, il pty conta un capo vivo dalla parte della
          * shell e la fine dei dati non arriva mai. */
         close(pin[1]);
 
-        if (t->pid < 0) { close(pin[0]); free(t->griglia);
+        if (t->pid < 0) { close(pin[0]); free(t->griglia); free(t->attr); free(t->tab);
                           o->usato = 0; return 0; }
 
         /* ! NESSUNO E' IN PRIMO PIANO ALL'INIZIO, ED E' VOLUTO. Dichiarare qui
@@ -7687,9 +8439,8 @@ void ex_resize(ExWindow f, int w, int h)
         Area *A = area_di(o);
         if (A) {
             A->righe = (unsigned int)((h - AREA_BARRA) / AREA_RIGA_H);
-            A->cols  = (unsigned int)((w - 4 - AREA_BARRA) / AREA_CAR_W);
+            area_colonne(A, w);
             if (A->righe == 0) A->righe = 1;
-            if (A->cols  == 0) A->cols  = 1;
             area_segui(A);
         }
     }
@@ -7888,8 +8639,11 @@ static void area_punta(Oggetto *co, int x, int y)
      * diventa enorme da senza segno. */
     r = ((int)y - oy - 2 < 0) ? A->top
                               : A->top + (unsigned int)(((int)y - oy - 2) / AREA_RIGA_H);
-    c = ((int)x - ox - 2 < 0) ? A->left
-                              : A->left + (unsigned int)(((int)x - ox - 2) / AREA_CAR_W);
+    {
+        int dx = (int)x - ox - 2 - area_margine(A);   /* a click on a number: column 0 */
+
+        c = (dx < 0) ? A->left : A->left + (unsigned int)(dx / AREA_CAR_W);
+    }
 
     if (r >= A->n) r = A->n - 1;
     A->cy = r;
@@ -8429,6 +9183,20 @@ static int rotella_controllo(ExWindow f, int x, int y, int scatti)
     int      passo = scatti * EX_WHEEL_LINES;
 
     if (!o || scatti == 0) return 0;
+
+    /* (0.046) the wheel to a terminal's program that asked for the mouse:
+     * xterm's buttons 4 (64, up) and 5 (65, down), one per notch */
+    if (o->classe == CL_TERMINALE) {
+        Terminale   *t = term_di(o);
+        unsigned int k;
+        int          n;
+
+        if (!t || !t->mouse) return 0;
+        k = term_cella(o, t, x, y);
+        for (n = scatti < 0 ? -scatti : scatti; n > 0; n--)
+            term_mouse_manda(t, k, scatti > 0 ? 65u : 64u, 0);
+        return 1;
+    }
 
     if (o->classe == CL_LISTA) {
         Lista *L = lista_di(o);
@@ -8990,6 +9758,38 @@ static ExWindow schede_tasto(ExWindow f, unsigned int k, unsigned int *msg,
     return 0;
 }
 
+/* =============================================================================
+ * (voce 175) TYPING CHOOSES: the letters typed within a second make a prefix
+ * and the first entry that starts with it (no case, from the current one on)
+ * is chosen - "rom" finds Roma among eight thousand comuni. The same letter
+ * again steps to the next entry with it, as every system's list does.
+ * ============================================================================= */
+static int combo_lettera(Voci *V, unsigned int k)
+{
+    static char        *pre = 0;
+    static unsigned int pre_posti = 0, pre_n = 0, quando = 0;
+    unsigned int        c = k & KBD_KEY_MASK, ora = uptime_ms(), i, j, da;
+
+    if (c < 32 || c == 127 || c > 255 || (k & (KBD_MOD_CTRL | KBD_MOD_ALT))) return 0;
+    if (ora - quando > 1000u) pre_n = 0;
+    quando = ora;
+    if (!buf_cresci(&pre, &pre_posti, pre_n + 2)) return 0;
+    /* the same letter again: next entry, not a two-letter prefix */
+    if (pre_n == 1 && (unsigned char)pre[0] == c) pre_n = 0;
+    pre[pre_n++] = (char)c;
+    pre[pre_n] = '\0';
+
+    da = (pre_n == 1) ? V->sel + 1 : V->sel;
+    for (j = 0; j < V->n; j++) {
+        const char *t;
+
+        i = (da + j) % V->n;
+        t = V->testo[i];
+        if (strncasecmp(t, pre, pre_n) == 0) { V->sel = i; return 1; }
+    }
+    return 1;                               /* taken, nothing found */
+}
+
 static int tasto_al_fuoco(ExWindow f, unsigned int k)
 {
     Oggetto *r = radice(f);
@@ -9141,15 +9941,38 @@ static int tasto_al_fuoco(ExWindow f, unsigned int k)
 
         switch (c) {
         case ' ':
+            if (g_combo_aperto == (ExWindow)(o->maniglia)) { g_combo_aperto = 0; return 1; }
             g_combo_aperto = (ExWindow)(o->maniglia);
+            V->segui = 1;
             return 1;
+        /* (voce 175) Enter and Esc close an open drop-down (the choice is
+         * already made, the arrows made it); closed they belong to the window */
+        case '\r':
+        case '\n':
+        case 27:
+            if (g_combo_aperto != (ExWindow)(o->maniglia)) return 0;
+            g_combo_aperto = 0;
+            return 1;
+        case KBD_K_PGUP: {
+            unsigned int p = VOCI_TENDINA_RIGHE - 1;
+            V->sel = (V->sel > p) ? V->sel - p : 0;
+            break;
+        }
+        case KBD_K_PGDN: {
+            unsigned int p = VOCI_TENDINA_RIGHE - 1;
+            V->sel = (V->sel + p < V->n) ? V->sel + p : V->n - 1;
+            break;
+        }
         case KBD_K_UP:   if (V->sel > 0) V->sel--;            break;
         case KBD_K_DOWN: if (V->sel + 1 < V->n) V->sel++;     break;
         case KBD_K_HOME: V->sel = 0;                          break;
         case KBD_K_END:  V->sel = V->n - 1;                   break;
-        default: return 0;
+        default:
+            if (!combo_lettera(V, k)) return 0;
+            break;
         }
 
+        V->segui = 1;
         if (V->sel != prima)
             manda_comando((ExWindow)(o->maniglia), o->id, (long)V->sel);
         return 1;
@@ -10048,6 +10871,11 @@ static int prendi_msg(ExMsg *m, int bloccante)
 
             g_punta_x = (int)e.x;
             g_punta_y = (int)e.y;
+            if (c && ogg(c)->classe == CL_TERMINALE) {          /* (0.046) ?1003 */
+                Terminale *tt = term_di(ogg(c));
+
+                if (tt && tt->mouse == 1003) term_mouse_moto(tt, ogg(c), (int)e.x, (int)e.y, 35);
+            }
             if (c != g_sopra_c || f != g_sopra_f) {
                 sopra_cambia(g_sopra_c, c);
                 g_sopra_f = f;
@@ -10102,6 +10930,17 @@ static int prendi_msg(ExMsg *m, int bloccante)
             Oggetto   *co = ogg(c);
 
             if (co && co->classe == CL_ALBERO) albero_destro(co, (int)e.x, (int)e.y);
+            if (co && co->classe == CL_TERMINALE) {     /* (0.046) button 3, press and release */
+                Terminale *t = term_di(co);
+
+                if (t && t->mouse && !(e.tasto & KBD_MOD_SHIFT)) {
+                    unsigned int k = term_cella(co, t, (int)e.x, (int)e.y);
+
+                    term_mouse_manda(t, k, 2, 0);
+                    term_mouse_manda(t, k, 2, 1);
+                    continue;
+                }
+            }
             if (co && co->classe == CL_GRIGLIA) {
                 griglia_destro(co, (int)e.x, (int)e.y);
                 ridisegna_finestra(f);
@@ -10119,7 +10958,8 @@ static int prendi_msg(ExMsg *m, int bloccante)
             return 1;
         }
         case WIN_EV_ROTELLA:
-            if (rotella_controllo(f, (int)e.x, (int)e.y, (int)e.tasto)) {
+            if (combo_rotella(f, (int)e.tasto) ||
+                rotella_controllo(f, (int)e.x, (int)e.y, (int)e.tasto)) {
                 ridisegna_finestra(f);
                 continue;
             }
@@ -10208,6 +11048,12 @@ static int prendi_msg(ExMsg *m, int bloccante)
         case WIN_EV_MOUSE_MOSSO: {
             Oggetto *co = ogg(g_trascinato);
 
+            /* the drop-down's thumb, held (combo_trascina) */
+            if (g_combo_presa >= 0) {
+                if (combo_trascina(f, (int)e.y)) ridisegna_finestra(f);
+                continue;
+            }
+
             /* ! LA FINESTRA TRASCINATA SI SERVE PRIMA DI TUTTO, e non sveglia
              * l'applicazione: spostare una finestra figlia e' lavoro del
              * toolkit, e un messaggio per ogni pixel percorso sarebbe un fiume
@@ -10282,6 +11128,10 @@ static int prendi_msg(ExMsg *m, int bloccante)
                 Terminale   *t = term_di(co);
                 unsigned int k = t ? term_cella(co, t, (int)e.x, (int)e.y) : 0;
 
+                if (t && t->m_giu) {        /* (0.046) the program has the mouse */
+                    if (t->mouse >= 1002) term_mouse_moto(t, co, (int)e.x, (int)e.y, 32);
+                    continue;
+                }
                 if (t && t->sel && !(t->sel == 1 && k == t->sa) && !(t->sel == 2 && k == t->sb)) {
                     t->sb  = k;
                     t->sel = 2;
@@ -10345,6 +11195,7 @@ static int prendi_msg(ExMsg *m, int bloccante)
             foglio_via();                       /* the dragged rows' sheet */
             if (meta_aggiorna(f, 0, 0, 0)) ridisegna_finestra(f);   /* (0.038) */
             g_area_barra = 0;                   /* a thumb, if one was held */
+            g_combo_presa = -1;
             g_lista_barra = 0;
             griglia_su();
             g_mdi_trascina = 0;
@@ -10488,8 +11339,13 @@ static int prendi_msg(ExMsg *m, int bloccante)
                 if (co && co->classe == CL_TERMINALE) {
                     Terminale *t = term_di(co);
 
-                    if (t && t->sel == 1) t->sel = 0;   /* a click, no drag */
-                    if (t) term_sel_copia(t);
+                    if (t && t->m_giu) {    /* (0.046) the release, to the program */
+                        t->m_giu = 0;
+                        term_mouse_manda(t, term_cella(co, t, (int)e.x, (int)e.y), 0, 1);
+                    } else {
+                        if (t && t->sel == 1) t->sel = 0;   /* a click, no drag */
+                        if (t) term_sel_copia(t);
+                    }
                 }
 
                 g_trascinato = 0;
@@ -10708,6 +11564,7 @@ static int prendi_msg(ExMsg *m, int bloccante)
             /* Aprire la tendina non e' scegliere: non si manda niente. */
             if (co && co->classe == CL_COMBO) {
                 g_combo_aperto = c;
+                if (voci_di(co)) voci_di(co)->segui = 1;
                 ridisegna_finestra(f);
                 continue;
             }
@@ -10722,6 +11579,17 @@ static int prendi_msg(ExMsg *m, int bloccante)
             if (co && co->classe == CL_TERMINALE) {
                 Terminale *t = term_di(co);
 
+                /* (0.046) a program that asked for the mouse gets the
+                 * press; Shift keeps the selection, as in xterm */
+                if (t && t->mouse && !(e.tasto & KBD_MOD_SHIFT)) {
+                    unsigned int k = term_cella(co, t, (int)e.x, (int)e.y);
+
+                    t->m_giu = 1;
+                    t->m_ult = k;
+                    term_mouse_manda(t, k, 0, 0);
+                    g_trascinato = c;
+                    continue;
+                }
                 if (t) {
                     unsigned int k = term_cella(co, t, (int)e.x, (int)e.y);
 
@@ -11322,8 +12190,9 @@ void ex_items_clear(ExWindow c)
     Voci *V = voci_da_h(c);
 
     if (!V) return;
-    V->n   = 0;
-    V->sel = 0;
+    while (V->n) free(V->testo[--V->n]);
+    V->sel  = 0;
+    V->cima = 0;
 }
 
 int ex_item_add(ExWindow c, const char *testo)
@@ -11333,16 +12202,15 @@ int ex_item_add(ExWindow c, const char *testo)
     if (!V || !testo) return 0;
     if (V->n >= V->testo_posti) {           /* full: double, or say so */
         unsigned int posti = V->testo_posti ? V->testo_posti * 2u : VOCI_N_INIZIO;
-        char       (*nuovo)[VOCI_TESTO_MAX] =
-            (char (*)[VOCI_TESTO_MAX])realloc(V->testo, (size_t)posti * VOCI_TESTO_MAX);
+        char       **nuovo = (char **)realloc(V->testo, (size_t)posti * sizeof(char *));
 
         if (!nuovo) return 0;
         V->testo = nuovo;
         V->testo_posti = posti;
     }
 
-    strncpy(V->testo[V->n], testo, VOCI_TESTO_MAX - 1);
-    V->testo[V->n][VOCI_TESTO_MAX - 1] = '\0';
+    V->testo[V->n] = strdup(testo);         /* whole: no 31-character tail cut */
+    if (!V->testo[V->n]) return 0;
     V->n++;
     return 1;
 }
@@ -11392,7 +12260,8 @@ int ex_item_remove(ExWindow c, unsigned int i)
     unsigned int j;
 
     if (!V || i >= V->n) return 0;
-    for (j = i; j + 1 < V->n; j++) memcpy(V->testo[j], V->testo[j + 1], VOCI_TESTO_MAX);
+    free(V->testo[i]);
+    for (j = i; j + 1 < V->n; j++) V->testo[j] = V->testo[j + 1];
     V->n--;
     /* ! LA SCELTA RESTA DOV'ERA SE SI TOGLIE UNA SCHEDA DOPO, scala di uno
      * se era dopo quella tolta, e se era proprio lei passa alla vicina di
@@ -11406,16 +12275,20 @@ void ex_item_rename(ExWindow c, unsigned int i, const char *testo)
 {
     Voci *V = voci_da_h(c);
 
+    char *nuovo;
+
     if (!V || i >= V->n || !testo) return;
-    strncpy(V->testo[i], testo, VOCI_TESTO_MAX - 1);
-    V->testo[i][VOCI_TESTO_MAX - 1] = '\0';
+    nuovo = strdup(testo);
+    if (!nuovo) return;
+    free(V->testo[i]);
+    V->testo[i] = nuovo;
 }
 
 /* La versione della libreria: vedi ex_version() in exwin.h. +0.001 a ogni
  * modifica di lib/exwin. 0.001 = le tendine laterali e questa funzione;
  * 0.002 = ex_enable() ed EX_DISABLED; 0.003 = 192 oggetti, e il ridisegno
  * dell'applicazione quando si apre una tendina. */
-#define EXWIN_VERSIONE "0.045"   /* 0.045: ex_window_attention, la voce della barra delle applicazioni lampeggia finche' la finestra non prende la tastiera (exirc, voce 166; wserver 0.031); 0.044: ex_list_set_text ed ex_list_truncate, una lista aggiornata ogni secondo resta dov'era (Gestione risorse, voce 143); 0.043: il cursore delle caselle di testo largo 2 pixel, staccato dal bordo del fuoco (si vede anche nella casella vuota: l'accesso), lampeggia ogni 500 ms solo nella finestra che ha la tastiera (WIN_MSG_FUOCO, wserver 0.028); 0.042: ex_draw_children, i controlli nel buffer senza ex_update (accesso: niente lampo bianco); 0.041: EX_POINTER_NONE (lo salvaschermo senza puntatore); una sola riga accesa in un menu - quella del puntatore, o quella scelta coi tasti; 0.040: <root=1> nelle voci del menu Avvio (ExAppNode.root, in fondo alla struttura; voce 152); EXWIN_SERVER, il server della scrivania anche per un programma avviato da root; 0.039: le etichette restano nel loro rettangolo - una riga: taglio con "...", piu' righe: a capo sulle parole, EX_NOWRAP (voce 119); ex_pointer_size, il puntatore a 32 o 48 pixel (D14); la vista a icone delle liste, ex_list_set_view a 48 o 16 pixel, ex_list_item_at (voce 145); EXM_DROP_HOVER, le righe trascinate ferme un secondo su una riga di arrivo (D12); 0.038: le righe trascinate accendono la riga di arrivo di una lista che le accetta (ex_list_set_drop_target, voce 127); la selezione col rettangolo nelle liste a scelta multipla (voce 129), dal vuoto sotto le righe e da una colonna scelta con ex_list_set_rubber_column; 0.037: ex_terminal_create, un terminale che avvia un programma con i suoi argomenti (il file manager: Esegui nella shell, voce 146); 0.036: ridimensionare dai bordi (voce 142) - le finestre MDI figlie con EX_RESIZABLE si prendono da ogni lato e angolo con la freccia di cristallo, EXM_SIZE al rilascio; il bordo delle colonne della griglia mostra la freccia sinistra-destra; 0.035: l'albero, classe "tree" (ex_tree_*, albero.c, voce 140): voci con figli senza tetto, cartelle che si aprono, icone, tasti, rotella, spostamento trascinando se il programma lo permette; 0.034: la griglia, classe "grid" (ex_grid_*, griglia.c, voce 141): colonne coi tipi, intestazioni e numeri di riga come un foglio di calcolo, modifica nella cella, controllo del programma prima del cambio, Ctrl+C/X/V a righe e colonne, larghezza delle colonne trascinando; 0.033: ex_spawn_big, l'avviso "si sta caricando" e il registro anche per un programma piccolo con librerie grandi (Exilla, Exbird); 0.032: i puntatori di cristallo - le aree di testo dicono al server dove mostrare la I (WIN_MSG_PUNTATORE_ZONE), ex_window_pointer, ex_pointer_busy (voce 139); 0.031: il Terminale sceglie il testo col mouse e lo copia (Ctrl+Shift+C, Ctrl+Ins), doppio clic una parola; 0.030: gli appunti nel server a finestre, senza tetto, gli stessi di Exilla e Thunderbird (ex_clipboard_take); 0.029: il controllo "menuitem" (icona in un pulsante quadrato, nome accanto, triangolino con EX_SUBMENU; voce 122); 0.028: ex_window_frame, schermo intero e senza telaio (voce 121); 0.027: il foglio accanto al puntatore quando si trascinano righe di una lista, tre fogli per piu' righe (voce 114); 0.026: i temi (extema.c, debug/implementazione_TEMA001), il classico rifinito, ex_tema_colore e ex_tema_nome; 0.025: ex_update_rect (debug/bug_EXIDE001), gli appunti di misura sbagliata rifiutati (debug/bug_SHM001); 0.024: ex_open_file apre le cartelle col programma del tipo "/" (il file manager); 0.023: i programmi per tipo scelti in Impostazioni (ex_types, ex_type_set, ex_type_program, /boot/tipi.cfg); 0.022: tabulazioni nelle aree (ex_textarea_set_tab, ex_textarea_get_column), voci di menu spente (ex_menu_enable) */
+#define EXWIN_VERSIONE "0.046"   /* 0.046: ex_textarea_set_line_numbers, i numeri di riga a sinistra delle aree (exide, voce 176); le voci di combo e linguette senza tetto di lunghezza (erano tagliate a 31 caratteri), il testo del combo chiuso e della tendina finisce con "..." dentro il controllo, la tendina mostra al piu' 16 righe e scorre - barra, rotella, PagSu/PagGiu', iniziali scritte - Invio ed Esc la chiudono (voce 175); il Terminale parla xterm - posizioni, colori a 256, cancellazioni, regione di scorrimento, secondo schermo, mouse ?1000/?1002/?1003/?1006, risposte a 6n e c, TERM=xterm-256color al figlio (voce 173: LOCATE, COLOR, CLS di FreeBASIC e ncurses); 0.045: ex_window_attention, la voce della barra delle applicazioni lampeggia finche' la finestra non prende la tastiera (exirc, voce 166; wserver 0.031); 0.044: ex_list_set_text ed ex_list_truncate, una lista aggiornata ogni secondo resta dov'era (Gestione risorse, voce 143); 0.043: il cursore delle caselle di testo largo 2 pixel, staccato dal bordo del fuoco (si vede anche nella casella vuota: l'accesso), lampeggia ogni 500 ms solo nella finestra che ha la tastiera (WIN_MSG_FUOCO, wserver 0.028); 0.042: ex_draw_children, i controlli nel buffer senza ex_update (accesso: niente lampo bianco); 0.041: EX_POINTER_NONE (lo salvaschermo senza puntatore); una sola riga accesa in un menu - quella del puntatore, o quella scelta coi tasti; 0.040: <root=1> nelle voci del menu Avvio (ExAppNode.root, in fondo alla struttura; voce 152); EXWIN_SERVER, il server della scrivania anche per un programma avviato da root; 0.039: le etichette restano nel loro rettangolo - una riga: taglio con "...", piu' righe: a capo sulle parole, EX_NOWRAP (voce 119); ex_pointer_size, il puntatore a 32 o 48 pixel (D14); la vista a icone delle liste, ex_list_set_view a 48 o 16 pixel, ex_list_item_at (voce 145); EXM_DROP_HOVER, le righe trascinate ferme un secondo su una riga di arrivo (D12); 0.038: le righe trascinate accendono la riga di arrivo di una lista che le accetta (ex_list_set_drop_target, voce 127); la selezione col rettangolo nelle liste a scelta multipla (voce 129), dal vuoto sotto le righe e da una colonna scelta con ex_list_set_rubber_column; 0.037: ex_terminal_create, un terminale che avvia un programma con i suoi argomenti (il file manager: Esegui nella shell, voce 146); 0.036: ridimensionare dai bordi (voce 142) - le finestre MDI figlie con EX_RESIZABLE si prendono da ogni lato e angolo con la freccia di cristallo, EXM_SIZE al rilascio; il bordo delle colonne della griglia mostra la freccia sinistra-destra; 0.035: l'albero, classe "tree" (ex_tree_*, albero.c, voce 140): voci con figli senza tetto, cartelle che si aprono, icone, tasti, rotella, spostamento trascinando se il programma lo permette; 0.034: la griglia, classe "grid" (ex_grid_*, griglia.c, voce 141): colonne coi tipi, intestazioni e numeri di riga come un foglio di calcolo, modifica nella cella, controllo del programma prima del cambio, Ctrl+C/X/V a righe e colonne, larghezza delle colonne trascinando; 0.033: ex_spawn_big, l'avviso "si sta caricando" e il registro anche per un programma piccolo con librerie grandi (Exilla, Exbird); 0.032: i puntatori di cristallo - le aree di testo dicono al server dove mostrare la I (WIN_MSG_PUNTATORE_ZONE), ex_window_pointer, ex_pointer_busy (voce 139); 0.031: il Terminale sceglie il testo col mouse e lo copia (Ctrl+Shift+C, Ctrl+Ins), doppio clic una parola; 0.030: gli appunti nel server a finestre, senza tetto, gli stessi di Exilla e Thunderbird (ex_clipboard_take); 0.029: il controllo "menuitem" (icona in un pulsante quadrato, nome accanto, triangolino con EX_SUBMENU; voce 122); 0.028: ex_window_frame, schermo intero e senza telaio (voce 121); 0.027: il foglio accanto al puntatore quando si trascinano righe di una lista, tre fogli per piu' righe (voce 114); 0.026: i temi (extema.c, debug/implementazione_TEMA001), il classico rifinito, ex_tema_colore e ex_tema_nome; 0.025: ex_update_rect (debug/bug_EXIDE001), gli appunti di misura sbagliata rifiutati (debug/bug_SHM001); 0.024: ex_open_file apre le cartelle col programma del tipo "/" (il file manager); 0.023: i programmi per tipo scelti in Impostazioni (ex_types, ex_type_set, ex_type_program, /boot/tipi.cfg); 0.022: tabulazioni nelle aree (ex_textarea_set_tab, ex_textarea_get_column), voci di menu spente (ex_menu_enable) */
 
 const char *ex_version(void) { return EXWIN_VERSIONE; }
 
@@ -11748,6 +12621,20 @@ void ex_textarea_scroll_to(ExWindow f, unsigned int riga)
     if (!A) return;
     massimo = (A->n > A->righe) ? A->n - A->righe : 0;
     A->top = (riga > massimo) ? massimo : riga;
+}
+
+/* (voce 176) Line numbers on the left of a text or code area: 1 on, 0 off.
+ * The strip grows with the digits of the last line; a click on it puts the
+ * caret at the start of that line. */
+void ex_textarea_set_line_numbers(ExWindow f, int si)
+{
+    Oggetto *o = ogg(f);
+    Area    *A = area_di(o);
+
+    if (!A) return;
+    A->numeri = si ? 1u : 0u;
+    area_colonne(A, o->w);
+    area_segui(A);
 }
 
 void ex_textarea_select(ExWindow f, unsigned int riga, unsigned int da,

@@ -10,6 +10,13 @@
   Tutto quello che segue e' stato eseguito e verificato il 12 agosto 2026.
   Non e' un piano: e' il resoconto di cio' che ha funzionato.
 
+  !! DAL 14 DICEMBRE 2026 (voce 173) LA RUNTIME E' QUELLA DI LINUX: applica.py
+  non mette piu' src/rtlib/exos/, definisce HOST_LINUX e HOST_UNIX, e il
+  modo corto e' tools/freebasic-exos/prepara-fb110.sh 32|64 (in croce,
+  sull'host). Il resoconto qui sotto e' quello di agosto: i passi dentro
+  EX-OS valgono ancora, ma dove nomina src/rtlib/exos/ e DISABLE_MT si
+  legga MODIFICHE-FBC.md, che e' aggiornato.
+
 ===============================================================================
   0. COSA SERVE PRIMA DI COMINCIARE
 ===============================================================================

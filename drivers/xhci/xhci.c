@@ -80,7 +80,7 @@
 
 /* +0.001 a ogni modifica: `xhci.drv -version` la stampa. Vedi
  * EX_VERSIONE in libc.h. */
-EX_VERSIONE("xhci.drv", "0.007");
+EX_VERSIONE("xhci.drv", "0.008");   /* 0.008: one mouse sum and wait per reader (voce 173, gpm) */
 
 /* --- Registri di CAPACITA', dall'inizio della finestra -------------------- */
 #define C_CAPLENGTH     0x00    /* 8 bit: quanto sono lunghi questi registri */
@@ -267,9 +267,9 @@ static UsbDispositivo g_dev;        /* cio' che la meta' comune ha letto */
 static int g_kbd_pid = -1;
 
 /* Stato mouse consegnato ai client (stesso protocollo del PS/2) */
-static int          g_dx = 0, g_dy = 0;
-static int          g_dz = 0;           /* wheel notches not yet sent */
-static unsigned int g_bottoni = 0, g_novita = 0, g_attesa_pid = 0;
+static unsigned int g_bottoni = 0;
+/* (0.008) the sums and the waits are per reader, as kbd.drv's */
+#include "mouse_lettori.h"
 
 /* -----------------------------------------------------------------------------
  * Accesso ai registri
@@ -1648,19 +1648,12 @@ static int dietro_hub(unsigned int radice, unsigned int vel_hub)
 /* -----------------------------------------------------------------------------
  * Il mouse, verso i client — stesso protocollo del PS/2 e del seriale
  * --------------------------------------------------------------------------- */
-static void rispondi(unsigned int pid)
+/* the device's half of an answer; mouse_lettori.h does the sums */
+static void ml_base(MouseStato *s)
 {
-    MouseStato s;
-
-    s.dx = g_dx; s.dy = g_dy;
-    s.bottoni = g_bottoni;
-    s.presente = 1;
-    s.persi = 0;
-    s.dz = g_dz;    /* the wheel: see usb_mouse_wheel in usb_comune.c */
-    s.modificatori = 0;
-
-    if (ipc_send(pid, MOUSE_MSG_STATO, &s, sizeof(s)) < 0) return;
-    g_dx = 0; g_dy = 0; g_dz = 0; g_novita = 0;
+    s->bottoni = g_bottoni;
+    s->presente = 1;
+    s->modificatori = 0;
 }
 
 /* Il ciclo di servizio: si ascolta l'endpoint e si risponde ai client. */
@@ -1685,15 +1678,10 @@ static void servi(void)
             continue;
         }
 
-        if (n >= 3 && usb_mouse_rapporto(rap, (unsigned int)n,
-                                         &g_dx, &g_dy, &g_bottoni)) {
-            g_dz += usb_mouse_wheel(rap, (unsigned int)n);
-            g_novita = 1;
-            if (g_attesa_pid) {
-                unsigned int p = g_attesa_pid;
-                g_attesa_pid = 0;
-                rispondi(p);
-            }
+        int mdx = 0, mdy = 0;     /* this report's motion, for every reader */
+        if (n >= 3 && usb_mouse_rapporto(rap, (unsigned int)n, &mdx, &mdy, &g_bottoni)) {
+            ml_muovi(mdx, mdy, usb_mouse_wheel(rap, (unsigned int)n));
+            ml_servi();
         }
 
         if (ipc_recv_timeout(&meta, payload, sizeof(payload), 10) < 0) continue;
@@ -1704,8 +1692,7 @@ static void servi(void)
             if (meta.len >= sizeof(unsigned int))
                 memcpy(&attendi, payload, sizeof(unsigned int));
 
-            if (!attendi || g_novita) rispondi(meta.sender_pid);
-            else                      g_attesa_pid = meta.sender_pid;
+            ml_leggi(meta.sender_pid, attendi, 1);
         } else {
             usb_sportello_rispondi(&meta);   /* usb -status */
         }

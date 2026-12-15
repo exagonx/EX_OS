@@ -271,7 +271,7 @@ typedef struct {
  * cioe' sopra qualunque cosa il compilatore avesse messo dopo. Il sintomo era
  * «video_info non risponde», che non somiglia per niente a una scrittura fuori
  * limite. Chi aggiunge una syscall aggiorna anche questo. */
-#define SYSCALL_COUNT   310     /* la piu' alta e' SYS_SECCOMP = 309 */
+#define SYSCALL_COUNT   312     /* the highest is SYS_PRESA = 311 */
 
 /* =============================================================================
  * Codici errno
@@ -293,6 +293,7 @@ typedef struct {
 #define ENOSPC      28
 #define EPIPE       32
 #define ENOTSOCK    88      /* not a socket (0.358, unix pairs) */
+#define EAFNOSUPPORT 97      /* SYS_PRESA: a family ip.drv does not speak (D42 step 3) */
 #define EOPNOTSUPP  95
 #define ETOOMANYREFS 109        /* SCM_RIGHTS past the limit (0.367, UNIX001) */
 #define EADDRINUSE  98      /* unix sockets with a name (0.382) */
@@ -593,6 +594,13 @@ typedef struct {
  * name, buffer, size) - the twelve calls of <sys/xattr.h>. Values up to
  * 64 KB; ext2/3/4 only, -EOPNOTSUPP elsewhere; rules in vfs_xattr. */
 #define SYS_XATTR          303
+typedef struct {
+    uint32_t op;                /* 0 get, 1 set, 2 list, 3 remove */
+    int32_t  fd;                /* -1: by path */
+    uint32_t segui;             /* 0: the l* calls, the link itself */
+    uint32_t flags;             /* XATTR_CREATE 1, XATTR_REPLACE 2 */
+    uint64_t percorso, nome, buf, dim;
+} XattrChiesta;
 /* SYS_UMASK (0.388): ebx = the new mask (0777 kept), returns the old one -
  * the program's, on its group leader. SYS_OPEN's edx and SYS_MKDIR's ecx
  * carry the mode tagged with EXOS_MODO_DATO: without the tag (a libc before 0.388
@@ -624,6 +632,23 @@ typedef struct {
 /* SYS_SECCOMP (D42): seccomp(op, flags, args) as Linux's, plus prctl's
  * no_new_privs and PR_GET_SECCOMP as ops 100-102. kernel/syscall/seccomp.c */
 #define SYS_SECCOMP        309
+/* SYS_PRESA (D42 step 3, D45's second half): ebx = domain, ecx = type, edx =
+ * protocol - Linux's socket() as a seccomp filter sees it, made by the libc
+ * before it creates an inet or netlink socket (those are messages to ip.drv,
+ * which no filter could judge). It creates nothing: 0, or the filter's
+ * answer. Passed, the process may talk that family to ip.drv (sc_rete); a
+ * filtered process that never passed gets EPERM from ip.drv's door. */
+#define SYS_PRESA          311
+#define PRESA_RETE_INET    0x1      /* AF_INET, AF_INET6 passed */
+#define PRESA_RETE_NETLINK 0x2      /* AF_NETLINK passed */
+/* SYS_IOPERM (310, 0.389, voce 173): Linux's ioperm(from, num, on) for root
+ * (CAP_SYS_RAWIO): ebx = from, ecx = num, edx = 1 open / 0 close. The ports
+ * go into the TSS's I/O bitmap while the thread runs, claimed from nobody
+ * (a driver's card stays its own); iopl(3) is (0, 65536, 1), as Linux
+ * emulates it since 5.5 - ports only, no CLI/STI. Kept across exec, copied
+ * to fork's child and new threads. EPERM for others, EINVAL past 65536. */
+#define SYS_IOPERM         310
+int32_t sys_ioperm(InterruptFrame *frame);
 #define TIMER_ATTENDI      5        /* SIGEV_ATTESA: sleep until it fires; returns how many times */
 #define SIGEV_ATTESA_    0x100      /* the libc's SIGEV_THREAD: no signal, a thread in TIMER_ATTENDI */
 #define SI_USER_     0

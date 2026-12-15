@@ -129,7 +129,8 @@
 
 /* +0.001 a ogni modifica: `kbd.drv -version` la stampa. Vedi
  * EX_VERSIONE in libc.h. */
-EX_VERSIONE("kbd.drv", "0.014");   /* 0.014: Ctrl+] [ \ 6 - Spazio in termios byte mode, by the key's place (voce 167, telnet) */
+EX_VERSIONE("kbd.drv", "0.015");   /* 0.015: the Linux console's K_MEDIUMRAW and K_RAW, KDGKBENT, KDGETLED, one mouse sum and wait per reader (voce 173, FreeBASIC's MULTIKEY and gpm) */
+/* 0.014: Ctrl+] [ \ 6 - Spazio in termios byte mode, by the key's place (voce 167, telnet) */
 
 static const Keymap *g_map = &g_keymaps[0];   /* us */
 
@@ -677,6 +678,11 @@ static void imposta_term(unsigned n, unsigned modi, unsigned min)
         c->line_col = 0;
     } else if ((era & KBD_T_BYTE) && !(modi & KBD_T_BYTE)) {
         c->rhead = c->rtail = c->rcount = c->rlines = 0;
+    }
+    /* the keys typed in one mode are not the other's (Linux flushes too) */
+    if ((era ^ modi) & (KBD_T_MEDIUMRAW | KBD_T_RAW)) {
+        c->rhead = c->rtail = c->rcount = c->rlines = 0;
+        c->line_len = c->line_col = 0;
     }
     c->term = modi;
     c->tmin = min;
@@ -1376,6 +1382,154 @@ static void kbd_set_leds(unsigned char leds)
  * interrupt: qui possiamo tranquillamente fare syscall (l'eco è una
  * write) perché siamo in un normale flusso di processo.
  * ============================================================================= */
+/* =============================================================================
+ * THE LINUX CONSOLE'S KEYBOARD (kbd.drv 0.015, voce 173)
+ *
+ * Linux numbers a key as its set-1 scancode, and the E0 keys from 96 up.
+ * ============================================================================= */
+static unsigned char linux_e0(unsigned char sc)
+{
+    switch (sc) {
+    case 0x1C: return 96;  case 0x1D: return 97;  case 0x35: return 98;
+    case 0x37: return 99;  case 0x38: return 100; case 0x46: return 119;
+    case 0x47: return 102; case 0x48: return 103; case 0x49: return 104;
+    case 0x4B: return 105; case 0x4D: return 106; case 0x4F: return 107;
+    case 0x50: return 108; case 0x51: return 109; case 0x52: return 110;
+    case 0x53: return 111; case 0x5B: return 125; case 0x5C: return 126;
+    case 0x5D: return 127;
+    default:   return 0;       /* the media keys: Linux's are above 127 */
+    }
+}
+
+/* K_MEDIUMRAW and K_RAW: the byte(s) for the program, nothing else. The
+ * modifiers are followed all the same, so the way back to K_XLATE finds
+ * them as the hands are. */
+static void kbd_grezzo(ConsoleIn *c, unsigned char sc)
+{
+    static unsigned char e0, e1;
+    unsigned char        key, su, k;
+
+    if (c->term & KBD_T_RAW) {
+        char b = (char)sc;
+
+        ring_put_bytes(c, &b, 1);
+    }
+    if (sc == 0xE0) { e0 = 1; return; }
+    if (sc == 0xE1) {                   /* Pause: E1 1D 45 E1 9D C5 */
+        if (e1 == 0) {
+            char p[2] = { (char)119, (char)(119 | 0x80) };
+
+            e1 = 5;
+            if (c->term & KBD_T_MEDIUMRAW) ring_put_bytes(c, p, 2);
+        } else e1--;
+        return;
+    }
+    if (e1) { e1--; return; }
+
+    su  = (unsigned char)(sc & 0x80);
+    key = (unsigned char)(sc & 0x7F);
+    if (e0 && (key == 0x2A || key == 0x36)) { e0 = 0; return; }   /* the AT's fake Shift */
+    k = e0 ? linux_e0(key) : key;
+
+    if (key == 0x2A) g_shift = su ? (unsigned char)(g_shift & ~1u) : (unsigned char)(g_shift | 1u);
+    if (key == 0x36) g_shift = su ? (unsigned char)(g_shift & ~2u) : (unsigned char)(g_shift | 2u);
+    if (key == 0x1D) {
+        unsigned char lato = e0 ? 2u : 1u;
+
+        g_ctrl = su ? (unsigned char)(g_ctrl & ~lato) : (unsigned char)(g_ctrl | lato);
+    }
+    if (key == 0x38) { if (e0) g_altgr = su ? 0 : 1; else g_alt = su ? 0 : 1; }
+    e0 = 0;
+
+    if ((c->term & KBD_T_MEDIUMRAW) && k) {
+        char b = (char)(k | su);
+
+        ring_put_bytes(c, &b, 1);
+    }
+}
+
+/* KDGKBENT: Linux's K(type, value) for a modifier table and a keycode, from
+ * the active map; the printable value is the byte K_XLATE gives. */
+#define K_(t, v)     ((unsigned)(((t) << 8) | ((v) & 0xFFu)))
+#define KT_LATIN_    0
+#define KT_FN_       1
+#define KT_SPEC_     2
+#define KT_PAD_      3
+#define KT_CONS_     5
+#define KT_CUR_      6
+#define KT_SHIFT_    7
+#define KT_META_     8
+#define KT_LETTER_   11
+#define K_HOLE_      K_(KT_SPEC_, 0)
+#define K_NOSUCHMAP_ K_(KT_SPEC_, 127)
+
+static unsigned kbd_voce_linux(unsigned tab, unsigned k)
+{
+    unsigned shift = tab & 1u, altgr = tab & 2u, ctrl = tab & 4u, alt = tab & 8u;
+    unsigned u = 0, sc;
+    char     b;
+
+    if (tab >= 16u) return K_NOSUCHMAP_;
+    if (k == 0 || k >= KEYMAP_N_TASTI) return K_HOLE_;
+
+    switch (k) {                        /* the keys with a meaning, not a letter */
+    case 42: case 54:  return K_(KT_SHIFT_, 0);
+    case 100:          return K_(KT_SHIFT_, 1);         /* AltGr */
+    case 29: case 97:  return K_(KT_SHIFT_, 2);
+    case 56:           return K_(KT_SHIFT_, 3);
+    case 58:           return K_(KT_SPEC_, 7);           /* Caps Lock */
+    case 69:           return K_(KT_SPEC_, 8);           /* Num Lock */
+    case 70:           return K_(KT_SPEC_, 9);           /* Scroll Lock */
+    case 28:           return K_(KT_SPEC_, 1);           /* Enter */
+    case 1:            return K_(KT_LATIN_, 27);
+    case 14:           return K_(KT_LATIN_, 127);
+    case 15:           return K_(KT_LATIN_, 9);
+    case 103:          return K_(KT_CUR_, 3);
+    case 108:          return K_(KT_CUR_, 0);
+    case 105:          return K_(KT_CUR_, 1);
+    case 106:          return K_(KT_CUR_, 2);
+    case 102:          return K_(KT_FN_, 20);            /* Home = Find */
+    case 110:          return K_(KT_FN_, 21);
+    case 111:          return K_(KT_FN_, 22);            /* Delete = Remove */
+    case 107:          return K_(KT_FN_, 23);            /* End = Select */
+    case 104:          return K_(KT_FN_, 24);
+    case 109:          return K_(KT_FN_, 25);
+    case 82: return K_(KT_PAD_, 0);  case 79: return K_(KT_PAD_, 1);
+    case 80: return K_(KT_PAD_, 2);  case 81: return K_(KT_PAD_, 3);
+    case 75: return K_(KT_PAD_, 4);  case 76: return K_(KT_PAD_, 5);
+    case 77: return K_(KT_PAD_, 6);  case 71: return K_(KT_PAD_, 7);
+    case 72: return K_(KT_PAD_, 8);  case 73: return K_(KT_PAD_, 9);
+    case 78: return K_(KT_PAD_, 10); case 74: return K_(KT_PAD_, 11);
+    case 55: return K_(KT_PAD_, 12); case 98: return K_(KT_PAD_, 13);
+    case 96: return K_(KT_PAD_, 14); case 83: return K_(KT_PAD_, 16);
+    default: break;
+    }
+    if ((k >= 59 && k <= 68) || k == 87 || k == 88) {   /* F1-F12 */
+        unsigned n = k <= 68 ? k - 59 : k - 87 + 10;
+
+        if (alt && n < KBD_N_CONSOLE) return K_(KT_CONS_, n);
+        return K_(KT_FN_, n);
+    }
+    if (k >= 96) return K_HOLE_;        /* the other E0 keys */
+
+    sc = k;
+    if (altgr && shift) u = g_map->altgr_sh[sc];
+    if (!u && altgr)    u = g_map->altgr[sc];
+    if (!u && shift)    u = g_map->shift[sc];
+    if (!u && !altgr)   u = g_map->normale[sc];
+    if (!u && sc == KEYMAP_TASTO_102) u = keymap_102(g_map, shift != 0, altgr != 0);
+    if (!u) return K_HOLE_;
+    b = kbd_cp437(u);
+    if (!b) return K_HOLE_;             /* not a console byte (the euro) */
+
+    if (g_map->normale[sc] >= 'a' && g_map->normale[sc] <= 'z') {      /* a letter */
+        if (ctrl) return alt ? K_(KT_META_, b & 0x1F) : K_(KT_LATIN_, b & 0x1F);
+        return alt ? K_(KT_META_, b) : K_(KT_LETTER_, b);
+    }
+    if (ctrl) return K_HOLE_;
+    return alt ? K_(KT_META_, b) : K_(KT_LATIN_, (unsigned char)b);
+}
+
 static void kbd_process_scancode(unsigned char sc)
 {
     ConsoleIn *c = &g_c[g_attiva];
@@ -1385,6 +1539,9 @@ static void kbd_process_scancode(unsigned char sc)
      * switches it back on (kernel 0.312, voce 78 b). Every byte, the USB
      * keyboard's too: they all come through here. */
     attivita_tocca();
+
+    /* the Linux console's raw modes (0.015): see kbd_grezzo */
+    if (c->term & (KBD_T_MEDIUMRAW | KBD_T_RAW)) { kbd_grezzo(c, sc); return; }
 
     /* Prefisso tasto esteso */
     if (sc == 0xE0) {
@@ -1772,13 +1929,9 @@ static unsigned int g_mp_n        = 0;   /* quanti byte ne ho */
 /* 3 byte, o 4 se il mouse ha accettato il modo IntelliMouse (la rotella):
  * vedi mouse_rotella_accendi. */
 static unsigned int g_mp_lung     = 3;
-static int          g_m_dx        = 0;   /* accumulati, azzerati leggendo */
-static int          g_m_dy        = 0;
-static int          g_m_dz        = 0;   /* la rotella, positiva verso l'utente */
 static unsigned int g_m_bottoni   = 0;
-static unsigned int g_m_persi     = 0;
-static unsigned int g_m_novita    = 0;   /* qualcosa e' cambiato dall'ultima lettura */
-static unsigned int g_m_attesa_pid = 0;  /* chi aspetta con attendi=1 */
+/* (0.015) the sums and the waits are per reader: mouse_lettori.h */
+#include "mouse_lettori.h"
 
 static void mouse_byte(unsigned char b)
 {
@@ -1786,7 +1939,7 @@ static void mouse_byte(unsigned char b)
      * modo di ritrovare il passo dopo un byte perso: senza questo controllo
      * un solo byte mancante sfaserebbe TUTTI i pacchetti successivi, e il
      * puntatore andrebbe a caso per sempre invece che per un istante. */
-    if (g_mp_n == 0 && !(b & 0x08)) { g_m_persi++; return; }
+    if (g_mp_n == 0 && !(b & 0x08)) { ml_perso(); return; }
 
     g_mp[g_mp_n++] = b;
     if (g_mp_n < g_mp_lung) return;
@@ -1794,7 +1947,7 @@ static void mouse_byte(unsigned char b)
 
     /* Traboccamento: il movimento non ci sta in un byte con segno. Il valore
      * non e' recuperabile, quindi si scarta il pacchetto e lo si dice. */
-    if (g_mp[0] & 0xC0) { g_m_persi++; return; }
+    if (g_mp[0] & 0xC0) { ml_perso(); return; }
 
     {
         int dx = (int)g_mp[1];
@@ -1805,17 +1958,13 @@ static void mouse_byte(unsigned char b)
         if (g_mp[0] & 0x10) dx -= 256;
         if (g_mp[0] & 0x20) dy -= 256;
 
-        g_m_dx += dx;
         /* La Y del PS/2 e' positiva verso l'ALTO. Si gira qui, una volta
-         * sola, invece che in ogni client — vedi kbd_proto.h. */
-        g_m_dy -= dy;
-        g_m_bottoni = (unsigned int)(g_mp[0] & 0x07);
-        g_m_novita  = 1;
-        attivita_tocca();           /* see kbd_process_scancode */
-
-        /* Il quarto byte e' la rotella, con segno: positivo quando gira
+         * sola, invece che in ogni client — vedi kbd_proto.h.
+         * Il quarto byte e' la rotella, con segno: positivo quando gira
          * verso chi la usa (la pagina scende). */
-        if (g_mp_lung == 4) g_m_dz += (int)(signed char)g_mp[3];
+        g_m_bottoni = (unsigned int)(g_mp[0] & 0x07);
+        ml_muovi(dx, -dy, g_mp_lung == 4 ? (int)(signed char)g_mp[3] : 0);
+        attivita_tocca();           /* see kbd_process_scancode */
     }
 }
 
@@ -2046,44 +2195,13 @@ static int mouse_hw_init(void)
     return 0;
 }
 
-/* Consegna lo stato a `pid` e AZZERA l'accumulo. Vedi kbd_proto.h per il
- * perche' si somma invece di mandare un evento per movimento. */
-static void mouse_rispondi(unsigned int pid)
+/* The device's half of every answer (mouse_lettori.h does the sums). */
+static void ml_base(MouseStato *s)
 {
-    MouseStato s;
-
-    s.dx       = g_m_dx;
-    s.dy       = g_m_dy;
-    s.bottoni  = g_m_bottoni;
-    s.presente = (unsigned int)g_mouse_c_e;
-    s.persi    = g_m_persi;
-    s.dz       = g_m_dz;
-    s.modificatori = (g_shift ? KBD_MOD_SHIFT : 0u) | (g_ctrl ? KBD_MOD_CTRL : 0u) |
-                     (g_alt ? KBD_MOD_ALT : 0u);
-
-    if (ipc_send(pid, MOUSE_MSG_STATO, &s, sizeof(s)) < 0) return;
-
-    /* ! SI AZZERA SOLO SE LA CONSEGNA E' RIUSCITA. Azzerare prima vorrebbe
-     * dire buttare via uno spostamento che il client non ha mai ricevuto —
-     * un puntatore che ogni tanto non si muove, e nessun modo di accorgersene
-     * guardando il client. */
-    g_m_dx     = 0;
-    g_m_dy     = 0;
-    g_m_dz     = 0;
-    g_m_persi  = 0;
-    g_m_novita = 0;
-}
-
-/* Chi aspettava con attendi=1 viene servito quando qualcosa cambia. */
-static void try_serve_mouse(void)
-{
-    unsigned int pid;
-
-    if (g_m_attesa_pid == 0 || !g_m_novita) return;
-
-    pid = g_m_attesa_pid;
-    g_m_attesa_pid = 0;
-    mouse_rispondi(pid);
+    s->bottoni  = g_m_bottoni;
+    s->presente = (unsigned int)g_mouse_c_e;
+    s->modificatori = (g_shift ? KBD_MOD_SHIFT : 0u) | (g_ctrl ? KBD_MOD_CTRL : 0u) |
+                      (g_alt ? KBD_MOD_ALT : 0u);
 }
 
 static void kbd_hw_init(void)
@@ -2480,7 +2598,7 @@ int main(int argc, char **argv)
             attiva_segui();
             try_serve_reader(g_attiva);
             try_serve_keyreader(g_attiva);
-            try_serve_mouse();
+            ml_servi();
             continue;
         }
 
@@ -2525,7 +2643,7 @@ int main(int argc, char **argv)
              * lei puo' avere qualcosa di nuovo da consegnare. */
             try_serve_reader(g_attiva);
             try_serve_keyreader(g_attiva);
-            try_serve_mouse();
+            ml_servi();
             continue;
         }
 
@@ -2550,16 +2668,11 @@ int main(int argc, char **argv)
 
             /* Con attendi=0 si risponde sempre, anche se non e' successo
              * niente: e' il modo di chiedere «dove sono i bottoni adesso»
-             * senza restare appesi. */
-            if (!attendi || g_m_novita || !g_mouse_c_e) {
-                mouse_rispondi(meta.sender_pid);
-            } else {
-                /* ! UN SOLO ATTENDENTE, e l'ultimo vince — come per la
-                 * tastiera. Il puntatore e' uno solo; due processi che se lo
-                 * contendono sono gia' un guaio a monte, e tenerne una coda
-                 * qui non lo risolverebbe. */
-                g_m_attesa_pid = meta.sender_pid;
-            }
+             * senza restare appesi.
+             * ! (0.015) OGNI PROGRAMMA HA IL SUO ATTENDENTE E LA SUA SOMMA:
+             * prima uno solo, e l'ultimo vinceva - gpm alla console e il
+             * server a finestre si sarebbero rubati il puntatore. */
+            ml_leggi(meta.sender_pid, attendi, g_mouse_c_e);
             continue;
         }
 
@@ -2658,6 +2771,17 @@ int main(int argc, char **argv)
              * nascosta se ne sta fermo invece di rubare i tasti a chi
              * sta davvero digitando. */
             if (n == g_attiva) try_serve_keyreader(n);
+            continue;
+        }
+
+        if (meta.tipo == KBD_MSG_VOCE) {          /* KDGKBENT, KDGETLED (0.015) */
+            KbdVoce v;
+
+            if (meta.len < sizeof(v)) continue;
+            memcpy(&v, payload, sizeof(v));
+            v.valore = kbd_voce_linux(v.tabella, v.indice);
+            v.led    = g_leds & 7u;
+            ipc_send(meta.sender_pid, KBD_MSG_VOCE_R, &v, sizeof(v));
             continue;
         }
 

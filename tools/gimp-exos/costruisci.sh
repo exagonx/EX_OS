@@ -60,6 +60,42 @@ costruisci() {
     lib_itstool
     lib_per "$1"
     lib_sorgente
+    # ! THE SPLASH IS DRAWN BY THE BUILD MACHINE'S GIMP (domande D56, answer
+    # 2): gimp-splash.png comes from running GIMP with python-fu-eval, and
+    # EX-OS has no PyGObject yet. meson.build has the branch for a cross
+    # build with a native GIMP, but takes it only without an exe_wrapper -
+    # ours exists for the introspection dumpers, so the test is turned off
+    # here and the native file names the PC's gimp-console-3.0 for 3.2
+    command -v gimp-console-3.0 > /dev/null || manca "gimp-console-3.0" "sudo apt install gimp (sulla macchina di costruzione)"
+    grep -q '^if meson.can_run_host_binaries() and have_gobject_introspection$' "$SRC/meson.build" ||
+        { echo "meson.build di GIMP: la riga del GIMP che gira nella costruzione e' cambiata"; exit 1; }
+    sed -i 's/^if meson.can_run_host_binaries() and have_gobject_introspection$/if false # EX-OS: the native GIMP draws the splash (D56)/' "$SRC/meson.build"
+    printf "[binaries]\ngimp-console-3.2 = '%s'\n" "$(command -v gimp-console-3.0)" > "$B/nativo.meson"
+    # ! SCRIPT-FU IS LEFT OUT OF EVERY CROSS BUILD by its meson.build (the
+    # plug-in, its server and its interpreter: "if not meson.is_cross_build()")
+    # - and without it gimp-console has no batch interpreter and half the
+    # filters of the menus are not there (15 December 2026, tools/gimp-exos/
+    # prova.sh: "No batch interpreters are available"). Built here as on Linux
+    local sf
+    for sf in plug-ins/script-fu/meson.build plug-ins/script-fu/server/meson.build plug-ins/script-fu/interpreter/meson.build; do
+        grep -q '^if not meson.is_cross_build()$' "$SRC/$sf" || { echo "$sf: la riga del cross build e' cambiata"; exit 1; }
+        sed -i 's/^if not meson.is_cross_build()$/if true # EX-OS: Script-Fu in a cross build too/' "$SRC/$sf"
+    done
+    # ! GIMP 3.0 TAKES NO None FOR "THE BUILT-IN PROFILE" (3.2 does):
+    # export-splash.py died with "Argument 1 does not allow None". The
+    # built-in profile is sRGB, linear for a linear image: given by name
+    python3 - "$SRC/gimp-data/images/export-splash.py" <<'FINE' || exit 1
+import sys
+p = sys.argv[1]; s = open(p).read()
+old = "if not image.convert_color_profile(None, "
+new = ("_nick = image.get_precision().value_nick\n"
+       "_builtin = None if Gimp.MINOR_VERSION >= 2 else (Gimp.ColorProfile.new_rgb_srgb_linear() "
+       "if _nick.endswith('-linear') and not _nick.endswith('non-linear') else Gimp.ColorProfile.new_rgb_srgb())\n"
+       "if not image.convert_color_profile(_builtin, ")
+if s.count(old) != 1:
+    sys.exit("export-splash.py: la riga del profilo e' cambiata")
+open(p, "w").write(s.replace(old, new))
+FINE
     local I=$CROSS/$T/include L=$CROSS/$T/lib P="$B/pc" g
     mkdir -p "$P"
     # GLib, with the variables GIMP and GI read
@@ -109,7 +145,7 @@ FINE
     # the backends: GIMP looks for x11, quartz and win32 here
     for g in gtk+-3.0 gdk-3.0; do echo "targets=exwin" >> "$P/$g.pc"; done
     lib_pc "$P" babl-0.1 0.1.128 "-I$I/babl-0.1" "-L$L -lbabl-0.1"
-    lib_pc "$P" gegl-0.4 0.4.72 "-I$I/gegl-0.4 -I$I/babl-0.1" "-L$L -lgegl-0.4 -lbabl-0.1"
+    lib_pc "$P" gegl-0.4 0.4.72 "-I$I/gegl-0.4 -I$I/babl-0.1" "-L$L -lgegl-0.4 -lgegl-npd-0.4 -lbabl-0.1 -lm"   # upstream's Libs: npd for the N-point deformation tool
     lib_pc "$P" exiv2 0.28.9 "-I$I" "-L$L -lexiv2"
     lib_pc "$P" gexiv2 0.14.7 "-I$I/gexiv2" "-L$L -lgexiv2"
     lib_pc "$P" lcms2 2.20 "-I$I" "-L$L -llcms2"
@@ -134,10 +170,42 @@ FINE
     lib_pc "$P" poppler-glib 26.12.0 "-I$I/poppler/glib -I$I/poppler" "-L$L -lpoppler-glib -lpoppler"
     lib_pc "$P" poppler-data 0.4.12 "" ""
     echo "poppler_datadir=/exos/share/poppler" >> "$P/poppler-data.pc"
+    # ! THE Requires: OF THE UPSTREAM .pc FILES: without them gegl.h came
+    # with no glib-2.0 folder and the very first file died on glib-object.h
+    # (15 December 2026); meson follows them for the -I of each dependency
+    local q
+    while read -r g q; do
+        echo "Requires: $q" >> "$P/$g.pc"
+    done <<FINE
+cairo-gobject cairo glib-2.0 gobject-2.0
+harfbuzz-gobject harfbuzz glib-2.0 gobject-2.0
+pango glib-2.0 gobject-2.0 gio-2.0 harfbuzz
+pangocairo pango cairo
+pangoft2 pango freetype2 fontconfig
+atk gobject-2.0 glib-2.0
+gdk-pixbuf-2.0 gobject-2.0 gio-2.0
+gdk-3.0 pango pangocairo gdk-pixbuf-2.0 cairo cairo-gobject
+gtk+-3.0 gdk-3.0 atk cairo cairo-gobject gdk-pixbuf-2.0 gio-2.0
+gegl-0.4 glib-2.0 gobject-2.0 gmodule-2.0 gio-2.0 json-glib-1.0 babl-0.1
+gexiv2 glib-2.0 gobject-2.0
+json-glib-1.0 gio-2.0 gobject-2.0 glib-2.0
+librsvg-2.0 gio-2.0 glib-2.0 gdk-pixbuf-2.0 cairo
+appstream gio-2.0
+poppler-glib glib-2.0 gobject-2.0 cairo
+FINE
     lib_meson_cross_oggi "$P"
     lib_gi "$P"
     [ "$GI" = enabled ] || { echo "GIMP vuole gobject-introspection nel sysroot (tools/gobject-introspection-exos)"; exit 1; }
-    meson setup "$B/obj" "$SRC" --cross-file "$B/exos.meson" --prefix=/exos --libdir=lib \
+    # ! THE DUMPERS RUN IN EX-OS AND libgimpwidgets ASKS babl FOR "CIE LCH(ab)
+    # float" WHILE ITS TYPES START: without babl's extensions that is
+    # babl_fatal (15 December 2026, GimpUi-3.0.gir). babl's and GEGL's modules
+    # go to the machine with exos-esegui, their paths in BABL_PATH/GEGL_PATH
+    local BM="$TC/babl-exos$BIT/exos/lib/babl-0.1" GM="$TC/gegl-exos$BIT/exos/lib/gegl-0.4"
+    [ -d "$BM" ] || manca "le estensioni di babl ($BM)" "tools/babl-exos/costruisci.sh $BIT"
+    [ -d "$GM" ] || manca "le operazioni di GEGL ($GM)" "tools/gegl-exos/costruisci.sh $BIT"
+    export EXOS_ESEGUI_COPIA="$BM:$GM${EXOS_ESEGUI_COPIA:+:$EXOS_ESEGUI_COPIA}"
+    export EXOS_ESEGUI_ENV="BABL_PATH=$BM GEGL_PATH=$GM${EXOS_ESEGUI_ENV:+ $EXOS_ESEGUI_ENV}"
+    meson setup "$B/obj" "$SRC" --cross-file "$B/exos.meson" --native-file "$B/nativo.meson" --prefix=/exos --libdir=lib \
         --buildtype=release -Db_ndebug=true --wrap-mode=nodownload \
         -Dcan-crosscompile-gir=true -Dbuild-id=org.exos.gimp \
         -Dcheck-update=no -Drelocatable-bundle=no -Dlibunwind=false -Dlibbacktrace=false \
@@ -152,6 +220,36 @@ FINE
     ninja -C "$B/obj" -j"$(nproc)" > "$B/costruisci.log" 2>&1 || { grep -m10 -B2 -A12 'rror' "$B/costruisci.log"; exit 1; }
     rm -rf "$DEST"
     DESTDIR="$OUT" meson install -C "$B/obj" --no-rebuild > "$B/installa.log" 2>&1 || { tail -20 "$B/installa.log"; exit 1; }
+    # ! THE PYTHON PLUG-INS GO (GIMP 3.2 installs them always, no option):
+    # "#!/usr/bin/env python3" with PyGObject, which EX-OS has not yet (D56,
+    # proposal 1). Left in, GIMP queried each at every start and wrote
+    # "gimp_wire_read(): unexpected EOF" fourteen times (prova.sh)
+    local py
+    for py in $(find "$DEST/lib/gimp/3.0/plug-ins" -name '*.py' -printf '%h\n' | sort -u); do
+        echo "  plug-in Python tolto (niente PyGObject): $(basename "$py")"
+        rm -rf "$py"
+    done
+    # the extensions carry Python plug-ins too (goat-exercises: the C one and
+    # goat-exercise-py3.py, both in its metainfo's GIMP::plug-in-path)
+    for py in $(find "$DEST/lib/gimp/3.0/extensions" -name '*.py' 2>/dev/null); do
+        local mi n=$(basename "$py")
+        for mi in "$(dirname "$py")"/*.metainfo.xml; do
+            [ -f "$mi" ] && sed -i -e "s|:$n<|<|" -e "s|>$n:|>|" -e "s|:$n:|:|" "$mi"
+            grep -q "plug-in-path\">[^<]*$n" "$mi" && { echo "$mi: $n e' ancora in plug-in-path"; exit 1; }
+        done
+        echo "  plug-in Python tolto (niente PyGObject): $n"
+        rm -f "$py"
+    done
+    # ! THE SCRIPT-FU PLUG-INS START WITH "#!/usr/bin/env gimp-script-fu-
+    # interpreter-3.0", and EX-OS has no /usr/bin/env: GIMP spawned it, the
+    # exec failed, "unexpected EOF". GIMP reads its interpreters/*.interp
+    # first (gimpinterpreterdb.c): the name -> the program, as upstream's
+    # Windows installer writes it (gimp-script-fu-interpreter.interp.in)
+    local sfi=/exos/bin/gimp-script-fu-interpreter-3.0
+    [ -x "$DEST/bin/gimp-script-fu-interpreter-3.0" ] || { echo "manca bin/gimp-script-fu-interpreter-3.0"; exit 1; }
+    printf '%s\n' "gimp-script-fu-interpreter=$sfi" "gimp-script-fu-interpreter-3.0=$sfi" \
+        "/usr/bin/gimp-script-fu-interpreter=$sfi" ",ScriptFu,E,,scm,,$sfi," \
+        > "$DEST/lib/gimp/3.0/interpreters/gimp-script-fu-interpreter.interp"
     lib_fine "$SOMMA"
 }
 lib_tutte "${1:-64}"

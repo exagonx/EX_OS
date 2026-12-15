@@ -384,6 +384,8 @@ void syscall_init(void)
     syscall_table[SYS_UNIX_PRESA]     = sys_unix_presa;     /* 0.382 */
     syscall_table[SYS_TRACCIA]        = sys_traccia;        /* 0.382 */
     syscall_table[SYS_SECCOMP]        = sys_seccomp;        /* D42 */
+    syscall_table[SYS_PRESA]          = sys_presa;          /* D42 step 3 */
+    syscall_table[SYS_IOPERM]         = sys_ioperm;         /* 0.389, voce 173 */
     syscall_table[SYS_COLLEGAMENTO]   = sys_collegamento;   /* 0.382 */
     syscall_table[SYS_EVENTFD]        = sys_eventfd;        /* 0.386 */
     syscall_table[SYS_MSYNC]          = sys_msync_gruppo;   /* 0.388 */

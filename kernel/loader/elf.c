@@ -896,7 +896,8 @@ if (n <= 0) {
      * caricamento riesce vorrebbe dire togliere — o dare — il privilegio a un
      * processo che sta ancora eseguendo un altro programma. */
     if (proc != NULL) proc->is_driver = (uint32_t)percorso_di_driver(path);
-    if (proc != NULL) proc->io_diretto = 0;     /* the new program asks again (0.324) */
+    /* the new program asks again (0.324); ioperm's ports stay, as Linux (0.389) */
+    if (proc != NULL && !proc->io_ioperm) proc->io_diretto = 0;
 
     result->entry_point = hdr.e_entry;
     if (interp_entry != 0) {

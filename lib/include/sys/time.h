@@ -65,6 +65,6 @@ struct timezone {
 }
 #endif
 
-/* settimeofday() non c'e': l'orologio di EX-OS si legge e basta. */
+/* settimeofday() is in libc.h (voce 173): root sets the clock. */
 
 #endif /* EXOS_SYS_TIME_H */

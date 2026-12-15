@@ -62,4 +62,8 @@ int  zone_copia(struct Process *figlio, struct Process *padre);
  * already there), 0 not a zone page or no frame. Sleeps on the disk. */
 int  zona_carica(struct Process *p, uint32_t va);
 
+/* For a fault's obituary: how many zones the group has, the one holding va
+ * (or its neighbours) and whether its file is still open (15/12/2026). */
+void zone_racconta(struct Process *p, uint32_t va);
+
 #endif /* ZONE_H */

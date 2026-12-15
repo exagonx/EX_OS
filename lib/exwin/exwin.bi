@@ -488,6 +488,7 @@ declare function ex_appmenu_text cdecl alias "ex_appmenu_text" (byval m as const
 #define ex_area_vai              ex_textarea_set_cursor
 #define ex_area_vista            ex_textarea_get_view
 #define ex_area_mostra_da        ex_textarea_scroll_to
+#define ex_area_numeri_riga      ex_textarea_set_line_numbers
 #define ex_area_riga_metti       ex_textarea_set_line
 #define ex_area_seleziona        ex_textarea_select
 #define ex_area_seleziona_tutto  ex_textarea_select_all

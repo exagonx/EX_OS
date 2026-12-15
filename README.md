@@ -4,7 +4,7 @@
 
 **Download the ISOs:** <http://exagonx.altervista.org/exos>
 
-**Version:** 0.388
+**Version:** 0.389
 **Author:** Graziano Falcone <exagonx@hotmail.com>
 **License:** GNU General Public License v2 (GPL-2.0)
 **Architecture:** x86 32-bit (Pentium MMX and up) and x86-64, from the same sources
@@ -120,14 +120,14 @@ Inside EX-OS the same manuals are in `/doc/manuali` (from the CD:
 
 ## Latest changes
 
+- [GIMP 3.2.8 from the network; every GTK program finds its fonts; fopen("rb+") writes](manuali/novita.md#gimp-328-installs-from-the-network-every-gtk-program-finds-its-fonts-fopen-with-rb-writes-fontconfig-2184-voci-178-181--tested-in-qemu-and-on-the-253) — *tested in QEMU and on the .253*
+- [ExIDE's projects at 64 bit, line numbers in its editor, drop-down lists that scroll, chown user:group](manuali/novita.md#exides-projects-build-at-64-bit-line-numbers-in-its-editor-drop-down-lists-that-scroll-chown-usergroup-exide-0032-exwinso-0046-exirc-0002-chmod-0002-voci-174-176--tested-in-qemu) — *tested in QEMU*
+- [FreeBASIC reads the keys at the console; the Terminale speaks xterm, colours and mouse](manuali/novita.md#freebasic-programs-read-the-keyboard-and-draw-at-the-console-and-in-the-terminale-which-now-speaks-xterm-kernel-0389-kbddrv-0015-exwinso-0046-voce-173--tested-in-qemu) — *tested in QEMU*
 - [A crash says it was a signal ($? 139), syscall() with Linux's numbers, who is logged in, the 32-bit boot disk on a set of floppies](manuali/novita.md#how-a-child-ended-syscall-with-linuxs-numbers-who-is-logged-in-the-32-bit-boot-disk-on-a-set-of-floppies-kernel-0388-d44-d45-d46-d47--tested-in-qemu) — *tested in QEMU*
 - [exirc, the IRC client; the 32-bit CD boots with the logo; named pipes, extended attributes, the umask, POSIX timers](manuali/novita.md#exirc-the-irc-client-the-32-bit-cd-boots-with-the-logo-named-pipes-extended-attributes-the-umask-posix-timers-exirc-0001-wserver-0031-exwinso-0045-pm-0039-kernel-0388-voci-166-and-164-d29--tested-in-qemu) — *tested in QEMU*
 - [The shutdown asks first, GTK without a double bar, the icon themes, one environment file for everybody](manuali/novita.md#the-shutdown-asks-first-gtk-windows-as-exwin-windows-gtks-icon-themes-one-environment-file-for-every-user-shutdown-0002-login-0010-accesso-0005-netupdate-0063-voci-168-172--tested-in-qemu) — *tested in QEMU*
 - [The telnet client for Unix and BBSes: TLS, CP437 and ANSI, ZMODEM both ways, XMODEM and YMODEM, address book; the console draws double frames](manuali/novita.md#the-telnet-client-for-unix-and-for-the-bbses-tls-cp437-and-ansi-the-answer-to-esc6n-zmodem-xmodem-and-ymodem-address-book-and-cache-the-console-draws-the-double-frames-telnet-0002-kbddrv-0014-kernel-0387-voce-167--tested-in-qemu) — *tested in QEMU*
 - [Gestione risorse, the task manager; the clock's right button](manuali/novita.md#gestione-risorse-the-task-manager-processes-graphs-of-cpu-memory-disk-network-and-gpu-users-the-clocks-right-button-risorse-0001-kernel-0385-ipdrv-0030-wserver-0029-exwinso-0044-orologio-0004-voce-143--tested-in-qemu) — *tested in QEMU*
-- [The text cursor in ExOffice and in the login window; File > New opens the other application](manuali/novita.md#the-text-cursor-in-exoffice-and-in-the-login-window-file--new-opens-the-other-application-calc-writes-past-its-hint-wserver-0028-exwinso-0043-kernel-0384--tested-in-qemu) — *tested in QEMU*
-- [Comments at the end of a line in the shell](manuali/novita.md#comments-at-the-end-of-a-line-in-the-shell-sh-0021--tested-in-qemu) — *tested in QEMU*
-- [ExOffice (LibreOffice for EX-OS) in the Office menu, Writer in a window](manuali/novita.md#exoffice-libreoffice-for-ex-os-in-the-office-group-of-the-start-menu-writer-opens-in-a-window-on-the-desktop-netupdate-0062-ld-exosso-kernel-0383-voce-144--tested-in-qemu) — *tested in QEMU*
 
 All the others, newest first: [What's new](manuali/novita.md).
 

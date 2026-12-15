@@ -46,6 +46,7 @@
 #include "rtc.h"      /* the log ring stamps each line with the time */
 #include "sched.h"    /* ... and with the pid of who wrote it */
 #include "kmalloc.h"  /* the boot logo's picture */
+void tty_console_risposta(uint32_t console, const char *s, uint32_t n);   /* drivers/tty/tty.c */
 #include "rdlz4.h"    /* ... is an EXLZ block, as rdboot.lz4 */
 
 /* =============================================================================
@@ -1132,6 +1133,36 @@ static void ansi_apply_csi(Console *c, char finale)
                 vga_update_cursor(c);
             }
         }
+        return;
+    }
+
+    /* ! THE CONSOLE ANSWERS, as Linux's (0.389, voce 173): DSR 5n "ok", 6n
+     * the cursor 1-based, DA c a VT102 ("\033[?6c", Linux's own). The bytes
+     * go into this console's input before any key (tty.c). FreeBASIC asks
+     * 6n at start and waited for ever. */
+    if (finale == 'n' || finale == 'c') {
+        char     r[24];
+        uint32_t k = 0, v[2], i;
+        int      p = ansi_param(c, 0, 0);
+        uint32_t quale = (uint32_t)(c - g_console);
+
+        if (finale == 'c') {
+            if (p == 0) tty_console_risposta(quale, "\033[?6c", 5);
+            return;
+        }
+        if (p == 5) { tty_console_risposta(quale, "\033[0n", 4); return; }
+        if (p != 6) return;
+        v[0] = (uint32_t)c->row + 1u; v[1] = (uint32_t)c->col + 1u;
+        r[k++] = 0x1B; r[k++] = '[';
+        for (i = 0; i < 2; i++) {
+            char     cif[10];
+            uint32_t m = 0, x = v[i];
+
+            do { cif[m++] = (char)('0' + x % 10u); x /= 10u; } while (x);
+            while (m) r[k++] = cif[--m];
+            r[k++] = i == 0 ? ';' : 'R';
+        }
+        tty_console_risposta(quale, r, k);
         return;
     }
 

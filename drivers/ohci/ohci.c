@@ -57,7 +57,7 @@
 
 /* +0.001 a ogni modifica: `ohci.drv -version` la stampa. Vedi
  * EX_VERSIONE in libc.h. */
-EX_VERSIONE("ohci.drv", "0.012");
+EX_VERSIONE("ohci.drv", "0.013");   /* 0.013: one mouse sum and wait per reader (voce 173, gpm) */
 
 /* --- I registri, a spiazzamenti fissi (qui non si legge nessun CAPLENGTH) -- */
 #define R_REVISION      0x00
@@ -665,9 +665,9 @@ static int massa_prepara(void)
  * (o una tastiera) il driver lo serve e non guarda piu' le altre porte. Le
  * chiavette veloci stanno sull'EHCI e non ne risentono.
  * ============================================================================= */
-static int          g_dx = 0, g_dy = 0;
-static int          g_dz = 0;           /* wheel notches not yet sent */
-static unsigned int g_bottoni = 0, g_novita = 0, g_attesa_pid = 0;
+static unsigned int g_bottoni = 0;
+/* (0.013) the sums and the waits are per reader, as kbd.drv's */
+#include "mouse_lettori.h"
 
 /* ! PIU' DI UN'INTERFACCIA, E SERVONO TUTTE. Sul PC di prova c'e' un ricevitore
  * senza fili (046d:c534): UN dispositivo, che e' tastiera E mouse, con
@@ -750,19 +750,12 @@ static int leggi_rapporto(int k, unsigned char *out, unsigned int max)
     return (int)n;
 }
 
-static void mouse_rispondi(unsigned int pid)
+/* the device's half of an answer; mouse_lettori.h does the sums */
+static void ml_base(MouseStato *s)
 {
-    MouseStato s;
-
-    s.dx = g_dx; s.dy = g_dy;
-    s.bottoni = g_bottoni;
-    s.presente = 1;
-    s.persi = 0;
-    s.dz = g_dz;    /* the wheel: see usb_mouse_wheel in usb_comune.c */
-    s.modificatori = 0;
-
-    if (ipc_send(pid, MOUSE_MSG_STATO, &s, sizeof(s)) < 0) return;
-    g_dx = 0; g_dy = 0; g_dz = 0; g_novita = 0;
+    s->bottoni = g_bottoni;
+    s->presente = 1;
+    s->modificatori = 0;
 }
 
 /* Se il dispositivo appena conosciuto e' un mouse, una tastiera, o tutti e
@@ -813,16 +806,11 @@ static int hid_servi(void)
                 if (n >= 8 && kbd_pid >= 0) usb_tastiera_rapporto(rap, kbd_pid);
                 continue;
             }
+            int mdx = 0, mdy = 0;     /* this report's motion, for every reader */
             if (c_e_mouse && n >= 3 &&
-                usb_mouse_rapporto(rap, (unsigned int)n, &g_dx, &g_dy, &g_bottoni)) {
-                g_dz += usb_mouse_wheel(rap, (unsigned int)n);
-                g_novita = 1;
-                if (g_attesa_pid) {
-                    unsigned int p = g_attesa_pid;
-
-                    g_attesa_pid = 0;
-                    mouse_rispondi(p);
-                }
+                usb_mouse_rapporto(rap, (unsigned int)n, &mdx, &mdy, &g_bottoni)) {
+                ml_muovi(mdx, mdy, usb_mouse_wheel(rap, (unsigned int)n));
+                ml_servi();
             }
         }
 
@@ -842,8 +830,7 @@ static int hid_servi(void)
 
             if (meta.len >= sizeof(unsigned int))
                 memcpy(&attendi, payload, sizeof(unsigned int));
-            if (!attendi || g_novita) mouse_rispondi(meta.sender_pid);
-            else                      g_attesa_pid = meta.sender_pid;
+            ml_leggi(meta.sender_pid, attendi, 1);
         } else {
             usb_sportello_rispondi(&meta);   /* usb -status */
         }

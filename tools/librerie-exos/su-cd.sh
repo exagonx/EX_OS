@@ -64,9 +64,11 @@ for NOME in zlib bzip2 xz lz4 zstd pcre2 fmt libpng freetype graphite harfbuzz o
         expat apr apr-util httpd php valkey nano ogg vorbis opus flac libvpx dav1d ffmpeg vlc mesa \
         icu nspr nss sqlite fontconfig libintl libffi gdbm mpdecimal readline libuuid python \
         shared-mime-info glib pixman fribidi libjpeg-turbo libxml2 libepoxy libtiff graphene cairo pango gdk-pixbuf atk hicolor-icon-theme adwaita-icon-theme gtk3 \
-        brotli nghttp2 lcms2 json-c json-glib babl gegl exiv2 gexiv2 libmypaint mypaint-brushes libarchive curl glib-networking libfyaml libxmlb appstream gobject-introspection openjpeg poppler librsvg gtk4 glade; do
-    # librsvg is Rust: 64 bit only until Rust builds for 32 (voce 159)
+        brotli nghttp2 lcms2 json-c json-glib babl gegl exiv2 gexiv2 libmypaint mypaint-brushes libarchive curl glib-networking libfyaml libxmlb appstream gobject-introspection openjpeg poppler librsvg gtk4 glade gimp; do
+    # librsvg is Rust: 64 bit only until Rust builds for 32 (voce 159), and
+    # GIMP wants it (domande D37)
     [ "$NOME$BIT" = librsvg32 ] && continue
+    [ "$NOME$BIT" = gimp32 ] && continue
     N=${EXOS_FUORI}/cross_build/$NOME-exos$BIT/exos
     if [ ! -d "$N/src/$NOME" ]; then
         manca "$NOME a $BIT bit" "tools/$NOME-exos/costruisci.sh $BIT"
@@ -92,6 +94,10 @@ for NOME in zlib bzip2 xz lz4 zstd pcre2 fmt libpng freetype graphite harfbuzz o
     if [ -d "$N/bin" ]; then
         mkdir -p "$E/bin"
         for b in "$N"/bin/*; do
+            # ! GIMP's version aliases (gimp-3, gimp-console-3...) are links, and
+            # a link becomes a whole copy here and in netinst: 9 MB each for
+            # names nobody calls on EX-OS. gimp and gimp-console stay
+            [ "$NOME" = gimp ] && [ -L "$b" ] && case "$(basename "$b")" in *-3|gimp-test-clipboard*) continue ;; esac
             # apr-1-config and apu-1-config are scripts: as they are
             "$STRIP" -o "$E/bin/$(basename "$b")" "$b" 2> /dev/null || cp -p "$b" "$E/bin/"
             chmod 755 "$E/bin/$(basename "$b")"
@@ -121,15 +127,23 @@ for NOME in zlib bzip2 xz lz4 zstd pcre2 fmt libpng freetype graphite harfbuzz o
     # GTK draws with, the translations (exos/share, XDG_DATA_DIRS); the
     # .gir, Glade's catalogs, MyPaint's brushes, poppler-data (Chinese,
     # Japanese, Korean PDFs), AppStream's data
-    for d in glib-2.0 gtk-3.0 gtk-4.0 icons themes locale mime gir-1.0 glade mypaint-data poppler appstream; do
+    for d in glib-2.0 gtk-3.0 gtk-4.0 icons themes locale mime gir-1.0 glade mypaint-data poppler appstream gimp; do
         if [ -d "$N/share/$d" ]; then
             mkdir -p "$E/share"; cp -rp --remove-destination "$N/share/$d" "$E/share/"
+        fi
+    done
+    # GIMP's own: its configuration (/exos/etc/gimp, sysconfdir) and the
+    # debug tool it starts after a crash (/exos/libexec)
+    for d in etc/gimp libexec; do
+        if [ "$NOME" = gimp ] && [ -d "$N/$d" ]; then
+            mkdir -p "$E/$(dirname "$d")"; cp -rp --remove-destination "$N/$d" "$E/$(dirname "$d")/"
         fi
     done
     # the Start menu's icons of the Sviluppo group (made by tools/png2ico.py
     # from each program's own icon; the catalog's menu lines name them)
     case $NOME in
         glade) I=tools/glade-exos/icone/glade;     S=glade ;;
+        gimp)  I=tools/gimp-exos/icone/gimp;       S=gimp ;;
         gtk3)  I=tools/gtk3-exos/icone/gtk3-demo;  S=gtk-3.0 ;;
         gtk4)  I=tools/gtk4-exos/icone/gtk4-demo;  S=gtk-4.0 ;;
         *)     I= ;;
@@ -139,8 +153,8 @@ for NOME in zlib bzip2 xz lz4 zstd pcre2 fmt libpng freetype graphite harfbuzz o
     cp -rp "$N/src/$NOME" "$E/src/"
     fatte="$fatte $NOME"
 done
-# fontconfig's configuration: built for /exwin/lib/fontconfig, but the tools
-# publish exos/ only - so exos/fontconfig, named by FONTCONFIG_PATH.
+# fontconfig's configuration: exos/fontconfig, where the library looks
+# (tools/fontconfig-exos/costruisci.sh, since 15 December 2026).
 # ! cp -L: conf.d is made of links, and the repository carries files
 # ! WITHOUT gschemas.compiled g_settings_new() ABORTS: GTK's file chooser and
 # colour chooser read their settings at once. The compiled file (GVDB, the
@@ -153,7 +167,7 @@ if [ -d "$E/share/glib-2.0/schemas" ]; then
         manca "glib-compile-schemas sull'host (gli schemi di GSettings)" "sudo apt install libglib2.0-bin"
     fi
 fi
-FCI=${EXOS_FUORI}/cross_build/costruzione-fontconfig/exos$BIT/inst/exwin/lib/fontconfig
+FCI=${EXOS_FUORI}/cross_build/costruzione-fontconfig/exos$BIT/inst/exos/fontconfig
 if [ -f "$FCI/fonts.conf" ]; then
     rm -rf "$E/fontconfig"; mkdir -p "$E/fontconfig"
     cp -rL "$FCI/fonts.conf" "$FCI/conf.d" "$E/fontconfig/"

@@ -10,7 +10,7 @@
 #     tools/freebasic-exos/prova-fb64-nativo.sh
 #
 # Needs: make tools64 (the tree build-64/iso/exos: gcc, as, ld, libc...) and
-# tools/freebasic-exos/prepara-fb64.sh (fbc, libfb). An ext2 disk is made on
+# tools/freebasic-exos/prepara-fb110.sh 64 (fbc, libfb). An ext2 disk is made on
 # the host (mke2fs -d) holding that tree plus FreeBASIC laid out as the tools
 # CD will hold it:
 #     bin/fbc   include/freebasic/   lib/freebasic/exos-x86_64/
@@ -31,7 +31,7 @@ ALBERO="${EXOS_FUORI}/cross_build/fb64/albero"
 T="$D/albero"
 
 [ -d ${EXOS_FUORI}/build-64/iso/exos/bin ] || { echo "manca ${EXOS_FUORI}/build-64/iso/exos: make tools64" >&2; exit 1; }
-[ -x "$FB/fbc" ] || { echo "manca $FB/fbc: tools/freebasic-exos/prepara-fb64.sh" >&2; exit 1; }
+[ -x "$FB/fbc" ] || { echo "manca $FB/fbc: tools/freebasic-exos/prepara-fb110.sh 64" >&2; exit 1; }
 
 rm -rf "$T"; mkdir -p "$T"
 cp -a ${EXOS_FUORI}/build-64/iso/exos/. "$T/"
@@ -56,12 +56,15 @@ printf 'label: dos\nunit: sectors\n\nstart=2048, type=83, bootable\n' \
     -E offset=1048576 "$IMG" ${MB}M
 
 KVM=""; [ -w /dev/kvm ] && KVM="-enable-kvm"
-export EXOS_QEMU=qemu-system-x86_64 EXOS_ISTANZA=fb64 EXOS_NO_FLOPPY=1
+# ! 1 GB: with the 32 MB of qemu_drive's default fbc's gcc run ended in
+# "RAM finita" (15 December 2026)
+export EXOS_QEMU=qemu-system-x86_64 EXOS_ISTANZA=fb64 EXOS_NO_FLOPPY=1 EXOS_RAM=${EXOS_RAM:-1024M}
 export EXOS_CDROM="$RADICE/dist/exos64.iso"
 export EXOS_QEMU_EXTRA="$KVM -cpu qemu64 -drive file=$IMG,format=raw,if=ide"
 SER=/tmp/exos/serialfb64.txt
 rm -f "$SER"
-timeout 600 python3 tools/qemu_drive.py "mount hd0p1 /disk@5" "export PATH=/disk/bin:/bin@1" \
+# cc1 is dynamic since D40 (libz, libzstd): /exos/lib is the loader's own, /disk/lib is not
+timeout 600 python3 tools/qemu_drive.py "mount hd0p1 /disk@5" "export PATH=/disk/bin:/bin@1" "export LD_LIBRARY_PATH=/disk/lib@1" \
     "echo INIZIO-FB64@1" "cd /disk@1" "gcc /disk/prova-gcc.c -o /disk/pg@60" "/disk/pg@5" "fbc -version@8" \
     "fbc /disk/prova64.bas -x /disk/p64@150" "/disk/p64@10" \
     "echo FINE-FB64@2" > "$D/qemu.log" 2>&1 || true

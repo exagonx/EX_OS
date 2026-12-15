@@ -1309,8 +1309,19 @@
  * caught signals; a blocked SIGCHLD stays pending. D44: every process keeps
  * its end as Unix encodes it too (stato_unix: code << 8, or the signal),
  * read by SYS_ATTENDI_UNIX 308; SYS_WAITPID keeps the old status for the
- * programs already built; SIGCHLD says CLD_KILLED for a death by signal. */
-#define EXOS_VERSION    "0.388"
+ * programs already built; SIGCHLD says CLD_KILLED for a death by signal.
+ * (D42 seccomp, SYS_SECCOMP 309, went in with 0.388 too.) */
+/* 0.389 (14 December 2026): seccomp's Linux view of 40 more calls (D42
+ * step 2); /dev/tty, the controlling terminal (FD_TTY on a console, the
+ * pty's slave on a pty); O_NONBLOCK honoured by console and pty slave
+ * reads (EAGAIN); fstat of a console says character device (voce 173,
+ * FreeBASIC's unix layer). Socket names under a read-only /dev kept by the
+ * kernel, as devtmpfs (D55: gpm's /dev/gpmctl from the CD).
+ * Also in 0.389 (15 December 2026, the .253): init's reaper emptied the
+ * zones of a NEW process that had taken a reaped zombie's slot while it
+ * slept in vfs_close - grep and pm died on libc.so; a fault's obituary
+ * lists the zones. SYS_PRESA 311 (D42 step 3). */
+#define EXOS_VERSION    "0.389"
 
 /* Autore e contatto */
 #define EXOS_AUTHOR     "Graziano Falcone"

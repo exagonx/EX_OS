@@ -76,6 +76,8 @@ fatto con un exide piu' vecchio a 64 bit: <b>Strumenti &gt; Compilatore</b>,
 </li>
 <li><a href="#icone">Le icone</a></li>
 <li><a href="#appunti">Copiare, tagliare, spostare un controllo</a></li>
+<li><a href="#appunti-sistema">Gli appunti di sistema, dal tuo codice</a>
+  (<a href="#clipboard-en">in English</a>)</li>
 <li><a href="#esempi">Gli esempi</a>
   &mdash;
   <a href="#es-scambio">scambiare due caselle</a>,
@@ -370,6 +372,9 @@ Ctrl+S, Ctrl+F): nel tuo programma si fa allo stesso modo, guardando
 Come l'<a href="#areatesto">Area testo</a> ma piu' capiente, e si puo'
 colorare: <code>ex_textarea_set_highlighter(h, ex_highlight_c, 0)</code> accende la
 colorazione del C. <b>Eventi:</b> Changed.
+<code>ex_textarea_set_line_numbers(h, 1)</code> mette i numeri di riga a
+sinistra (quello della riga del cursore in nero): e' cosi' che li mostrano
+i due editor di exide, con &laquo;Riga, Col&raquo; in fondo a destra.
 </p>
 
 <h3 id="elenco">Elenco</h3>
@@ -379,6 +384,45 @@ A discesa: si vede la scelta, si apre l'elenco. <b>Eventi:</b> Selected.
 <code>ex_items_count</code>, <code>ex_item_get_selected</code>,
 <code>ex_item_select(h, i)</code>, <code>ex_item_text(h, i)</code>.
 </p>
+
+<p>
+Le voci sono quante ne vuoi e lunghe quanto vuoi: un testo che non ci sta
+finisce con &laquo;...&raquo; dentro il controllo. La tendina mostra sedici
+righe e scorre con la barra (frecce, clic nella gola per una pagina, il
+cursore si trascina), la rotella, le frecce e PagSu/PagGiu'; scrivendo
+le prime lettere alla tastiera si salta alla voce che comincia cosi'
+(&laquo;rom&raquo; trova Roma anche fra ottomila comuni). Invio ed Esc la
+chiudono.
+</p>
+
+<div class="nota">
+<p>
+<b>Riempilo e poi ridisegna.</b> Le voci si mettono di solito in
+<code>main</code>, dopo <code>window_create()</code>: ma a quel punto la
+finestra e' gia' disegnata, e un elenco riempito dopo resta vuoto a vedersi
+finche' qualcosa non lo ridisegna. L'ultima riga qui sotto e' quella che
+manca di solito:
+</p>
+<pre>
+int main(void)
+{
+    ExMsg m;
+    window_create();
+    ex_items_clear(CbComune);
+    ex_item_add(CbComune, "Roma");
+    ex_item_add(CbComune, "Milano");
+    ex_item_select(CbComune, 0);
+    ex_default_proc(g_form, EXM_PAINT, 0, 0);   /* ora si vede */
+    while (ex_get_message(&amp;m)) ex_dispatch(&amp;m);
+    return 0;
+}
+</pre>
+<p>
+<code>ex_item_get_selected</code> rende la posizione della voce scelta
+(0 la prima): se accanto al nome ti serve un altro dato, tienilo in una
+tabella nello stesso ordine e leggilo con quell'indice.
+</p>
+</div>
 
 <h3 id="linguette">Linguette</h3>
 <p>
@@ -587,6 +631,69 @@ NUOVO, quindi non ricostruisce niente che non sia mai esistito.
 </p>
 </div>
 
+<h2 id="appunti-sistema">Gli appunti di sistema, dal tuo codice</h2>
+
+<p>
+Per mettere del testo negli appunti &mdash; gli stessi di tutto il sistema,
+quelli di Ctrl+C e Ctrl+V nelle caselle, nell'editor, in Exilla &mdash;
+c'e' una funzione sola, e il testo resta li' anche dopo che il tuo programma
+si e' chiuso.
+</p>
+
+<table border="1">
+<tr><th>funzione</th><th>cosa fa</th></tr>
+<tr><td><code>ex_clipboard_set(testo, n)</code></td>
+    <td>mette negli appunti i primi <code>n</code> byte di <code>testo</code>
+        (UTF-8, lunghezza qualsiasi); rende quanti ne ha presi, 0 se non c'e'
+        il server delle finestre</td></tr>
+<tr><td><code>ex_clipboard_get(out, max)</code></td>
+    <td>copia gli appunti in <code>out</code>, al massimo <code>max</code>
+        byte compreso lo zero finale; rende quanti byte ha messo, 0 se sono
+        vuoti</td></tr>
+<tr><td><code>ex_clipboard_take(&amp;n)</code></td>
+    <td>tutto il testo degli appunti, di qualunque lunghezza, in memoria
+        nuova (poi <code>free()</code>); in <code>n</code> la lunghezza.
+        0 se sono vuoti</td></tr>
+</table>
+
+<p>Un pulsante &laquo;Copia&raquo; che copia il contenuto di una casella:</p>
+<pre>
+void BtCopia_Click(void)
+{
+    const char *t = ex_get_text(TbRisultato);
+
+    if (t &amp;&amp; t[0])
+        ex_clipboard_set(t, (unsigned int)strlen(t));
+}
+</pre>
+
+<p>E uno &laquo;Incolla&raquo; che fa il contrario:</p>
+<pre>
+void BtIncolla_Click(void)
+{
+    unsigned int n;
+    char *t = ex_clipboard_take(&amp;n);
+
+    if (t) {
+        ex_set_text(TbRisultato, t);
+        free(t);
+        ex_default_proc(g_form, EXM_PAINT, 0, 0);
+    }
+}
+</pre>
+
+<h3 id="clipboard-en">In English: the system clipboard from your code</h3>
+
+<p>
+<code>ex_clipboard_set(text, n)</code> puts the first <code>n</code> bytes of
+<code>text</code> on the system clipboard (the one every program shares; it
+stays after your program exits) and returns how many it took.
+<code>ex_clipboard_get(out, max)</code> copies it into <code>out</code>, cut at
+<code>max</code> with the final zero. <code>ex_clipboard_take(&amp;n)</code>
+returns all of it in new memory, to <code>free()</code>. Each returns 0 when
+the clipboard is empty or there is no window server.
+</p>
+
 <h2 id="esempi">Gli esempi</h2>
 
 <h3 id="es-scambio">Due caselle che si scambiano il testo</h3>
@@ -696,6 +803,8 @@ chiamata la ridisegna e basta.
 <tr><td><code>ex_move(h, x, y)</code></td><td>spostalo a programma acceso</td></tr>
 <tr><td><code>ex_resize(h, w, h)</code></td><td>cambiagli la misura</td></tr>
 <tr><td><code>ex_set_title(finestra, s)</code></td><td>cambia il titolo di una finestra</td></tr>
+<tr><td><code>ex_clipboard_set(testo, n)</code></td><td>mette il testo negli appunti
+    di sistema (<a href="#appunti-sistema">Gli appunti</a>)</td></tr>
 <tr><td><code>ex_default_proc(finestra, EXM_PAINT, 0, 0)</code></td><td>ridisegna</td></tr>
 </table>
 

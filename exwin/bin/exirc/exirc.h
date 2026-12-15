@@ -32,7 +32,7 @@
 #include "kbd_proto.h"
 #include "extls.h"
 
-#define EXIRC_VERSIONE "0.001"
+#define EXIRC_VERSIONE "0.002"   /* 0.002: the channel list's buttons follow the window's edge, the list and the modes dialog drawn whole (ex_redraw does no window), the text's scroll bar follows new lines */
 #define EXIRC_AUTORE   "Graziano Falcone <exagonx@hotmail.com>"
 
 /* --- the kinds of a window ---------------------------------------------------- */

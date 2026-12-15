@@ -854,7 +854,9 @@ void isr_handler(InterruptFrame *frame)
 
         /* proc_exit() non ritorna: fa il context switch verso il prossimo
          * processo pronto da qui stesso. */
-        proc_esci_segnale(-4, 4);      /* SIGILL */
+        /* ! dead of ITS signal (0.389): it said SIGILL for every fault, so
+         * a #GP on a port ioperm never opened looked like a bad opcode */
+        proc_esci_segnale(-sig, sig);
         /* mai raggiunto */
     }
 

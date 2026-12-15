@@ -2331,12 +2331,104 @@ static int stat_interno_fs(int im, const char *interno, VfsStat *st)
     return 0;
 }
 
+/* =============================================================================
+ * SOCKET NAMES UNDER /dev KEPT BY THE KERNEL (D55, 14 December 2026)
+ *
+ * gpm binds /dev/gpmctl. From the CD /dev is the ISO's, read-only, and bind
+ * answered EROFS: no gpm, no GETMOUSE at the console. Linux never meets it,
+ * its /dev is devtmpfs and always writable. Here the name lives in the
+ * kernel instead (vfs_mknod on a read-only /dev): stat, lstat, access and
+ * the folder's listing see a socket, unlink takes it away, as a file of
+ * devtmpfs would. Only sockets, only directly under /dev, only when the
+ * filesystem there refuses to write - on an installed disk nothing changes.
+ * Called with the VFS lock held. No ceiling: the table grows.
+ * ============================================================================= */
+typedef struct {
+    char     *percorso;            /* NULL = a free slot */
+    uint16_t  modo, uid, gid;
+    int64_t   tempo;
+} Ombra;
+
+static Ombra   *g_ombre;
+static uint32_t g_ombre_n, g_ombre_posti;
+
+/* "/dev/NAME", one level, no "." or ".." */
+static int ombra_ammessa(const char *abs)
+{
+    const char *n;
+
+    if (abs[0] != '/' || abs[1] != 'd' || abs[2] != 'e' || abs[3] != 'v' || abs[4] != '/') return 0;
+    n = abs + 5;
+    if (n[0] == '\0' || (n[0] == '.' && (n[1] == '\0' || (n[1] == '.' && n[2] == '\0')))) return 0;
+    for (; *n; n++) if (*n == '/') return 0;
+    return 1;
+}
+
+static int ombra_trova(const char *abs)
+{
+    uint32_t i;
+
+    if (!ombra_ammessa(abs)) return -1;
+    for (i = 0; i < g_ombre_n; i++)
+        if (g_ombre[i].percorso && v_uguale(g_ombre[i].percorso, abs)) return (int)i;
+    return -1;
+}
+
+static void ombra_stat(int k, int im, VfsStat *st)
+{
+    const Ombra *o = &g_ombre[k];
+    uint8_t     *b = (uint8_t *)st;
+    uint32_t     i;
+
+    for (i = 0; i < sizeof(*st); i++) b[i] = 0;
+    st->ident = VFS_IDENT(im < 0 ? 0 : im, 0x0FF00000u + (uint32_t)k);
+    st->modo  = o->modo;
+    st->uid   = o->uid;
+    st->gid   = o->gid;
+    st->nlink = 1;
+    st->mtime = st->atime = st->ctime = o->tempo;
+}
+
+static int ombra_crea(const char *abs, uint32_t modo)
+{
+    uint32_t i, l = v_len(abs);
+    char    *p;
+
+    if (ombra_trova(abs) >= 0) return ERR(EEXIST);
+    p = (char *)kmalloc(l + 1u);
+    if (p == NULL) return ERR(ENOMEM);
+    v_copia(p, abs, l + 1u);
+    for (i = 0; i < g_ombre_n; i++) if (g_ombre[i].percorso == NULL) break;
+    if (i == g_ombre_n) {
+        if (g_ombre_n >= g_ombre_posti) {
+            uint32_t posti = g_ombre_posti ? g_ombre_posti * 2u : 8u, j;
+            Ombra   *t = (Ombra *)kmalloc(posti * sizeof(Ombra));
+
+            if (t == NULL) { kfree(p); return ERR(ENOMEM); }
+            for (j = 0; j < g_ombre_n; j++) t[j] = g_ombre[j];
+            if (g_ombre) kfree(g_ombre);
+            g_ombre = t; g_ombre_posti = posti;
+        }
+        g_ombre_n++;
+    }
+    g_ombre[i].percorso = p;
+    g_ombre[i].modo     = (uint16_t)modo;
+    g_ombre[i].uid      = (uint16_t)vfs_uid_corrente();
+    g_ombre[i].gid      = (uint16_t)vfs_gid_corrente();
+    g_ombre[i].tempo    = rtc_adesso_utc();
+    return 0;
+}
+
 static int vfs_stat_nl(const char *abs, VfsStat *st)
 {
     char interno[VFS_PATH_MAX];
-    int  im;
+    int  im, k;
 
     if (abs == NULL || st == NULL) return ERR(EINVAL);
+    if (g_ombre_n && (k = ombra_trova(abs)) >= 0) {
+        ombra_stat(k, instrada(abs, interno, sizeof(interno)), st);
+        return 0;
+    }
 
     im = instrada(abs, interno, sizeof(interno));
     if (im < 0) return ERR(ENOENT);
@@ -2393,6 +2485,23 @@ static int vfs_readdir_nl(const char *abs, VfsDirEntry *out, uint32_t max,
         out[scritti].ident      = VFS_IDENT(i, 0);
         out[scritti].is_dir     = 1;
         scritti++;
+    }
+
+    /* (D55) the socket names the kernel keeps in /dev, with the mounts */
+    if (g_ombre_n && v_uguale(abs, "/dev")) {
+        uint32_t k;
+
+        for (k = 0; k < g_ombre_n && scritti < max; k++) {
+            if (g_ombre[k].percorso == NULL) continue;
+            k_punti++;
+            if (saltati < start) { saltati++; continue; }
+            v_copia(out[scritti].nome, g_ombre[k].percorso + 5, sizeof(out[scritti].nome));
+            out[scritti].dimensione   = 0;
+            out[scritti].ident        = VFS_IDENT(im, 0x0FF00000u + k);
+            out[scritti].is_dir       = 0;
+            out[scritti].collegamento = 0;
+            scritti++;
+        }
     }
 
     /* I montaggi gia' emessi (o saltati) non vanno richiesti al
@@ -2684,7 +2793,28 @@ int vfs_mkdir_modo(const char *abs, uint32_t modo)
     return modifica_segui_m(abs, 0, "mkdir", IN_CREATE | IN_ISDIR, modo & 07777u);
 }
 int vfs_rmdir (const char *abs) { return modifica_segui(abs, 1, "rmdir", IN_DELETE | IN_ISDIR); }
-int vfs_unlink(const char *abs) { return modifica_segui(abs, 2, "unlink", IN_DELETE); }
+int vfs_unlink(const char *abs)
+{
+    int k;
+
+    /* (D55) a socket name the kernel keeps under a read-only /dev: its
+     * owner or root takes it away (/dev is root's 0755, as on Linux) */
+    if (g_ombre_n) {
+        fs_prendi_n("unlink");
+        if ((k = ombra_trova(abs)) >= 0) {
+            uint32_t uid = vfs_uid_corrente();
+            int      r   = 0;
+
+            if (uid != 0 && uid != g_ombre[k].uid) r = ERR(EACCES);
+            else { kfree(g_ombre[k].percorso); g_ombre[k].percorso = NULL; }
+            fs_rilascia();
+            if (r == 0) inotify_avvisa(abs, IN_DELETE);
+            return r;
+        }
+        fs_rilascia();
+    }
+    return modifica_segui(abs, 2, "unlink", IN_DELETE);
+}
 
 /* =============================================================================
  * vfs_rename — cambia il NOME di un file senza spostarne i dati
@@ -3229,11 +3359,17 @@ int vfs_fchown(int h, uint32_t uid, uint32_t gid)
     return r;
 }
 
+static int ombra_attributi(const char *abs, int quale, uint32_t a, uint32_t b, int *r);
+
 int vfs_chown(const char *abs0, uint32_t uid, uint32_t gid)
 {
     char abs[VFS_PATH_MAX];
     int r = segui(abs0, abs, 1);
 
+    if (r == 0 && ombra_attributi(abs, 1, uid, gid, &r)) {
+        if (r == 0) avvisa_attributi(abs);
+        return r;
+    }
     if (r == 0) r = vfs_chown_corpo(abs, uid, gid);
 
     if (r == 0) avvisa_attributi(abs);
@@ -3325,11 +3461,42 @@ static int vfs_chmod_corpo(const char *abs, uint32_t modo)
     return (r == 0) ? 0 : ERR(EIO);
 }
 
+/* (D55) chmod and chown of a socket name the kernel keeps: gpm makes
+ * /dev/gpmctl 0666 so that every user's program may connect. 1 if it was
+ * one (*r the answer), 0 if not. */
+static int ombra_attributi(const char *abs, int quale, uint32_t a, uint32_t b, int *r)
+{
+    int k;
+
+    if (!g_ombre_n) return 0;
+    fs_prendi_n("ombra");
+    if ((k = ombra_trova(abs)) < 0) { fs_rilascia(); return 0; }
+    if (quale == 0) {                       /* chmod: the owner or root */
+        uint32_t uid = vfs_uid_corrente();
+
+        if (uid != 0 && uid != g_ombre[k].uid) *r = ERR(EPERM);
+        else { g_ombre[k].modo = (uint16_t)((g_ombre[k].modo & 0xF000u) | (a & 07777u)); *r = 0; }
+    } else {                                /* chown: root; -1 keeps */
+        if (vfs_uid_corrente() != 0) *r = ERR(EPERM);
+        else {
+            if (a != 0xFFFFFFFFu) g_ombre[k].uid = (uint16_t)a;
+            if (b != 0xFFFFFFFFu) g_ombre[k].gid = (uint16_t)b;
+            *r = 0;
+        }
+    }
+    fs_rilascia();
+    return 1;
+}
+
 int vfs_chmod(const char *abs0, uint32_t modo)
 {
     char abs[VFS_PATH_MAX];
     int r = segui(abs0, abs, 1);
 
+    if (r == 0 && ombra_attributi(abs, 0, modo, 0, &r)) {
+        if (r == 0) avvisa_attributi(abs);
+        return r;
+    }
     if (r == 0) r = vfs_chmod_corpo(abs, modo);
 
     if (r == 0) avvisa_attributi(abs);
@@ -3589,6 +3756,13 @@ int vfs_dup(int h)
     int r; fs_prendi_n("dup"); r = vfs_dup_nl(h); fs_rilascia(); return r;
 }
 
+/* a peek, no lock: only for the obituary of a fault */
+int vfs_rif(int h)
+{
+    if (!VFS_H_VALIDO(h) || !g_file_(h).usato) return -1;
+    return (int)g_file_(h).rif;
+}
+
 int vfs_stat(const char *abs0, VfsStat *st)
 {
     char abs[VFS_PATH_MAX];
@@ -3707,6 +3881,15 @@ int vfs_mknod(const char *abs0, uint32_t modo)
     fs_prendi_n("mknod");
     r = segui_nl(abs0, abs, 0);
     if (r == 0) r = nuovo_nome_nl(abs, &im, interno);
+    /* (D55) a socket under a read-only /dev: the kernel keeps the name */
+    if (r == ERR(EROFS) && (modo & 0xF000u) == 0xC000u && ombra_ammessa(abs)) {
+        VfsStat sd;
+
+        r = (vfs_stat_nl("/dev", &sd) == 0 && sd.is_dir) ? ombra_crea(abs, modo) : ERR(EROFS);
+        fs_rilascia();
+        if (r == 0) inotify_avvisa(abs, IN_CREATE);
+        return r;
+    }
     if (r == 0 && g_posto[im]->m.tipo != VFS_FS_EXT2) r = ERR(EPERM);
     if (r == 0) {
         r = ext2_mknod(g_posto[im]->m.mnt, interno, modo, vfs_uid_corrente(), vfs_gid_corrente());

@@ -299,10 +299,11 @@ void dlg_opzioni(void)
 #define ID_LC_AGG    23
 #define ID_LC_CERCA  24
 
-static ExWindow g_lc_f, g_lc_l, g_lc_filtro, g_lc_stato;
+static ExWindow g_lc_f, g_lc_l, g_lc_filtro, g_lc_stato, g_lc_filtra, g_lc_agg, g_lc_entra;
 static Server  *g_lc_s;
 static int     *g_lc_idx, g_lc_n, g_lc_cap;
 
+static void dlg_ridisegna(ExWindow f);
 static void lc_riempi(void)
 {
     const char *fil = g_lc_filtro ? ex_get_text(g_lc_filtro) : "";
@@ -344,7 +345,16 @@ static void lc_riempi(void)
     snprintf(st, sizeof(st), "%d canali%s, %d mostrati. Filtro: parte del nome o dell'argomento, oppure >N utenti",
              g_lc_s->n_lista, g_lc_s->lista_finita ? "" : " (arrivano...)", g_lc_n);
     ex_set_text(g_lc_stato, st);
-    ex_redraw(g_lc_f);
+    dlg_ridisegna(g_lc_f);
+}
+
+/* (14/12) a whole window drawn again: ex_redraw does one control (a list,
+ * an area, a label) and answers 0 for a window - the channel list opened
+ * empty and grey, the modes dialog kept the old ban list on screen */
+static void dlg_ridisegna(ExWindow f)
+{
+    ex_default_proc(f, EXM_PAINT, 0, 0);
+    ex_update(f);
 }
 
 void dlg_lista_aggiorna(Server *s)
@@ -382,11 +392,16 @@ static long lc_proc(ExWindow f, unsigned int msg, unsigned int wp, long lp)
     case EXM_SIZE: {
         int w = EX_X(lp), h = EX_Y(lp);
 
-        ex_resize(g_lc_filtro, w - 250, 20);
+        /* (14/12, the user: the buttons stayed put over the other controls
+         * when the window grew) every control follows the right edge */
+        ex_resize(g_lc_filtro, w - 256, 20);
+        ex_move(g_lc_filtra, w - 180, 4);
+        ex_move(g_lc_agg, w - 92, 4);
+        ex_move(g_lc_entra, w - 100, h - 30);
         ex_move(g_lc_l, 10, 34);
         ex_resize(g_lc_l, w - 20, h - 34 - 60);
         ex_move(g_lc_stato, 10, h - 52);
-        ex_resize(g_lc_stato, w - 20, 18);
+        ex_resize(g_lc_stato, w - 120, 18);
         return ex_default_proc(f, msg, wp, lp);
     }
     case EXM_COMMAND:
@@ -408,13 +423,14 @@ void dlg_lista_canali(Server *s)
     g_lc_f = ex_create("window", "Elenco dei canali", EX_CAPTION | EX_BORDER | EX_CLOSEBOX | EX_RESIZABLE,
                        EX_AUTO, EX_AUTO, w, h, 0, 0, lc_proc);
     if (!g_lc_f) return;
-    ex_create("label", "Filtro:", EX_CHILD, 10, 8, 50, 18, g_lc_f, 0, 0);
-    g_lc_filtro = ex_create("textbox", "", EX_CHILD, 64, 6, w - 250, 20, g_lc_f, ID_LC_FILTRO, 0);
-    ex_create("button", "Filtra", EX_CHILD, w - 180, 4, 80, 24, g_lc_f, ID_LC_CERCA, 0);
-    ex_create("button", "Aggiorna", EX_CHILD, w - 92, 4, 82, 24, g_lc_f, ID_LC_AGG, 0);
+    ex_create("label", "Filtro:", EX_CHILD, 10, 8, 58, 18, g_lc_f, 0, 0);
+    g_lc_filtro = ex_create("textbox", "", EX_CHILD, 70, 6, w - 256, 20, g_lc_f, ID_LC_FILTRO, 0);
+    g_lc_filtra = ex_create("button", "Filtra", EX_CHILD, w - 180, 4, 80, 24, g_lc_f, ID_LC_CERCA, 0);
+    g_lc_agg = ex_create("button", "Aggiorna", EX_CHILD, w - 92, 4, 82, 24, g_lc_f, ID_LC_AGG, 0);
     g_lc_l = ex_create("list", "", EX_CHILD, 10, 34, w - 20, h - 34 - 60, g_lc_f, ID_LC_LISTA, 0);
     g_lc_stato = ex_create("label", "", EX_CHILD, 10, h - 52, w - 120, 18, g_lc_f, 0, 0);
-    ex_create("button", "Entra", EX_CHILD, w - 100, h - 30, 90, 24, g_lc_f, ID_LC_ENTRA, 0);
+    g_lc_entra = ex_create("button", "Entra", EX_CHILD, w - 100, h - 30, 90, 24, g_lc_f, ID_LC_ENTRA, 0);
+    ex_set_focus(g_lc_filtro);
     lc_riempi();
 }
 
@@ -491,7 +507,7 @@ void dlg_modi_canale(Vista *v)
 
                 for (j = 0; j < v->n_ban; j++) if (j != k) ex_list_add(g_mc_ban, v->ban[j]);
             }
-            ex_redraw(f);
+            dlg_ridisegna(f);
         }
     }
     if (g_mc_fatto == 1 && v->srv->fd >= 0) {

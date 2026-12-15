@@ -81,6 +81,17 @@ int  tty_input_pronto_locked(uint32_t console);
 void tty_termios_leggi(uint32_t console, PtyTermios *out);
 void tty_termios_scrivi(uint32_t console, const PtyTermios *t);
 void tty_console_dati(uint32_t console, uint32_t quanti);
+/* The Linux console's ioctls (kernel 0.389, voce 173): the keyboard mode
+ * of a console (K_RAW 0, K_XLATE 1, K_MEDIUMRAW 2, K_UNICODE 3, K_OFF 4),
+ * its display mode (KD_TEXT 0, KD_GRAPHICS 1), and a question to kbd.drv
+ * for KDGKBENT and KDGETLED (-errno without kbd.drv). */
+uint32_t tty_kbmodo(uint32_t console);
+/* the console answers CSI 5n, 6n, c into its own input (0.389, vga.c) */
+void     tty_console_risposta(uint32_t console, const char *s, uint32_t n);
+int      tty_kbmodo_metti(uint32_t console, uint32_t modo);
+uint32_t tty_kdmodo(uint32_t console);
+int      tty_kdmodo_metti(uint32_t console, uint32_t modo);
+int      tty_kbd_voce(uint32_t tabella, uint32_t indice, uint32_t *valore, uint32_t *led);
 int  tty_attesa_registra_locked(unsigned int pid);
 void tty_attesa_togli_locked(unsigned int pid);
 

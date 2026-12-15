@@ -283,26 +283,35 @@ ancora:
     return err;
 }
 
+/* ! THE LIST LEAVES THE PCB BEFORE ANYTHING SLEEPS (15/12/2026, the .253):
+ * vfs_close and fm_lascia wait for the VFS lock, and init's reaper calls this
+ * on a zombie. Meanwhile the parent reaped it and its PCB slot went to a new
+ * process: the loop, reading p->zone again after each close, emptied the
+ * NEW process's zones - grep and a fresh pm died on the first page of
+ * libc.so they had not touched yet, with no word from zona_carica. Now the
+ * array is taken whole first, then closed from our own hands. */
 void zone_tutte_via(Process *p)
 {
-    if (p == NULL) return;
-    while (p->n_zone > 0) {
-        int h = p->zone[--p->n_zone].handle;
-        struct FmFile *fm = p->zone[p->n_zone].fm;
+    ProcZona *lista;
+    uint32_t  n, i;
 
-        p->zone_gen++;
-        if (fm) fm_lascia(fm);
-        vfs_close(h);
+    if (p == NULL) return;
+    lista = p->zone;
+    n     = p->n_zone;
+    p->zone = NULL;
+    p->n_zone = 0;
+    p->zone_posti = 0;
+    p->zone_gen++;
+    for (i = 0; i < n; i++) {
+        if (lista[i].fm) fm_lascia(lista[i].fm);
+        vfs_close(lista[i].handle);
     }
+    if (lista) kfree(lista);
 }
 
 void zone_libera(Process *p)
 {
-    if (p == NULL) return;
-    zone_tutte_via(p);
-    if (p->zone) kfree(p->zone);
-    p->zone = NULL;
-    p->zone_posti = 0;
+    zone_tutte_via(p);          /* the list goes with it */
 }
 
 int zone_copia(Process *figlio, Process *padre)
@@ -383,7 +392,14 @@ int zona_carica(Process *p, uint32_t va)
         else fr = fc_c_e(&z.chiave, idx);
     }
     if (fr == 0 && !z.fm && !dell_oggetto) {
-        if (vfs_dup(z.handle) < 0) return 0;
+        if (vfs_dup(z.handle) < 0) {
+            /* ! the zone holds a reference of its own: somebody closed it
+             * once too often (the .253, 15/12/2026: grep and pm died here
+             * without a word) */
+            klog(LOG_ERROR, "ZONE: PID %u, pagina 0x%08x: il file della zona (handle %d) "
+                 "e' chiuso", p->pid, pagina, z.handle);
+            return 0;
+        }
         fr = fc_leggi(&z.chiave, z.handle, idx,
                       (z.file_off + (da - z.vstart)) / PAGE_SIZE,
                       (z.file_off + (a - z.vstart)) / PAGE_SIZE);
@@ -415,4 +431,34 @@ int zona_carica(Process *p, uint32_t va)
     }
     if (c->zone_gen == gen && !z.fm && !dell_oggetto) intorno(p, &z, pagina, da, a);
     return 1;
+}
+
+void zone_racconta(Process *p, uint32_t va)
+{
+    Process *c = proc_spazio_capo(p);
+    uint32_t i, sotto = 0, sopra = 0xFFFFFFFFu, is = 0xFFFFFFFFu, ia = 0xFFFFFFFFu;
+
+    if (c == NULL) return;
+    klog(LOG_ERROR, "PF:   zone di file: %u (gen %u)", c->n_zone, c->zone_gen);
+    for (i = 0; i < c->n_zone; i++) {
+        const ProcZona *z = &c->zone[i];
+
+        if (va >= z->vstart && va < z->vend) {
+            klog(LOG_ERROR, "PF:   zona 0x%08x..0x%08x file+0x%x handle %d rif %d%s   <-- QUI",
+                 z->vstart, z->vend, z->file_off, z->handle, vfs_rif(z->handle),
+                 z->fm ? " condivisa" : "");
+            return;
+        }
+        if (z->vend <= va && z->vend > sotto) { sotto = z->vend; is = i; }
+        if (z->vstart > va && z->vstart < sopra) { sopra = z->vstart; ia = i; }
+    }
+    /* none holds it: the two around it say what is missing */
+    for (i = 0; i < 2; i++) {
+        uint32_t k = i ? ia : is;
+
+        if (k == 0xFFFFFFFFu) continue;
+        klog(LOG_ERROR, "PF:   nessuna zona qui; %s: 0x%08x..0x%08x file+0x%x handle %d rif %d",
+             i ? "dopo" : "prima", c->zone[k].vstart, c->zone[k].vend, c->zone[k].file_off,
+             c->zone[k].handle, vfs_rif(c->zone[k].handle));
+    }
 }

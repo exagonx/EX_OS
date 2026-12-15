@@ -92,7 +92,7 @@ FreeBASIC, che compila così com'è: **418 file su 420**.
 
 | dove | cosa |
 |---|---|
-| `exos/` | lo strato di sistema della runtime: 6 file, ~450 righe |
+| `exos/` | lo strato di sistema della runtime di agosto: 6 file, ~450 righe (dalla voce 173 non si usa piu') |
 | `lib/libc.c` | `<wchar.h>` e `<wctype.h>` veri (26 funzioni), `alloca`, `NSIG` |
 | `lib/libc.c` | `system()`, `popen()`, `pclose()` — prima erano `ENOSYS` |
 | `lib/libc.c` | `spawn()` cerca nel PATH un nome senza barre, come `execvp` |
@@ -145,9 +145,16 @@ e rigenerare il bootstrap — `bersaglio-exos.py` e
 ## Uso
 
 ```bash
-# i sorgenti: pacchetto source-bootstrap da freebasic.net, in ./FreeBASIC-*/
+# FreeBASIC 1.10.1 (dalla voce 173, 14 dicembre 2026): l'albero in
+# cross_build/fb64/albero con applica.py e bersaglio-exos-110.py
+tools/freebasic-exos/prepara-fb110.sh 32      # -> cross_build/fb-build-110
+tools/freebasic-exos/prepara-fb110.sh 64      # -> cross_build/fb64/fb-build-exos64
+make iso                                      # -> /exos/bin/fbc sul CD a 32 bit
+tools/prova_freebasic.sh 32                   # la console dentro EX-OS (e 64)
+
+# la 1.07.3 di agosto, il riferimento del punto fisso (NON riprovato dopo
+# la voce 173: applica.py ora le mette la runtime di Linux):
 tools/freebasic-exos/prepara-fb.sh            # -> cross_build/fb-build-exos
-make iso                                      # -> /exos/bin/fbc sul CD
 ```
 
 ! **fbc STA IN /exos/bin, NON IN /bin** (dal 6 agosto 2026), e non e' una
@@ -169,22 +176,22 @@ di un header assente: compila, e il link fallisce con simboli mai visti.
 La prova che l'albero e' a posto e' `tools/iso/prova-fb2.bas`, il gemello
 di `prova-fb.bas` **con** un `#include`.
 
-`applica.py <albero-fb>` mette il bersaglio dentro l'albero (e `--togli`
-lo riporta com'era); `prepara-fb.sh` lo chiama da solo.
+`applica.py <albero-fb>` mette le due modifiche dentro l'albero (e
+`--togli` lo riporta com'era).
 
 ## Che cosa cambia nell'albero di FreeBASIC
 
 | file | modifica |
 |---|---|
-| `src/rtlib/fb_config.h` | `__exos__` → `HOST_EXOS` |
-| `src/rtlib/fb.h` | include `exos/fb_exos.h` |
-| `src/rtlib/fb_private_thread.h` | `struct _FBTHREAD` anche senza thread |
-| `src/rtlib/exos/` | **nuova**: lo strato di sistema |
+| `src/rtlib/fb_config.h` | `__exos__` → `HOST_EXOS`, `HOST_LINUX`, `HOST_UNIX` |
+| `src/rtlib/unix/hinit.c` | `TERM=vga` è una console se `KDGKBMODE` risponde |
 
-! **Non si definisce `HOST_UNIX`.** Quella macro tira dentro termios, i
-segnali, i thread e `_FILE_OFFSET_BITS=64`, e di quei quattro EX-OS non ha
-niente. Lo strato in `exos/` è modellato su `dos/`, che è l'unico scritto
-per un sistema a un flusso solo.
+! **DALLA VOCE 173 SI DEFINISCE `HOST_UNIX`**, e con lui `HOST_LINUX`: la
+runtime è quella di Linux (`unix/`, `linux/`). Fino ad agosto EX-OS non
+aveva termios, segnali, thread né la console di Linux, e lo strato
+`exos/` era modellato su `dos/`; aveva 4 delle 38 funzioni di
+piattaforma, e `INKEY` non si collegava. Oggi quelle cose il sistema le
+ha (kernel 0.389, kbd.drv 0.015): vedi `MODIFICHE-FBC.md`.
 
 ## Licenze
 
@@ -192,7 +199,7 @@ Il compilatore `fbc` è **GPL v2**; la runtime (`src/rtlib/`) è **LGPL
 v2.1 con eccezione di collegamento**, ed è ciò che permette a un programma
 FreeBASIC di non essere costretto alla GPL.
 
-Per questo i file nuovi sotto `exos/` sono **LGPL-2.1-or-later**, cioè la
+Per questo i file di agosto sotto `exos/` sono **LGPL-2.1-or-later**, cioè la
 licenza della runtime in cui entrano — e non GPL: una runtime con dentro
 un pezzo GPL costringerebbe alla GPL ogni programma compilato con `fbc`,
 che è esattamente ciò che l'eccezione esiste per evitare.

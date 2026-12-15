@@ -97,6 +97,18 @@ VERSIONE=$(cat "$GCC_SRC/gcc/BASE-VER")
 cp "$ORIGINE/lib/gcc/$T/$VERSIONE/include/limits.h" \
    "$PREFISSO/lib/gcc/$T/$VERSIONE/include/limits.h"
 
+# ! THE SHARED C++ RUNTIME AND THE specs GO BACK TOO (14/12/2026, D53):
+# make install leaves the compiler without its specs file (every port linked
+# -static: GTK 3's test at 32 bit, "have you installed the static version of
+# the glib-2.0 library?") and writes libstdc++.la again with no shared
+# library in it (libtool then put libstdc++.a, not -fPIC, into LibreOffice's
+# librevenge: "relocation R_X86_64_32S ... recompile with -fPIC"; at 64 bit
+# since the rebuild of 10/12). cxx-condivise.sh makes libgcc_s.so and
+# libstdc++.so from this build, the .la that names them, and the specs.
+if [ "$T" = x86_64-exos ]; then BIT_CXX=64; else BIT_CXX=32; fi
+bash "$RADICE/tools/librerie-exos/cxx-condivise.sh" $BIT_CXX \
+    || { echo "[NO] cxx-condivise.sh $BIT_CXX" >&2; exit 1; }
+
 # La verifica: il modello dei fili e la libstdc++ che li ha.
 "$PREFISSO/bin/$T-gcc" -v 2>&1 | grep "Thread model"
 grep -q "^#define _GLIBCXX_HAS_GTHREADS 1" \

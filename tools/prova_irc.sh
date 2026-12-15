@@ -26,7 +26,9 @@
 #   4. "fra poco", then Prova font in front: the bot's highlight 90 s later (the menu steps take about 80)
 #      makes exirc's taskbar entry blink (photos of the bar that differ);
 #      a click on the entry brings exirc back and the blinking stops;
-#   5. the log (~/.exwin/irc/log/ProvaNet/#prova.log) holds the lines,
+#   5. /list, the channel list maximized with Alt+F10: Filtra, Aggiorna
+#      and Entra at the right edge (exirc 0.002; they stayed put);
+#   6. the log (~/.exwin/irc/log/ProvaNet/#prova.log) holds the lines,
 #      fidati.txt the fingerprint, "/exit ciao" sends QUIT; no [FAULT].
 # Photographs in /tmp/exos-prove/irc-<bit>.
 # =============================================================================
@@ -108,7 +110,9 @@ A=("keymap us@3" "mount hd0 /disk@4" "export HOME=/disk/casa@1"
    "foto:$F-dietro.ppm@10" "mon:$LAMPI@3"
    "punta:exirc|0,0,0,0,568,800,600@1" "$(clic 3)"
    "mon:$FERMI@3" "foto:$F-4.ppm@1"
-   # 5. out
+   # 5. the channel list, maximized: its buttons follow the edge
+   "/list@4" "foto:$F-lista.ppm@1" "key:alt-f10@3" "foto:$F-lista-max.ppm@2" "key:esc@3"
+   # 6. out
    "/exit ciao@4"
    "key:alt-f1@2" "cat /disk/casa/.app/exhttp/fidati.txt@2" "echo FINE-IRC@2" "umount /disk@4")
 timeout 900 python3 tools/qemu_drive.py "${A[@]}" > "$D/qemu.log" 2>&1
@@ -169,6 +173,8 @@ ok("un clic sulla voce: exirc davanti, il lampo si ferma (%d foto in 0,8 s, ugua
     else no("dopo il clic la barra cambia ancora")
 log = "".join(open(p, "rb").read().decode("utf-8", "replace")
               for p in glob.glob(os.path.join(D, "estratto", "casa", ".exwin", "irc", "log", "*", "*.log")))
+ok("il registro di #prova ha le righe di anna, che non ti nomina") if "versione nuova?" in log and "funziona bene" in log \
+    else no("righe di anna (un altro utente) non nel registro di #prova")
 ok("il registro di #prova ha le righe del bot") if "benvenuto!" in log and "sei dietro?" in log \
     else no("il registro: %r" % log[-300:])
 try:
@@ -176,6 +182,18 @@ try:
 except OSError:
     fid = ""
 ok("fidati.txt ha l'impronta") if IMP in fid else no("fidati.txt senza l'impronta")
+sys.path.insert(0, os.path.join(os.getcwd(), "tools"))
+import trova_testo
+def dove(foto, testo):
+    try: w, h, px = trova_testo.leggi_ppm(foto)
+    except OSError: return None
+    t = trova_testo.trova(w, h, px, testo)
+    return t[0] if t else None
+a0, a1 = dove(F + "-lista.ppm", "Aggiorna"), dove(F + "-lista-max.ppm", "Aggiorna")
+e1, f1 = dove(F + "-lista-max.ppm", "Entra"), dove(F + "-lista-max.ppm", "Filtra")
+ok("elenco dei canali ingrandito: Filtra, Aggiorna ed Entra sul bordo destro (%s -> %s, %s, %s)" % (a0, a1, f1, e1)) \
+    if a0 and a1 and e1 and f1 and a1[0] > 700 and e1[0] > 700 and e1[1] > 500 and f1[0] > 610 \
+    else no("elenco dei canali ingrandito: pulsanti %s %s %s %s" % (a0, a1, f1, e1))
 ok("/exit manda QUIT") if "# QUIT ciao" in sv else no("QUIT")
 ok("nessun [FAULT]") if "[FAULT]" not in s else no("un [FAULT] sulla seriale")
 sys.exit(esito)

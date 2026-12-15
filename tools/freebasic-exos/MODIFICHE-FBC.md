@@ -55,33 +55,33 @@ byte** all'originale.
 ## Strato 1 — la runtime (`applica.py`)
 
 FreeBASIC divide la propria runtime in una parte comune e uno strato di
-sistema per ogni piattaforma. Lo strato `unix/` dà per scontati `termios`, i
-segnali, i thread e `_FILE_OFFSET_BITS=64`; **EX-OS non ha nessuna di quelle
-quattro cose**. Lo strato `exos/` è quindi modellato su `dos/`, l'unico
-scritto per un sistema senza quelle premesse.
+sistema per ogni piattaforma. **Dalla voce 173 (14 dicembre 2026) EX-OS usa
+gli strati di Linux**: `rtlib`, `linux`, `x86` (solo a 32 bit) e `unix`,
+nell'ordine del makefile di FreeBASIC (VPATH: a parità di nome vince il
+primo). Lo strato `unix/` dà per scontati `termios`, i segnali, i thread, la
+console di Linux (`K_MEDIUMRAW`, `KDGKBENT`, la risposta a `ESC[6n`) e
+`_FILE_OFFSET_BITS=64`: oggi EX-OS ha tutto questo, e quello che mancava si è
+aggiunto al sistema (kernel 0.389, kbd.drv 0.015, la libc), non a FreeBASIC.
 
-### Tre file modificati
+### Due file modificati
 
 | file | modifica |
 |---|---|
-| `src/rtlib/fb_config.h` | dichiara che `exos` è una piattaforma nota e spegne le funzioni che presuppongono Unix |
-| `src/rtlib/fb.h` | `#include "exos/fb_exos.h"` |
-| `src/rtlib/fb_private_thread.h` | niente thread: EX-OS non ne ha |
+| `src/rtlib/fb_config.h` | `__exos__` è `HOST_EXOS`, `HOST_LINUX`, `HOST_UNIX` |
+| `src/rtlib/unix/hinit.c` | sulla console di EX-OS `TERM` vale `vga`: è una console se `KDGKBMODE` risponde (`#ifdef HOST_EXOS`) |
 
-### Nove file nuovi, tutti nostri (`src/rtlib/exos/`)
+fbc collega `ncurses m dl pthread c gcc`, come su Linux
+(`bersaglio-exos-110.py`); `libfbmt.a` (`-mt`) si costruisce come
+`libfb.a` con `-DENABLE_MT`. Tutto con `prepara-fb110.sh 32|64`.
 
-`fb_exos.h`, `fb_private_console.h`, `drv_intl.c`, `file_hlock.c`,
-`hinit.c`, `io_console.c`, `sys_execex.c`, `sys_hshell.c`, `sys_paths.c`.
+### Lo strato di agosto (`tools/freebasic-exos/exos/`)
 
-Sono codice originale di EX-OS, non derivato da FreeBASIC.
-
-> ! `sys_execex.c` e `sys_hshell.c` erano **un solo file**, `sys_exec.c`.
-> Sono stati separati l'11 agosto 2026 per una ragione che non si vede
-> costruendo in croce: il makefile di FreeBASIC appiattisce gli oggetti in
-> una sola directory tramite `VPATH`, e `sys_exec.c` collideva col
-> `sys_exec.c` di un altro strato. Il primo dei due vinceva, e il secondo
-> spariva senza un messaggio. `applica.py` ora ha una guardia contro le
-> collisioni di nome e cancella i file rimasti da versioni precedenti.
+I nove file di `src/rtlib/exos/` (`fb_exos.h`, `hinit.c`, `io_console.c`...)
+erano codice originale di EX-OS per un sistema senza termios, senza thread
+e senza console Linux. Avevano 4 delle 38 funzioni di piattaforma: un
+programma con `INKEY` o `GETKEY` non si collegava (`fb_ConsoleKeyHit`
+mancante). `applica.py` non li mette più nell'albero e toglie la cartella
+se la trova; restano nel repository come storia della 1.07.3.
 
 ---
 

@@ -169,6 +169,15 @@ class Cliente:
                 self.num("353", "= %s :%s @bot +voce" % (ch, self.nick))
                 self.num("366", "%s :Fine dei nomi" % ch)
                 self.bot(ch, "\x0303ciao\x03, sono \x02bot\x02 e questo e' un \x1fcanale\x1f di prova")
+                # another user talking without naming us, as most lines of a
+                # real channel (14/12, the user: "non ricevo i messaggi degli
+                # altri utenti"); the second with Libera's tags
+                def parla(ch=ch):
+                    time.sleep(8)
+                    self.manda(":anna!~anna@utente.prova PRIVMSG %s :qualcuno ha provato la versione nuova?" % ch)
+                    time.sleep(2)
+                    self.manda("@account=anna;msgid=AbC123xYz :anna!~anna@utente.prova PRIVMSG %s :io si', funziona bene" % ch)
+                threading.Thread(target=parla, daemon=True).start()
         elif cmd == "MODE":
             if len(a) == 2 and a[1].startswith("#"):
                 self.num("324", "%s +nt" % a[1])

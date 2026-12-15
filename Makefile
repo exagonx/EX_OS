@@ -427,7 +427,7 @@ PROGRAMMI_FLOPPY := shell id date_prog chmod shutdown ls mem stack ps_prog kill_
 # `make verifica-programmi` — che le due ISO eseguono da sole — confronta
 # le liste con il contenuto di bin/ e si ferma dicendo quali mancano.
 # =============================================================================
-PROGRAMMI_CD := sync_prog guardia polltest modulo wifid extaskbar prova64 sha256sum cattura grep readlink aggiungi dmesg smpprova cpu ahci cdinstall swaptest libctest filiprova hello netdetect nettest ping ipcfg dhcp host tcptest tcpserv crypttest ftp ftpswap soccorso scarica telnet telnetd sshd senderror netspeed xcp winprova exwincmd audio netupdate wifi blkscan automount eject fbprova memprova gfedit zip_prog tar_prog runbas_prog shmtest help_prog kbprova nice_prog renice_prog traccia_prog ln_prog
+PROGRAMMI_CD := sync_prog guardia polltest modulo wifid extaskbar prova64 sha256sum cattura grep readlink aggiungi dmesg smpprova cpu ahci cdinstall swaptest libctest filiprova hello netdetect nettest ping ipcfg dhcp host tcptest tcpserv crypttest ftp ftpswap soccorso scarica telnet telnetd sshd senderror netspeed xcp winprova exwincmd audio netupdate wifi blkscan automount eject gpm fbprova memprova gfedit zip_prog tar_prog runbas_prog shmtest help_prog kbprova nice_prog renice_prog traccia_prog ln_prog
 # Le applicazioni grafiche non stanno in PROGRAMMI_CD: hanno un albero loro.
 PROGRAMMI_EXWIN := exwin_so exdlg_so exsuono_so exzip_so exdb_so eximg_so exfont_so exhttp_so exhtml_so excss_so exjs_so exdom_so wserver pm filemgr exeditor term fontprova finestreprova orologio accesso exbrowser exide archivi calctor pennello immagini exklondike exspider excell exmajong exgo explayer exvolume exwifi risorse exirc expackage exilla exbird exoffice vlcapri scegli salvaschermo
 
@@ -1775,7 +1775,7 @@ OHCI_SRC := drivers/ohci/ohci.c
 OHCI_OUT := $(BUILD_DRIVERS_CD)/ohci.drv
 OHCI_LD  := drivers/ohci/ohci.ld
 
-$(OHCI_OUT): $(OHCI_SRC) $(USB_COMUNE_SRC) $(USB_COMUNE_HDR) $(USB_MASSA_SRC) $(USB_MASSA_HDR) $(PCI_DRV_PROTO) $(OHCI_LD) $(LIBC_HDR) $(LIBC_DIN) $(LIBC_START) $(SEGNO_FLAG)
+$(OHCI_OUT): $(OHCI_SRC) $(USB_COMUNE_SRC) $(USB_COMUNE_HDR) $(USB_MASSA_SRC) $(USB_MASSA_HDR) $(PCI_DRV_PROTO) $(KBD_DRV_PROTO) $(OHCI_LD) $(LIBC_HDR) $(LIBC_DIN) $(LIBC_START) $(SEGNO_FLAG)
 	@echo "=== Compilazione driver ring3 ohci.drv ==="
 	@mkdir -p $(BUILD_DRIVERS_CD)
 	$(CC) $(CFLAGS_USER) -I lib/include -I drivers/pci -I drivers/usb -I drivers/kbd -c $(OHCI_SRC) -o $(BUILD_DRIVERS_CD)/ohci_main.o
@@ -5255,6 +5255,28 @@ $(EJECT_BIN): $(EJECT_SRC) $(EJECT_LD) $(LIBC_HDR) $(LIBC_DIN) $(LIBC_START) $(S
 .PHONY: eject
 eject: dirs $(EJECT_BIN)
 
+# --- /bin/gpm (solo CD): il mouse alla console per i programmi (voce 173) -----
+# Il servizio di gpm su /dev/gpmctl; il lato dei programmi e' /lib/libgpm.so.2
+# (lib/libgpm.c, tools/costruisci-ld.sh). Vedi bin/gpm/gpm.c in testa.
+GPM_SRC := bin/gpm/gpm.c
+GPM_BIN := $(BUILD_BIN_CD)/gpm
+GPM_LD  := bin/gpm/gpm.ld
+
+$(GPM_BIN): $(GPM_SRC) $(GPM_LD) $(KBD_DRV_PROTO) lib/include/gpm.h $(LIBC_HDR) $(LIBC_DIN) $(LIBC_START) $(SEGNO_FLAG)
+	@echo "=== Compilazione /bin/gpm ==="
+	@mkdir -p $(BUILD_BIN_CD) $(BUILD_OBJ)
+	$(CC) $(CFLAGS_USER) -I lib/include -I drivers/kbd -c $(GPM_SRC) -o $(BUILD_OBJ)/gpm_main.o
+	$(CC) -m32 -c $(LIBC_START)                         -o $(BUILD_OBJ)/gpm_start.o
+	$(LD) -m $(CROSS_LD_EMU) -nostdlib --gc-sections $(LD_DIN) \
+	    $(BUILD_OBJ)/gpm_start.o \
+	    $(BUILD_OBJ)/gpm_main.o  \
+	    $(LIBC_DIN)  \
+	    -o $@
+	@echo "[OK] gpm compilato: $@"
+
+.PHONY: gpm
+gpm: dirs $(GPM_BIN)
+
 # --- Programma utente /bin/fbprova (solo CD) ----------------------------------
 # Misura quanto costa scrivere nel framebuffer, e lo confronta con la stessa
 # scrittura in RAM: il RAPPORTO fra i due numeri dice se la lentezza sta nel
@@ -5407,7 +5429,7 @@ floppy_drv: dirs $(FLOPPY_DRV_OUT)
 # di /bin è la destinazione sul floppy (/dev invece di /bin), decisa da
 # tools/mkfloppy.sh in base alla directory build/drivers/.
 KBD_DRV_SRC   := drivers/kbd/kbd.c
-KBD_DRV_PROTO := drivers/kbd/kbd_proto.h
+KBD_DRV_PROTO := drivers/kbd/kbd_proto.h drivers/kbd/mouse_lettori.h
 KBD_DRV_OUT   := $(BUILD_DRIVERS)/kbd.drv
 KBD_DRV_LD    := drivers/kbd/kbd.ld
 
@@ -7084,7 +7106,7 @@ NASM_NATIVO   ?= $(call dentro,exos-native)/build-nasm
 # genere di errore che un commento non ferma.
 #
 # PER PASSARE A UNA VERSIONE PIU' NUOVA si cambia SOLO questa riga, dopo
-# aver costruito il compilatore con tools/freebasic-exos/prepara-fb.sh:
+# aver costruito il compilatore con tools/freebasic-exos/prepara-fb110.sh 32:
 FB_VERSIONE   ?= 1.10.1
 
 # L'albero si cerca dove si scompattano i pacchetti e, per compatibilita',
@@ -7095,7 +7117,7 @@ FB_SORGENTI   ?= $(patsubst %/.,%,$(firstword \
                    $(wildcard FreeBASIC-$(FB_VERSIONE)-source-bootstrap/.)))
 
 # La costruzione incrociata da cui vengono fbc, libfb.a e fbrt0.o.
-# La produce tools/freebasic-exos/prepara-fb.sh.
+# La produce tools/freebasic-exos/prepara-fb110.sh 32 (voce 173; la 1.07.3 era prepara-fb.sh).
 FB_NATIVO     ?= $(call dentro,fb-build-110)
 
 # Le due versioni LETTE, non dichiarate: una dal binario, una dall'albero.
@@ -7259,7 +7281,11 @@ FB_CD_DOC := $(wildcard $(TOOLS_DIR)/freebasic-exos/MODIFICHE-FBC.md) \
 # quelli di excss ed exjs, che aprono la libreria con dlopen e sanno farne a
 # meno. eximg si apre a mano con exlib, ma il suo header serve lo stesso.
 # =============================================================================
-ESOS_STUB := lib/exwin/exwin.h      lib/include/exlib.h \
+# ! appmenu.h (voce 174, 14 December 2026): exwin.h includes it since the Start
+# menu's tree (voce 140); it was not in this list, so every program built
+# inside EX-OS with exwin.h stopped on "appmenu.h: no such file" (ExIDE on
+# the .253). Every quoted #include of these headers must be in the list.
+ESOS_STUB := lib/exwin/exwin.h      lib/exwin/appmenu.h      lib/include/exlib.h \
              lib/exdlg/exdlg.h \
              lib/exhttp/exhttp.h      lib/exhttp/http.h \
              lib/exhtml/html.h \
@@ -7691,7 +7717,7 @@ $(ISO_IMG): Makefile $(BINARI_ESTERNI) $(ISO_MKISO) $(ISO_PROVE) $(ESOS_STUB) $(
 	@sh $(TOOLS_DIR)/librerie-exos/su-cd.sh $(ISO_ROOT) 32
 	@# --- FreeBASIC: il compilatore e la sua runtime ----------------------
 	@# Stessa regola di GCC, binutils e OpenSSL: non sta nel repository, si
-	@# copia da dove l'ha lasciato tools/freebasic-exos/prepara-fb.sh, e se
+	@# copia da dove l'ha lasciato tools/freebasic-exos/prepara-fb110.sh 32, e se
 	@# non c'e' il CD si fa lo stesso dicendo che manca.
 	@#
 	@# ! libfb.a VA SUL CD INSIEME A fbc, non e' un di piu': fbc traduce il
@@ -7788,6 +7814,7 @@ $(ISO_IMG): Makefile $(BINARI_ESTERNI) $(ISO_MKISO) $(ISO_PROVE) $(ESOS_STUB) $(
 	    cp "$(FB_NATIVO)/fbc" $(ISO_ROOT)/exos/bin/fbc; \
 	    [ -f "$(FB_NATIVO)/libfb.a" ] && cp "$(FB_NATIVO)/libfb.a" $$FBL/; \
 	    [ -f "$(FB_NATIVO)/fbrt0.o" ] && cp "$(FB_NATIVO)/fbrt0.o" $$FBL/; \
+	    [ -f "$(FB_NATIVO)/libfbmt.a" ] && cp "$(FB_NATIVO)/libfbmt.a" $$FBL/; \
 	    [ -f "$(FB_NATIVO)/fbextra.x" ] && cp "$(FB_NATIVO)/fbextra.x" $$FBL/; \
 	    for i in crt.bi fbgfx.bi fbio.bi fbthread.bi \
 	             file.bi datetime.bi string.bi dir.bi vbcompat.bi utf_conv.bi; do \
@@ -7801,7 +7828,7 @@ $(ISO_IMG): Makefile $(BINARI_ESTERNI) $(ISO_MKISO) $(ISO_PROVE) $(ESOS_STUB) $(
 	    echo "     FreeBASIC: /exos/bin/fbc ($$(du -h $(ISO_ROOT)/exos/bin/fbc | cut -f1)),"; \
 	    echo "                lib/freebasic/$$FBT e include/freebasic ($$(du -sh $$FBI | cut -f1))"; \
 	else \
-	    echo "     FreeBASIC assente: si costruisce con tools/freebasic-exos/prepara-fb.sh"; \
+	    echo "     FreeBASIC assente: si costruisce con tools/freebasic-exos/prepara-fb110.sh 32"; \
 	fi
 	@# --- I SORGENTI di FreeBASIC, per ricostruirlo DENTRO EX-OS ------------
 	@#
@@ -8716,7 +8743,7 @@ BINARI_SOLO_CD := $(SYNC_BIN) $(GUARDIA_BIN) $(WIFID_BIN) $(EXTASKBAR_BIN) $(PRO
                   $(SCARICA_BIN) $(SENDERROR_BIN) $(NETSPEED_BIN) $(POLLTEST_BIN) $(MODULO_BIN) \
                   $(CDINSTALL_BIN) $(SWAPTEST_BIN) $(LIBCTEST_BIN) $(HELLO_BIN) \
                   $(AUDIO_BIN) $(NETUPDATE_BIN) $(WIFI_BIN) $(BLKSCAN_BIN) $(BLKPROVA_BIN) $(AUTOMOUNT_BIN) \
-                  $(EJECT_BIN) $(FTPSWAP_BIN) $(SOCCORSO_BIN) $(SHMTEST_BIN) \
+                  $(EJECT_BIN) $(GPM_BIN) $(FTPSWAP_BIN) $(SOCCORSO_BIN) $(SHMTEST_BIN) \
                   $(FBPROVA_BIN) $(MEMPROVA_BIN) $(GFEDIT_BIN) $(ZIP_BIN) $(TAR_BIN) $(GZIP_BIN) $(GUNZIP_BIN) $(RUNBAS_BIN) \
                   $(HELP_BIN) $(KBPROVA_BIN) $(NICE_BIN) $(RENICE_BIN) $(TRACCIA_BIN) $(LN_BIN)
 # ! QUESTA LISTA E' LA DIPENDENZA DELL'ISO, E VA TENUTA ALLINEATA A
@@ -8850,6 +8877,8 @@ $(ISOX_IMG): Makefile $(FLOPPY_IMG) $(FLOPPY_SERIE) $(RDBOOT_LZ4) $(MOD_EXT4_OUT
 	@cp $(EXOS_FUORI)/build/ld/ld-exos.so $(ISOX_ROOT)/lib/
 	@# /lib/libresolv.so.2: names the libc, where res_query is (Thunderbird, Qt)
 	@cp $(EXOS_FUORI)/build/ld/libresolv.so.2 $(ISOX_ROOT)/lib/
+	@# /lib/libgpm.so.2: gpm's client side (voce 173, FreeBASIC's GETMOUSE)
+	@cp $(EXOS_FUORI)/build/ld/libgpm.so.2 $(ISOX_ROOT)/lib/
 	@# libm.so.4 (openlibm, 3 November 2026): programs linked to shared objects
 	@# and the libraries they load take their math from it (lib/libc_dl.c,
 	@# tools/librerie-exos/comune.sh). Only the file named by DT_NEEDED: EX-OS

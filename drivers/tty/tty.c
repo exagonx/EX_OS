@@ -382,11 +382,50 @@ int drv_init(void)
  * runtime. Idempotente: richiamarla con la sorgente già attiva non fa
  * nulla.
  * ============================================================================= */
+/* ! THE CONSOLE ANSWERS (kernel 0.389, voce 173): DSR (CSI 5n, 6n) and DA
+ * (CSI c) put their answer into the console's input, ahead of the keys -
+ * Linux's respond_string. FreeBASIC asks CSI 6n at start and waits for the
+ * answer for ever; ncurses and every full-screen program ask it to measure.
+ * A small ring per console: an answer is at most 16 bytes, and a program
+ * that asks without reading loses the oldest, never blocks the writer. */
+#define CON_RISP 64u
+static char     g_con_risp[VGA_N_CONSOLE][CON_RISP];
+static uint32_t g_con_risp_n[VGA_N_CONSOLE];
+
+void tty_console_risposta(uint32_t console, const char *s, uint32_t n)
+{
+    uint32_t i;
+
+    if (console >= VGA_N_CONSOLE) return;
+    for (i = 0; i < n; i++) {
+        if (g_con_risp_n[console] == CON_RISP) {       /* full: the oldest goes */
+            uint32_t j;
+
+            for (j = 1; j < CON_RISP; j++) g_con_risp[console][j - 1] = g_con_risp[console][j];
+            g_con_risp_n[console]--;
+        }
+        g_con_risp[console][g_con_risp_n[console]++] = s[i];
+    }
+}
+
+static int tty_risposta_prendi(uint32_t console, char *dst, uint32_t n)
+{
+    uint32_t k, j;
+
+    if (console >= VGA_N_CONSOLE || g_con_risp_n[console] == 0) return 0;
+    k = g_con_risp_n[console] < n ? g_con_risp_n[console] : n;
+    for (j = 0; j < k; j++) dst[j] = g_con_risp[console][j];
+    for (j = k; j < g_con_risp_n[console]; j++) g_con_risp[console][j - k] = g_con_risp[console][j];
+    g_con_risp_n[console] -= k;
+    return (int)k;
+}
+
 /* =============================================================================
  * Per poll() — vedi il commento in drivers/tty/tty.h
  * ========================================================================== */
 int tty_input_pronto_locked(uint32_t console)
 {
+    if (console < VGA_N_CONSOLE && g_con_risp_n[console] != 0) return 1;   /* an answer waits (0.389) */
     /* With kbd.drv the bytes wait there; it tells how many (0.279). */
     if (g_input_src == TTY_INPUT_IPC)
         return console < VGA_N_CONSOLE && g_con_dati[console] != 0;
@@ -639,6 +678,12 @@ static void con_t_iniz(void)
     g_con_t_pronto = 1;
 }
 
+/* the Linux keyboard and display modes of each console (0.389) */
+/* the keyboard mode XOR 1: zero, as every console starts, is K_XLATE */
+static uint8_t g_con_kb[VGA_N_CONSOLE];
+#define KB_MODO(n)   ((uint32_t)(g_con_kb[n] ^ 1u))
+static uint8_t g_con_kd[VGA_N_CONSOLE];                       /* KD_TEXT */
+
 static uint32_t con_modi(const PtyTermios *t)
 {
     uint32_t m = 0;
@@ -670,10 +715,78 @@ void tty_termios_scrivi(uint32_t console, const PtyTermios *t)
      * mailbox is no harm: the next read brings the modes again. */
     if (g_input_src == TTY_INPUT_IPC && g_kbd_pid) {
         m.console = console;
-        m.modi    = con_modi(t);
+        m.modi    = con_modi(t) | (KB_MODO(console) == 2 ? KBD_T_MEDIUMRAW :
+                                   KB_MODO(console) == 0 ? KBD_T_RAW : 0u);
         m.min     = t->c_cc[T_VMIN];
         ipc_send(g_kbd_pid, KBD_MSG_SETTERM, &m, sizeof(m));
     }
+}
+
+uint32_t tty_kbmodo(uint32_t console)
+{
+    return console < VGA_N_CONSOLE ? KB_MODO(console) : 1u;
+}
+
+/* KDSKBMODE: K_OFF takes no keys at all; K_UNICODE is K_XLATE here (the
+ * keys are bytes of the console's code page either way). The new mode goes
+ * to kbd.drv with the termios, as tcsetattr's does. */
+int tty_kbmodo_metti(uint32_t console, uint32_t modo)
+{
+    PtyTermios t;
+
+    if (console >= VGA_N_CONSOLE) return -EINVAL;
+    if (modo > 4u) return -EINVAL;
+    g_con_kb[console] = (uint8_t)(modo ^ 1u);
+    tty_termios_leggi(console, &t);
+    tty_termios_scrivi(console, &t);
+    return 0;
+}
+
+uint32_t tty_kdmodo(uint32_t console)
+{
+    return console < VGA_N_CONSOLE ? g_con_kd[console] : 0u;
+}
+
+int tty_kdmodo_metti(uint32_t console, uint32_t modo)
+{
+    if (console >= VGA_N_CONSOLE || modo > 1u) return -EINVAL;
+    g_con_kd[console] = (uint8_t)modo;
+    return 0;
+}
+
+/* KDGKBENT and KDGETLED: kbd.drv has the map and the LEDs. The answer comes
+ * to the caller's mailbox, as tty_chiedi_kbd's line. */
+int tty_kbd_voce(uint32_t tabella, uint32_t indice, uint32_t *valore, uint32_t *led)
+{
+    IpcMessage meta;
+    KbdVoce    v;
+    int32_t    r;
+    int        tentativo;
+
+    if (proc_get_current() == NULL) return -ESRCH;
+    if (g_input_src != TTY_INPUT_IPC || g_kbd_pid == 0) {
+        int32_t pid = ipc_lookup(KBD_SERVICE_NAME);
+
+        if (pid <= 0) return -ENODEV;
+        g_kbd_pid = (uint32_t)pid;
+    }
+    v.tabella = tabella; v.indice = indice; v.valore = 0; v.led = 0;
+    for (tentativo = 0; tentativo < 50; tentativo++) {
+        r = ipc_send(g_kbd_pid, KBD_MSG_VOCE, &v, sizeof(v));
+        if (r >= 0 || r == -ESRCH) break;
+        sched_sleep(10);
+    }
+    if (r < 0) return -ENODEV;
+    for (;;) {
+        r = ipc_recv(&meta, &v, sizeof(v));
+        if (r < 0) return r;
+        if (meta.tipo == KBD_MSG_VOCE_R && meta.sender_pid == g_kbd_pid && meta.len >= sizeof(v)) break;
+        klog(LOG_WARN, "TTY: messaggio inatteso in attesa di KDGKBENT "
+             "(type=%u da PID %u), ignorato", meta.tipo, meta.sender_pid);
+    }
+    if (valore) *valore = v.valore;
+    if (led)    *led    = v.led;
+    return 0;
 }
 
 /* kbd.drv says how many bytes a read on that console would find now
@@ -822,8 +935,14 @@ static int tty_read_ipc(char *dst, uint32_t n)
     uint32_t   modi, vmin, decimi, avuti, inizio;
     int        r;
 
+    /* the console's answers first: they were "typed" before any key now */
+    if (cur && (r = tty_risposta_prendi(cur->console, dst, n)) > 0) return r;
+
     tty_termios_leggi(cur ? cur->console : 0, &t);
     modi = con_modi(&t);
+    if (cur && cur->console < VGA_N_CONSOLE)
+        modi |= KB_MODO(cur->console) == 2 ? KBD_T_MEDIUMRAW :
+                KB_MODO(cur->console) == 0 ? KBD_T_RAW : 0u;
     if (!(modi & KBD_T_BYTE)) return tty_chiedi_kbd(dst, n, modi, 1);
 
     vmin   = t.c_cc[T_VMIN];

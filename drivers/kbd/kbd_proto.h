@@ -111,11 +111,37 @@ typedef struct {
 #define KBD_T_NOECO   0x04u /* no ECHO                                         */
 #define KBD_T_NOSIG   0x08u /* no ISIG: Ctrl+C is the byte 3, no question      */
 #define KBD_T_NOCRNL  0x10u /* no ICRNL: Enter gives CR, not LF                */
+/* ! THE LINUX CONSOLE'S KEYBOARD MODES (kbd.drv 0.015, voce 173: FreeBASIC's
+ * MULTIKEY), set by ioctl KDSKBMODE on the console; with neither the keys
+ * are translated (K_XLATE, K_UNICODE). On the console in front:
+ *   MEDIUMRAW  Linux keycodes, one byte per press and per release (bit 7),
+ *              the E0 keys as Linux numbers them (96-127), Pause as 119
+ *   RAW        the scancodes as the keyboard sends them, E0 and E1 too
+ * No translation, no Alt+Fn (the program switches with VT_ACTIVATE, as on
+ * Linux), the modifiers still followed for the way back. */
+#define KBD_T_MEDIUMRAW 0x20u
+#define KBD_T_RAW       0x40u
 
 /* kernel -> kbd: the modes of a console changed (tcsetattr). Payload:
  * KbdSetTerm. The keys typed from now on follow them at once, before the
  * program's next read arrives. */
 #define KBD_MSG_SETTERM     11u
+
+/* kernel -> kbd: KDGKBENT and KDGETLED (voce 173). Payload KbdVoce with
+ * tabella (Linux's modifier table: 1 Shift, 2 AltGr, 4 Ctrl, 8 Alt) and
+ * indice (a Linux keycode); the answer KBD_MSG_VOCE_R carries the same
+ * struct with valore (Linux's K(type, value) for the active map, the byte
+ * a key gives as K_XLATE does) and led (1 Scroll, 2 Num, 4 Caps: Linux's
+ * LED_* bits). */
+#define KBD_MSG_VOCE        12u
+#define KBD_MSG_VOCE_R      13u
+
+typedef struct {
+    unsigned int tabella;
+    unsigned int indice;
+    unsigned int valore;
+    unsigned int led;
+} KbdVoce;
 
 typedef struct {
     unsigned int console;

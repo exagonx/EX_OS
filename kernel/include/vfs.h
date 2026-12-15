@@ -304,6 +304,8 @@ int  vfs_stat   (const char *abs, VfsStat *st);
  * l'ultima arriva al driver — vedi il conteggio dei riferimenti in vfs.c.
  * E' cio' che rende possibile dup()/dup2(). */
 int  vfs_dup    (int h);
+/* the references of an open handle, -1 if the slot is free (diagnostics) */
+int  vfs_rif    (int h);
 
 /* Come vfs_stat ma su un file GIA' APERTO.
  *

@@ -111,6 +111,20 @@ struct termios {
 #define B38400   0x000F
 #define B57600   0x1001
 #define B115200  0x1002
+#define B230400  0x1003    /* the rest of Linux's rates (voce 173) */
+#define B460800  0x1004
+#define B500000  0x1005
+#define B576000  0x1006
+#define B921600  0x1007
+#define B1000000 0x1008
+#define B1152000 0x1009
+#define B1500000 0x100A
+#define B2000000 0x100B
+#define B2500000 0x100C
+#define B3000000 0x100D
+#define B3500000 0x100E
+#define B4000000 0x100F
+#define CBAUDEX  0x1000
 #define CSIZE    0x0030
 #define CS5      0x0000
 #define CS6      0x0010
@@ -122,6 +136,8 @@ struct termios {
 #define PARODD   0x0200
 #define HUPCL    0x0400
 #define CLOCAL   0x0800
+#define CMSPAR   0x40000000u   /* mark/space parity, Linux's value */
+#define CRTSCTS  0x80000000u   /* RTS/CTS flow control, Linux's value */
 
 /* c_lflag */
 #define ISIG     0x0001
