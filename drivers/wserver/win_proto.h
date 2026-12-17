@@ -216,6 +216,20 @@ static inline void win_nome_servizio(char *out, unsigned int max)
  * cannot be resized (created without WIN_ST_RIDIM), modal or a pop-up.
  * ============================================================================= */
 #define WIN_MSG_MASSIMIZZA  0x571C  /* WinRegione: id, x = 1 / 0 */
+/* =============================================================================
+ * WIN_MSG_SCHERMO_MODO (wserver 0.032, voce 184): THE SCREEN'S MODE, WHILE
+ * THE DESKTOP RUNS. WinRegione: larghezza, altezza, x = bits (0 = the card's
+ * choice), y = refresh in Hz (0 = the card's). The server asks the card's
+ * "video" service (drivers/accel/video_proto.h), takes the new screen, lays
+ * the background, the taskbar, maximized and full-screen windows again and
+ * pulls every other window back on the screen; then WIN_EV_SCHERMO goes to
+ * every top-level window, and WIN_MSG_SCHERMATO answers the asker.
+ * w = h = 0 (wserver 0.034, voce 184 step A): the boot mode - what
+ * `<driver>.drv -ferma` asks before stopping the driver.
+ * ! THE SERVER'S MAILBOX TAKES ONLY ITS OWNER AND ROOT (ipc_filtro), so a
+ * user from telnet cannot change the screen of the one sitting at it.
+ * ============================================================================= */
+#define WIN_MSG_SCHERMO_MODO 0x571D /* WinRegione -> WIN_MSG_SCHERMATO */
 
 /* =============================================================================
  * THE POINTER PASSING OVER A WINDOW (wserver 0.008, 29 September 2026,
@@ -534,6 +548,8 @@ static inline void win_nome_appunti(char *out, unsigned int max, unsigned int pi
  * sixteen windows, as before. */
 #define WIN_MSG_ELENCO_SEGUE 0x5787
 #define WIN_MSG_FOTATA      0x5788  /* WinFotata */
+/* the answer to WIN_MSG_SCHERMO_MODO: WinSchermo (0.032) */
+#define WIN_MSG_SCHERMATO   0x578B
 
 /* --- Gli eventi, che il toolkit gira alla procedura di finestra ---------- */
 #define WIN_EV_MOUSE_GIU    1
@@ -565,6 +581,10 @@ static inline void win_nome_appunti(char *out, unsigned int max, unsigned int pi
 /* The focus came (tasto = 1) or went (tasto = 0), for a window that asked
  * with WIN_MSG_FUOCO. No coordinates. */
 #define WIN_EV_FUOCO        13
+/* (wserver 0.032, voce 184) the screen changed size: x, y = its width and
+ * height now; to every top-level window, after the server laid them again.
+ * A toolkit before exwin.so 0.046 takes it for a paint: harmless. */
+#define WIN_EV_SCHERMO      14
 
 /* Stili di una finestra di primo livello */
 #define WIN_ST_TITOLO       0x0001  /* ha la barra del titolo */
@@ -700,6 +720,14 @@ typedef struct {
     unsigned int id;
     char         titolo[WIN_TITOLO_LEN];
 } WinTitolo;
+
+/* WIN_MSG_SCHERMATO: esito 0 or -errno (-ENOENT: the card has no "video"
+ * service, the mode goes through kernel.cfg and a reboot; -EINVAL: a mode
+ * the card does not have; -EBUSY: a kernel before 0.392); the mode now. */
+typedef struct {
+    int          esito;
+    unsigned int larghezza, altezza, bit;
+} WinSchermo;
 
 /* ! L'EVENTO PORTA L'ORA IN CUI E' NATO, e non e' un di piu' per le
  * statistiche: senza, il DOPPIO CLIC non si puo' riconoscere onestamente.

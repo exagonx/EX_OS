@@ -202,6 +202,13 @@ typedef long (*ExWindowProc)(ExWindow, unsigned int, unsigned int, long);
  * lp = the row. The file manager opens the closed folder there, as Windows
  * does; the rows are still travelling, EXM_DROP comes at the release. */
 #define EXM_DROP_HOVER    0x001A
+/* (exwin.so 0.047, voce 184) the screen changed mode while the desktop runs
+ * (wserver 0.032): lp = width | height << 16, the same as ex_screen_size
+ * says now. The server has already pulled the window back on the screen and
+ * re-maximized it; a program that lays things by the screen's size (the
+ * desktop's icons, a full-screen view) lays them again. To every top-level
+ * window. */
+#define EXM_SCREEN        0x001B
 
 typedef struct {
     unsigned int code;      /* the same as EXM_KEY's wp: char or KBD_K_*,
@@ -1676,6 +1683,12 @@ const char *ex_version(void);
 
 /* Quanto e' grande lo schermo. 0 se si e' in modo testo. */
 void ex_screen_size(unsigned int *larghezza, unsigned int *altezza);
+/* (exwin.so 0.047, voce 184) change the screen's mode while the desktop runs;
+ * bit and hz 0 = the card's choice. 0, or -errno (-ENOENT: the card's driver
+ * offers no live change, use kernel.cfg; -EINVAL: no such mode). Every window
+ * gets EXM_SCREEN after. */
+int  ex_screen_set_mode(unsigned int larghezza, unsigned int altezza,
+                        unsigned int bit, unsigned int hz);
 
 
 /* =============================================================================

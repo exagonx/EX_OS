@@ -3,286 +3,61 @@ DOMANDE PER DOMANI (3/12/2026) - una per voce della coda
 Rispondi accanto a ogni domanda (basta il numero dell'opzione, o "consiglio").
 Le voci che posso fare da solo sono in fondo, con quello che faro'.
 
----------------------------------------------------------------------------
-LE DOMANDE RIMASTE DAI GIORNI SCORSI
----------------------------------------------------------------------------
-D20. VOCE 103: LE TRE DECISIONI RIMASTE (spiegate meglio, come chiesto)
-
-  D20b. LE FUNZIONI SPENTE NEI MOZCONFIG DI EXILLA ED EXBIRD
-    Esempio: un video di YouTube in Exilla non ha audio, perche' Exilla e'
-    costruito con --disable-audio-backends (copiato dai primi tentativi,
-    prima della regola "mai spegnere funzioni"). Sono spente: audio,
-    parental controls, sandbox, webrtc (videochiamate), accessibilita'
-    (lettori di schermo). Ognuna vuole qualcosa da EX-OS:
-      - audio: un backend cubeb (la libreria audio di Firefox) che parli
-        con exsuono/ac97 (il driver c'e'). Medio.
-      - parental controls: quasi niente, una risposta "non attivi". Piccolo.
-      - sandbox: il kernel deve poter limitare le syscall di un processo
-        (come seccomp di Linux). Grande.
-      - webrtc: rete UDP (c'e') e la webcam/microfono (driver da fare).
-        Grande.
-      - accessibilita': un bus per i lettori di schermo (ATK/AT-SPI non
-        c'e'). Grande.
-    CONSIGLIO: in quest'ordine: audio, parental controls, sandbox, webrtc,
-    accessibilita'. Va bene l'ordine? Ne togli qualcuna?
-    Risposta: si va bene ľordine
-
-
 
 ---------------------------------------------------------------------------
-VOCE 161 - JAVA A 32 BIT (5/12/2026 sera)
+D66. VOCE 184 TAPPA E (D61 = 1, "minimo 256 colori"): QUALE MODO A 256 COLORI?
+    IL FATTO: con i soli registri VGA (senza BIOS, come chiede il ripiego)
+    a 256 colori esistono solo modi piccoli; 640x480 a 256 colori su una
+    VGA standard non c'e' (lo danno solo le SVGA, col loro BIOS o driver).
+    Con il font 8x16 della console:
+    1) 320x200 (modo 13h, lineare a 0xA0000): 40 colonne x 12 righe.
+       PRO: il piu' semplice, ogni VGA e ogni emulatore lo fa uguale.
+       CONTRO: 12 righe di console sono quasi inusabili; il logo ci sta
+       appena.
+    2) 360x480 "mode X" (a piani, 4 scritture per gruppo di pixel):
+       45 colonne x 30 righe.
+       PRO: una console che si legge, il logo intero. CONTRO: un po' piu'
+       codice (la scrittura a piani), alcuni monitor LCD vecchi non
+       agganciano i 360 pixel di larghezza (allora si ricade sul testo).
+    3) 320x240 "mode X": 40 x 15. Via di mezzo, pixel quadrati.
+    In tutti i casi: il ripiego scatta solo se Stage 2 non trova un modo
+    VESA, piu' "svga = vga" in kernel.cfg per sceglierlo a mano.
+    CONSIGLIO: 2, con la 1 come ripiego se il monitor non aggancia (il
+    kernel non puo' saperlo da solo: la scelta resta in kernel.cfg).
+    Risposta:
+
 ---------------------------------------------------------------------------
-D29. OpenJDK 27 (jdk-27.0.1.1-ga, clonato in openjdk/) NON HA PIU' IL PORT
-    x86 A 32 BIT: e' stato tolto con JEP 503 in JDK 25 (in src/hotspot/cpu/x86
-    non c'e' piu' un solo #ifndef _LP64). A 64 bit si fa il port os_exos con
-    il compilatore JIT che c'e' gia'. A 32 bit restano tre strade:
-    1) ZERO: lo stesso OpenJDK 27, con l'interprete Zero (C++ puro, usa
-       libffi che c'e' gia').
-       PRO: una versione sola, l'ultima, a 32 e 64; il port os_exos serve
-       una volta. CONTRO: senza JIT e' lento (5-20 volte meno del JIT): va
-       bene per programmi piccoli, non per un IDE o un server pesante.
-    2) JDK 21 LTS a 32 bit (l'ultima con x86_32 e il suo JIT).
-       PRO: veloce anche a 32 bit. CONTRO: due versioni da tenere (27 a 64,
-       21 a 32), il port os_exos fatto due volte; i programmi che vogliono
-       Java 22+ non girano a 32 bit; contro la regola "ultima versione".
-    3) Java solo a 64 bit per ora (come Rust, voce 159).
-       PRO: tutto il lavoro su una versione. CONTRO: le macchine a 32 bit
-       senza Java.
-    CONSIGLIO: 1 (Zero a 32 bit e JIT a 64, stessa versione): e' l'ultima
-    versione ovunque e il port si fa una volta; se a 32 bit serve
-    velocita', la 2 si puo' aggiungere dopo.
-    Risposta: 1
-
-D37. LIBRSVG (LE IMMAGINI SVG: GIMP LE VUOLE, E ANCHE LE ICONE DI GTK) E' IN RUST
-    IL PROBLEMA: GIMP 3.2.8 rifiuta di costruirsi senza librsvg (accetta
-    >= 2.40.6). librsvg dalla 2.41 e' scritta in Rust; l'ultima in C e' la
-    2.40.21 del 2020, non piu' mantenuta. Rust per EX-OS fa gia' le .so
-    (cdylib, tools/rust-exos/prova-dylib.sh 16/16) ma solo a 64 bit: a 32
-    bit Rust non c'e' ancora (voce 159).
-    Esempio: un'icona .svg di un tema GTK, o un file .svg aperto in GIMP,
-    passano tutti da librsvg.
-    1. librsvg attuale (Rust) costruita con cargo per x86_64-unknown-exos,
-       e per i686 dopo aver portato Rust a 32 bit.
-       PRO: la versione mantenuta, con le correzioni di sicurezza; serve
-       anche a gdk-pixbuf per le icone SVG. CONTRO: a 32 bit GIMP aspetta
-       Rust a 32 bit (giorni); cargo scarica molti crate (vanno su MEGA
-       come gli altri sorgenti di terzi).
-    2. librsvg 2.40.21 in C, a 32 e 64 bit subito.
-       PRO: si costruisce come le altre in un'ora. CONTRO: ferma dal 2020,
-       con guasti di sicurezza noti mai corretti in quel ramo; contro la
-       regola dell'ultima versione pubblica.
-    3. 1 a 64 bit e GIMP a 32 bit rimandato.
-       PRO: niente codice vecchio. CONTRO: GIMP a 32 bit arriva dopo.
-    CONSIGLIO: 1 (a 64 bit subito, a 32 con Rust a 32 bit).
-    Risposta: 1
-
-D39. VOCE 169 SULLA .253: la prova dell'arresto dal vero (Spegni con un
-    programma aperto, reboot da telnet con Esc) aspetta che la .253 sia
-    accesa. Quando la riaccendi, la faccio io via telnet: dimmi solo
-    "accesa". Non e' una scelta, solo un promemoria.
-    Risposta:ok
-    [15/12] Fatto da telnet: reboot chiede, n annulla, lasciato scadere
-    riavvia. Resta Spegni dal desktop con un programma aperto: serve
-    qualcuno davanti al .253.
+D67. D58 (OPENJDK, PASSO 2: ALSA): SIGIO E O_ASYNC NEL KERNEL?
+    IL FATTO: alsa-lib (src/async.c) e qualche programma vecchio chiedono
+    con fcntl(F_SETOWN, F_SETSIG, F_SETFL O_ASYNC) che il kernel mandi
+    SIGIO quando un descrittore e' pronto. Il kernel di EX-OS non lo fa:
+    F_SETFL tiene solo O_APPEND e O_NONBLOCK, F_SETOWN risponde EINVAL.
+    Oggi la libc ha i nomi (O_ASYNC, F_SETOWN... con i numeri di Linux) e
+    il kernel dice di no, quindi nessuno crede di avere un segnale che non
+    arriva. ALSA lo usa solo in snd_async_add_pcm_handler, che il JDK non
+    chiama (e il plugin exos sveglia poll() con un eventfd).
+    Esempio: un programma che apre un socket, mette O_ASYNC e aspetta SIGIO
+    in pause() oggi riceve EINVAL dal fcntl; con il punto 1 riceverebbe il
+    segnale quando arrivano i dati.
+    1) Implementarlo: il kernel ricorda proprietario e segnale per ogni
+       descrittore, e manda SIGIO (o quello di F_SETSIG, con si_fd e
+       si_band, gia' in siginfo_t) da pipe, socket, terminali, FIFO,
+       eventfd: dove oggi sveglia poll().
+       PRO: un pezzo di POSIX/Linux in piu', nessun ripiego.
+       CONTRO: ogni punto che sveglia poll() deve anche mandare il segnale
+       (una giornata di lavoro e una prova per tipo di descrittore).
+    2) Lasciarlo cosi' finche' un programma portato non ne ha bisogno.
+       PRO: niente lavoro adesso. CONTRO: resta un buco noto.
+    CONSIGLIO: 1, dopo OpenJDK (non lo blocca).
+    Risposta:
 
 ---------------------------------------------------------------------------
 QUELLO CHE FACCIO DA SOLO (niente domande)
 ---------------------------------------------------------------------------
 - 136 disco lento in QEMU: la stessa prova con un'ISO vecchia da git, per
   capire se cambia EX-OS o QEMU.
-- 108: la misura del tempo fra il doppio clic e la finestra.
-- Il CD strumenti a 32 bit prende libgcc_s/libstdc++ dal sysroot semplice
-  (lo stesso errore corretto in mktools64.sh): lo correggo nel Makefile.
 - 137, 113, 110: aspettano te (accesso Google dal .253, la segnalazione a
   Mozilla da inviare, piu' agenti rimandata da te).
 
----------------------------------------------------------------------------
-D20b - LE FUNZIONI SPENTE DI EXILLA ED EXBIRD (stanotte audio e parental)
----------------------------------------------------------------------------
-Fatto stanotte (in QEMU, 32 e 64 bit): l'AUDIO c'era gia' (cubeb_exos.c,
-da novembre); mancava il MIXER: ora il driver audio mescola piu' programmi
-(Exilla non resta muto se suona la scrivania), e la Sound Blaster torna a
-funzionare (kernel 0.388). PARENTAL CONTROLS: accesi come su Linux (il
-servizio "non attivo"). Gecko a 64 bit si sta ricostruendo (netlink +
-parental), poi lo provo.
 
-D42. LA SANDBOX DI EXILLA (il punto dopo, nel tuo ordine)
-    Il problema, con un esempio: una pagina con un difetto sfruttabile nel
-    motore JavaScript. Su Linux il processo della pagina e' chiuso in una
-    sandbox (seccomp-bpf): anche preso, non puo' aprire ~/.ssh ne' lanciare
-    programmi. Su EX-OS oggi puo' fare tutto quello che puo' fare l'utente.
-    La sandbox di Firefox (security/sandbox/linux, 262 syscall nominate)
-    e' scritta con i NUMERI delle syscall di Linux, che su EX-OS sono
-    diversi: non basta togliere --disable-sandbox.
-    A) Nel kernel un filtro seccomp che ragiona in numeri di LINUX: ogni
-       syscall di EX-OS ha nella tabella il numero Linux che fa (open,
-       mmap, socket...), quelle senza un equivalente (IPC, shm, driver)
-       un numero nostro; prctl(PR_SET_NO_NEW_PRIVS), SECCOMP_SET_MODE_FILTER
-       con un interprete BPF nel kernel, SIGSYS come Linux. Firefox usa la
-       SUA politica di Linux senza modifiche (piu' le nostre syscall).
-       PRO: la regola "si adatta il sistema", vale anche per i prossimi
-       (Chromium, Electron, Flatpak). CONTRO: grosso (BPF nel kernel, la
-       tabella, i casi che Linux da' per scontati: namespace, chroot del
-       broker); circa una-due settimane.
-    B) Una politica scritta per EX-OS dentro Gecko (security/sandbox/exos)
-       sui numeri nostri, e nel kernel solo un filtro semplice.
-       PRO: meno kernel. CONTRO: e' adattare l'applicazione; ogni versione
-       nuova di Firefox va riletta a mano.
-    C) Lasciarla spenta per ora.
-    CONSIGLIO: A, dopo D20a (la page cache), che e' gia' approvata e
-    tocca le stesse parti del kernel.
-    Risposta:A
-
-D43. WEBRTC E ACCESSIBILITA' (gli ultimi due di D20b)
-    WEBRTC (videochiamate in Exilla) vuole tre cose che EX-OS non ha:
-    1) registrare dal microfono: nessun driver audio registra oggi
-       (@SUONO-REG); 2) la webcam: un driver USB Video Class e
-       un'interfaccia tipo V4L2 (Firefox su Linux usa /dev/video0);
-       3) libwebrtc costruito con GN (tools/exilla/gn-exos.sh c'e').
-    ACCESSIBILITA' (lettori di schermo): Firefox su Linux parla ad AT-SPI
-    via D-Bus; servono D-Bus, at-spi2-core e un lettore (Orca, con la
-    sintesi vocale espeak-ng). Tutto da portare.
-    A) In quest'ordine: registrazione nei driver audio (serve anche a
-       VoIP e a chi registra), webcam UVC, webrtc; poi D-Bus e AT-SPI.
-    B) Prima l'accessibilita' (D-Bus serve anche a GTK e GIMP).
-    C) Rimandarli dopo GIMP, voce 164 e 166.
-    CONSIGLIO: C - sono settimane ciascuno e GIMP e' vicino (le librerie
-    ci sono); la registrazione audio pero' la farei subito dopo D20a,
-    perche' e' piccola e sblocca il microfono.
-    Risposta:C
-
----------------------------------------------------------------------------
-D29 - OPENJDK, PASSO 1 (il sistema): trovato provando, 9/12 mattina
----------------------------------------------------------------------------
-D45. LA SANDBOX DI EXILLA (D42, risposta A): DUE OSTACOLI TROVATI LEGGENDO
-    IL CODICE, prima di scrivere il kernel.
-    IL PROBLEMA, con un esempio: (a) la sandbox di Firefox (il codice di
-    Chromium che usa) quando il filtro ferma una open() la rifa' da se'
-    con l'istruzione `syscall` e il NUMERO LINUX (2 = open a 64 bit).
-    EX-OS entra con `int 0x80` e i suoi numeri, a 32 e a 64 bit: quella
-    chiamata su EX-OS non arriva da nessuna parte (o fa un'altra cosa). E
-    la syscall() della libc conosce solo gettid. (b) i socket di rete
-    non sono syscall: socket(), connect(), send() sono messaggi a ip.drv;
-    il filtro vedrebbe solo "manda un messaggio", e la politica di Linux
-    che dice "socket AF_INET no, AF_UNIX si'" non avrebbe niente da
-    guardare.
-    1) La libc fa da ponte: syscall() della libc capisce i numeri di
-       Linux (la tabella serve anche a GLib, Python, Rust, che la usano),
-       e nel sorgente di Chromium Syscall::Call chiama quella syscall()
-       invece dell'istruzione (un cambio di una funzione). Per i socket
-       la libc, prima di parlare a ip.drv, fa una syscall "socket" vera
-       con gli argomenti di Linux: il filtro la vede e la puo' fermare;
-       un processo filtrato non puo' scrivere a ip.drv senza averla
-       passata (il kernel lo controlla).
-       PRO: la politica di Linux resta intatta; syscall() vera serve a
-       tutti. CONTRO: tocca una funzione di Chromium (piccola); il
-       controllo IPC per i filtrati e' nuovo nel kernel.
-    2) Nel kernel una seconda porta, le syscall di LINUX (l'istruzione
-       `syscall` a 64 bit, numeri Linux) almeno per quelle che la sandbox
-       usa: Chromium resta com'e'.
-       PRO: zero cambi a Chromium, e un giorno si potrebbero far girare
-       programmi Linux. CONTRO: a 32 bit Linux usa anch'esso int 0x80,
-       lo stesso vettore nostro: li' non si distingue, servirebbe una
-       modalita' per processo; molto piu' grosso.
-    3) Rimandare la sandbox dopo D29 e GIMP.
-    CONSIGLIO: 1 - e' la strada piu' corta che non tocca la politica di
-    Linux, e syscall() con i numeri Linux manca comunque a molto
-    software portato.
-    IN PIU' (trovato dopo, per D29): anche OpenJDK chiama syscall()
-    con i numeri di Linux (SYS_futex, SYS_memfd_create, SYS_membarrier,
-    SYS_get_mempolicy, __NR_newfstatat): la syscall() vera della 1
-    serve anche a Java, sandbox o no.
-    Risposta:1
-    (10/12: FATTA LA PRIMA META', syscall() coi numeri di Linux - vedi
-    in_lavorazione; la seconda, la syscall socket per i filtrati, con D42.)
-
-D54. MULTIKEY DI FREEBASIC NEL TERMINALE DI ExWin: COME?
-    (14/12/2026, voce 173)
-    IL FATTO: sulla console di testo MULTIKEY ora va come su Linux
-    (kbd.drv 0.015 da' i codici grezzi, K_MEDIUMRAW). Nel Terminale di
-    ExWin invece FreeBASIC fa come in un xterm: per sapere quali tasti sono
-    giu' chiede a libX11 (XOpenDisplay, XQueryKeymap). Su EX-OS libX11 non
-    c'e', quindi li' MULTIKEY rende sempre 0. INKEY, GETKEY, LOCATE, COLOR,
-    CLS e GETMOUSE nel Terminale vanno (exwin.so 0.046 parla xterm).
-    Esempio: un giochino che muove una nave con MULTIKEY(SC_LEFT) gira
-    sulla console, nel Terminale la nave sta ferma. Su Linux succede lo
-    stesso in un terminale senza X (ssh, la console di un server).
-    1) Una libX11.so di EX-OS piccola, con le sei funzioni che FreeBASIC
-       chiede, sopra il server a finestre: wserver dice quali tasti sono
-       giu' per la finestra che ha la tastiera (un messaggio nuovo).
-       PRO: il programma non cambia, gira uguale sulla console e nel
-       Terminale. CONTRO: una "libX11" che fa sei cose su cento: un altro
-       programma che la trova puo' credere di avere X e fallire peggio.
-    2) Nel Terminale, il protocollo di tastiera di kitty (CSI > 1 u: il
-       terminale dice anche i rilasci) e in FreeBASIC un ramo HOST_EXOS
-       che lo usa quando EXWIN_TERMINALE e' impostato.
-       PRO: niente libX11 finta, il protocollo e' pubblico e lo parlano
-       kitty, foot, WezTerm. CONTRO: si tocca FreeBASIC (regola: si adatta
-       il sistema), e serve anche il ramo nel terminale.
-    3) Lasciare cosi': MULTIKEY solo sulla console, come Linux fuori da X.
-       PRO: nessun lavoro, comportamento noto. CONTRO: chi programma nel
-       Terminale di ex-ide non ha MULTIKEY.
-    CONSIGLIO: 1, ma con il nome giusto per non ingannare nessuno: la
-    libreria si chiama libX11.so.6 solo perche' FreeBASIC la cerca cosi',
-    e XOpenDisplay riesce SOLO se c'e' EXWIN_TERMINALE (altrove dice no,
-    come senza DISPLAY). Prima pero' finisco e provo il resto della voce.
-    Risposta:
-
-D57. SANDBOX DI EXILLA, PASSO 4: QUANDO IL BROKER RISPONDE AL POSTO DEL
-    KERNEL (15/12/2026, D42 passi 2 e 3 fatti e provati)
-    IL FATTO: la politica di Firefox non nega stat() e open() del processo
-    di una pagina: le INTERCETTA (SIGSYS) e le fa fare al processo padre (il
-    broker), poi scrive il risultato nel buffer della chiamata. Su Linux quel
-    buffer e' una struct stat. Su EX-OS la libc chiede al kernel una
-    struttura sua (Stat, 56 byte, altro ordine) e poi la converte: il broker
-    scriverebbe una struct stat dove la libc si aspetta Stat, e il programma
-    leggerebbe numeri sbagliati. Stesso problema per readdir: EX-OS elenca
-    una cartella per PERCORSO, Linux apre la cartella e legge dal descrittore
-    (getdents64), quindi la politica non ha niente da giudicare.
-    Esempio: la pagina chiede la dimensione di un font; Firefox intercetta,
-    il padre risponde "12345 byte" nel formato di Linux; la libc lo legge
-    come Stat e crede che il file sia di 0 byte o che sia una cartella.
-    1) Il kernel da' direttamente le strutture della libc (Linux) per le
-       chiamate che un broker puo' fare al posto nostro: stat/fstatat/lstat
-       con la struct stat della libc (32 e 64 bit), statfs, e una getdents64
-       su descrittore (readdir della libc passa da li'). Le chiamate vecchie
-       restano per i programmi gia' costruiti.
-       PRO: qualunque broker o emulatore (Chromium, e domani altri) scrive
-       esattamente cio' che il programma aspetta; la vista Linux diventa
-       esatta. CONTRO: nuove chiamate nel kernel e nella libc, due formati
-       (32 e 64); qualche giorno con le prove.
-    2) Cambiare i gestori della sandbox dentro Gecko per convertire Stat.
-       PRO: meno kernel. CONTRO: si adatta l'applicazione (regola contraria);
-       ogni versione nuova di Firefox va riletta.
-    3) Fermarsi qui: filtri e socket pronti, sandbox di Exilla spenta.
-       PRO: niente lavoro. CONTRO: le pagine restano senza sandbox.
-    CONSIGLIO: 1. E' la stessa regola "si adatta il sistema", e chiude anche
-    il buco di readdir. Poi il passo 4 vero (Exilla --enable-sandbox,
-    Syscall::Call sulla syscall() della libc, la prova con una pagina).
-    Risposta:
-
-D58. OPENJDK 27 (D29 PASSO 2): COPIA os_exos O IL CODICE LINUX COM'E'?
-    (15/12/2026; il JDK 26 per costruire c'e' gia' in
-    cross_build/strumenti/jdk-avvio, il port non e' cominciato)
-    IL FATTO: il piano scritto dice "src/hotspot/os/exos, da linux+posix".
-    Contato oggi: src/hotspot/os/linux sono 35 file, 10360 righe di C++;
-    il sistema di costruzione chiede "isTargetOs, linux" 36 volte in 23
-    file; HotSpot ha 388 righe con __linux__/LINUX. Il passo 1 (fatto) ha
-    dato a EX-OS proprio cio' che quel codice Linux usa: /proc/self/maps,
-    mincore, madvise, timer, syscall() coi numeri Linux, futex, statx...
-    1) Costruire OpenJDK come bersaglio LINUX col compilatore di EX-OS
-       (x86_64-exos): in make/autoconf/platform.m4 il triplet *exos*
-       diventa VAR_OS=linux (una riga); HotSpot e le librerie del JDK
-       restano quelle di Linux, e cio' che manca si aggiunge al sistema.
-       PRO: la regola "si adatta il sistema"; nessuna copia di 10 mila
-       righe da tenere allineata a ogni versione. CONTRO: dove Linux usa
-       una cosa che EX-OS non ha (cgroup, /proc/self/status di certi
-       campi, perf, numa) va fatta nel sistema, non saltata; il JDK si
-       crede su Linux (System.getProperty("os.name") = "Linux", a meno di
-       cambiarlo nella sola stringa).
-    2) La copia os_exos come scritto nel piano.
-       PRO: il nome giusto ovunque. CONTRO: 10 mila righe forkate,
-       ogni JDK nuovo da riallineare a mano; contro la regola.
-    CONSIGLIO: 1, con os.name "EX-OS" cambiato solo nella stringa che il
-    JDK riporta (una riga in java_props), se lo vuoi.
-    Risposta:
+(17/12: le risposte D20-D65 sono passate in in_lavorazione.txt, ognuna nella sua voce.)

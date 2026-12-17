@@ -144,8 +144,8 @@ int      getpid(void);
  *
  * ! IL VALORE NON E' UNA COSTANTE. Si compone all'avvio da cio' che il sistema
  * ha di variabile — i millisecondi dall'accensione e il PID. Non e' casualita'
- * crittografica: su questa macchina non c'e' una sorgente di entropia, ed e'
- * scritto qui perche' non lo si creda.
+ * crittografica, ed e' solo il ripiego dal 15/12/2026 (voce 180 L): il valore
+ * viene da SYS_RANDOM, l'entropia del kernel (vedi __libc_canarino_avvia).
  *
  * ! E IL BYTE BASSO E' ZERO, di proposito: e' la convenzione di ogni
  * implementazione, e ferma gli overflow fatti con le funzioni di stringa —
@@ -154,12 +154,32 @@ int      getpid(void);
  * ============================================================================= */
 unsigned long __stack_chk_guard = 0x00AA55C3ul;
 
+/* ! FROM THE KERNEL'S ENTROPY FIRST (voce 180 L): SYS_RANDOM (240) gives
+ * unpredictable bytes and never blocks - -EAGAIN when it has not gathered
+ * enough yet (the first moments of a boot), and only then the old value
+ * from the clock and the PID, which anyone who reads /proc could guess. By
+ * hand, as __stack_chk_fail below: this runs before anything else. */
+/* ! THE BYTES GO INTO A STATIC, NOT A LOCAL (found by tools/prova_forkfili.sh
+ * on the CD: every program stopped with "stack rotto"). A local whose address
+ * is taken gets this very function a canary of its own under
+ * -fstack-protector-strong: saved at the entry with the old value, compared at
+ * the exit with the new one. no_stack_protector says the same to the
+ * compilers that know it. */
+static unsigned long g_canarino_byte;
+
+__attribute__((no_stack_protector))
 void __libc_canarino_avvia(void)
 {
-    unsigned long v = (unsigned long)uptime_ms();
+    unsigned long v;
+    long          r;
 
-    v ^= ((unsigned long)getpid() << 16);
-    v  = (v << 8) ^ 0x5A3C0000ul;
+    __asm__ volatile ("int $0x80" : "=a"(r) : "a"(240), "b"(&g_canarino_byte), "c"(sizeof(g_canarino_byte)) : "memory");
+    v = g_canarino_byte;
+    if (r != (long)sizeof(v)) {
+        v  = (unsigned long)uptime_ms();
+        v ^= ((unsigned long)getpid() << 16);
+        v  = (v << 8) ^ 0x5A3C0000ul;
+    }
     __stack_chk_guard = v & ~0xFFul;
 }
 

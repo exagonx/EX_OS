@@ -10867,6 +10867,26 @@ tools/netinst/velocita tolto da netinst.
          "programmi statici"), /proc/self/maps (HotSpot lo legge).
          [15/12] PASSO 2 ASPETTA D58 (copia os_exos o bersaglio linux col
          compilatore exos); jdk 26 di avvio in cross_build/strumenti.
+         D58 RISPOSTA (17/12, "si la 1 e' la via migliore basta implementare
+         quello che manca"): OpenJDK costruito come bersaglio LINUX col
+         compilatore x86_64-exos (platform.m4: *exos* -> VAR_OS=linux),
+         HotSpot e librerie di Linux come sono; cio' che manca si fa nel
+         sistema (cgroup, campi di /proc, numa...), mai saltato.
+         [17/12] PASSO 2 COMINCIATO: openjdk/ ramo exos-27.0.1.1 -
+         platform.m4 *exos* -> VAR_OS=linux, autoconf-config.sub conosce
+         exos (x86_64-pc-exos, i386-pc-exos); tools/openjdk-exos/costruisci.sh
+         [64|32] [configure|tutto] (JDK 26 di avvio, server a 64, zero a 32,
+         --enable-headless-only). Il configure passa i compilatori e si
+         ferma su ALSA (libjsound di Linux): SERVE alsa-lib per EX-OS con un
+         plugin PCM che parli al mixer (@SUONO-MIX, come cubeb_exos.c), poi
+         si vedra' il prossimo che manca (CUPS, fontconfig, freetype ci sono
+         gia' come librerie?). os.name viene da uname a runtime: "EX-OS".
+         [17/12] ALSA: tools/alsa-exos/costruisci.sh (alsa-lib 1.2.16.1) e
+         pcm_exos.c, il tipo "exos" (default = plug sopra exos); quello che
+         la costruzione chiedeva fatto nella libc (sys/endian.h, _IOC, F_SETOWN
+         & C. rifiutati dal kernel - domande D67 -, si_fd, ffs, strverscmp,
+         versionsort, strcasestr, EBADFD); tools/alsa-exos/prova.sh. Poi il
+         configure di OpenJDK di nuovo.
          PASSO 2: il port os_exos di HotSpot (src/hotspot/os/exos, da
          linux+posix), make/autoconf per OPENJDK_TARGET_OS=exos.
       Poi GIMP 3.2.8 (l'utente, 8/12/2026: "Gimp verra' destinato al gruppo
@@ -11163,14 +11183,212 @@ tools/netinst/velocita tolto da netinst.
         ferro di EX-OS.
       - 4.1 code per processore: utile solo dopo il BKL; prima no.
 
+  184. IL VIDEO CHE SI CAMBIA SENZA RIAVVIARE (l'utente, 16/12/2026: un modo
+      minimo nel kernel all'avvio - VGA 640x480 a 16 o 256 colori - poi il
+      controllo passa al driver della scheda con i suoi modi, e i driver si
+      accendono e spengono senza riavviare il sistema; "analizza la mia
+      richiesta e dimmi cosa manca e se e' possibile").
+      COM'E' OGGI: il kernel non carica nessun driver grafico. Il modo lo
+      sceglie Stage 2 col BIOS (VBE, svga = di kernel.cfg) prima del modo
+      protetto; il kernel ci disegna solo la console.
+      RISPOSTE (17/12): D61 = 1, "non e' destinato a pc senza una scheda
+      grafica minimo a 256 colori": la tappa E e' il ripiego automatico
+      quando Stage 2 non trova un modo VESA, piu' svga = vga in kernel.cfg,
+      a 256 colori (13h / mode X per registri), niente 16 colori a piani,
+      niente tasto nel menu di Stage 2. D62: il .253 acceso il 17/12 dalle
+      09.33 alle 20.00 - pubblicare la 0.393 sul server locale, netupdate e
+      riavvio da telnet, nv50.drv -ferma e svga.drv col BIOS vero della
+      GT218 provati li'. I driver (nv50, sis,
+      bga, vmsvga) sono processi .drv da avvio.sh e possono gia' cambiare
+      modo da vivi con SYS_VIDEO_CAMBIA - ma il kernel dice EBUSY se la
+      scrivania tiene il framebuffer. svga.drv (VESA generico) non puo'
+      cambiare modo senza riavvio: il VBE si chiama solo in modo reale.
+      COSA MANCA, A TAPPE:
+      A. chi possiede lo schermo: il kernel (modo base) lo cede a un driver
+         e lo riprende quando il driver si ferma o muore; il driver salva lo
+         stato della scheda quando la prende e lo rimette quando la lascia
+         (dopo un modo nativo di nv50 i registri VGA standard non bastano).
+      B. wserver segue un cambio di modo da vivo: lascia il framebuffer,
+         aspetta, lo rimappa alla misura nuova, rifa' le finestre
+         massimizzate e la barra, avvisa i programmi (GTK lo sa gia' fare);
+         poi via l'EBUSY: il pannello Video chiede il modo al driver.
+      C. driver accesi e spenti da vivi: wserver passa al disegno in
+         software quando il servizio 2D sparisce e lo riprende quando torna.
+      D. VESA a caldo per le schede senza driver: VBE dal modo protetto con
+         un monitor v86 a 32 bit e un emulatore x86 a 64 (dove il v86 non
+         c'e'), come l'int10 di Xorg.
+      E. il modo minimo nel kernel per registri: 640x480 a 16 colori
+         (modo 12h, a piani - la console oggi sa solo framebuffer lineari a
+         16/24/32 bit) e 320x200 a 256 (13h). ! 640x480 a 256 colori NON e'
+         VGA: e' gia' VESA. Il VBE di Stage 2 resta la base migliore dove
+         c'e'; il VGA per registri e' il ripiego e il "modo sicuro".
+      DOMANDA ALL'UTENTE: ordine e quali tappe (consiglio B poi A e C, che
+      danno subito il cambio di risoluzione a caldo sulle schede con driver).
+      RISPOSTA (16/12): "Si comincia con Wserver e il resto" - B, poi A, C,
+      D, E.
+      B FATTA (16/12, da provare in QEMU e sul .253): kernel 0.392 -
+      SYS_CONSOLE_GRAFICA 3 pausa (il framebuffer esce dallo spazio di chi
+      tiene la grafica, video_cambia permessa), 4 riprendi, 5 chi la tiene;
+      fb_map una seconda volta toglie lo schermo di prima e riusa le pagine
+      (Process.fb_va/fb_posti/fb_mappato, azzerati da exec). Il protocollo
+      dei modi drivers/accel/video_proto.h, servizio "video": VID_MSG_MODI
+      (a pezzi), VID_MSG_MODO -> VID_MSG_ESITO; chi chiede: chi tiene la
+      grafica o root. bga.drv 0.002 -servizio (e -install lo scrive in
+      avvio.sh); nv50.drv 0.016 lo offre dentro -2dservizio sulle uscite VGA
+      (il motore rifa' superfici e ritaglio dopo il cambio). wserver 0.032
+      WIN_MSG_SCHERMO_MODO -> WIN_MSG_SCHERMATO: pausa, chiede al driver,
+      fb_map, l'ombra rifatta, sfondo e barra con i loro margini, le
+      finestre sopra (l'orologio) alla stessa distanza dai bordi, massime e
+      a schermo intero rifatte, le altre riportate dentro; WIN_EV_SCHERMO a
+      ogni finestra. exwin.so 0.047 EXM_SCREEN, ex_screen_set_mode. pm
+      0.040: il pannello Video prende i modi dal driver, Prova cambia
+      subito con 15 s per tenerlo, Applica cambia e lo scrive per gli
+      avvii (<driver>.drv -install LxA come root: per nv50 e' anche il
+      rimedio della 183). Prova: tools/prova_modovivo.sh 32/64.
+      RESTO DI B FATTO (17/12): i backend GDK di GTK 3 e 4 e il plugin Qt
+      trasformano WIN_EV_SCHERMO nel cambio di misura del monitor; le prove
+      GTK e Qt cambiano lo schermo con la finestra aperta (bga -ferma).
+      GTK 3/4 e Qt provati a 32 e 64, nessun [NO]. (Prima:) RESTA DI B: i backend GTK 3/4 e il plugin Qt (EXM_SCREEN lo vedono
+      solo i programmi exwin.so; GTK prende la misura dal kernel al bisogno).
+      PROVATA in QEMU a 32 e 64 (prova_modovivo 18 su 18: la scrivania si
+      allarga e le icone dei dischi vanno al bordo destro; dal CD Applica
+      dice EROFS e il pannello "fino allo spegnimento"). Trovato dalla
+      prova: ex_create buttava ogni messaggio arrivato mentre aspettava
+      CREATA (pm apre la finestra "tieni?" subito dopo il cambio e la sua
+      scrivania non sapeva la misura nuova) - ora ipc_scegli, il resto
+      sullo scaffale. Regressioni rifatte: prova_desktop, prova_arresto,
+      prova_irc, gtk3 prova a 32 e 64.
+      ! SALTUARIO: in una corsa di prova_irc 32 il puntatore e' rimasto
+      nell'angolo (0,0) mentre la domanda del certificato era aperta e il
+      clic non e' arrivato; le altre due corse a 32 e quella a 64 passano.
+      Seriale: "IRQ12: notifica caduta per PID 3 (cassetta piena)" al
+      boot, come sempre. Da guardare se si ripete (mouse.drv, wserver).
+      C FATTA E PROVATA (16/12, prova_motore2d 7 su 7 a 32 e 64): wserver
+      0.033 cerca il servizio 2D ogni 2 s (era
+      una volta all'avvio): uno partito dopo la scrivania viene usato, uno
+      che si ferma lascia il disegno al server, uno nuovo ha di nuovo
+      ACC_MSG_SCHERMO e tutto lo schermo ridisegnato. Prova:
+      tools/prova_motore2d.sh 32/64 (vmsvga in QEMU, kill sul servizio: il
+      pid letto dalla seriale col passo nuovo prendi: di qemu_drive).
+      A FATTA (16/12): kernel 0.393 ricorda il modo d'avvio (SYS_VIDEO_AVVIO
+      312) e video_cambia con fisico 0 se lo riprende; VID_MSG_FERMA e
+      VidModo 0x0 in video_proto.h; wserver 0.034 accetta 0x0; bga.drv 0.003
+      -ferma (con la scrivania: prima la scrivania al modo d'avvio, poi il
+      servizio). Prova: tools/prova_fermavideo.sh 32/64. Nessun pid
+      "padrone" nel kernel: -avvio e -modo finiscono subito. Un servizio
+      morto senza -ferma lascia la scheda nel suo modo.
+      RESTA DI A: -ferma per nv50 (da provare sul .253). vmsvga FATTO
+      (16/12): vmsvga.drv 0.003 serve anche "video" (pannello Video, 0x0,
+      -ferma spegne la SVGA); prova_fermavideo e prova_modovivo vmsvga a
+      32 e 64 senza [NO], prova_motore2d 7 su 7. pm: la lista dei modi
+      si apre sul modo attuale (con svga 1024x768 stava fuori vista).
+      PROSSIMA: D (VESA a caldo), E (modo VGA minimo nel kernel), il resto
+      di B (GTK 3/4, Qt).
+      DOMANDA D (16/12): come chiamare il BIOS video da vivi. RISPOSTA:
+      "x86emu, ovunque" - x86emu di Xorg (MIT) in un processo .drv, uguale
+      a 32 e 64 bit, niente v86 nel kernel.
+      D FATTA (16/12): drivers/x86emu (xorg-server 26.1.0, firma
+      verificata), kernel 0.393 SYS_BIOS_BASSA (i vettori e la BDA copiati
+      all'avvio), drivers/svga/bios.c (la macchina del BIOS: ROM copiate,
+      finestra VGA vera, tick vivi, porte a otto, PCI via pci.drv, 5 s di
+      tempo), svga.drv 0.008 -servizio, -modo, -ferma, -install LxA.
+      Provata: prova_fermavideo svga std 32/64 e cirrus 32, 13 su 13.
+      DOMANDA: svga.drv -servizio acceso da solo all'avvio dove non c'e'
+      un driver della scheda? RISPOSTA (16/12): "Si', dove manca un
+      driver" - FATTO: svga.drv -install/-remove, hwconfig 0.013 scrive il
+      blocco, il servizio aspetta 3 s e si fa da parte se un driver serve
+      "video" o ha gia' spostato lo schermo. Prova: tools/prova_svgavvio.sh
+      32/64, 5 su 5.
+      .253 (16/12 sera): riavviato col si' dell'utente, kernel 0.391,
+      forkfiliprova64 9 ok e FF FINE TUTTO, dmesg senza panic.
+
+  183. LA RISOLUZIONE 1280x1024 SUL .253 RESTA 1024x768 (l'utente,
+      16/12/2026: "ho notato che sul 253 non posso scegliere tutte le
+      risoluzioni se cerco di impostare 1280x1024 comunque rimane a
+      1024x768"). GeForce GT218, nv50.drv.
+      LA CAUSA (16/12, da telnet): kernel.cfg dice svga = 1280x1024 e
+      l'avvio la mette davvero (dmesg: console 160x48, 1280x1024 32 bpp),
+      ma /boot/avvio.sh ha `nv50.drv -avvio 1024x768`, scritto fisso da
+      `nv50.drv -install 1024x768` (nv50.c ~1722: una scheda con l'uscita
+      VGA e senza pannello prende il modo dalla riga di avvio). Il pannello
+      Video scrive solo svga = in kernel.cfg: nv50 non lo guarda.
+      RIMEDIO PROPOSTO: -avvio senza modo (e -install senza modo) su una
+      scheda VGA prende svga = di kernel.cfg, una fonte sola; la riga
+      vecchia con LxA resta valida. Scappatoia subito: nella riga di
+      avvio.sh 1280x1024 al posto di 1024x768 (nella tabella di nv50 a 60 e
+      75 Hz).
+      DIFETTO VICINO: il commento "Risoluzione della console..." sopra
+      svga = in kernel.cfg del .253 e' ripetuto quattro volte: chi riscrive
+      la riga svga duplica il commento a ogni scelta.
+
+  182. GTK 4 HA UN OVERHEAD ALTO, E' LENTISSIMO (l'utente, 16/12/2026: "GTK4
+      sembra avere un elevato overhead, e' lentissimo, metti in coda che
+      bisogna sistemare"). Da misurare prima di toccare: dove va il tempo
+      (renderer cairo di GSK in una superficie immagine per finestra, la
+      copia del danno verso wserver, il disegno di GTK 4 per ogni frame
+      anche fermo?), a confronto con GTK 3 sulla stessa finestra.
+      MISURATO (17/12, MISURA=1 nelle prove GTK: utime da /proc, fermo
+      10 s e 40 movimenti del puntatore): ciaogtk (GTK 3) 0 ms a 32 e 64;
+      ciaogtk4 3720 ms fermo e 7270 ms coi movimenti a 64, 10000 su 10000
+      fermo a 32 (il processore pieno senza fare niente); wserver 0 in
+      tutti i casi: il tempo e' tutto dentro il processo GTK 4, non nella
+      copia verso il server. Il codice di server e' lo stesso di GTK 3,
+      quindi e' la parte GTK 4 (frame clock, GSK). CIAOGTK_FRAME=1: 60000
+      UPDATE al secondo, e l'orologio monotono dava 500 valori in 5 s.
+      FATTA (17/12): kernel 0.393 SYS_MONOTONO 314 (tick + TSC, mai
+      indietro, mai 10 ms di errore), libc CLOCK_MONOTONIC al ns; il
+      backend GDK di GTK 4 scongela il frame clock al prossimo 1/60 s
+      (prima subito dopo ogni paint). ciaogtk4 fermo: 0 ms, ~60 frame/s.
+
   181. I DRIVER DEI DISCHI FUORI DAL KERNEL, A TAPPE (l'utente, 15/12/2026:
       "mettila in coda con la B"). Il vantaggio non e' lo spazio (il codice
       passa da KERNEL.BIN al rdboot, piu' la sua libc): e' che un driver
       guasto non e' piu' un panic. La strada c'e' gia': blkr3.c (USB).
       1. PAGINE MAI NELLO SWAP per un processo (il driver del disco non deve
          aspettare se stesso per una sua pagina) e il driver dal rdboot.
+         FATTO IL PRIMO PEZZO (17/12 notte, kernel 0.393): mlock, munlock,
+         mlockall, munlockall veri (SYS_BLOCCA 316; erano stub che
+         rispondevano 0), limite degli utenti memlock in kernel.cfg (8 MB),
+         root e driver senza; paging_vittima a 32 e 64 bit salta le pagine
+         bloccate. TROVATO DALLA PROVA: waitpid scriveva lo stato prima di
+         raccogliere il figlio, e il padre con la pila nello swap moriva
+         (adesso raccoglie prima). tools/prova_swapmem.sh con
+         tools/prove/bloccaprova.c. RESTA: il driver dal rdboot che chiama
+         mlockall all'avvio (insieme al punto 3).
+         VISTO UNA VOLTA SU TRE (32 bit, avvio dal disco di prova_swapmem,
+         kernel 0.393 del 17/12 06:40): panic #UD in fc_leggi, EIP 0x117b08,
+         che nel kernel.elf di quella compilazione e' un "mov $0x40,%eax"
+         valido, subito dopo "FC: prima pagina chiesta". I due giri dopo,
+         stesso disco, puliti. Da tenere d'occhio con il blocco d'avvio
+         intermittente gia' visto (domande D44, 32 bit).
       2. blkr3 PIU' LARGO: oggi 8 settori (4 KB) per richiesta, due cambi
          di processo e una copia; un'area condivisa da 64 KB e oltre.
+         FATTO (17/12 mattina, kernel 0.393, ramdisk.drv 0.004): BLKR3_AREA -
+         il driver chiede un'area (dati_max | BLKR3_AREA), il kernel fa una
+         zona shm per disco, la mappa nel driver e ne tiene un suo
+         riferimento sulle pagine (shm_tieni_pagine); il chiamante copia li'
+         attraverso la finestra fisica, le chiamate non copiano piu' niente,
+         richieste grandi quanto l'area; i driver vecchi come prima.
+         MISURATO (tools/prova_blkarea.sh, ext2 da 1 KB su ram0, 16 MB):
+         scrittura 22,3 MB/s contro 15,5 a 32 bit, 26,8 contro 18,9 a 64;
+         lettura 6,8 contro 5,5 e 6,7 contro 5,9.
+         ! LE LETTURE ARRIVANO UN BLOCCO PER VOLTA (4795 richieste da 2
+         settori per 1 MB letto): per un disco servito da un processo blk.c
+         non ha ne' la cache delle pagine ne' la finestra di lettura in
+         anticipo, legate al numero di disco ATA e al suo lucchetto. PRIMA
+         DEL PUNTO 3 vanno portate anche li', senza tenere il lucchetto ATA
+         mentre si aspetta il driver (ahci.drv sara' il disco stesso).
+         D65 RISPOSTA (17/12, "tutti e due inizia con la 2"): prima ext2 e FAT
+         chiedono i blocchi contigui di un file in una richiesta sola (per
+         tutti i dischi), poi cache e lettura in anticipo di blk.c anche
+         per i dischi serviti da un processo, con un lucchetto per disco.
+         [17/12] FATTO: ext2 leggeva gia' le corse (leggi_corsa: le richieste
+         da 2 settori erano i metadati); FAT legge i cluster contigui in una
+         richiesta (fino a 256 KB); i dischi blkr3 nella cache dei settori di
+         blk.c (chiave R3_CHIAVE, generazione r3_gen), il lucchetto ATA solo
+         attorno alla cache. MISURATO con prova_blkarea: lettura 31 MB/s
+         contro 6.8 a 32 bit, 44.9 contro 6.7 a 64; scrittura 27.6 contro
+         22.3 e 38.3 contro 26.8.
       3. ahci.drv (kernel/block/ahci.c, 913 righe) su blkr3, prova in QEMU e
          sul .253; il codice nel kernel si toglie solo a driver provato.
       4. Poi ATA e ATAPI, il floppy per ultimo (oggi il kernel lo sonda
@@ -11192,6 +11410,94 @@ tools/netinst/velocita tolto da netinst.
       richiesta della 179). In ordine di lavoro consigliato.
       FATTI A e B (15/12): modo_flusso() in libc.c, freopen con dup3;
       tools/prova_stdio.sh 32/64 3 su 3, stdioprova.c 26 su 26 anche su Linux.
+      FATTI C, D, E (15/12 notte): C - nel figlio di fork i lucchetti dei
+      FILE tenuti da altri fili si liberano (flussi_nel_figlio, come glibc;
+      prenderli tutti prima avrebbe fermato fork dietro un fgets(stdin));
+      g_prese_padre chiamato anche senza pipe. D - Filo.gen: pthread_create
+      scrive il tid solo se il posto e' ancora suo, il trampolino lo scrive
+      per primo. E - g_env_m per putenv/setenv/unsetenv (e fork), getenv
+      senza lucchetto come glibc: le tabelle vecchie e le stringhe non si
+      liberano; il ripiego su getconf in una copia per nome (env_conf, pagine
+      sue: malloc chiama getenv col suo lucchetto preso).
+      TROVATO DALLA PROVA (64 bit, due processori): un filo che crea fili
+      staccati di continuo esauriva le piazzole (pthread_create EAGAIN): i
+      fili staccati finiti aspettavano il reaper di init (100 ms). Kernel
+      0.390: sys_thread_crea, senza piazzole, raccoglie gli zombie staccati
+      del proprio gruppo e riprova (filo_staccati_raccogli).
+      F NON ERA VERO: ld-exos.so si compila con EXOS_LIBC_PORTATI e ha gia'
+      la syscall() di libc_linux.c (disassemblata: salto su 0..439 a 32 e
+      64 bit); corretti i commenti. Senza: solo la libc.so del dischetto.
+      tools/prova_forkfili.sh 32/64 con tools/prove/forkfiliprova.c (passa
+      anche su Linux; con la libc di prima il figlio di fork resta fermo).
+      FATTI G, H, I (15/12 notte): G - printf con N$ (pos_tipi legge i tipi,
+      pos_leggi gli argomenti in ordine in una tabella, 16 sulla pila e poi
+      malloc; *N$ per larghezza e precisione; senza '$' come prima; niente
+      %n). H - setlocale accetta ogni NOME.UTF-8 (anche utf8, @modificatore)
+      come musl: LC_CTYPE UTF-8, il resto coi dati di C, e risponde il nome
+      dato (gettext traduce solo se LC_MESSAGES non dice "C"); un altro
+      codeset resta NULL; nomi e forma composta tenuti per sempre (puntatori
+      buoni dopo). I - pthread_mutex_timedlock dorme sul lucchetto a tre
+      stati fino alla scadenza (era un nanosleep di un tick a giro);
+      EDEADLK per errorcheck gia' suo, EINVAL per tv_nsec sbagliato.
+      tools/prova_pos.sh 32/64 con tools/prove/posprova.c (22 controlli,
+      passa anche su Linux; con la libc di prima 15 MALE).
+      H, iconv: ISO-8859-2..16, Windows-1250..1258 (non 1252, c'era), KOI8-R,
+      KOI8-U, CP850, CP866 in lib/libc_iconv_tabelle.h, scritto da
+      tools/iconv-tabelle.py coi codec di Python (i file di Unicode); posprova
+      ne prova sei nei due sensi.
+      FATTI DI L (16/12 notte): 1.7 ctl_marca cammina le cornici a parole
+      della macchina (a 64 bit si fermava alla prima), ritorni uintptr_t,
+      CTL_PIU contro il trabocco di size + CTL_EXTRA; 1.9 %p con larghezza e
+      '-', 8 cifre a 32 bit come sempre, 16 a 64; 3.2 il canarino da
+      SYS_RANDOM (mai bloccante, -EAGAIN: il ripiego vecchio). ! TROVATO SUL
+      CD (prova_forkfili.sh e prova_ambiente.sh 32): ogni programma moriva
+      con "stack rotto" - un locale col suo indirizzo dava alla funzione un
+      canarino suo (-fstack-protector-strong), salvato col valore vecchio e
+      confrontato col nuovo; ora i byte vanno in una statica e la funzione e'
+      no_stack_protector (disassemblato: 0 chiamate a __stack_chk_fail, 1
+      nella forma di prima). posprova non lo vedeva: compilata senza
+      protezione. posprova:
+      %p e SYS_RANDOM (8 byte a 64, 4 a 32).
+      J FATTA (17/12 notte): kernel 0.393 TLS_TCB_SIZE 64, SYS_TCB 315; la
+      libc (TcbExos) tiene DTV, descrittore del filo ed errno nel TCB, chiesto
+      una volta (kernel vecchio: le tabelle); prova_tcb.sh 32/64.
+      FATTI DI L (17/12 notte): 1.8 dlerror per filo (TcbExos.dlerr,
+      dltesto), 4.5 dlpi_tls_data (dl_tls_dato_mio, anche per dlinfo).
+      4.2 FATTA IN PARTE (17/12): i CNAME seguiti con altre domande e solo
+      gli A del nome chiesto, nella libc e in dns.c; in dns.c TC=1 -> TCP
+      della libc (la libc lo aveva gia'). prova_dns.sh 32/64.
+      RESTA DI L: il file hosts, domande D63 (dove, e chi lo legge).
+      D59 FATTA (16/12, l'utente: "Scelgo la soluzione B un conto dei
+      riferimenti sulla directory"): un panic a 64 bit dopo forkfiliprova
+      (#GP in voce_pd con la directory NULL), 2 su 41 giri, la 0.389 vera
+      uguale (2 su 16): waitpid della shell contro il mietitore di init.
+      Kernel 0.391: ogni spazio registrato (spazio_registra in proc_create
+      ed exec) ha UN riferimento d'esistenza (spazio_uccidi, una volta sola)
+      piu' uno per chi lo cammina (spazio_tieni_di / spazio_tieni /
+      spazio_lascia), l'ultimo lo distrugge; i PCB non contano: un puntatore
+      non NULL in un PCB e' uno spazio vivo, perche' proc_spazio_scorda li
+      azzera prima - ma non quello di un PCB in raccolta, il cui mietitore
+      tiene lo spazio dall'inizio (preso insieme al CAS, interruzioni spente)
+      e cammina la pila del filo su quello. Tengono lo spazio: il mietitore,
+      /proc (stat, status, maps), lo scambio (dalla vittima alla fine della
+      scrittura: spazio_vivo confrontava un puntatore forse gia' di un altro).
+      Quando muore e' come prima (l'ultimo vivo), cambia solo chi distrugge.
+      POPEN (16/12): la tabella di 32 per descrittore -> una lista per FILE
+      che cresce, sotto lucchetto (fork lo prende); posprova lo prova oltre
+      il descrittore 32 (passa su Linux).
+      kernel.cfg NON TROVATO (dmesg del .253, e su ogni avvio): lo scheduler
+      chiamava cfg_get() al passo 10, prima di ogni montaggio; la lettura
+      pigra falliva e contava fra i problemi dell'avvio silenzioso. Ora
+      cfg_get() prima del passo 13b da' i valori di base senza leggere
+      (cfg_valori_base); i valori usati sono gli stessi di prima.
+      LA libc NELLE QUATTRO TOOLCHAIN (16/12): tools/librerie-exos/
+      aggiorna-sysroot.sh (libc.a, crt0.o, header, ld-exos.so dei sysroot).
+      J E K NON FATTI, DA STUDIARE PRIMA: K (malloc grandi con mmap) - sul
+      kernel di EX-OS sbrk e mmap spostano lo stesso confine (heap_end, vedi
+      heap_restituisci): una munmap in mezzo lascia un buco che va capito se
+      il kernel riusa, prima di mettere ogni blocco grande in una mmap. J
+      (errno e pthread_self a offset fisso dal puntatore del filo) cambia
+      l'ABI del TCB: va con la 179 K.
       A. fopen("rb+") APRE IN SOLA LETTURA (1.1, VERO E GRAVE: fopen e
          fdopen guardano solo modo[1] == '+'). "rb+", "wb+", "ab+" sono C
          standard: oggi le scritture falliscono. Leggere tutti i caratteri:
@@ -11237,10 +11543,23 @@ tools/netinst/velocita tolto da netinst.
       K. malloc GRANDI CON mmap (2.2, vero: con un filo nato,
          heap_restituisci non restituisce piu' niente). Sopra 128-256 KB
          mmap/munmap; la cache per filo dopo.
+         D64 RISPOSTA (17/12, "si fai la 3, prima la 1 e poi la 2"): 1) free()
+         di un blocco libero grande rende le sue pagine con SYS_SCARTA; 2)
+         poi nel kernel la mappa delle zone libere, mmap che riusa i buchi,
+         e le malloc grandi su mmap come da piano.
+         [17/12] PUNTO 1 FATTO: heap_rendi in heap_free - un blocco libero
+         di 128 KB o piu' (dopo l'unione) rende le pagine intere con
+         SYS_SCARTA; rendiprova.c in prova_swapmem.sh (VmRSS 65900 kB -> 364
+         dopo free, con un filo nato). RESTA il punto 2.
       L. Piccoli: dlerror per filo (1.8), canarino della pila da SYS_RANDOM
          (3.2, mai bloccante), controllo di trabocco in ctl_marca (1.7),
          dlpi_tls_data (4.5), /boot/hosts + TCP se TC=1 + CNAME seguiti in
          dns.c (4.2), %p con larghezza (1.9).
+         D63 RISPOSTA (17/12, "fai la 1"): /boot/hosts nel formato di Linux,
+         letto prima del DNS dalla libc e da lib/dns.c.
+         [17/12] FATTO: hosts_cerca nella libc (getaddrinfo, gethostbyname,
+         dns.c), host 0.002 "(da /boot/hosts)", help [host hosts], verifica
+         sistema.sh, tools/prova_hosts.sh 32/64 (5 su 5).
       NON SI FA ORA:
       - 1.3 e 3.3 (tp e _syscall a 64 bit, SYSCALL): oggi lo spazio utente
         a 64 bit sta sotto i 4 GB, non e' un guasto; vanno con la 179 K
@@ -11279,6 +11598,24 @@ tools/netinst/velocita tolto da netinst.
       durante make iso64): 60 su 60 al prompt, 0 panic. In tutto 100
       avvii senza guasto: resta aperta, da guardare se ricompare (la
       seriale vecchia resta in /tmp/exos-prove/panico-blk-64-seriale.txt).
+      [17/12] LA SECONDA VOLTA, A 32 BIT: un #UD su un "mov $0x40,%eax"
+      valido in fc_leggi, sempre vicino alle prime letture del disco.
+      Un'istruzione che non e' quella dell'ELF = qualcuno scrive sul codice.
+      FATTO: kernel/arch/x86/testo.c (0.393) - la fotografia di .text dopo
+      lo heap (una somma FNV-1a ogni 256 byte), il timer ne controlla 8 per
+      tick (tutto in circa 2 s) e dice "TESTO: il codice del kernel e'
+      cambiato" con l'indirizzo; il panic controlla tutto e stampa i byte
+      dell'indirizzo del guasto. tools/prova_avvii.sh [32|64] [N] conta gli
+      avvii, i panic e i cambi del codice. Provato: 3+3 avvii senza falsi
+      allarmi; il .253 con la 0.393 lo dice in dmesg. Resta da vedere se il
+      guasto ricompare e cosa dice.
+      [17/12] UN ALTRO BLOCCO, A 64 BIT: due avvii di fila (prova_hosts e
+      prova_swapmem, 11.20, l'host occupato da make -j4) fermi subito dopo
+      "[PASSO 5] Installazione GDT...", senza panic ne' altro (seriale in
+      /tmp/exos-prove/blocco-gdt-64-seriale.txt); prima della fotografia del
+      codice, quindi testo.c non c'entra. Subito dopo prova_avvii.sh 64 10:
+      10 su 10 alla shell. Si somiglia al "PJK" senza righe del kernel di
+      D44 (32 bit). DA GUARDARE: lgdt e il ricarico dei segmenti a 64 bit.
 
   176. EX-IDE: NUMERI DI RIGA E COLONNA NELL'EDITOR DEL CODICE (l'utente,
       14/12/2026: "non ci sono i numeri di riga e le colonne nel editor del
@@ -11498,6 +11835,12 @@ tools/netinst/velocita tolto da netinst.
       strumenti con fb-build-110 e fb64, libncurses/libpthread/libdl/libffi
       in /exos/lib); vecchi prepara-fb.sh/prepara-fb64.sh e i documenti
       PORTING e MODIFICHE-FBC; MULTIKEY nel Terminale: domanda D54.
+      D54 RISPOSTA (17/12): "una libreria libexwin.so che copre queste
+      esigenze, cosi' evitiamo conflitti" - niente libX11 finta: le
+      funzioni dei tasti premuti (e quel che serve a FreeBASIC nel
+      Terminale) in una libexwin.so di EX-OS sopra wserver (un messaggio
+      nuovo: i tasti giu' per la finestra con la tastiera), e FreeBASIC
+      la usa nel ramo HOST_EXOS quando c'e' EXWIN_TERMINALE.
 
   172. I NOMI CON # E % NEGLI INDIRIZZI (trovato l'8/12/2026 dalla verifica
       di repo-update: 9 DIVERSO e 2 MANCA (400), tutti pennelli di mypaint,
@@ -11639,6 +11982,9 @@ tools/netinst/velocita tolto da netinst.
       con 2 s di drain, un tasto "dopo" arrivava a conto finito e sembrava
       un guasto di kbd.drv (non lo era: misurato, il KBC era vuoto).
       DA FARE: sulla .253.
+      D39 (dalle domande, 15/12): sul .253 da telnet reboot chiede, n
+      annulla, lasciato scadere riavvia. RESTA Spegni dal desktop con un
+      programma aperto: serve qualcuno davanti al .253.
 
   168. LE FINESTRE GTK COME FINESTRE DI EXWIN (l'utente, 7/12/2026: "gtk4-demo
       sembra una finestra della shell con all'interno una finestra gtk, e'
@@ -18267,7 +18613,15 @@ tools/netinst/velocita tolto da netinst.
     .253 (15/12 sera, l'utente: "si aggiorna tutto anche kernel e il
     resto"): netinst_64 sul server locale, -check -yesall 472 file, riavvio,
     0.389 in 30 s, -verifica a posto, -list:gimp lo mostra.
-    RESTA A 32 BIT: [gegl] vuoto nel netinst - la costruzione del 9/12
+    GIMP installato sul .253; l'utente: "Gimp sembra funzionare".
+    ./32 e ./64 nella radice (prova-pacchetto.sh 32/64 = cartella): tolti
+    dall'indice, .gitignore, lo script rifiuta le cartelle relative.
+    L'utente: restano sul disco, basta che git non le veda.
+    popen POPEN_MAX_FD 32: FATTO il 16/12 (voce 180, la lista che cresce).
+    16/12: GEGL 32 COSTRUITO con LIB_GI=no (28 moduli di operazioni; i 10
+    in meno a 32 sono le varianti x86_64-v2/v3, solo a 64 bit) - [gegl] si
+    riempie al prossimo netinst a 32 bit.
+    ERA: [gegl] vuoto nel netinst - la costruzione del 9/12
     a 32 bit si e' fermata su Gegl-0.4.gir ("Couldn't find include
     'Babl-0.1.gir'": babl 32 senza la sua .gir); a 64 si e' ricostruito
     con LIB_GI=no. Non e' una regressione (era gia' vuoto); da rifare con
@@ -18415,6 +18769,10 @@ tools/netinst/velocita tolto da netinst.
     nel buffer della chiamata, la libc di EX-OS si aspetta Stat del kernel
     (56 byte, altro ordine): consiglio le strutture della libc dal kernel
     e getdents64 su descrittore.
+    D57 RISPOSTA (17/12, "si fai la 1"): il kernel da' le strutture della
+    libc (stat/fstatat/lstat con la struct stat di Linux a 32 e 64 bit,
+    statfs) e getdents64 su descrittore (readdir della libc passa da li');
+    le chiamate vecchie restano. Poi il passo 4 vero.
     PASSO 4: Exilla con --enable-sandbox: Syscall::Call di Chromium
     chiama la syscall() della libc (D45 risposta 1); provare la pagina.
     Differenze da Linux scritte in seccomp.c: niente NEW_LISTENER,

@@ -23,7 +23,14 @@ int     iconv_close(iconv_t cd);
 #endif
 
 enum { IC_UTF8, IC_UTF16, IC_UTF16LE, IC_UTF16BE, IC_UTF32, IC_UTF32LE, IC_UTF32BE,
-       IC_ASCII, IC_LATIN1, IC_LATIN9, IC_CP1252, IC_CP437 };
+       IC_ASCII, IC_LATIN1, IC_LATIN9, IC_CP1252, IC_CP437,
+       IC_PAGINA = 100 };   /* + the index in ic_pagine (voce 180 H) */
+
+/* the other single-byte code pages: ISO-8859-2..16, Windows-1250..1258,
+ * KOI8-R/U, CP850, CP866 (tools/iconv-tabelle.py, from Unicode's mapping
+ * files through Python's codecs) */
+#include "libc_iconv_tabelle.h"
+#define IC_PAGINE   ((int)(sizeof(ic_pagine) / sizeof(ic_pagine[0])))
 
 typedef struct {
     int da, verso;
@@ -101,6 +108,16 @@ static int ic_nome(const char *n, int *tr, int *ig)
     c[k] = 0;
     for (i = 0; i < sizeof(nomi) / sizeof(nomi[0]); i++)
         if (strcmp(c, nomi[i].nome) == 0) return nomi[i].cod;
+    if (k > 0) {
+        char cerca[44];
+
+        cerca[0] = ' ';
+        memcpy(cerca + 1, c, k);
+        cerca[k + 1] = ' ';
+        cerca[k + 2] = 0;
+        for (i = 0; i < (size_t)IC_PAGINE; i++)
+            if (strstr(ic_pagine[i].nomi, cerca)) return IC_PAGINA + (int)i;
+    }
     return -1;
 }
 
@@ -211,6 +228,11 @@ static int ic_leggi(IcStato *s, const unsigned char *p, size_t n, unsigned int *
         *cp = p[0] < 0x80 ? p[0] : ic_cp437[p[0] - 0x80];
         return 1;
     }
+    if (s->da >= IC_PAGINA && s->da < IC_PAGINA + IC_PAGINE) {
+        if (p[0] < 0x80) { *cp = p[0]; return 1; }
+        if ((*cp = ic_pagine[s->da - IC_PAGINA].alto[p[0] - 0x80]) == 0) return -1;
+        return 1;
+    }
     return -1;
 }
 
@@ -282,7 +304,10 @@ static int ic_scrivi(IcStato *s, unsigned int cp, unsigned char *o, size_t n)
         if (!ic_tabella(cp, ic_cp437, 0x80, 128, &b)) return -1;
         break;
     default:
-        return -1;
+        if (s->verso < IC_PAGINA || s->verso >= IC_PAGINA + IC_PAGINE) return -1;
+        if (cp < 0x80) { b = (unsigned char)cp; break; }
+        if (!ic_tabella(cp, ic_pagine[s->verso - IC_PAGINA].alto, 0x80, 128, &b)) return -1;
+        break;
     }
     if (n < 1) return -2;
     o[0] = b;

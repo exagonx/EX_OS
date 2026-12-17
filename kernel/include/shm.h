@@ -149,6 +149,13 @@ int32_t shm_chiudi(Process *proc, uint32_t virt);
 void shm_cleanup_process(Process *proc);
 int32_t shm_fork(Process *padre, Process *figlio);     /* fork: the same zones (0.313) */
 
+/* (0.393, voce 181) the zone `proc` has mapped at `virt`, whose name begins
+ * with `prefisso`: its frames into a kmalloc'd array, each with one owner
+ * more - the kernel's, dropped with pmm_free_page - so they outlive the
+ * process (blkr3's areas). 0, -ENOENT, -ENOMEM. */
+int32_t shm_tieni_pagine(Process *proc, uint32_t virt, const char *prefisso,
+                         uint32_t **out, uint32_t *pagine);
+
 /* Per la diagnostica: quante zone vive e quante pagine in tutto. */
 void shm_stato(uint32_t *out_zone, uint32_t *out_pagine);
 

@@ -40,8 +40,10 @@
 #include "libc.h"
 #include "pci_proto.h"
 #include "accel_proto.h"
+#include "video_proto.h"
+#include "video_ferma.h"
 
-EX_VERSIONE("vmsvga.drv", "0.002");   /* 0.002: the engine's busy time in AccInfo (voce 143 D5) */
+EX_VERSIONE("vmsvga.drv", "0.003");   /* 0.003: the "video" service - the Video panel changes the mode live, -ferma (voce 184 A/B); 0.002: the engine's busy time in AccInfo (voce 143 D5) */
 
 #define VMW_VEND        0x15AD
 #define VMW_SVGA2       0x0405
@@ -361,19 +363,24 @@ static const char *non_va(unsigned int w, unsigned int h)
     return NULL;
 }
 
+static int g_spenta;     /* the SVGA switched off by 0x0: the boot mode shows */
+
+static const unsigned short g_comuni[][2] = {
+    { 800, 600 }, { 1024, 768 }, { 1280, 720 }, { 1280, 800 }, { 1280, 1024 },
+    { 1366, 768 }, { 1440, 900 }, { 1600, 900 }, { 1680, 1050 }, { 1920, 1080 },
+    { 1920, 1200 }, { 2560, 1440 }, { 2560, 1600 }, { 3840, 2160 },
+};
+
 static void modi(void)
 {
-    static const unsigned short m[][2] = {
-        { 800, 600 }, { 1024, 768 }, { 1280, 720 }, { 1280, 800 }, { 1280, 1024 },
-        { 1366, 768 }, { 1440, 900 }, { 1600, 900 }, { 1680, 1050 }, { 1920, 1080 },
-        { 1920, 1200 }, { 2560, 1440 }, { 2560, 1600 }, { 3840, 2160 },
-    };
+#define m g_comuni
     unsigned int i, mw, mh;
 
     massimi(&mw, &mh);
     printf("vmsvga: qualunque LxA a 32 bit fino a %ux%u. Per esempio:\n", mw, mh);
     for (i = 0; i < sizeof(m) / sizeof(m[0]); i++)
         if (!non_va(m[i][0], m[i][1])) printf("  %ux%u\n", m[i][0], m[i][1]);
+#undef m
 }
 
 static int servizio_acceso(void)
@@ -541,7 +548,7 @@ static int riempi(const AccRiempi *r)
 {
     unsigned int c[6];
 
-    if (!(g_caps & CAP_RECT_FILL)) return -ENOSYS;
+    if (g_spenta || !(g_caps & CAP_RECT_FILL)) return -ENOSYS;
     c[0] = CMD_RECT_FILL; c[1] = r->colore & 0xFFFFFF; c[2] = r->x; c[3] = r->y; c[4] = r->w; c[5] = r->h;
     if (fifo_comando(c, 6) != 0 || aggiorna(r->x, r->y, r->w, r->h) != 0) return -EIO;
     /* ! THE ANSWER WAITS FOR THE HOST: the client writes the next row in the
@@ -553,10 +560,61 @@ static int copia(const AccCopia *k)
 {
     unsigned int c[7];
 
-    if (!(g_caps & CAP_RECT_COPY)) return -ENOSYS;
+    if (g_spenta || !(g_caps & CAP_RECT_COPY)) return -ENOSYS;
     c[0] = CMD_RECT_COPY; c[1] = k->sx; c[2] = k->sy; c[3] = k->dx; c[4] = k->dy; c[5] = k->w; c[6] = k->h;
     if (fifo_comando(c, 7) != 0 || aggiorna(k->dx, k->dy, k->w, k->h) != 0) return -EIO;
     return sincronizza(200) == 0 ? 0 : -ETIMEDOUT;
+}
+
+/* =============================================================================
+ * THE "video" SERVICE (0.003, voce 184): the Video panel asks the modes and
+ * changes them live (wserver pauses, VID_MSG_MODO, fb_map again); 0x0 and
+ * VID_MSG_FERMA give the screen back to the boot mode - the SVGA switched
+ * off, the VGA/VESA of Stage 2 again (its registers are untouched by the
+ * SVGA) - and FERMA ends the service. While the SVGA is off the 2D engine
+ * says -ENOSYS (wserver draws itself) and nothing is refreshed.
+ * ============================================================================= */
+
+static void video_modi_manda(unsigned int a, unsigned int da)
+{
+    VidModi      r;
+    unsigned int i, tot = 0;
+
+    memset(&r, 0, sizeof(r));
+    strncpy(r.nome, "vmsvga", sizeof(r.nome) - 1);
+    r.qualsiasi = 1;
+    massimi(&r.max_w, &r.max_h);
+    r.da = da;
+    for (i = 0; i < sizeof(g_comuni) / sizeof(g_comuni[0]); i++) {
+        if (non_va(g_comuni[i][0], g_comuni[i][1])) continue;
+        if (tot >= da && r.n < VID_MODI_PEZZO) {
+            r.modi[r.n].larghezza = g_comuni[i][0];
+            r.modi[r.n].altezza   = g_comuni[i][1];
+            r.modi[r.n].bit       = 32;
+            r.n++;
+        }
+        tot++;
+    }
+    r.totale = tot;
+    ipc_send(a, VID_MSG_MODI_R, &r, sizeof(r));
+}
+
+/* the boot mode back: the kernel first (it stops drawing on the SVGA's
+ * framebuffer), then the card */
+static int svga_spegni(int scrivania)
+{
+    VideoInfo   a;
+    VideoCambio z;
+
+    memset(&a, 0, sizeof(a));
+    memset(&z, 0, sizeof(z));
+    if (video_avvio(&a) != 0) return -ENOSYS;
+    if (a.fisico == 0 && scrivania) return -EINVAL;   /* no desktop in text */
+    if (video_cambia(&z) != 0) return -errno;
+    sincronizza(200);
+    scrivi(R_ENABLE, 0);
+    g_spenta = 1;
+    return 0;
 }
 
 static int servizio(void)
@@ -580,6 +638,8 @@ static int servizio(void)
     }
     /* only root and who sits at a console, as sis2d (kernel 0.359) */
     ipc_filtro(IPC_FILTRO_CONSOLE);
+    /* the modes for the Video panel, unless another card serves them */
+    if (ipc_lookup(VID_SERVIZIO) <= 0) ipc_register(VID_SERVIZIO);
 
     for (;;) {
         unsigned int ora;
@@ -591,7 +651,7 @@ static int servizio(void)
 
             if (meta.len < sizeof(m)) break;
             memcpy(&m, buf, sizeof(m));
-            if (aggiorna(m.x, m.y, m.w, m.h) == 0) g_mostrati++;
+            if (!g_spenta && aggiorna(m.x, m.y, m.w, m.h) == 0) g_mostrati++;
             break;
         }
         case ACC_MSG_SCHERMO: {
@@ -600,7 +660,7 @@ static int servizio(void)
             if (meta.len < sizeof(s)) break;
             memcpy(&s, buf, sizeof(s));
             if (s.mio) padrone = meta.sender_pid;
-            else if (padrone == meta.sender_pid) { padrone = 0; aggiorna(0, 0, g_w, g_h); }
+            else if (padrone == meta.sender_pid) { padrone = 0; if (!g_spenta) aggiorna(0, 0, g_w, g_h); }
             break;
         }
         case ACC_MSG_RIEMPI: {
@@ -655,9 +715,51 @@ static int servizio(void)
             else {
                 e.esito = modo(m.w, m.h);
                 if (e.esito > 0) e.esito = -EIO;
-                if (e.esito == 0) padrone = 0;
+                if (e.esito == 0) { padrone = 0; g_spenta = 0; }
             }
             ipc_send(meta.sender_pid, VMW_MSG_ESITO, &e, sizeof(e));
+            break;
+        }
+        case VID_MSG_MODI: {
+            VidChiediModi q = { 0 };
+
+            if (meta.len >= sizeof(q)) memcpy(&q, buf, sizeof(q));
+            video_modi_manda(meta.sender_pid, q.da);
+            break;
+        }
+        case VID_MSG_MODO:
+        case VID_MSG_FERMA: {
+            VidModo   m;
+            VidEsito  e;
+            VideoInfo v;
+            int       tenente = console_grafica(5);
+            int       uid = proc_uid((int)meta.sender_pid);
+
+            memset(&m, 0, sizeof(m));
+            memset(&e, 0, sizeof(e));
+            if (meta.tipo == VID_MSG_MODO && meta.len < sizeof(m)) break;
+            if (meta.tipo == VID_MSG_MODO) memcpy(&m, buf, sizeof(m));
+            if (meta.tipo == VID_MSG_FERMA ? uid != 0
+                : (uid != 0 && (tenente <= 0 || (unsigned int)tenente != meta.sender_pid)))
+                e.esito = -EPERM;
+            else if (meta.tipo == VID_MSG_FERMA || (m.larghezza == 0 && m.altezza == 0)) {
+                if (!g_spenta) e.esito = svga_spegni(tenente > 0);
+                padrone = 0;
+            } else if (m.bit && m.bit != 32) e.esito = -EINVAL;
+            else if (non_va(m.larghezza, m.altezza)) e.esito = -EINVAL;
+            else {
+                e.esito = modo(m.larghezza, m.altezza);
+                if (e.esito > 0) e.esito = -EIO;
+                if (e.esito == 0) { padrone = 0; g_spenta = 0; }
+            }
+            memset(&v, 0, sizeof(v));
+            video_info(&v);
+            e.larghezza = v.larghezza; e.altezza = v.altezza; e.passo = v.passo; e.bit = v.bit;
+            ipc_send(meta.sender_pid, VID_MSG_ESITO, &e, sizeof(e));
+            if (meta.tipo == VID_MSG_FERMA && e.esito == 0) {
+                log_seriale("vmsvga: servizio fermato, lo schermo e' al modo d'avvio");
+                return 0;
+            }
             break;
         }
         case ACC_MSG_INFO: {
@@ -671,7 +773,7 @@ static int servizio(void)
             i.servite   = servite;
             i.tsc_motore = tsc_motore;
             i.tsc_ora    = acc_tsc();
-            i.vuole     = ACC_VUOLE_MOSTRA;
+            i.vuole     = g_spenta ? 0 : ACC_VUOLE_MOSTRA;
             strcpy(i.nome, "vmsvga");
             ipc_send(meta.sender_pid, ACC_MSG_INFO_R, &i, sizeof(i));
             break;
@@ -682,7 +784,7 @@ static int servizio(void)
 
         ora = uptime_ms();
         /* without the desktop, the whole screen 20 times a second */
-        if (!padrone && ora - ultimo >= RINFRESCO_MS) {
+        if (!padrone && !g_spenta && ora - ultimo >= RINFRESCO_MS) {
             aggiorna(0, 0, g_w, g_h);
             ultimo = ora;
         }
@@ -692,7 +794,7 @@ static int servizio(void)
 
             guardato = ora;
             if (padrone && !proc_vivo(padrone)) padrone = 0;
-            if (!leggi(R_ENABLE) || video_info(&v) != 0 || v.larghezza != g_w || v.altezza != g_h)
+            if (!g_spenta && (!leggi(R_ENABLE) || video_info(&v) != 0 || v.larghezza != g_w || v.altezza != g_h))
                 return 0;       /* somebody else changed the mode: nothing to show */
         }
     }
@@ -812,6 +914,7 @@ static void uso(void)
     printf("     vmsvga.drv -modo LxA          il modo adesso (non con la scrivania accesa)\n");
     printf("     vmsvga.drv -install LxA       il modo a ogni avvio (/boot/avvio.sh)\n");
     printf("     vmsvga.drv -remove            toglie il blocco da /boot/avvio.sh\n");
+    printf("     vmsvga.drv -ferma             il modo d'avvio, la SVGA spenta, il servizio fermato\n");
     printf("     vmsvga.drv -2dprova           riempimento e copia del servizio, riletti\n");
 }
 
@@ -823,6 +926,7 @@ int main(int argc, char **argv)
     if (argc >= 2 && strcmp(argv[1], "-install") == 0) return installa(0, argc >= 3 ? argv[2] : NULL);
     if (argc >= 2 && strcmp(argv[1], "-remove") == 0)  return installa(1, NULL);
     if (argc >= 2 && strcmp(argv[1], "-servizio") == 0) return servizio();
+    if (argc >= 2 && strcmp(argv[1], "-ferma") == 0) return video_ferma("vmsvga");
     if (argc >= 3 && strcmp(argv[1], "-avvio") == 0) {
         VideoInfo v;
 

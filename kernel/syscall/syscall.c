@@ -385,6 +385,11 @@ void syscall_init(void)
     syscall_table[SYS_TRACCIA]        = sys_traccia;        /* 0.382 */
     syscall_table[SYS_SECCOMP]        = sys_seccomp;        /* D42 */
     syscall_table[SYS_PRESA]          = sys_presa;          /* D42 step 3 */
+    syscall_table[SYS_VIDEO_AVVIO]    = sys_video_avvio;    /* 0.393, voce 184 */
+    syscall_table[SYS_BIOS_BASSA]     = sys_bios_bassa;     /* 0.393, voce 184 D */
+    syscall_table[SYS_MONOTONO]       = sys_monotono;       /* 0.393, voce 182 */
+    syscall_table[SYS_TCB]            = sys_tcb;            /* 0.393, voce 180 J */
+    syscall_table[SYS_BLOCCA]         = sys_blocca;         /* 0.393, voce 181 */
     syscall_table[SYS_IOPERM]         = sys_ioperm;         /* 0.389, voce 173 */
     syscall_table[SYS_COLLEGAMENTO]   = sys_collegamento;   /* 0.382 */
     syscall_table[SYS_EVENTFD]        = sys_eventfd;        /* 0.386 */

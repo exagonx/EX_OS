@@ -147,14 +147,41 @@ F=/tmp/exos/foto-gtk4-$BIT; rm -rf "$F"; mkdir -p "$F"
     echo "export XDG_DATA_DIRS=/disk/share@1"
     echo "export GDK_EXWIN_DEBUG=${GDK_EXWIN_DEBUG:-0}@1"   # 1: the events, on the serial line
     for v in ${GTK_AMBIENTE:-}; do echo "export $v@1"; done
+    # (voce 184) the desktop at 1024x768 through bga's service: later
+    # bga.drv -ferma takes it back to 800x600 with the window open
+    if [ "${SCHERMO:-1}" = 1 ]; then
+        echo "bga.drv -modo 1024x768@4"
+        echo "bga.drv -servizio &@3"
+    fi
     echo "exwin@14"
     echo "key:alt-f5@4"
     echo "foto:$F/fondo.ppm@2"
     echo "key:alt-f1@2"
     echo "/disk/appuntiprova scrivi dafuori@2"
-    echo "/disk/ciaogtk4 &@1"
+    echo "echo MISURA-GTK; /disk/ciaogtk4 &@1"
+    [ "${MISURA:-0}" != 1 ] || echo "prendi:PG=MISURA-GTK[\\s\\S]*?\\[\\d+\\] (\\d+)@5"
     echo "key:alt-f5@${PAUSA_AVVIO:-40}"
     echo "foto:$F/finestra.ppm@2"
+    # (voce 182) MISURA=1: the processor time of the program and of wserver
+    # from /proc (utime, stime in ticks of 10 ms): still for 10 s, then 40
+    # pointer moves over the window
+    if [ "${MISURA:-0}" = 1 ]; then
+        echo "key:alt-f1@2"
+        echo "ps@2"
+        echo "prendi:PW=[\\r\\n](\\d+) +\\d+ +\\S+ +\\S+ +\\d+ +\\S+ +\\S*wserver@3"
+        echo "key:alt-f5@2"
+        echo "key:alt-f1@1"
+        echo "echo MIS-A; cat /proc/{PG}/stat; cat /proc/{PW}/stat; echo FINE-MIS@1"
+        echo "key:alt-f5@10"
+        echo "key:alt-f1@1"
+        echo "echo MIS-B; cat /proc/{PG}/stat; cat /proc/{PW}/stat; echo FINE-MIS@1"
+        echo "key:alt-f5@2"
+        echo "vai:150,150@1"
+        for i in $(seq 1 20); do echo "mon:mouse_move 10 2@0"; echo "mon:mouse_move -10 -2@0"; done
+        echo "key:alt-f1@2"
+        echo "echo MIS-C; cat /proc/{PG}/stat; cat /proc/{PW}/stat; echo FINE-MIS@1"
+        echo "key:alt-f5@2"
+    fi
     # the line edit (10,40 200x30 in the window at 100,100): a click, the keys
     echo "vai:$((OX + 110)),$((OY + 55))@1"
     echo "mon:mouse_button 1;mouse_button 0@2"
@@ -173,6 +200,14 @@ F=/tmp/exos/foto-gtk4-$BIT; rm -rf "$F"; mkdir -p "$F"
     echo "key:f9@5"
     echo "foto:$F/massima.ppm@2"
     echo "key:f9@5"
+    # (voce 184) the screen changes mode under the window: WIN_EV_SCHERMO,
+    # GDK's monitor at the new size (GTK-SCHERMO 800x600)
+    if [ "${SCHERMO:-1}" = 1 ]; then
+        echo "key:alt-f1@2"
+        echo "bga.drv -ferma@12"
+        echo "key:alt-f5@4"
+        echo "foto:$F/schermo.ppm@2"
+    fi
     # the menu "File" at the top left of the window, then its item
     echo "vai:$((OX + 200)),$((OY + 12))@1"
     for i in $(seq 1 18); do echo "mon:mouse_move -10 0@0"; done
@@ -247,6 +282,34 @@ done
 grep -aq "Could not find the icon\|was not found either\|Failed to load" "$D/seriale.txt" "$D/qemu.log" 2>/dev/null \
     && no "GTK non carica un'icona: $(grep -ah "Could not find the icon\|was not found either\|Failed to load" "$D/seriale.txt" "$D/qemu.log" | head -1)" \
     || si "nessun \"Could not find the icon\" ne' \"Failed to load\""
+if [ "${SCHERMO:-1}" = 1 ]; then
+    grep -aq "GTK-SCHERMO 800x600" "$D/seriale.txt" && si "lo schermo cambia sotto la finestra: GDK lo sa (GTK-SCHERMO 800x600)" \
+        || no "GDK non sa del cambio di schermo ($(grep -a 'GTK-SCHERMO\|bga:' "$D/seriale.txt" | tr '\n' ' '))"
+fi
+if [ "${MISURA:-0}" = 1 ]; then
+    python3 - "$D/seriale.txt" <<'PY'
+import re, sys
+s = open(sys.argv[1], "rb").read().decode("latin-1")
+def tempi(nome):
+    i = s.find(nome + "\n")
+    j = s.find("FINE-MIS", i)
+    t = []
+    for r in s[i:j].splitlines():
+        c = r.split(") ")
+        if len(c) == 2:
+            f = c[1].split()
+            t.append((r.split(" (")[1].split(")")[0], int(f[11]), int(f[12])))
+    return t
+a, b, c = tempi("MIS-A"), tempi("MIS-B"), tempi("MIS-C")
+if len(a) == len(b) == len(c) == 2:
+    for k in range(2):
+        print("  MISURA %-10s fermo 10 s: %3d ms utente %3d ms kernel; 40 movimenti: %4d ms utente %4d ms kernel"
+              % (a[k][0], (b[k][1] - a[k][1]) * 10, (b[k][2] - a[k][2]) * 10,
+                 (c[k][1] - b[k][1]) * 10, (c[k][2] - b[k][2]) * 10))
+else:
+    print("  MISURA: /proc non letto (%d %d %d)" % (len(a), len(b), len(c)))
+PY
+fi
 grep -aq "\[FAULT\]\|PANIC" "$SER" && no "[FAULT] o PANIC sulla seriale" || si "nessun FAULT"
 # a g_return_if_fail that fails says CRITICAL and returns: the step after
 # it silently does nothing (the copy of GTK 4, 6/12/2026)

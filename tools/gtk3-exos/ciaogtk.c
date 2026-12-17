@@ -19,6 +19,8 @@
  *                      state and the size at every configure that changes it
  *   GTK-ICONA name wxh / NO why   the icon theme (voce 171): a -symbolic SVG
  *                      (librsvg's loader) and a PNG of Adwaita, at 16 px
+ *   GTK-SCHERMO wxh    the screen changed mode (voce 184, WIN_EV_SCHERMO):
+ *                      GdkScreen's size-changed, with the monitor's size
  * ============================================================================= */
 #include <gtk/gtk.h>
 #include <stdio.h>
@@ -136,6 +138,18 @@ misurata (GtkWidget *w, GdkEventConfigure *e, gpointer data)
   return FALSE;
 }
 
+/* (voce 184) the screen's new size, as GDK's monitor says it */
+static void
+schermo (GdkScreen *sc, gpointer data)
+{
+  GdkRectangle g;
+  char riga[64];
+
+  gdk_monitor_get_geometry (gdk_display_get_monitor (gdk_screen_get_display (sc), 0), &g);
+  g_snprintf (riga, sizeof (riga), "GTK-SCHERMO %dx%d", g.width, g.height);
+  di (riga);
+}
+
 int
 main (int argc, char **argv)
 {
@@ -152,6 +166,7 @@ main (int argc, char **argv)
   g_signal_connect (win, "focus-out-event", G_CALLBACK (fuoco), NULL);
   g_signal_connect (win, "key-press-event", G_CALLBACK (tasto), NULL);
   g_signal_connect (win, "configure-event", G_CALLBACK (misurata), NULL);
+  g_signal_connect (gtk_widget_get_screen (win), "size-changed", G_CALLBACK (schermo), NULL);
 
   fisso = gtk_fixed_new ();
   gtk_container_add (GTK_CONTAINER (win), fisso);

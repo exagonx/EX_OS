@@ -14,9 +14,12 @@
  * libc answers Linux's numbers of the architecture (lib/include/
  * exos_linux_nr.h, written by tools/linux-syscall-nr.py from the kernel's
  * headers) with the functions it already has: glibc's convention, -1 and
- * errno. Included by lib/libc.c in the static libc for ported software
- * (EXOS_LIBC_PORTATI: openat & c. live there); the system's libc and
- * ld-exos.so keep the gettid-only syscall() (libc.c).
+ * errno. Included by lib/libc.c wherever EXOS_LIBC_PORTATI is (openat & c.
+ * live there): the static libc for ported software AND ld-exos.so, the
+ * shared libc of every dynamic program (tools/costruisci-ld.sh; checked
+ * 15/12/2026, voce 180 F: its syscall() jumps on numbers up to 439 at 32 and
+ * 64 bit). Only the floppy's libc.so (EXOS_LIBC_SO) and the system's own
+ * libc.a keep the gettid-only syscall() (libc.c).
  *
  * ! THE STRUCTURES ARE EX-OS'S (struct stat, timespec with a 64-bit time_t at
  * 32 bit too...): what a program compiled against EX-OS's headers passes.

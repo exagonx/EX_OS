@@ -46,9 +46,11 @@
 #include "libc.h"
 #include "pci_proto.h"
 #include "accel_proto.h"
+#include "video_proto.h"
+#include "video_ferma.h"            /* -ferma, shared with bga, svga, vmsvga */
 
 /* +0.001 a ogni modifica: `nv50.drv -version` la stampa. */
-EX_VERSIONE("nv50.drv", "0.015");   /* 0.015: the engine's busy time in AccInfo (voce 143 D5) */
+EX_VERSIONE("nv50.drv", "0.017");   /* 0.017: -ferma and the boot mode (0x0) for the desktop (voce 184 step A on the .253); 0.016: -2dservizio also offers the modes ("video", voce 184): the Video panel changes the VGA output's mode while the desktop runs, the engine follows; 0.015: the engine's busy time in AccInfo (voce 143 D5) */
 
 #define NV_VENDITORE   0x10DE
 
@@ -1599,12 +1601,103 @@ static int misura_2d(void)
  * normale. E non si risponde mai «fatto» senza aver fatto: l'esito e' quello
  * di aspetta_motore().
  * --------------------------------------------------------------------------- */
+/* (0.016, voce 184) after a mode change the engine draws on the new screen:
+ * the surfaces and the clip of motore_accendi, again */
+static int motore_schermo(void)
+{
+    unsigned int c[4] = { 0, 0, FB_W, FB_H };
+
+    superficie(0x200, 0x214);
+    superficie(0x230, 0x244);
+    M(0x280, 4, c);
+    return aspetta_motore();
+}
+
+/* the modes for the Video panel: TEMPI, one per size (the first rate) */
+static void video_modi_manda(unsigned int a, unsigned int da)
+{
+    static VidModi r;               /* 1.2 KB */
+    unsigned int   i, j, tot = 0;
+
+    memset(&r, 0, sizeof(r));
+    strcpy(r.nome, "nv50");
+    r.da = da;
+    for (i = 0; i < N_TEMPI; i++) {
+        int doppio = 0;
+
+        for (j = 0; j < i; j++)
+            if (TEMPI[j].w == TEMPI[i].w && TEMPI[j].h == TEMPI[i].h) doppio = 1;
+        if (doppio) continue;
+        if (FB_OFFSET + ((TEMPI[i].w * 4 + 255) & ~255u) * TEMPI[i].h >
+            g_vram_kb * 1024 - RISERVATA) continue;
+        if (tot >= da && r.n < VID_MODI_PEZZO) {
+            r.modi[r.n].larghezza = (unsigned short)TEMPI[i].w;
+            r.modi[r.n].altezza   = (unsigned short)TEMPI[i].h;
+            r.modi[r.n].bit       = 32;
+            r.modi[r.n].hz        = (unsigned char)TEMPI[i].hz;
+            r.n++;
+        }
+        tot++;
+    }
+    r.totale = tot;
+    ipc_send(a, VID_MSG_MODI_R, &r, sizeof(r));
+}
+
+/* (0.017) THE BOOT MODE (0x0, what wserver asks before -ferma) is the
+ * BIOS's size on OUR framebuffer: once the display channel is ours the
+ * BIOS's scanout is gone, so the kernel is not sent back to its address.
+ * Started in text mode: nothing to give the desktop (EINVAL, as bga). */
+static int nome_avvio(char *nome, unsigned int n)
+{
+    VideoInfo a;
+
+    memset(&a, 0, sizeof(a));
+    if (video_avvio(&a) != 0 || a.fisico == 0 || a.larghezza == 0) return -1;
+    snprintf(nome, n, "%ux%u", a.larghezza, a.altezza);
+    return 0;
+}
+
+/* a mode asked by the desktop (it paused: video_cambia is allowed) */
+static void video_modo_fai(const IpcChi *chi, const VidModo *m)
+{
+    VidEsito  e;
+    VideoInfo v;
+    char      nome[24];
+    int       tenente = console_grafica(5);
+
+    memset(&e, 0, sizeof(e));
+    if (chi->uid != 0 && (tenente <= 0 || (unsigned int)tenente != chi->sender_pid))
+        e.esito = -EPERM;
+    else if (m->bit && m->bit != 32)
+        e.esito = -EINVAL;
+    else {
+        if (m->larghezza == 0 && m->altezza == 0) {
+            if (nome_avvio(nome, sizeof(nome)) != 0) nome[0] = '\0';
+        } else if (m->hz) snprintf(nome, sizeof(nome), "%ux%u@%u", m->larghezza, m->altezza, m->hz);
+        else       snprintf(nome, sizeof(nome), "%ux%u", m->larghezza, m->altezza);
+        if (!nome[0] || !tempi_di(nome)) e.esito = -EINVAL;
+        else if (modo_vga(nome, 0) == 1) e.esito = -EIO;
+        /* ! THE ENGINE EITHER WAY: a failed change may have left the old
+         * geometry in g_fbw, but the surfaces must match what the kernel
+         * shows now */
+        if (video_info(&v) == 0 && fb_nostro(v.fisico) && v.bit == 32) {
+            g_fbw = v.larghezza; g_fbh = v.altezza; g_fbpitch = v.passo;
+        }
+        if (motore_schermo() != 0 && e.esito == 0) e.esito = -EIO;
+    }
+    memset(&v, 0, sizeof(v));
+    video_info(&v);
+    e.larghezza = v.larghezza; e.altezza = v.altezza; e.passo = v.passo; e.bit = v.bit;
+    ipc_send(chi->sender_pid, VID_MSG_ESITO, &e, sizeof(e));
+}
+
 static int servizio_2d(void)
 {
-    IpcMessage    meta;
+    IpcChi        meta;
     unsigned char buf[64];
     unsigned int  servite = 0;
     unsigned long long tsc_motore = 0;   /* voce 143 D5: see AccInfo */
+    int           video = 0;
 
     if (ipc_lookup(ACC_SERVIZIO) > 0) {
         printf("nv50: c'e' gia' un acceleratore '%s' acceso\n", ACC_SERVIZIO);
@@ -1615,15 +1708,69 @@ static int servizio_2d(void)
         printf("nv50: il nome '%s' e' gia' preso\n", ACC_SERVIZIO);
         return 1;
     }
+    /* (0.016, voce 184) the modes, on a VGA output: the panel of an
+     * integrated card has its native one only */
+    if (!integrata() && ipc_register(VID_SERVIZIO) == 0) video = 1;
     /* only root and who sits at a console (kernel 0.359, voce 111 4b) */
     ipc_filtro(IPC_FILTRO_CONSOLE);
-    printf("nv50: servizio '%s' attivo - %ux%u a 32 bit\n", ACC_SERVIZIO, FB_W, FB_H);
+    printf("nv50: servizio '%s' attivo - %ux%u a 32 bit%s\n", ACC_SERVIZIO, FB_W, FB_H,
+           video ? ", e '" VID_SERVIZIO "' per i modi" : "");
 
     for (;;) {
-        int n = ipc_recv(&meta, buf, sizeof(buf));
+        int n = ipc_recv_chi(&meta, buf, sizeof(buf), 0);
 
         if (n < 0) continue;
         switch (meta.tipo) {
+        case VID_MSG_MODI: {
+            VidChiediModi q = { 0 };
+
+            if (!video) break;
+            if (meta.len >= sizeof(q)) memcpy(&q, buf, sizeof(q));
+            video_modi_manda(meta.sender_pid, q.da);
+            break;
+        }
+        case VID_MSG_MODO: {
+            VidModo m;
+
+            if (!video || meta.len < sizeof(m)) break;
+            memcpy(&m, buf, sizeof(m));
+            video_modo_fai(&meta, &m);
+            break;
+        }
+        case VID_MSG_FERMA: {
+            /* (0.017, voce 184 step A) root only; the desktop went back to
+             * the boot mode first (video_ferma.h); without a desktop the
+             * boot size here. The engine goes with the process: wserver
+             * 0.033 follows it. A refusal keeps the service. */
+            VidEsito  e;
+            VideoInfo v;
+            char      nome[24];
+
+            if (!video) break;
+            memset(&e, 0, sizeof(e));
+            memset(&v, 0, sizeof(v));
+            video_info(&v);
+            if (meta.uid != 0) e.esito = -EPERM;
+            else if (nome_avvio(nome, sizeof(nome)) == 0 && console_grafica(5) <= 0) {
+                const Tempi *t = tempi_di(nome);
+
+                if (t && !(v.fisico == fb_fisico() && v.larghezza == t->w && v.altezza == t->h)
+                    && modo_vga(nome, 0) != 0) e.esito = -EIO;
+                if (video_info(&v) == 0 && fb_nostro(v.fisico)) {
+                    g_fbw = v.larghezza; g_fbh = v.altezza; g_fbpitch = v.passo;
+                }
+            }
+            memset(&v, 0, sizeof(v));
+            video_info(&v);
+            e.larghezza = v.larghezza; e.altezza = v.altezza; e.passo = v.passo; e.bit = v.bit;
+            ipc_send(meta.sender_pid, VID_MSG_ESITO, &e, sizeof(e));
+            if (e.esito == 0) {
+                aspetta_motore();
+                printf("nv50: servizio fermato, lo schermo resta a %ux%u\n", v.larghezza, v.altezza);
+                exit(0);
+            }
+            break;
+        }
         case ACC_MSG_RIEMPI: {
             AccRiempi r;
             AccEsito  e;
@@ -1698,6 +1845,8 @@ static void uso(void)
     printf("     nv50.drv -2dmisura   CPU contro motore: scrivere, leggere, copiare\n");
     printf("     nv50.drv -2dservizio il motore offerto a wserver ('%s'): resta\n", ACC_SERVIZIO);
     printf("                          acceso, va lanciato con &\n");
+    printf("     nv50.drv -ferma      la scrivania torna alla misura d'avvio e il\n");
+    printf("                          servizio si ferma (wserver disegna da solo)\n");
 }
 
 /* =============================================================================
@@ -1815,6 +1964,7 @@ int main(int argc, char **argv)
     if (argc >= 2 && strcmp(argv[1], "-avvio") == 0) { g_zitto = 1; argv[1] = "-nativo"; }
     if (argc >= 2 && strcmp(argv[1], "-2dservizio") == 0) g_zitto = 1;
     if (argc >= 2 && strcmp(argv[1], "-modi") == 0) { elenco_modi(); return 0; }
+    if (argc >= 2 && strcmp(argv[1], "-ferma") == 0) return video_ferma("nv50");
     if (argc >= 3 && (strcmp(argv[1], "-modo") == 0 || strcmp(argv[1], "-provamodo") == 0)) {
         if (getuid() != 0) { printf("nv50: %s solo da root\n", argv[1]); return 1; }
         if (trova_scheda(&d) != 0) return 1;

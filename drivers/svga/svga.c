@@ -63,10 +63,13 @@
  * ============================================================================= */
 
 #include "libc.h"
+#include "video_proto.h"
+#include "video_ferma.h"
+#include "bios.h"
 
 /* +0.001 a ogni modifica: `svga.drv -version` la stampa. Vedi
  * EX_VERSIONE in libc.h. */
-EX_VERSIONE("svga.drv", "0.007");   /* 0.007: "testo" turns the boot logo's graphics off too (LOGOMODE, voce 150) */
+EX_VERSIONE("svga.drv", "0.008");   /* 0.008: -servizio, the VBE modes changed live through the video BIOS in x86emu, -ferma, -install LxA (voce 184 step D); 0.007: "testo" turns the boot logo's graphics off too (LOGOMODE, voce 150) */
 
 #define PERC_MAX  256
 #define S2_MAX    65536
@@ -596,9 +599,256 @@ static void mostra(void)
     printf("(riga \"Video\" del log di avvio).\n");
 }
 
+/* =============================================================================
+ * -servizio (0.008, voce 184 step D): THE VBE MODES WITHOUT A REBOOT
+ * The card has no driver of its own: its video BIOS sets the mode, run in
+ * x86emu (bios.c). The modes are the ones Stage 2 read at boot (video_modi,
+ * with their VBE numbers); 4F01 says where each one's framebuffer is, the
+ * kernel moves first (video_cambia), the card after (4F02); a mode the card
+ * refuses puts the one before back. Not where a card driver already serves
+ * "video" (bga, nv50): its own modes are better than the BIOS's.
+ * ============================================================================= */
+static VideoModo *g_vm;
+static int        g_vm_n;
+
+static const VideoModo *vm_cerca(unsigned int w, unsigned int h, unsigned int bit)
+{
+    static const unsigned char pref[] = { 32, 24, 16 };
+    int i, k;
+
+    for (k = 0; k < 3; k++) {
+        unsigned int b = bit ? bit : pref[k];
+
+        for (i = 0; i < g_vm_n; i++)
+            if (g_vm[i].larghezza == w && g_vm[i].altezza == h && g_vm[i].bit == b) return &g_vm[i];
+        if (bit) break;
+    }
+    return 0;
+}
+
+/* 0, or -1 with errno; the mode before is back on a failure */
+static int vbe_modo(const VideoModo *m)
+{
+    BiosModo    b;
+    VideoInfo   prima;
+    VideoCambio v;
+    int         vecchio;
+
+    if (bios_vbe_info(m->vbe, &b) != 0) { errno = EIO; return -1; }
+    if (b.fisico == 0 || b.larghezza != m->larghezza || b.altezza != m->altezza) {
+        errno = EINVAL; return -1;
+    }
+    memset(&prima, 0, sizeof(prima));
+    video_info(&prima);
+    vecchio = bios_vbe_attuale();
+    memset(&v, 0, sizeof(v));
+    v.fisico = b.fisico; v.larghezza = b.larghezza; v.altezza = b.altezza;
+    v.passo = b.passo; v.bit = b.bit;
+    if (video_cambia(&v) != 0) return -1;
+    if (bios_vbe_metti(m->vbe) != 0) {
+        if (prima.fisico) {
+            v.fisico = prima.fisico; v.larghezza = prima.larghezza; v.altezza = prima.altezza;
+            v.passo = prima.passo; v.bit = prima.bit;
+            video_cambia(&v);
+        }
+        if (vecchio >= 0) bios_vbe_metti((unsigned int)vecchio);
+        errno = EIO;
+        return -1;
+    }
+    return 0;
+}
+
+/* the boot mode back (0x0, FERMA): 0, or -1 with errno */
+static int vbe_avvio(int scrivania)
+{
+    VideoInfo        a;
+    VideoCambio      z;
+    const VideoModo *m;
+
+    memset(&a, 0, sizeof(a));
+    memset(&z, 0, sizeof(z));
+    if (video_avvio(&a) != 0) return -1;
+    if (a.fisico == 0) {
+        if (scrivania) { errno = EINVAL; return -1; }
+        if (bios_testo() != 0) { errno = EIO; return -1; }
+        return video_cambia(&z);
+    }
+    m = vm_cerca(a.larghezza, a.altezza, a.bit);
+    if (!m) { errno = EINVAL; return -1; }
+    if (video_cambia(&z) != 0) return -1;      /* the kernel first */
+    if (bios_vbe_metti(m->vbe) != 0) { errno = EIO; return -1; }
+    return 0;
+}
+
+static int gia_avvio(void)
+{
+    VideoInfo a, v;
+
+    memset(&a, 0, sizeof(a));
+    memset(&v, 0, sizeof(v));
+    if (video_avvio(&a) != 0 || video_info(&v) != 0) return 0;
+    return v.fisico == a.fisico && v.larghezza == a.larghezza && v.altezza == a.altezza &&
+           v.bit == a.bit;
+}
+
+static void manda_modi(unsigned int a, unsigned int da)
+{
+    VidModi r;
+    int     i;
+
+    memset(&r, 0, sizeof(r));
+    strncpy(r.nome, "svga", sizeof(r.nome) - 1);
+    r.totale = (unsigned int)g_vm_n;
+    r.da = da;
+    for (i = (int)da; i < g_vm_n && r.n < VID_MODI_PEZZO; i++) {
+        r.modi[r.n].larghezza = g_vm[i].larghezza;
+        r.modi[r.n].altezza   = g_vm[i].altezza;
+        r.modi[r.n].bit       = g_vm[i].bit;
+        r.n++;
+    }
+    ipc_send(a, VID_MSG_MODI_R, &r, sizeof(r));
+}
+
+/* a card driver in avvio.sh: then the BIOS is not needed */
+static const char *const g_dedicati[] = { "bga.drv", "vmsvga.drv", "sis.drv", "nv40.drv", 0 };
+
+static int c_e_dedicato(void)
+{
+    int i;
+
+    for (i = 0; g_dedicati[i]; i++) {
+        char d[32];
+
+        snprintf(d, sizeof(d), "/dev/%s", g_dedicati[i]);
+        if (avvio_ha_riga(g_dedicati[i]) || avvio_ha_riga(d)) return 1;
+    }
+    return 0;
+}
+
+static int servizio(void)
+{
+    VideoInfo a, v;
+
+    if (getuid() != 0) { printf("svga: -servizio solo da root\n"); return 1; }
+    /* ! STARTED FROM avvio.sh WITH '&' NEXT TO THE CARD DRIVERS: bga.drv's
+     * service may be registering right now, and nv50.drv -avvio (its block
+     * is there wherever the file is, on other cards too) moves the screen
+     * when the card is its own. Wait for them, then step aside. */
+    sleep(3);
+    memset(&a, 0, sizeof(a));
+    memset(&v, 0, sizeof(v));
+    if (video_avvio(&a) == 0 && video_info(&v) == 0 &&
+        (v.fisico != a.fisico || v.larghezza != a.larghezza || v.altezza != a.altezza)) {
+        printf("svga: un driver della scheda ha gia' il suo modo: il BIOS non serve\n");
+        return 1;
+    }
+    if (ipc_lookup(VID_SERVIZIO) > 0) {
+        printf("svga: c'e' gia' un driver della scheda che cambia i modi: non serve\n");
+        return 1;
+    }
+    g_vm_n = video_modi(0, 0);
+    if (g_vm_n <= 0) {
+        printf("svga: Stage 2 non ha letto i modi della scheda (avviato in testo?): niente da offrire\n");
+        return 1;
+    }
+    g_vm = (VideoModo *)calloc((size_t)g_vm_n, sizeof(VideoModo));
+    if (!g_vm || video_modi(g_vm, g_vm_n) <= 0) { printf("svga: niente memoria\n"); return 1; }
+    if (bios_apri() != 0) return 1;
+    if (ipc_register(VID_SERVIZIO) < 0) {
+        printf("svga: il servizio '%s' c'e' gia' (errno %d)\n", VID_SERVIZIO, errno);
+        return 1;
+    }
+    log_seriale("svga: servizio video acceso, i modi VBE col BIOS in x86emu");
+    for (;;) {
+        IpcChi        chi;
+        unsigned char buf[IPC_MSG_MAX_DATA];
+        VidEsito      e;
+        VideoInfo     v;
+        int           n = ipc_recv_chi(&chi, buf, sizeof(buf), 0);
+        int           tenente = console_grafica(5);
+
+        if (n < 0) continue;
+        memset(&e, 0, sizeof(e));
+        if (chi.tipo == VID_MSG_MODI) {
+            VidChiediModi q = { 0 };
+
+            if (chi.len >= sizeof(q)) memcpy(&q, buf, sizeof(q));
+            manda_modi(chi.sender_pid, q.da);
+            continue;
+        } else if (chi.tipo == VID_MSG_MODO && chi.len >= sizeof(VidModo)) {
+            VidModo m;
+
+            memcpy(&m, buf, sizeof(m));
+            if (chi.uid != 0 && (tenente <= 0 || (unsigned int)tenente != chi.sender_pid))
+                e.esito = -EPERM;
+            else if (m.larghezza == 0 && m.altezza == 0) {
+                if (vbe_avvio(tenente > 0) != 0) e.esito = errno ? -errno : -EIO;
+            } else {
+                const VideoModo *t = vm_cerca(m.larghezza, m.altezza, m.bit);
+
+                if (!t) e.esito = -EINVAL;
+                else if (vbe_modo(t) != 0) e.esito = errno ? -errno : -EIO;
+            }
+        } else if (chi.tipo == VID_MSG_FERMA) {
+            if (chi.uid != 0) e.esito = -EPERM;
+            else if (!gia_avvio() && vbe_avvio(tenente > 0) != 0) e.esito = errno ? -errno : -EIO;
+        } else continue;
+        memset(&v, 0, sizeof(v));
+        video_info(&v);
+        e.larghezza = v.larghezza; e.altezza = v.altezza; e.passo = v.passo; e.bit = v.bit;
+        ipc_send(chi.sender_pid, VID_MSG_ESITO, &e, sizeof(e));
+        if (chi.tipo == VID_MSG_FERMA && e.esito == 0) {
+            log_seriale("svga: servizio fermato, lo schermo e' al modo d'avvio");
+            return 0;
+        }
+    }
+}
+
+/* -modo LxA (0.008): the mode now, through the service (root; with the
+ * desktop on the kernel says EBUSY - Impostazioni > Video does it there) */
+static int esito_mio(const IpcMessage *m, void *d)
+{
+    return (m->sender_pid == *(unsigned int *)d && m->tipo == VID_MSG_ESITO) ? IPC_MIO : IPC_ALTRUI;
+}
+
+static int modo_ora(const char *s)
+{
+    VidModo      m;
+    VidEsito     e;
+    IpcMessage   meta;
+    unsigned int w = 0, h = 0, chi;
+    int          svc;
+
+    if (getuid() != 0) { printf("svga: -modo solo da root\n"); return 1; }
+    if (sscanf(s, "%ux%u", &w, &h) != 2) { printf("svga: '%s' non e' LxA\n", s); return 1; }
+    svc = ipc_lookup(VID_SERVIZIO);
+    if (svc <= 0) { printf("svga: prima svga.drv -servizio &\n"); return 1; }
+    memset(&m, 0, sizeof(m));
+    m.larghezza = (unsigned short)w; m.altezza = (unsigned short)h;
+    memset(&e, 0, sizeof(e));
+    chi = (unsigned int)svc;
+    if (ipc_send(chi, VID_MSG_MODO, &m, sizeof(m)) < 0 ||
+        ipc_scegli(esito_mio, &chi, &meta, &e, sizeof(e), 15000) < 0) {
+        printf("svga: il servizio non risponde\n");
+        return 1;
+    }
+    if (e.esito != 0) {
+        printf("svga: %ux%u non va (errno %d%s): resta %ux%u\n", w, h, -e.esito,
+               e.esito == -EBUSY ? ", la scrivania tiene la grafica: Impostazioni > Video" : "",
+               e.larghezza, e.altezza);
+        return 1;
+    }
+    printf("svga: %ux%u a %u bit, adesso\n", e.larghezza, e.altezza, e.bit);
+    return 0;
+}
+
 static void uso(void)
 {
     printf("uso: /dev/svga.drv [-n] [-16] [modo]\n");
+    printf("     /dev/svga.drv -servizio &   i modi senza riavvio, col BIOS della scheda\n");
+    printf("     /dev/svga.drv -modo LxA     il modo adesso (col servizio, senza scrivania)\n");
+    printf("     /dev/svga.drv -ferma        il modo d'avvio e il servizio fermato\n");
+    printf("     /dev/svga.drv -install LxA  il modo a ogni avvio (come svga.drv LxA)\n");
     printf("     /dev/svga.drv -lista\n");
     printf("     /dev/svga.drv -prova modo [-16] | -conferma | -annulla | -guardia [s]\n\n");
     printf("Sceglie la risoluzione della console. Senza argomenti dice\n");
@@ -819,8 +1069,41 @@ int main(int argc, char **argv)
     unsigned int w = 0, h = 0;
 
     /* voce 24: nothing to install, says who starts it */
-    if (argc == 2 && (strcmp(argv[1], "-install") == 0 || strcmp(argv[1], "-remove") == 0))
-        return driver_chi_accende("svga.drv", "il modo scelto con `svga.drv LxA` sta gia' in /boot/kernel.cfg e vale a ogni avvio");
+    /* voce 184 D: the service and the stop */
+    if (argc == 2 && strcmp(argv[1], "-servizio") == 0) return servizio();
+    if (argc == 2 && strcmp(argv[1], "-ferma") == 0) return video_ferma("svga");
+    if (argc == 3 && strcmp(argv[1], "-modo") == 0) return modo_ora(argv[2]);
+    /* the Video panel's Applica after a live change: for the next boots,
+     * the same as `svga.drv LxA` (Stage 2 sets it) */
+    if (argc == 3 && strcmp(argv[1], "-install") == 0) { argv[1] = argv[2]; argc = 2; }
+    /* (0.008, voce 184 D, the user: "si', dove manca un driver") the
+     * service at every boot, where avvio.sh starts no card driver */
+    if (argc == 2 && strcmp(argv[1], "-install") == 0) {
+        if (getuid() != 0) { printf("svga: -install solo da root\n"); return 1; }
+        if (c_e_dedicato()) {
+            printf("svga: /boot/avvio.sh accende gia' un driver della scheda: il BIOS non serve\n");
+            return 0;
+        }
+        if (avvio_blocco("svga.drv",
+                "# I modi VESA senza riavviare: il BIOS della scheda in un emulatore\n"
+                "# (voce 184). Si fa da parte se un driver della scheda c'e'.\n"
+                "# `svga.drv -remove` toglie questo blocco.\n"
+                "svga.drv -servizio &\n") < 0) {
+            printf("svga: non riesco a scrivere /boot/avvio.sh (errno %d)\n", errno);
+            return 1;
+        }
+        printf("svga: in /boot/avvio.sh: dal prossimo avvio il modo si cambia senza riavviare\n");
+        return 0;
+    }
+    if (argc == 2 && strcmp(argv[1], "-remove") == 0) {
+        int rc;
+
+        if (getuid() != 0) { printf("svga: -remove solo da root\n"); return 1; }
+        rc = avvio_blocco("svga.drv", NULL);
+        if (rc < 0) { printf("svga: non riesco a scrivere /boot/avvio.sh (errno %d)\n", errno); return 1; }
+        printf(rc ? "svga: tolto da /boot/avvio.sh\n" : "svga: in /boot/avvio.sh non c'era\n");
+        return 0;
+    }
 
     for (i = 1; i < argc; i++) {
         /* La convenzione comune a tutti i driver: sonda, di' cosa hai

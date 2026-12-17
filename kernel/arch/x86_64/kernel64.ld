@@ -17,7 +17,9 @@ SECTIONS
 
     .text : {
         *(.avvio)
+        _testo_inizio = .;      /* what testo.c checks (0.393) */
         *(.text .text.*)
+        _testo_fine = .;
     }
     .rodata : { *(.rodata .rodata.*) }
     .data   : { *(.data .data.*) }

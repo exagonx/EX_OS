@@ -271,7 +271,7 @@ typedef struct {
  * cioe' sopra qualunque cosa il compilatore avesse messo dopo. Il sintomo era
  * «video_info non risponde», che non somiglia per niente a una scrittura fuori
  * limite. Chi aggiunge una syscall aggiorna anche questo. */
-#define SYSCALL_COUNT   312     /* the highest is SYS_PRESA = 311 */
+#define SYSCALL_COUNT   317     /* the highest is SYS_BLOCCA = 316 */
 
 /* =============================================================================
  * Codici errno
@@ -738,7 +738,10 @@ typedef struct {
 #define SYS_CONSOLE_PRONTO 170
 /* Chi rivendica la console della GRAFICA, e chi chiede quale sia.
  * ebx: 0 = chiedi (rende il numero, -1 se nessuna), 1 = prendi (la mia),
- *      2 = lascia. Vedi sys_console_grafica.
+ *      2 = lascia; (0.392, voce 184) 3 = pausa per un cambio di modo (solo
+ *      chi la tiene: il suo framebuffer esce dal suo spazio, SYS_VIDEO_CAMBIA
+ *      diventa permessa), 4 = riprendi, 5 = il pid di chi la tiene (0 =
+ *      nessuno). Vedi sys_console_grafica.
  *
  * ! IL NUMERO NON STA ACCANTO AGLI ALTRI SYS_CONSOLE_*, e non e' una svista:
  * il 233 — che sarebbe stato il prossimo — E' GIA' DI SYS_IOPORT_IN16, tre
@@ -1207,6 +1210,52 @@ typedef struct {
 } VideoCambio;
 
 #define SYS_VIDEO_CAMBIA  30    /* ebx = const VideoCambio* -> 0, or -errno */
+/* (0.393, voce 184 step A) fisico == 0: THE CARD IS BACK IN THE BOOT MODE -
+ * its driver put back what Stage 2 left (or turned its own mode off, when
+ * the boot was in text) and gives the screen back: the console goes to the
+ * boot framebuffer, or to text mode 3. The other fields are not read. An
+ * older kernel answers EINVAL. */
+
+/* SYS_VIDEO_AVVIO (312, 0.393, voce 184 step A): ebx = VideoInfo*, the mode
+ * the machine booted in (Stage 2's, before any driver moved it); fisico 0 =
+ * text. What a driver puts back when it stops. */
+#define SYS_VIDEO_AVVIO   312
+
+/* SYS_BIOS_BASSA (313, 0.393, voce 184 step D): ebx = buffer of
+ * BIOS_BASSA_BYTE -> 0. The first 1536 bytes of memory as Stage 2 left them
+ * - the real-mode interrupt vectors and the BIOS data area - copied before
+ * the kernel touched anything: what a BIOS emulator (svga.drv, x86emu)
+ * needs to run the video BIOS. Root and a .drv only. */
+#define SYS_BIOS_BASSA    313
+#define BIOS_BASSA_BYTE   0x600u
+extern uint8_t g_bios_bassa[BIOS_BASSA_BYTE];
+
+/* SYS_MONOTONO (314, 0.393, voce 182): ebx = unsigned int[2] -> 0, the
+ * seconds and nanoseconds since boot: the tick (10 ms) plus what the TSC
+ * says passed since it, never 10 ms or more, never going back. CLOCK_
+ * MONOTONIC in 10 ms steps made GTK 4's frame clock spin 60000 frames a
+ * second with nothing to draw. Without a TSC: the tick, as before. */
+#define SYS_MONOTONO      314
+
+/* SYS_TCB (315, 0.393, voce 180 J): -> the bytes of the TCB above the thread
+ * pointer (TLS_TCB_SIZE), zeroed but for the self pointer. The libc keeps
+ * its per-thread words there when it is at least its TcbExos. */
+#define SYS_TCB           315
+
+/* SYS_BLOCCA (316, 0.393, voce 181 step 1): mlock and its family as Linux.
+ * ebx = BLOCCA_*, ecx = address (or mlockall's MCL_* flags), edx = length.
+ * LOCK makes every page present and keeps it out of the swap (ENOMEM: a
+ * page that is not mapped, or past the limit), UNLOCK gives them back,
+ * TUTTO = mlockall (MCL_CURRENT 1 populates now, MCL_FUTURE 2, MCL_ONFAULT
+ * 4 does not populate), NIENTE = munlockall, LIMITE -> the caller's limit in
+ * KB (memlock in kernel.cfg, 8 MB by default; 0xFFFFFFFF root and drivers:
+ * none). fork does not copy the locks, exec drops them. */
+#define SYS_BLOCCA        316
+#define BLOCCA_PAGINE     0
+#define BLOCCA_SBLOCCA    1
+#define BLOCCA_TUTTO      2
+#define BLOCCA_NIENTE     3
+#define BLOCCA_LIMITE     4
 
 /* =============================================================================
  * SYS_MODULO (28) — kernel modules (kernel 0.263, kernel/loader/modulo.c)
@@ -2090,6 +2139,14 @@ typedef struct {
     uint32_t dati_max;      /* in:  quanto e' grande, in byte */
 } BlkRichiesta;
 
+/* (0.393, voce 181 step 2) dati_max | BLKR3_AREA: the driver has no buffer of
+ * its own, it wants an AREA of the size asked in the low bits - a shared zone
+ * the kernel makes per device and maps into the driver at the device's first
+ * request. Each answer gives its address in dati and its size in dati_max
+ * (still with the bit). Requests are as big as the area, the sectors come
+ * and go there with one copy and no copy in the system calls. */
+#define BLKR3_AREA      0x80000000u
+
 /* =============================================================================
  * Un montaggio attivo (per sys_mountinfo)
  * ============================================================================= */
@@ -2366,6 +2423,11 @@ int32_t sys_video_info(InterruptFrame *f);
 int32_t sys_video_modi(InterruptFrame *f);
 int32_t sys_video_scheda(InterruptFrame *f);
 int32_t sys_video_cambia(InterruptFrame *f);
+int32_t sys_video_avvio(InterruptFrame *f);
+int32_t sys_bios_bassa(InterruptFrame *f);
+int32_t sys_monotono(InterruptFrame *f);
+int32_t sys_tcb(InterruptFrame *f);
+int32_t sys_blocca(InterruptFrame *f);
 int32_t sys_modulo(InterruptFrame *f);
 int32_t sys_log(InterruptFrame *f);
 int32_t sys_interrompi(InterruptFrame *f);

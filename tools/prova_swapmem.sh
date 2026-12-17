@@ -15,7 +15,10 @@
 #      every page back identical; `mem` again must show pages gone out and
 #      come back; then two swaptest at once, each asking for more than half
 #      the RAM - the races between processes (24 October 2026: on the CQ60 nothing said whether Firefox
-#      ever reached the swap).
+#      ever reached the swap);
+#   3. tools/prove/bloccaprova (this tree's libc): mlock and its family, the
+#      users' limit, then 4 MB locked and 4 MB not while another program eats
+#      more than the RAM - the locked pages never leave it (voce 181 step 1).
 # =============================================================================
 cd "$(dirname "$0")/.." || exit 1
 ARCH="${EXOS_ARCH:-i386}"
@@ -47,6 +50,17 @@ done
 T="$D/albero"
 mkdir -p "$T/boot" "$T/da"
 $GCC -O2 tools/prove/avvioprova.c -o "$T/avvioprova" || exit 1
+# bloccaprova with the libc of this tree (mlock is new in it)
+if [ "$ARCH" = x86_64 ]; then
+    LCF="-m64 -ffreestanding -fno-builtin -fno-stack-protector -fno-pic -fno-pie -O2 -std=c11 -ffunction-sections -fdata-sections -DEXOS_LIBC_PORTATI"
+else
+    LCF="-m32 -march=pentium-mmx -mtune=pentium-mmx -ffreestanding -fno-builtin -fno-stack-protector -fno-pic -fno-pie -fno-asynchronous-unwind-tables -O2 -std=c11 -ffunction-sections -fdata-sections -DEXOS_LIBC_PORTATI"
+fi
+mkdir -p "$D/libc"
+gcc $LCF -w -Ilib/include -iquote lib -c lib/libc.c -o "$D/libc/libc.o" && ar rcs "$D/libc/libc.a" "$D/libc/libc.o" || exit 1
+$GCC -O2 -static -Ilib/include -L"$D/libc" tools/prove/bloccaprova.c -o "$T/bloccaprova" || exit 1
+# free() of a big block gives its pages back (D64 step 1)
+$GCC -O2 -static -Ilib/include -L"$D/libc" tools/prove/rendiprova.c -o "$T/rendiprova" -lpthread || exit 1
 cp "$STAGE2" "$T/da/stage2.bin"
 cp "$KERNEL" "$T/da/kernel.bin"
 cp "$RDZ"    "$T/da/rdboot.lz4"
@@ -56,7 +70,7 @@ cp "$MEM" "$T/bin/mem"
 cp "$SWT" "$T/bin/swaptest"
 
 P="$D/p1.img"
-fakeroot sh -c "chown -R 0:0 '$T'; chmod 755 '$T'/bin/* '$T'/avvioprova;
+fakeroot sh -c "chown -R 0:0 '$T'; chmod 755 '$T'/bin/* '$T'/avvioprova '$T'/bloccaprova '$T'/rendiprova;
     $SBIN/mke2fs -q -F -t ext2 -b 1024 -m 0 -L sistema -d '$T' '$P' $((P1_SETT / 2))" \
     > "$D/mke2fs.log" 2>&1 || { cat "$D/mke2fs.log"; exit 1; }
 qemu-img create -f raw "$IMG" $(( (2048 + P1_SETT + P2_SETT) / 2048 + 1 ))M > /dev/null
@@ -81,7 +95,8 @@ grep -aq "^AVVIO installa 0" "$D/qemu1.log" || { echo "  [NO] l'installazione de
 EXOS_ISTANZA=sw2$ARCH EXOS_NO_FLOPPY=1 \
     timeout 1200 python3 tools/qemu_drive.py "dmesg SWAP@3" "mem@3" \
     "swaptest $CHIEDI@240" "mem@3" "mem -b@3" \
-    "swaptest $META &@2" "swaptest $META@300" "sleep 30@35" "mem@3" "shutdown@10" > "$D/qemu2.log" 2>&1
+    "swaptest $META &@2" "swaptest $META@300" "sleep 30@35" "mem@3" \
+    "/bloccaprova@30" "/bloccaprova -swap $CHIEDI@300" "/rendiprova@20" "shutdown@10" > "$D/qemu2.log" 2>&1
 S="$D/seriale2.txt"
 cp "/tmp/exos/serialsw2$ARCH.txt" "$S" 2>/dev/null
 cat "$D/qemu2.log" >> "$S"
@@ -97,6 +112,13 @@ if grep -a "mandate sul disco dall'avvio" "$S" | grep -avq ": 0, tornate in RAM:
 else echo "  [NO] mem dopo: i contatori sono ancora a zero"; esito=1; fi
 # and nobody died for lack of memory on the way (kbd did, at 64 bit, until
 # the fault learned to wait for a page)
+grep -a "BL " "$S" | tr -d "\r" | sort -u | sed 's/^/  /'
+n=$(grep -ac "BL FINE TUTTO" "/tmp/exos/serialsw2$ARCH.txt")
+if [ "$n" -ge 2 ]; then echo "  [OK] mlock: le chiamate e le pagine bloccate sotto pressione"
+else echo "  [NO] mlock: $n parti giuste su 2 ($(grep -a 'BL MALE' "$S" | head -2 | tr '\n' ' '))"; esito=1; fi
+grep -a "RE " "$S" | tr -d "\r" | sort -u | sed 's/^/  /'
+if grep -aq "RE FINE TUTTO" "/tmp/exos/serialsw2$ARCH.txt"; then echo "  [OK] free rende la RAM dei blocchi grandi con un filo nato"
+else echo "  [NO] free: $(grep -a 'RE MALE' "$S" | head -2 | tr '\n' ' ')"; esito=1; fi
 if grep -aq "RAM esaurita\|terminato per fault\|KERNEL PANIC" "$S"; then
     grep -a "RAM esaurita\|terminato per fault\|KERNEL PANIC" "$S" | sort -u | head -5 | sed 's/^/  /'
     echo "  [NO] qualcuno e' morto per la memoria"; esito=1

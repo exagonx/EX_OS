@@ -18,6 +18,7 @@
 #include "syscall.h"
 #include "entropia.h"
 #include "sha256.h"
+#include "tsc.h"     /* SYS_MONOTONO (voce 182) */
 #include "sched.h"
 #include "seccomp.h"
 #include "gdt.h"         /* the TSS I/O bitmap, SYS_IOPORT_DIRETTO (0.324) */
@@ -2277,12 +2278,23 @@ static int32_t attendi_figlio(InterruptFrame *frame, int unix_)
 
             /* interrupts back on before touching user memory or the disk */
             if (fl & 0x200u) interrupts_enable();
-            if (status) *status = child_exit;
 
             /* ! WNOWAIT ONLY LOOKS: forkfd asks which child ended before it
              * knows whose it is, and the owner reaps it afterwards */
-            if (options & WNOWAIT) return (int32_t)child_pid;
+            if (options & WNOWAIT) {
+                if (status) *status = child_exit;
+                return (int32_t)child_pid;
+            }
+            /* ! REAPED FIRST, THEN THE STATUS WRITTEN (0.393): a dead child
+             * keeps its RAM until it is reaped, and the parent's status word
+             * sits on a stack page that can be in the swap. Under pressure
+             * the child had taken every page, the swap found nobody alive to
+             * evict, and the parent - the shell of system() - was killed for
+             * "a bad pointer" while copying out its child's status
+             * (tools/prova_swapmem.sh, bloccaprova at 32 bit). Linux frees
+             * the memory at exit; here the reap frees it, so it goes first. */
             proc_reap_zombie(p);
+            if (status) *status = child_exit;
 
             klog(LOG_DEBUG, "SYSCALL waitpid: raccolto PID %u, code=%d",
                  child_pid, child_exit);
@@ -2488,6 +2500,26 @@ via:
     return r;
 }
 
+/* The group's detached threads that ended (their PCB is init's reaper's):
+ * collected now, how many. Not the caller, never another group's. */
+static int filo_staccati_raccogli(uint32_t tgid)
+{
+    Process *io = proc_get_current();
+    uint32_t i;
+    int      n = 0;
+
+    if (g_init_task == NULL) return 0;
+    for (i = 0; i < g_proc_posti; i++) {
+        Process *p = PROC_POSTO(i);
+
+        if (p == io || p->state != PROC_ZOMBIE || p->tgid != tgid) continue;
+        if (p->pid == tgid || !p->staccato || p->ppid != g_init_task->pid) continue;
+        proc_reap_zombie(p);
+        n++;
+    }
+    return n;
+}
+
 int32_t sys_thread_crea(InterruptFrame *frame)
 {
     uint32_t entry = FR_A1(frame);
@@ -2516,6 +2548,19 @@ int32_t sys_thread_crea(InterruptFrame *frame)
         if (capo != NULL) proc_spazio_prendi(capo);
         tid = proc_thread_crea(entry, arg);
         if (capo != NULL) proc_spazio_lascia(capo);
+        /* ! DETACHED THREADS THAT ENDED HOLD THEIR SLOT UNTIL init's REAPER
+         * PASSES, every 100 ms (voce 180 D, found by forkfiliprova at 64
+         * bit): a thread spawning detached ones in a loop ran out of slots,
+         * and pthread_create said EAGAIN with every thread already over.
+         * Linux frees them at the exit. So, out of slots, the group's own
+         * detached zombies are collected here - as thread_attendi collects
+         * a joined one; proc_reap_zombie's compare-and-swap leaves each to
+         * one reaper - and the creation tried again. */
+        if (tid == ERR(EAGAIN) && capo != NULL && filo_staccati_raccogli(capo->tgid) > 0) {
+            proc_spazio_prendi(capo);
+            tid = proc_thread_crea(entry, arg);
+            proc_spazio_lascia(capo);
+        }
         filo = (tid > 0) ? proc_get_by_pid((uint32_t)tid) : NULL;
 
         /* A new thread inherits its creator's signal mask (POSIX). Its
@@ -2867,6 +2912,32 @@ int32_t sys_console_setfg(InterruptFrame *frame)
  * ============================================================================= */
 static int32_t g_console_grafica = -1;   /* quale console, -1 = nessuna */
 static uint32_t g_console_grafica_pid = 0;
+/* (0.392, voce 184) the holder let go of the screen for a mode change: its
+ * framebuffer is not mapped, and SYS_VIDEO_CAMBIA is allowed. Back to 0 when
+ * the holder resumes, or dies. */
+static uint32_t g_console_grafica_pausa = 0;
+
+/* The holder's group leader, NULL when nobody holds the graphics. */
+static Process *fb_capo_tenente(void)
+{
+    Process *p;
+
+    if (g_console_grafica < 0 || g_console_grafica_pid == 0) return NULL;
+    p = proc_get_by_pid(g_console_grafica_pid);
+    if (p == NULL || p->state == PROC_ZOMBIE) return NULL;
+    return proc_spazio_capo(p) ? proc_spazio_capo(p) : p;
+}
+
+/* The screen's pages out of c's space; the virtual pages stay taken. */
+static void fb_smappa(Process *c)
+{
+    uint32_t i;
+
+    if (c == NULL || !c->fb_mappato || c->page_directory == NULL) { if (c) c->fb_mappato = 0; return; }
+    for (i = 0; i < c->fb_mappato; i++)
+        paging_unmap_page(c->page_directory, (uint32_t)c->fb_va + i * PAGE_SIZE);
+    c->fb_mappato = 0;
+}
 
 /* ! VGA.C ASKS THIS FOR EVERY CHARACTER WRITTEN ON THE VISIBLE CONSOLE, so
  * the liveness check happens here too, and a zombie counts as dead: a
@@ -2879,8 +2950,9 @@ int32_t console_grafica_attuale(void)
         Process *p = proc_get_by_pid(g_console_grafica_pid);
 
         if (p == NULL || p->state == PROC_ZOMBIE) {
-            g_console_grafica     = -1;
-            g_console_grafica_pid = 0;
+            g_console_grafica       = -1;
+            g_console_grafica_pid   = 0;
+            g_console_grafica_pausa = 0;
         }
     }
     return g_console_grafica;
@@ -2924,9 +2996,27 @@ int32_t sys_console_grafica(InterruptFrame *frame)
     /* Chi la teneva e' ancora vivo? Se no, la console e' libera. */
     if (g_console_grafica >= 0 && g_console_grafica_pid != 0 &&
         proc_get_by_pid(g_console_grafica_pid) == NULL) {
-        g_console_grafica     = -1;
-        g_console_grafica_pid = 0;
+        g_console_grafica       = -1;
+        g_console_grafica_pid   = 0;
+        g_console_grafica_pausa = 0;
     }
+
+    /* ! 3 PAUSE, 4 RESUME, 5 WHO (0.392, voce 184): the desktop changes the
+     * screen's mode while it runs. 3, by the holder only: its framebuffer
+     * goes out of its space and the card's driver may call video_cambia
+     * (EBUSY otherwise); 4 ends it (the desktop maps the new screen with
+     * fb_map); 5 says the holder's pid, so a card's driver serves a mode
+     * request from the one sitting at the screen, or from root. */
+    if (azione == 3 || azione == 4) {
+        Process *capo = fb_capo_tenente();
+
+        if (capo == NULL || capo != (proc_spazio_capo(proc) ? proc_spazio_capo(proc) : proc))
+            return ERR(EPERM);
+        if (azione == 3) { fb_smappa(capo); g_console_grafica_pausa = 1; }
+        else             g_console_grafica_pausa = 0;
+        return 0;
+    }
+    if (azione == 5) return fb_capo_tenente() ? (int32_t)g_console_grafica_pid : 0;
 
     if (azione == 1) {
         g_console_grafica     = (int32_t)proc->console;
@@ -2938,8 +3028,9 @@ int32_t sys_console_grafica(InterruptFrame *frame)
         /* La lascia solo chi l'aveva presa: un altro processo non deve poter
          * dichiarare spenta una grafica che sta girando. */
         if (g_console_grafica_pid == proc->pid) {
-            g_console_grafica     = -1;
-            g_console_grafica_pid = 0;
+            g_console_grafica       = -1;
+            g_console_grafica_pid   = 0;
+            g_console_grafica_pausa = 0;
         }
         return 0;
     }
@@ -4051,6 +4142,7 @@ static int32_t exec_con_argv(const char *kpath, char **uargv, char **uenvp)
     klog(LOG_INFO, "SYSCALL exec('%s') PID=%u, %u argomenti", kpath, proc->pid, argc);
 
     new_pd = paging_create_directory();
+    if (new_pd && spazio_registra(new_pd) != 0) { paging_destroy_directory(new_pd); new_pd = NULL; }
     if (!new_pd) { kfree(sb); return ERR(ENOMEM); }
     old_pd = proc->page_directory;
     proc->page_directory = new_pd;
@@ -4061,9 +4153,9 @@ static int32_t exec_con_argv(const char *kpath, char **uargv, char **uenvp)
           + 4 * sizeof(uintptr_t) + 32;
     rc_elf = elf_load_argv(kpath, proc, &res, serve);
     if (rc_elf != 0) {
-        paging_destroy_directory(new_pd);
         proc->page_directory = old_pd;
         paging_switch(old_pd);
+        spazio_uccidi(new_pd);      /* nobody else ever saw it: destroyed here */
         kfree(sb);
         klog(rc_elf == ERR(ENOENT) ? LOG_INFO : LOG_ERROR,
              "SYSCALL exec: ELF load fallito per '%s' (err=%d)", kpath, rc_elf);
@@ -4097,11 +4189,19 @@ static int32_t exec_con_argv(const char *kpath, char **uargv, char **uenvp)
             proc_gruppo_aspetta(proc->tgid);    /* voce 6: they end by themselves */
             interrupts_enable();
         }
-        if (proc_spazio_vivi(old_pd, proc) == 0) {
-            proc_spazio_scorda(old_pd);     /* zombies of the group not reaped yet */
-            paging_destroy_directory(old_pd);
+        {   /* zombies of the group not reaped yet forget it; one being
+             * reaped now holds it and the last to let go destroys it (0.391) */
+            uintptr_t fl = read_eflags();
+            int       muore;
+
+            interrupts_disable();
+            muore = proc_spazio_vivi(old_pd, proc) == 0;
+            if (muore) proc_spazio_scorda(old_pd);
+            if (fl & (1u << 9)) interrupts_enable();
+            if (muore) spazio_uccidi(old_pd);
         }
     }
+    proc->fb_va = 0; proc->fb_posti = 0; proc->fb_mappato = 0;  /* a new space (0.392) */
     shm_cleanup_process(proc);
     /* ! THE HARDWARE GOES WITH THE OLD PROGRAM (30 November 2026). A driver
      * that exec'd a plain program left it its ports - ioport_in answered
@@ -8911,25 +9011,46 @@ int32_t sys_fb_map(InterruptFrame *frame)
 
     if (fine < base) return ERR(EINVAL);
     if (proc->heap_max == 0) return ERR(ENOMEM);
+    if (g_console_grafica_pausa && proc_spazio_capo(proc) == fb_capo_tenente())
+        return ERR(EBUSY);              /* the card is changing mode */
 
-    vaddr = ALIGN_UP(proc->heap_end, PAGE_SIZE);
-    if (vaddr < USER_SPACE_BASE) vaddr = USER_SPACE_BASE;
-    if (vaddr > proc->heap_max ||
-        pagine > (proc->heap_max - vaddr) / PAGE_SIZE) return ERR(ENOMEM);
+    /* ! AGAIN AFTER A MODE CHANGE (0.392, voce 184): the screen of before is
+     * taken away first, and the same pages serve when the new one fits -
+     * calling fb_map twice used to map the screen twice, one after the
+     * other, and a bigger mode needs more pages than the first took. */
+    {
+        Process *c = proc_spazio_capo(proc);
 
-    for (i = 0; i < pagine; i++) {
-        /* pat_flag_wc(): combinabile in scrittura (vedi mtrr.c, il PAT) */
-        if (paging_map_page(proc->page_directory, vaddr + i * PAGE_SIZE,
-                            base + i * PAGE_SIZE,
-                            PG_PRESENT | PG_USER | PG_WRITABLE | PG_FISSA | pat_flag_wc()) != 0) {
-            uint32_t j;
-            for (j = 0; j < i; j++)
-                paging_unmap_page(proc->page_directory, vaddr + j * PAGE_SIZE);
-            return ERR(ENOMEM);
+        if (c == NULL) c = proc;
+        fb_smappa(c);
+        if (c->fb_posti != 0 && pagine <= c->fb_posti) {
+            vaddr = (uint32_t)c->fb_va;
+        } else {
+            vaddr = ALIGN_UP(proc->heap_end, PAGE_SIZE);
+            if (vaddr < USER_SPACE_BASE) vaddr = USER_SPACE_BASE;
+            if (vaddr > proc->heap_max ||
+                pagine > (proc->heap_max - vaddr) / PAGE_SIZE) return ERR(ENOMEM);
         }
-    }
 
-    proc->heap_end = vaddr + pagine * PAGE_SIZE;
+        for (i = 0; i < pagine; i++) {
+            /* pat_flag_wc(): combinabile in scrittura (vedi mtrr.c, il PAT) */
+            if (paging_map_page(proc->page_directory, vaddr + i * PAGE_SIZE,
+                                base + i * PAGE_SIZE,
+                                PG_PRESENT | PG_USER | PG_WRITABLE | PG_FISSA | pat_flag_wc()) != 0) {
+                uint32_t j;
+                for (j = 0; j < i; j++)
+                    paging_unmap_page(proc->page_directory, vaddr + j * PAGE_SIZE);
+                return ERR(ENOMEM);
+            }
+        }
+        if (vaddr != (uint32_t)c->fb_va || c->fb_posti == 0) {
+            c->fb_va    = vaddr;
+            c->fb_posti = pagine;
+            if (vaddr + pagine * PAGE_SIZE > proc->heap_end)
+                proc->heap_end = vaddr + pagine * PAGE_SIZE;
+        }
+        c->fb_mappato = pagine;
+    }
 
     klog(LOG_INFO, "SYSCALL fb_map: PID %u (uid %u) -> 0x%08x, %u KB",
          proc->pid, proc->uid, vaddr + (fisico - base), byte / 1024u);
@@ -8948,6 +9069,147 @@ int32_t sys_video_info(InterruptFrame *frame)
 
     *u = v;
     return 0;
+}
+
+/* SYS_VIDEO_AVVIO (312, 0.393): the boot mode - see syscall.h */
+int32_t sys_video_avvio(InterruptFrame *frame)
+{
+    VideoInfo *u = (VideoInfo *)FR_A1(frame);
+    VideoInfo  v;
+
+    if (!syscall_verify_ptr(u, sizeof(VideoInfo))) return ERR(EFAULT);
+    vga_info_avvio(&v.fisico, &v.passo, &v.larghezza, &v.altezza, &v.bit);
+    *u = v;
+    return 0;
+}
+
+/* SYS_BIOS_BASSA (313, 0.393): see syscall.h. Filled by kernel_main first. */
+uint8_t g_bios_bassa[BIOS_BASSA_BYTE];
+
+int32_t sys_bios_bassa(InterruptFrame *frame)
+{
+    uint8_t *u    = (uint8_t *)FR_A1(frame);
+    Process *proc = proc_get_current();
+    uint32_t i;
+
+    if (proc == NULL) return ERR(ESRCH);
+    if (proc->uid != 0 || !e_un_driver(proc, "bios_bassa")) return ERR(EPERM);
+    if (!syscall_verify_ptr(u, BIOS_BASSA_BYTE)) return ERR(EFAULT);
+    for (i = 0; i < BIOS_BASSA_BYTE; i++) u[i] = g_bios_bassa[i];
+    return 0;
+}
+
+/* =============================================================================
+ * SYS_MONOTONO (314, 0.393, voce 182): the monotonic clock with the TSC's
+ * resolution. ! GTK 4 SPUN ON THE 10 MS CLOCK: its frame clock waits until
+ * the smoothed frame time plus a period, and with a clock standing still
+ * for 10 ms every wait came out "already late" - 60000 empty frames a
+ * second, the processor full with an idle window (measured with ciaogtk4,
+ * GTK-OROLOGIO: 500 different readings in 5 s).
+ * The cycles since the last tick are capped below one tick: the TSCs of two
+ * processors need not agree, and cpufreq may slow an old CPU's TSC - never
+ * more than 10 ms wrong, and the last answer is a floor, so it never goes
+ * back. Everything runs under the kernel's lock (IRQ0 too): no sequence.
+ * ============================================================================= */
+int32_t sys_monotono(InterruptFrame *frame)
+{
+    static uint32_t u_sec, u_ns;           /* the last answer: a floor */
+    uint32_t *u = (uint32_t *)FR_A1(frame);
+    uint32_t  t = g_ticks, sec, ns;
+
+    if (!syscall_verify_ptr(u, 2 * sizeof(uint32_t))) return ERR(EFAULT);
+    /* ! ALL IN 32 BITS (no __udivdi3 at 32): seconds from the ticks, the
+     * rest under one second - 99 ticks and 9999 us stay below 10^9 ns */
+    sec = t / 100u;
+    ns  = (t % 100u) * 10000000u;
+    if (tsc_c_e()) {
+        uint64_t ora = tsc_leggi(), base = g_tick_tsc;
+        uint32_t us = ora > base ? tsc_us(ora - base) : 0;
+
+        if (us > 9999u) us = 9999u;
+        ns += us * 1000u;
+    }
+    if (sec < u_sec || (sec == u_sec && ns < u_ns)) { sec = u_sec; ns = u_ns; }
+    u_sec = sec; u_ns = ns;
+    u[0] = sec;
+    u[1] = ns;
+    return 0;
+}
+
+/* =============================================================================
+ * SYS_BLOCCA (316, 0.393, voce 181 step 1): mlock, munlock, mlockall,
+ * munlockall - see syscall.h. ! mlock WAS A STUB IN THE LIBC answering 0: a
+ * program that locked its keys (gpg, ssh-agent) believed them out of the
+ * swap, and a disk driver outside the kernel could wait for its own page.
+ * ============================================================================= */
+static uint32_t blocca_limite_kb(Process *p)
+{
+    KernelConfig *cfg = cfg_get();
+
+    if (p->uid == 0) return 0xFFFFFFFFu;            /* root: CAP_IPC_LOCK */
+    return (cfg != NULL && cfg->mem_blocca_kb != 0) ? cfg->mem_blocca_kb : 8192u;
+}
+
+int32_t sys_blocca(InterruptFrame *frame)
+{
+    uint32_t  op = FR_A1(frame), lung = FR_A3(frame);
+    uintptr_t ind = FR_A2(frame);
+    Process  *p = proc_get_current(), *capo;
+    uint32_t  limite, da, a, va;
+
+    if (p == NULL || (capo = proc_spazio_capo(p)) == NULL) return ERR(ESRCH);
+    limite = blocca_limite_kb(p);
+    switch (op) {
+    case BLOCCA_LIMITE:
+        return (int32_t)limite;
+    case BLOCCA_PAGINE:
+    case BLOCCA_SBLOCCA:
+        /* as Linux: the start rounded down to its page, the end up */
+        if (ind < USER_SPACE_BASE || ind >= USER_SPACE_END ||
+            lung > USER_SPACE_END - ind) return ERR(ENOMEM);
+        da = (uint32_t)ind & ~(uint32_t)(PAGE_SIZE - 1);
+        a  = (uint32_t)ALIGN_UP((uint32_t)ind + lung, PAGE_SIZE);
+        if (a <= da) return 0;
+        if (op == BLOCCA_SBLOCCA) { blocchi_togli(capo, da, a); return 0; }
+        if (limite != 0xFFFFFFFFu) {
+            if (limite == 0) return ERR(EPERM);     /* Linux, a limit of 0 */
+            if ((uint64_t)(capo->blocchi_pagine + (a - da) / PAGE_SIZE) * (PAGE_SIZE / 1024) > limite)
+                return ERR(ENOMEM);
+        }
+        for (va = da; va < a; va += PAGE_SIZE)
+            if (!paging_porta_dentro(p, va)) return ERR(ENOMEM);
+        return blocchi_aggiungi(capo, da, a) == 0 ? 0 : ERR(EAGAIN);
+    case BLOCCA_TUTTO: {
+        uint32_t fl = (uint32_t)ind;
+
+        if (fl == 0 || (fl & ~7u) || fl == 4u) return ERR(EINVAL);   /* MCL_ONFAULT alone */
+        if (limite != 0xFFFFFFFFu) {
+            uint32_t presenti = 0, fuori = 0;
+
+            if (limite == 0) return ERR(EPERM);
+            paging_conta_utente(p->page_directory, &presenti, &fuori);
+            if ((uint64_t)(presenti + fuori) * (PAGE_SIZE / 1024) > limite) return ERR(ENOMEM);
+        }
+        /* ! EVERY PAGE, NOW AND LATER, for MCL_CURRENT and MCL_FUTURE alike:
+         * no PTE bit is left to tell a page locked now from one that comes
+         * after (see sched.h), so it errs on the side of resident */
+        capo->blocca_tutto = 1;
+        if ((fl & 1u) && !(fl & 4u) && paging_porta_dentro_tutto(p) != 0) return ERR(ENOMEM);
+        return 0;
+    }
+    case BLOCCA_NIENTE:
+        blocchi_via(capo);
+        return 0;
+    default:
+        return ERR(EINVAL);
+    }
+}
+
+/* SYS_TCB (315, voce 180 J): how big the TCB above tp is - see sched.h */
+int32_t sys_tcb(InterruptFrame *frame)
+{
+    (void)frame;
+    return (int32_t)TLS_TCB_SIZE;
 }
 
 int32_t sys_video_modi(InterruptFrame *frame)
@@ -8993,6 +9255,15 @@ int32_t sys_video_cambia(InterruptFrame *frame)
     v = *u;
     if (proc->uid != 0 || !e_un_driver(proc, "video_cambia")) return ERR(EPERM);
 
+    /* (0.393, voce 184 step A) the card is back in the boot mode */
+    if (v.fisico == 0) {
+        if (console_grafica_attuale() >= 0 && !g_console_grafica_pausa) return ERR(EBUSY);
+        if (vga_rendi_avvio() != 0) return ERR(EIO);
+        klog(LOG_INFO, "SYSCALL video_cambia: PID %u rende lo schermo al modo d'avvio",
+             proc->pid);
+        return 0;
+    }
+
     if (v.bit != 16 && v.bit != 24 && v.bit != 32) return ERR(EINVAL);
     if (v.larghezza < 320 || v.altezza < 200 || v.larghezza > 4096 || v.altezza > 4096)
         return ERR(EINVAL);
@@ -9005,7 +9276,8 @@ int32_t sys_video_cambia(InterruptFrame *frame)
              proc->pid, v.fisico);
         return ERR(EPERM);
     }
-    if (console_grafica_attuale() >= 0) return ERR(EBUSY);
+    /* (0.392, voce 184) with the desktop on, only while it paused */
+    if (console_grafica_attuale() >= 0 && !g_console_grafica_pausa) return ERR(EBUSY);
 
     if (vga_cambia_fb(v.fisico, v.larghezza, v.altezza, v.passo, v.bit) != 0)
         return ERR(EIO);
@@ -9796,11 +10068,41 @@ int32_t sys_blk_attendi(InterruptFrame *frame)
 
     /* Il buffer del servente si controlla PRIMA di dormire: scoprire che non
      * e' valido dopo aver preso una richiesta vorrebbe dire lasciarla in mano
-     * a nessuno, con il chiamante che aspetta. */
-    if (max > 0 && !syscall_verify_ptr(dati, max)) return ERR(EFAULT);
+     * a nessuno, con il chiamante che aspetta. An area is the kernel's. */
+    if (!(max & BLKR3_AREA) && max > 0 && !syscall_verify_ptr(dati, max)) return ERR(EFAULT);
 
     rc = blkr3_attendi(self->pid, &op, &lba, &n, &quale, ms);
     if (rc != 0) return rc;
+
+    if (max & BLKR3_AREA) {
+        /* (0.393) the device's area: made at its first request, then its
+         * sectors are there already - nothing to copy */
+        uint32_t av = 0, ab = 0;
+        int      via = 0;
+
+        rc = blkr3_area_prepara(self, max & ~BLKR3_AREA,
+                                (uint32_t)(uintptr_t)dati);
+        if (rc == 0) rc = blkr3_in_corso(self->pid, &via, &av, &ab);
+        if (rc != 0) {
+            klog(LOG_ERROR, "SYSCALL blk_attendi: PID %u, nessuna area (%d)", self->pid, rc);
+            blkr3_risposta(self->pid, -EIO);
+            return rc;
+        }
+        u->dati     = (void *)(uintptr_t)av;
+        u->dati_max = BLKR3_AREA | ab;
+        dati = u->dati;
+        max  = ab;
+        if (via) {
+            u->op      = op;
+            u->lba_lo  = (uint32_t)(lba & 0xFFFFFFFFu);
+            u->lba_hi  = (uint32_t)(lba >> 32);
+            u->settori = n;
+            u->quale   = quale;
+            return 0;
+        }
+        /* this first request came the old way, through d->dati: copied into
+         * the area below as into a driver's buffer */
+    }
     if (n > BLKR3_SETTORI_MAX) return ERR(EINVAL);   /* voce 50: never past d->dati */
 
     u->op      = op;
@@ -9835,6 +10137,19 @@ int32_t sys_blk_risposta(InterruptFrame *frame)
 
     dati = u->dati;
     max  = u->dati_max;
+    /* (0.393) sectors in the area: the caller copies them, nothing here */
+    {
+        int      via = 0;
+        uint32_t av = 0, ab = 0;
+
+        if (blkr3_in_corso(self->pid, &via, &av, &ab) == 0 && via)
+            return blkr3_risposta(self->pid, esito);
+        if (max & BLKR3_AREA) {
+            /* the first request of an area went the old way: from the area */
+            if (av == 0 || (uintptr_t)dati != av) return ERR(EINVAL);
+            max = ab;
+        }
+    }
     /* ! THE SERVER'S COUNT IS NOT TRUSTED (analisi voce 50): settori > 8
      * from a buggy driver copied past d->dati (4 KB) into the kernel. */
     n    = blkr3_n_in_corso(self->pid);

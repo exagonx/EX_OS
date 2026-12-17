@@ -455,7 +455,10 @@ def main():
         # aspettare che il precedente finisca).
         # Sintassi: "comando@secondi". Una 'n' davanti ai secondi
         # ("cmd@n2") manda i tasti SENZA Invio — vedi typeline().
+        presi = {}      # prendi: NAME -> text, put in later as {NAME}
         for arg in sys.argv[1:] or ["help"]:
+            for k, v in presi.items():
+                arg = arg.replace("{" + k + "}", v)
             cmd, _, delay = arg.partition("@")
             invio = not delay.startswith("n")
             if not invio:
@@ -550,6 +553,26 @@ def main():
             # shows on the serial after the last text it found, at most those
             # seconds (1/12/2026, mkhd.sh: the installer's copy got longer
             # than the fixed 90 s and the passwords were typed into it).
+            elif cmd.startswith("prendi:"):
+                # `prendi:NAME=regex@s` (16 December 2026, voce 184): the
+                # regex's first group, the first match on the serial after
+                # the last aspetta:/prendi:, waited for up to s seconds;
+                # later arguments get it where they say {NAME} - a pid the
+                # machine chose, which no script can know in advance
+                import re
+                nome, _, rx = cmd[7:].partition("=")
+                fine = time.time() + wait
+                m = None
+                while time.time() < fine and m is None:
+                    with open(SER, "rb") as fh:
+                        fh.seek(dove)
+                        m = re.search(rx.encode(), fh.read())
+                    if m is None: time.sleep(0.5)
+                if m is not None:
+                    presi[nome] = m.group(1).decode("latin-1")
+                    dove += m.end()
+                print("    %s = %r" % (nome, presi.get(nome, "NON TROVATO")))
+                continue
             elif cmd.startswith("aspetta:"):
                 testo = cmd[8:].encode()
                 fine = time.time() + wait

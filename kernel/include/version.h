@@ -1321,7 +1321,21 @@
  * zones of a NEW process that had taken a reaped zombie's slot while it
  * slept in vfs_close - grep and pm died on libc.so; a fault's obituary
  * lists the zones. SYS_PRESA 311 (D42 step 3). */
-#define EXOS_VERSION    "0.389"
+/* 0.390 (15 December 2026): sys_thread_crea, out of thread slots, collects
+ * the group's own detached threads that ended and tries again - they waited
+ * for init's reaper (100 ms) and a loop of detached pthread_create got
+ * EAGAIN with every thread over (voce 180 D). */
+/* 0.391 (16 December 2026, D59): an address space has references - one for
+ * its existence, one per walker (a reaper, /proc, the swap) - and the last
+ * to let go destroys it; a second reaper destroyed it under a thread's
+ * stack being unmapped (kernel panic in voce_pd, already in 0.389). */
+/* 0.392 (16 December 2026, voce 184 step B): the desktop pauses the
+ * graphics (SYS_CONSOLE_GRAFICA 3/4, 5 says who holds it) so a card's driver
+ * changes the mode while it runs; fb_map maps the new screen again. */
+/* 0.393 (16 December 2026, voce 184 step A): the boot mode is kept
+ * (SYS_VIDEO_AVVIO 312) and video_cambia with fisico 0 takes the screen back
+ * to it - a card driver that stops gives it back. */
+#define EXOS_VERSION    "0.393"
 
 /* Autore e contatto */
 #define EXOS_AUTHOR     "Graziano Falcone"

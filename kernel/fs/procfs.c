@@ -577,9 +577,9 @@ static void f_p_stat(Usc *u, const Process *p, int gruppo)
     voce(u, "", n_fili(p->tgid), " 0 ");            /* num_threads itrealvalue */
     {   /* starttime vsize rss (0.385: the pages in RAM, voce 143) */
         uint32_t ram = 0;
+        PDE *pd = (p->state != PROC_ZOMBIE && p->state != PROC_UNUSED) ? spazio_tieni_di(p) : 0;
 
-        if (p->state != PROC_ZOMBIE && p->state != PROC_UNUSED)
-            paging_conta_utente(p->page_directory, &ram, 0);
+        if (pd) { paging_conta_utente(pd, &ram, 0); spazio_lascia(pd); }
         voce(u, "", p->created_tick, " 0 ");
         voce(u, "", ram, "");
     }
@@ -617,9 +617,9 @@ static void f_p_status(Usc *u, const Process *p)
     voce(u, "Threads:\t", n_fili(p->tgid), "\n");
     {   /* 0.385 (voce 143): as Linux, in kB */
         uint32_t ram = 0, disco = 0;
+        PDE *pd = (p->state != PROC_ZOMBIE && p->state != PROC_UNUSED) ? spazio_tieni_di(p) : 0;
 
-        if (p->state != PROC_ZOMBIE && p->state != PROC_UNUSED)
-            paging_conta_utente(p->page_directory, &ram, &disco);
+        if (pd) { paging_conta_utente(pd, &ram, &disco); spazio_lascia(pd); }
         voce(u, "VmRSS:\t", (uint64_t)ram * (PAGE_SIZE / 1024u), " kB\n");
         voce(u, "VmSwap:\t", (uint64_t)disco * (PAGE_SIZE / 1024u), " kB\n");
     }
@@ -736,18 +736,24 @@ static void f_p_maps(Usc *u, Process *p)
     MapsLista  l = { 0, 0, 0 }, coperti;
     PagTratto *t = 0;
     uint32_t   nt = 0, posti = 0, i, k;
+    PDE       *pd;
 
     if (!c) c = p;
-    if (p->state == PROC_ZOMBIE || p->state == PROC_UNUSED || !p->page_directory) return;
+    if (p->state == PROC_ZOMBIE || p->state == PROC_UNUSED) return;
+    /* held while read (0.391, D59): kmalloc between the walks may give the
+     * processor away, and the program may end meanwhile */
+    pd = spazio_tieni_di(p);
+    if (!pd) return;
     /* the runs: counted, then read with room (again if they grew meanwhile) */
     for (;;) {
-        nt = paging_tratti_utente(p->page_directory, t, posti);
+        nt = paging_tratti_utente(pd, t, posti);
         if (nt <= posti) break;
         if (t) kfree(t);
         posti = nt + 16u;
         t = (PagTratto *)kmalloc(posti * sizeof(PagTratto));
-        if (!t) return;
+        if (!t) { spazio_lascia(pd); return; }
     }
+    spazio_lascia(pd);
     for (k = 0; k < c->n_vma; k++) {
         MapsVoce x;
 

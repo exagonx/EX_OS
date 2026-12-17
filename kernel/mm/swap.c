@@ -366,11 +366,22 @@ int swap_sfratta(void)
         return 0;
     }
 
+    /* ! THE SPACE IS HELD UNTIL THE END (0.391, D59): the disk write sleeps,
+     * and its owner may die meanwhile - the tables stay until we let go, so
+     * the PTE below is never read in a freed directory (spazio_vivo compared
+     * a pointer that could already be another process's new directory) */
+    if (spazio_tieni(pd) == NULL) {
+        irq_rimetti(fl);
+        ata_lascia();
+        return 0;
+    }
+
     slot = swap_slot_prendi();
     if (slot < 0) {
         static int pieno = 0;
         irq_rimetti(fl);
         ata_lascia();
+        spazio_lascia(pd);
         if (!pieno) {
             pieno = 1;
             klog(LOG_WARN, "SWAP: area piena, %u slot tutti occupati",
@@ -394,6 +405,7 @@ int swap_sfratta(void)
         swap_slot_molla((uint32_t)slot);
         irq_rimetti(fl);
         ata_lascia();
+        spazio_lascia(pd);
         return 0;
     }
     copia_in_rimbalzo(frame);
@@ -414,10 +426,12 @@ int swap_sfratta(void)
         irq_rimetti(fl);
         if (frame) pmm_free_page(frame);
         ata_lascia();
+        spazio_lascia(pd);
         return 0;
     }
     ata_lascia();
     pmm_free_page(frame);
+    spazio_lascia(pd);
 
     klog(LOG_DEBUG, "SWAP: pagina 0x%08x -> slot %d", virt, slot);
     return 1;

@@ -195,6 +195,8 @@ declare function ex_is_enabled cdecl alias "ex_is_enabled" (byval c as ExWindow)
 #define EXM_CHANGED    &h0017
 ' Dragged rows resting a second on a row of a drop target list (exwin.so 0.039).
 #define EXM_DROP_HOVER &h001A
+' The screen changed mode, lp = width or height shl 16 (exwin.so 0.047).
+#define EXM_SCREEN     &h001B
 declare sub ex_notify_changes cdecl alias "ex_notify_changes" (byval f as ExWindow, byval si as long)
 declare sub ex_show_popup_pointer cdecl alias "ex_show_popup_pointer" (byval testo as const zstring ptr, byval sfondo as const zstring ptr, byval scritta as const zstring ptr, byval bordo as const zstring ptr)
 declare sub ex_hide_popup_pointer cdecl alias "ex_hide_popup_pointer" ()
@@ -241,6 +243,7 @@ declare function ex_draw_image cdecl alias "ex_draw_image" ( _
     byval x as long, byval y as long) as long
 
 declare sub ex_screen_size cdecl alias "ex_screen_size" (byval larghezza as ulong ptr, byval altezza as ulong ptr)
+declare function ex_screen_set_mode cdecl alias "ex_screen_set_mode" (byval larghezza as ulong, byval altezza as ulong, byval bits as ulong, byval hz as ulong) as long
 
 '' --- La griglia (exwin.so 0.034, voce 141) ----------------------------------
 ''

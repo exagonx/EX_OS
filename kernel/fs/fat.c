@@ -163,6 +163,20 @@ static int slot_riversa(int i)
     return 0;
 }
 
+/* A run read straight from the disk (fat_read) must not miss a sector the
+ * cache holds dirty: those in [lba, lba + n) go to the disk first. */
+#define FAT_CORSA_MAX    (256u * 1024u)
+
+static int cache_riversa_tratto(int dev, uint32_t lba, uint32_t n)
+{
+    int i;
+
+    for (i = 0; i < FAT_CACHE_SLOT; i++)
+        if (g_cache[i].dev == dev && g_cache[i].lba >= lba && g_cache[i].lba - lba < n
+            && slot_riversa(i) != 0) return -1;
+    return 0;
+}
+
 /* Sceglie lo slot da riusare e ci porta dentro il settore richiesto.
  * Ritorna l'indice dello slot, o -1.
  *
@@ -1494,6 +1508,42 @@ int fat_read(int mnt, const char *percorso, void *buf,
             base    = clus_lba(m, clus);
             primo_s = dentro / m->byts_per_sec;
             off_s   = dentro % m->byts_per_sec;
+
+            /* Whole clusters: as many as follow on the disk, in one request
+             * straight into the caller's buffer (D65). One sector per request
+             * through the cache made a USB key answer 512 bytes at a time. */
+            if (dentro == 0 && size - letti >= clus_byte) {
+                uint32_t n = 1, max = (size - letti) / clus_byte, ultimo = clus;
+
+                if (max > FAT_CORSA_MAX / clus_byte) max = FAT_CORSA_MAX / clus_byte;
+                if (max == 0) max = 1;
+                while (n < max) {
+                    uint32_t p = fat_voce(m, ultimo);
+
+                    if (p != ultimo + 1 || p >= m->n_cluster + 2) break;
+                    ultimo = p;
+                    n++;
+                }
+                if (cache_riversa_tratto(m->dev, base, n * m->sec_per_clus) != 0) return -1;
+                if (blk_read_diretto(m->dev, base, n * m->sec_per_clus, dst + letti) != 0)
+                    return -1;
+                letti += n * clus_byte;
+                salti += n - 1;
+                clus   = ultimo;
+                if (letti >= size) break;
+                {
+                    uint32_t p = fat_voce(m, clus);
+                    if (p == FAT_ERR || p == bad_clus(m->tipo)) return -1;
+                    if (p >= eoc_min(m->tipo)) {
+                        klog(LOG_ERROR, "FAT: '%s': catena finita a %u byte su %u attesi",
+                             percorso, offset + letti, e.dimensione);
+                        return -1;
+                    }
+                    clus = p;
+                    salti++;
+                }
+                continue;
+            }
 
             for (s = primo_s; s < m->sec_per_clus && letti < size; s++) {
                 const uint8_t *sd = settore(m->dev, base + s);

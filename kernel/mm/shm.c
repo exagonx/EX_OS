@@ -489,6 +489,44 @@ void shm_cleanup_process(Process *proc)
     shm_lascia();
 }
 
+int32_t shm_tieni_pagine(Process *proc, uint32_t virt, const char *prefisso,
+                         uint32_t **out, uint32_t *pagine)
+{
+    uint32_t slot, i, k;
+    int32_t  rc = ERR(ENOENT);
+
+    if (proc == NULL || out == NULL || pagine == NULL) return ERR(EINVAL);
+    shm_prendi();
+    for (slot = 0; proc->shm != NULL && slot < proc->shm_posti; slot++) {
+        ShmZonaK *z;
+        uint32_t *a;
+
+        if (proc->shm[slot].zona == 0 || proc->shm[slot].virt != virt) continue;
+        z = &g_zone[proc->shm[slot].zona - 1];
+        for (k = 0; prefisso != NULL && prefisso[k] != '\0'; k++)
+            if (z->nome[k] != prefisso[k]) break;
+        if (prefisso != NULL && prefisso[k] != '\0') break;
+        a = (uint32_t *)kmalloc(z->pagine * sizeof(uint32_t));
+        if (a == NULL) { rc = ERR(ENOMEM); break; }
+        for (i = 0; i < z->pagine; i++) {
+            if (pmm_ref_inc(z->fisico[i]) != 0) {
+                while (i-- > 0) pmm_free_page(a[i]);
+                kfree(a);
+                a = NULL;
+                break;
+            }
+            a[i] = z->fisico[i];
+        }
+        if (a == NULL) { rc = ERR(ENOMEM); break; }
+        *out    = a;
+        *pagine = z->pagine;
+        rc = 0;
+        break;
+    }
+    shm_lascia();
+    return rc;
+}
+
 void shm_stato(uint32_t *out_zone, uint32_t *out_pagine)
 {
     uint32_t i, n = 0, p = 0;

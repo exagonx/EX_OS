@@ -1262,6 +1262,77 @@ static int leggi_ata(const BlkDev *b, uint64_t abs, uint32_t n, void *buf,
     return pc_leggi(b, abs, n, (uint8_t *)buf, !usa_cache);
 }
 
+/* =============================================================================
+ * THE SECTOR CACHE FOR DISKS SERVED BY A PROGRAM (D65, 17 December 2026)
+ *
+ * ext2's metadata (inodes, directories, indirect blocks) went to the driver
+ * one block per request at every read(): 4795 requests of 2 sectors to read
+ * 1 MB from the RAM disk. They now live in the same sector cache as the ATA
+ * disks', under a key of their own (R3_CHIAVE: ATA disks are 0..7).
+ *
+ * ! THE LOCK ONLY AROUND THE CACHE, never while the driver works: the driver
+ * is a process that may itself read a disk (ahci.drv will be the disk).
+ * ! A READ THAT CROSSED A WRITE IS NOT KEPT: r3_gen moves before and after
+ * every write; a reader caches what it got only if it did not move.
+ * Write-through, as the ATA one: only the sectors already cached are
+ * updated, a failed write drops them. blk_ritira and a new registration
+ * empty the key: the slot's index is reused by the next device.
+ * ============================================================================= */
+#define R3_CHIAVE(i)    (1000 + (i))
+
+static int r3_leggi(int r, uint64_t abs, uint32_t n, uint8_t *buf, int usa_cache)
+{
+    uint32_t k, gen;
+    int      tutti = 1;
+
+    if (!usa_cache || !g_cache || n > CACHE_MAX_N) return blkr3_read(r, abs, n, buf);
+    ata_prendi();
+    for (k = 0; k < n && tutti; k++)
+        if (cache_trova(R3_CHIAVE(r), abs + k) == NULL) tutti = 0;
+    if (tutti) {
+        for (k = 0; k < n; k++) {
+            VoceCache *v = cache_trova(R3_CHIAVE(r), abs + k);
+
+            copia(buf + k * 512u, v->dati, 512u);
+            v->uso = ++g_cache_orologio;
+        }
+        ata_lascia();
+        return 0;
+    }
+    gen = g_dev[r]->r3_gen;
+    ata_lascia();
+    if (blkr3_read(r, abs, n, buf) != 0) return -1;
+    ata_prendi();
+    if (g_dev[r]->usato && g_dev[r]->r3_gen == gen)
+        for (k = 0; k < n; k++) cache_metti(R3_CHIAVE(r), abs + k, buf + k * 512u);
+    ata_lascia();
+    return 0;
+}
+
+static int r3_scrivi(int r, uint64_t abs, uint32_t n, const uint8_t *buf)
+{
+    uint32_t k;
+    int      ret;
+
+    if (!g_cache) return blkr3_write(r, abs, n, buf);
+    ata_prendi();
+    g_dev[r]->r3_gen++;
+    ata_lascia();
+    ret = blkr3_write(r, abs, n, buf);
+    ata_prendi();
+    g_dev[r]->r3_gen++;
+    for (k = 0; k < n; k++) {
+        VoceCache *v = cache_trova(R3_CHIAVE(r), abs + k);
+
+        if (v == NULL) continue;
+        if (ret != 0) { cache_stacca((int)(v - g_cache)); continue; }
+        copia(v->dati, buf + k * 512u, 512u);
+        v->uso = ++g_cache_orologio;
+    }
+    ata_lascia();
+    return ret;
+}
+
 static int leggi(int i, uint64_t lba, uint32_t n, void *buf, int usa_cache)
 {
     const BlkDev *b = blk_get(i);
@@ -1295,7 +1366,7 @@ static int leggi(int i, uint64_t lba, uint32_t n, void *buf, int usa_cache)
      * un secondo indice e un secondo modo di invalidarlo — per un dispositivo
      * che oggi e' una chiavetta, cioe' la cosa piu' lenta della macchina ma
      * anche quella che si stacca senza avvisare. */
-    if (b->tipo == BLK_TIPO_RING3) return blkr3_read(i, abs, n, buf);
+    if (b->tipo == BLK_TIPO_RING3) return r3_leggi(i, abs, n, (uint8_t *)buf, usa_cache);
 
     /* ! IL VOLUME IN RAM SI LEGGE CON UNA COPIA E BASTA, e si puo' perche' il
      * kernel mappa per identita' i primi 64 MB (vedi PSE in paging.c): quelli
@@ -1311,7 +1382,7 @@ static int leggi(int i, uint64_t lba, uint32_t n, void *buf, int usa_cache)
     /* Una partizione sopra un dispositivo servito da un processo: `abs` e'
      * gia' l'indirizzo dentro il supporto, tradotto dalla finestra. */
     if (b->tipo == BLK_TIPO_PART && b->padre != BLK_PADRE_ATA)
-        return blkr3_read((int)b->padre, abs, n, buf);
+        return r3_leggi((int)b->padre, abs, n, (uint8_t *)buf, usa_cache);
 
     if (b->tipo == BLK_TIPO_FLOPPY) {
         uint8_t *p = (uint8_t *)buf;
@@ -1403,6 +1474,8 @@ int blk_registra_ring3(const char *nome, uint64_t settori, int sola_lettura)
     b->padre        = BLK_PADRE_ATA;   /* non e' una partizione: non lo usa */
     b->primo        = 0;
     b->settori      = settori;
+    b->r3_gen       = 0;
+    cache_svuota(R3_CHIAVE(b->indice));     /* a slot left broken by blk_ritira */
 
     return b->indice;
 }
@@ -1545,6 +1618,7 @@ void blk_ritira(int i)
         return;
     }
 
+    if (g_dev[i]->tipo == BLK_TIPO_RING3) cache_svuota(R3_CHIAVE(i));
     klog(LOG_INFO, "BLK: '%s' ritirato", g_dev[i]->nome);
     g_dev[i]->usato = 0;
     g_dev[i]->guasto = 0;
@@ -1571,7 +1645,7 @@ int blk_write(int i, uint64_t lba, uint32_t n, const void *buf)
         return 0;
     }
 
-    if (b->tipo == BLK_TIPO_RING3) return blkr3_write(i, abs, n, buf);
+    if (b->tipo == BLK_TIPO_RING3) return r3_scrivi(i, abs, n, (const uint8_t *)buf);
 
     if (b->tipo == BLK_TIPO_RAM) {
         copia((uint8_t *)DA_FISICO(g_dev[i]->ram_base + (uint32_t)abs * 512u), (const uint8_t *)buf,
@@ -1580,7 +1654,7 @@ int blk_write(int i, uint64_t lba, uint32_t n, const void *buf)
     }
 
     if (b->tipo == BLK_TIPO_PART && b->padre != BLK_PADRE_ATA)
-        return blkr3_write((int)b->padre, abs, n, buf);
+        return r3_scrivi((int)b->padre, abs, n, (const uint8_t *)buf);
 
     /* ! UNDER THE DISK LOCK FROM THE COMMAND TO THE CACHE (0.264): a reader
      * between the two would put the old sectors back in the cache. A failed

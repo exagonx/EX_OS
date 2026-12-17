@@ -1299,6 +1299,14 @@ static int server_trova(void);
  * ! ONE REQUEST, ONE ANSWER, AND THE EVENTS STAY ON THE SHELF: the wait goes
  * through ipc_scegli, as for WIN_MSG_CREATA.
  * ============================================================================= */
+/* ex_create's wait: the answer, and the taskbar's list (see there) */
+static int filtro_creata(const IpcMessage *m, void *dato)
+{
+    (void)dato;
+    return (m->tipo == WIN_MSG_CREATA || m->tipo == WIN_MSG_ELENCATA ||
+            m->tipo == WIN_MSG_ELENCO_SEGUE) ? IPC_MIO : IPC_ALTRUI;
+}
+
 static int filtro_appunti(const IpcMessage *m, void *dato)
 {
     (void)dato;
@@ -8204,9 +8212,15 @@ ExWindow ex_create(const char *classe, const char *titolo, unsigned int stile,
          * dicendo «il server non risponde» — mentre la stessa in primo piano
          * funzionava, perche' li' la shell e' ferma e lascia la CPU al
          * server. E' il genere di difetto che la prova comoda non vede. */
+        /* ! AND WHAT IS NOT THE ANSWER STAYS ON THE SHELF (0.047, voce 184):
+         * this was ipc_recv_timeout, and every event, new zone (MISURATA)
+         * and position that came while a window was being made went in the
+         * bin. Found when the screen changed mode and pm opened its "keep
+         * it?" window at once: the desktop never heard of the new size and
+         * kept drawing into its old zone. */
         r.id = 0;
         for (giri = 0; giri < 30 && r.id == 0; giri++) {
-            if (ipc_recv_timeout(&meta, buf, sizeof(buf), 500) < 0) continue;
+            if (ipc_scegli(filtro_creata, 0, &meta, buf, sizeof(buf), 500) < 0) continue;
             if (meta.tipo == WIN_MSG_CREATA && meta.len >= sizeof(r))
                 memcpy(&r, buf, sizeof(r));
             /* ! THE TASKBAR LIST IS KEPT, NOT DROPPED: the server has
@@ -10925,6 +10939,7 @@ static int prendi_msg(ExMsg *m, int bloccante)
 
         switch (e.tipo) {
         case WIN_EV_CHIUDI:     m->msg = EXM_CLOSE;    return 1;
+        case WIN_EV_SCHERMO:    m->msg = EXM_SCREEN;   return 1;   /* lp: w | h << 16 */
         case WIN_EV_DESTRO: {
             ExWindow c = controllo_in(f, (int)e.x, (int)e.y);
             Oggetto   *co = ogg(c);
@@ -12288,7 +12303,7 @@ void ex_item_rename(ExWindow c, unsigned int i, const char *testo)
  * modifica di lib/exwin. 0.001 = le tendine laterali e questa funzione;
  * 0.002 = ex_enable() ed EX_DISABLED; 0.003 = 192 oggetti, e il ridisegno
  * dell'applicazione quando si apre una tendina. */
-#define EXWIN_VERSIONE "0.046"   /* 0.046: ex_textarea_set_line_numbers, i numeri di riga a sinistra delle aree (exide, voce 176); le voci di combo e linguette senza tetto di lunghezza (erano tagliate a 31 caratteri), il testo del combo chiuso e della tendina finisce con "..." dentro il controllo, la tendina mostra al piu' 16 righe e scorre - barra, rotella, PagSu/PagGiu', iniziali scritte - Invio ed Esc la chiudono (voce 175); il Terminale parla xterm - posizioni, colori a 256, cancellazioni, regione di scorrimento, secondo schermo, mouse ?1000/?1002/?1003/?1006, risposte a 6n e c, TERM=xterm-256color al figlio (voce 173: LOCATE, COLOR, CLS di FreeBASIC e ncurses); 0.045: ex_window_attention, la voce della barra delle applicazioni lampeggia finche' la finestra non prende la tastiera (exirc, voce 166; wserver 0.031); 0.044: ex_list_set_text ed ex_list_truncate, una lista aggiornata ogni secondo resta dov'era (Gestione risorse, voce 143); 0.043: il cursore delle caselle di testo largo 2 pixel, staccato dal bordo del fuoco (si vede anche nella casella vuota: l'accesso), lampeggia ogni 500 ms solo nella finestra che ha la tastiera (WIN_MSG_FUOCO, wserver 0.028); 0.042: ex_draw_children, i controlli nel buffer senza ex_update (accesso: niente lampo bianco); 0.041: EX_POINTER_NONE (lo salvaschermo senza puntatore); una sola riga accesa in un menu - quella del puntatore, o quella scelta coi tasti; 0.040: <root=1> nelle voci del menu Avvio (ExAppNode.root, in fondo alla struttura; voce 152); EXWIN_SERVER, il server della scrivania anche per un programma avviato da root; 0.039: le etichette restano nel loro rettangolo - una riga: taglio con "...", piu' righe: a capo sulle parole, EX_NOWRAP (voce 119); ex_pointer_size, il puntatore a 32 o 48 pixel (D14); la vista a icone delle liste, ex_list_set_view a 48 o 16 pixel, ex_list_item_at (voce 145); EXM_DROP_HOVER, le righe trascinate ferme un secondo su una riga di arrivo (D12); 0.038: le righe trascinate accendono la riga di arrivo di una lista che le accetta (ex_list_set_drop_target, voce 127); la selezione col rettangolo nelle liste a scelta multipla (voce 129), dal vuoto sotto le righe e da una colonna scelta con ex_list_set_rubber_column; 0.037: ex_terminal_create, un terminale che avvia un programma con i suoi argomenti (il file manager: Esegui nella shell, voce 146); 0.036: ridimensionare dai bordi (voce 142) - le finestre MDI figlie con EX_RESIZABLE si prendono da ogni lato e angolo con la freccia di cristallo, EXM_SIZE al rilascio; il bordo delle colonne della griglia mostra la freccia sinistra-destra; 0.035: l'albero, classe "tree" (ex_tree_*, albero.c, voce 140): voci con figli senza tetto, cartelle che si aprono, icone, tasti, rotella, spostamento trascinando se il programma lo permette; 0.034: la griglia, classe "grid" (ex_grid_*, griglia.c, voce 141): colonne coi tipi, intestazioni e numeri di riga come un foglio di calcolo, modifica nella cella, controllo del programma prima del cambio, Ctrl+C/X/V a righe e colonne, larghezza delle colonne trascinando; 0.033: ex_spawn_big, l'avviso "si sta caricando" e il registro anche per un programma piccolo con librerie grandi (Exilla, Exbird); 0.032: i puntatori di cristallo - le aree di testo dicono al server dove mostrare la I (WIN_MSG_PUNTATORE_ZONE), ex_window_pointer, ex_pointer_busy (voce 139); 0.031: il Terminale sceglie il testo col mouse e lo copia (Ctrl+Shift+C, Ctrl+Ins), doppio clic una parola; 0.030: gli appunti nel server a finestre, senza tetto, gli stessi di Exilla e Thunderbird (ex_clipboard_take); 0.029: il controllo "menuitem" (icona in un pulsante quadrato, nome accanto, triangolino con EX_SUBMENU; voce 122); 0.028: ex_window_frame, schermo intero e senza telaio (voce 121); 0.027: il foglio accanto al puntatore quando si trascinano righe di una lista, tre fogli per piu' righe (voce 114); 0.026: i temi (extema.c, debug/implementazione_TEMA001), il classico rifinito, ex_tema_colore e ex_tema_nome; 0.025: ex_update_rect (debug/bug_EXIDE001), gli appunti di misura sbagliata rifiutati (debug/bug_SHM001); 0.024: ex_open_file apre le cartelle col programma del tipo "/" (il file manager); 0.023: i programmi per tipo scelti in Impostazioni (ex_types, ex_type_set, ex_type_program, /boot/tipi.cfg); 0.022: tabulazioni nelle aree (ex_textarea_set_tab, ex_textarea_get_column), voci di menu spente (ex_menu_enable) */
+#define EXWIN_VERSIONE "0.047"   /* 0.047: EXM_SCREEN, lo schermo ha cambiato modo con la scrivania accesa (wserver 0.032, voce 184); ex_create non butta piu' i messaggi che arrivano mentre aspetta la finestra (eventi, zone nuove, posizioni); 0.046: ex_textarea_set_line_numbers, i numeri di riga a sinistra delle aree (exide, voce 176); le voci di combo e linguette senza tetto di lunghezza (erano tagliate a 31 caratteri), il testo del combo chiuso e della tendina finisce con "..." dentro il controllo, la tendina mostra al piu' 16 righe e scorre - barra, rotella, PagSu/PagGiu', iniziali scritte - Invio ed Esc la chiudono (voce 175); il Terminale parla xterm - posizioni, colori a 256, cancellazioni, regione di scorrimento, secondo schermo, mouse ?1000/?1002/?1003/?1006, risposte a 6n e c, TERM=xterm-256color al figlio (voce 173: LOCATE, COLOR, CLS di FreeBASIC e ncurses); 0.045: ex_window_attention, la voce della barra delle applicazioni lampeggia finche' la finestra non prende la tastiera (exirc, voce 166; wserver 0.031); 0.044: ex_list_set_text ed ex_list_truncate, una lista aggiornata ogni secondo resta dov'era (Gestione risorse, voce 143); 0.043: il cursore delle caselle di testo largo 2 pixel, staccato dal bordo del fuoco (si vede anche nella casella vuota: l'accesso), lampeggia ogni 500 ms solo nella finestra che ha la tastiera (WIN_MSG_FUOCO, wserver 0.028); 0.042: ex_draw_children, i controlli nel buffer senza ex_update (accesso: niente lampo bianco); 0.041: EX_POINTER_NONE (lo salvaschermo senza puntatore); una sola riga accesa in un menu - quella del puntatore, o quella scelta coi tasti; 0.040: <root=1> nelle voci del menu Avvio (ExAppNode.root, in fondo alla struttura; voce 152); EXWIN_SERVER, il server della scrivania anche per un programma avviato da root; 0.039: le etichette restano nel loro rettangolo - una riga: taglio con "...", piu' righe: a capo sulle parole, EX_NOWRAP (voce 119); ex_pointer_size, il puntatore a 32 o 48 pixel (D14); la vista a icone delle liste, ex_list_set_view a 48 o 16 pixel, ex_list_item_at (voce 145); EXM_DROP_HOVER, le righe trascinate ferme un secondo su una riga di arrivo (D12); 0.038: le righe trascinate accendono la riga di arrivo di una lista che le accetta (ex_list_set_drop_target, voce 127); la selezione col rettangolo nelle liste a scelta multipla (voce 129), dal vuoto sotto le righe e da una colonna scelta con ex_list_set_rubber_column; 0.037: ex_terminal_create, un terminale che avvia un programma con i suoi argomenti (il file manager: Esegui nella shell, voce 146); 0.036: ridimensionare dai bordi (voce 142) - le finestre MDI figlie con EX_RESIZABLE si prendono da ogni lato e angolo con la freccia di cristallo, EXM_SIZE al rilascio; il bordo delle colonne della griglia mostra la freccia sinistra-destra; 0.035: l'albero, classe "tree" (ex_tree_*, albero.c, voce 140): voci con figli senza tetto, cartelle che si aprono, icone, tasti, rotella, spostamento trascinando se il programma lo permette; 0.034: la griglia, classe "grid" (ex_grid_*, griglia.c, voce 141): colonne coi tipi, intestazioni e numeri di riga come un foglio di calcolo, modifica nella cella, controllo del programma prima del cambio, Ctrl+C/X/V a righe e colonne, larghezza delle colonne trascinando; 0.033: ex_spawn_big, l'avviso "si sta caricando" e il registro anche per un programma piccolo con librerie grandi (Exilla, Exbird); 0.032: i puntatori di cristallo - le aree di testo dicono al server dove mostrare la I (WIN_MSG_PUNTATORE_ZONE), ex_window_pointer, ex_pointer_busy (voce 139); 0.031: il Terminale sceglie il testo col mouse e lo copia (Ctrl+Shift+C, Ctrl+Ins), doppio clic una parola; 0.030: gli appunti nel server a finestre, senza tetto, gli stessi di Exilla e Thunderbird (ex_clipboard_take); 0.029: il controllo "menuitem" (icona in un pulsante quadrato, nome accanto, triangolino con EX_SUBMENU; voce 122); 0.028: ex_window_frame, schermo intero e senza telaio (voce 121); 0.027: il foglio accanto al puntatore quando si trascinano righe di una lista, tre fogli per piu' righe (voce 114); 0.026: i temi (extema.c, debug/implementazione_TEMA001), il classico rifinito, ex_tema_colore e ex_tema_nome; 0.025: ex_update_rect (debug/bug_EXIDE001), gli appunti di misura sbagliata rifiutati (debug/bug_SHM001); 0.024: ex_open_file apre le cartelle col programma del tipo "/" (il file manager); 0.023: i programmi per tipo scelti in Impostazioni (ex_types, ex_type_set, ex_type_program, /boot/tipi.cfg); 0.022: tabulazioni nelle aree (ex_textarea_set_tab, ex_textarea_get_column), voci di menu spente (ex_menu_enable) */
 
 const char *ex_version(void) { return EXWIN_VERSIONE; }
 
@@ -12900,6 +12915,36 @@ void ex_screen_size(unsigned int *larghezza, unsigned int *altezza)
     if (video_info(&v) != 0) { v.larghezza = 0; v.altezza = 0; }
     if (larghezza) *larghezza = v.larghezza;
     if (altezza)   *altezza   = v.altezza;
+}
+
+/* (0.047, voce 184) the screen's mode while the desktop runs: wserver 0.032
+ * asks the card's "video" service and lays the windows again. 0, or -errno:
+ * -ENOENT no such service (the mode goes through kernel.cfg and a reboot),
+ * -EINVAL a mode the card has not, -EBUSY a kernel before 0.392, -ENOSYS a
+ * server before 0.032 (no answer). */
+static int schermato_mio(const IpcMessage *m, void *dato)
+{
+    if (m->tipo == WIN_MSG_SCHERMATO && m->sender_pid == *(unsigned int *)dato) return IPC_MIO;
+    return IPC_ALTRUI;
+}
+
+int ex_screen_set_mode(unsigned int larghezza, unsigned int altezza,
+                       unsigned int bit, unsigned int hz)
+{
+    WinRegione   w;
+    WinSchermo   a;
+    IpcMessage   meta;
+    unsigned int chi;
+
+    if (!server_trova()) return -ENOENT;
+    chi = (unsigned int)g_server;
+    memset(&w, 0, sizeof(w));
+    w.larghezza = larghezza; w.altezza = altezza; w.x = bit; w.y = hz;
+    if (ipc_send(chi, WIN_MSG_SCHERMO_MODO, &w, sizeof(w)) < 0) return -errno;
+    /* the card may take seconds (a modeset, the panel's link training) */
+    memset(&a, 0, sizeof(a));
+    if (ipc_scegli(schermato_mio, &chi, &meta, &a, sizeof(a), 20000) < 0) return -ENOSYS;
+    return a.esito;
 }
 
 /* -----------------------------------------------------------------------------

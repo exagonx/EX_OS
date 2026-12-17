@@ -55,6 +55,15 @@ void zona_togli(struct Process *p, uint32_t va, uint32_t pagine);
 void zone_tutte_via(struct Process *p);
 void zone_libera(struct Process *p);
 
+/* mlock's ranges on the space's leader (0.393, voce 181; sched.h). Pages
+ * already page-aligned; aggiungi -ENOMEM without room for the list.
+ * blocchi_dentro: 1 if va may never be swapped (one of the ranges, or
+ * mlockall) - paging_vittima asks it with the leader in hand. */
+int      blocchi_aggiungi(struct Process *capo, uint32_t da, uint32_t a);
+void     blocchi_togli(struct Process *capo, uint32_t da, uint32_t a);
+void     blocchi_via(struct Process *capo);
+int      blocchi_dentro(const struct Process *capo, uint32_t va);
+
 /* fork: the child gets the parent's zones, files included. 0 or -ENOMEM. */
 int  zone_copia(struct Process *figlio, struct Process *padre);
 

@@ -2020,6 +2020,45 @@ void vga_modi_copia(void *dst, uint32_t n)
     for (i = 0; i < n * 8u; i++) d[i] = g_modi[i];
 }
 
+/* =============================================================================
+ * The boot mode (0.393, voce 184 step A): what Stage 2 left, kept before any
+ * driver moves the screen - a driver that stops puts it back on the card and
+ * gives the screen back with video_cambia(fisico 0).
+ * ============================================================================= */
+static uint32_t g_av_fb, g_av_pitch, g_av_w, g_av_h, g_av_bpp;
+
+void vga_avvio_ricorda(void)
+{
+    if (g_fb_w == 0) return;                /* text: all zero */
+    vga_info_fb(&g_av_fb, &g_av_pitch, &g_av_w, &g_av_h, &g_av_bpp);
+}
+
+void vga_info_avvio(uint32_t *addr, uint32_t *pitch, uint32_t *w, uint32_t *h,
+                    uint32_t *bpp)
+{
+    if (addr)  *addr  = g_av_fb;
+    if (pitch) *pitch = g_av_pitch;
+    if (w)     *w     = g_av_w;
+    if (h)     *h     = g_av_h;
+    if (bpp)   *bpp   = g_av_bpp;
+}
+
+/* ! A TEXT BOOT GOES BACK TO MODE 3 BY REGISTERS: the driver turned its own
+ * mode off first, so the VGA registers reach the screen again */
+int vga_rendi_avvio(void)
+{
+    int r;
+
+    if (g_av_fb == 0) {
+        g_fb_del_driver = 0;
+        vga_ripristina_testo();
+        return 0;
+    }
+    r = vga_cambia_fb(g_av_fb, g_av_w, g_av_h, g_av_pitch, g_av_bpp);
+    g_fb_del_driver = 0;                    /* the boot's own mode again */
+    return r;
+}
+
 void vga_info_fb(uint32_t *addr, uint32_t *pitch, uint32_t *w, uint32_t *h,
                  uint32_t *bpp)
 {

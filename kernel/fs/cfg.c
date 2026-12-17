@@ -220,6 +220,12 @@ static void cfg_apply_key(KernelConfig *cfg, const char *section,
                 cfg->fd_max = (uint32_t)cfg_atoi(value);
             return;
         }
+        /* memlock = KB: mlock's limit for users (cfg.h, 0.393) */
+        if (cfg_strcmp(key, "memlock") == 0) {
+            if (value[0] >= '0' && value[0] <= '9')
+                cfg->mem_blocca_kb = (uint32_t)cfg_atoi(value);
+            return;
+        }
         /* ipccoda = N: messages one mailbox may hold (cfg.h) */
         if (cfg_strcmp(key, "ipccoda") == 0) {
             if (value[0] >= '1' && value[0] <= '9')
@@ -409,13 +415,12 @@ static void cfg_parse_buffer(KernelConfig *cfg, char *buf, uint32_t size)
  *
  * Ritorna: puntatore alla configurazione globale, NULL se errore
  * ============================================================================= */
-KernelConfig *cfg_load(void)
+/* The defaults, and the identity: what the kernel runs with until the file
+ * is read, and what stays when it is missing. */
+static int g_config_base = 0;
+
+static void cfg_valori_base(void)
 {
-    int      handle;
-    uint32_t i;
-
-    klog(LOG_INFO, "CFG: lettura /boot/kernel.cfg...");
-
     /* Valori di default */
     {
         uint8_t *p = (uint8_t *)&g_config;
@@ -438,6 +443,17 @@ KernelConfig *cfg_load(void)
      * uscite anticipate qui sotto ritornano senza parsare nulla, e
      * `uname`/`env` devono comunque dire cosa sta girando. */
     cfg_apply_identity(&g_config);
+    g_config_base = 1;
+}
+
+KernelConfig *cfg_load(void)
+{
+    int      handle;
+    uint32_t i;
+
+    klog(LOG_INFO, "CFG: lettura /boot/kernel.cfg...");
+
+    cfg_valori_base();
 
     /* Apri il file */
     handle = vfs_open("/boot/kernel.cfg", 0x0000);
@@ -567,9 +583,15 @@ static void cfg_path_base(KernelConfig *c)
 /* =============================================================================
  * cfg_get — Ritorna la configurazione corrente (deve essere già caricata)
  * ============================================================================= */
+/* ! BEFORE STEP 13b THE DEFAULTS, NOT THE FILE (16 December 2026): the
+ * scheduler asks at step 10 (fd_limite_sistema, proc_tetto), when no file
+ * system is mounted yet - the lazy cfg_load failed there on every boot, and
+ * "kernel.cfg non trovato" was one of the silent boot's problems on every
+ * machine (the .253's dmesg) while step 13b read the file fine a moment
+ * later. Asked early, the defaults; kernel_main's cfg_load reads the file. */
 KernelConfig *cfg_get(void)
 {
-    if (!g_config_loaded) return cfg_load();
+    if (!g_config_loaded && !g_config_base) cfg_valori_base();
     return &g_config;
 }
 

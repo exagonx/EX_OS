@@ -2351,10 +2351,10 @@ index 0000000..e609673
 +
 diff --git a/gdk/exwin/gdkexwin-server.c b/gdk/exwin/gdkexwin-server.c
 new file mode 100644
-index 0000000..38ef49a
+index 0000000..8bfcd40
 --- /dev/null
 +++ b/gdk/exwin/gdkexwin-server.c
-@@ -0,0 +1,1598 @@
+@@ -0,0 +1,1617 @@
 +/* GDK - The GIMP Drawing Kit
 + * gdkexwin-server.c: GDK's windows as windows of ExWin (see
 + * gdkexwin-server.h). The same protocol as Qt's "exwin" platform plugin
@@ -2393,6 +2393,9 @@ index 0000000..38ef49a
 +#include <poll.h>
 +#include <libc.h>
 +#include <exos/win_proto.h>
++#ifndef WIN_EV_SCHERMO
++#define WIN_EV_SCHERMO 14   /* wserver 0.032: an older sysroot's win_proto.h */
++#endif
 +G_STATIC_ASSERT (GDK_EXWIN_LATO_SINISTRA == WIN_LATO_SINISTRA && GDK_EXWIN_LATO_DESTRA == WIN_LATO_DESTRA &&
 +                 GDK_EXWIN_LATO_ALTO == WIN_LATO_ALTO && GDK_EXWIN_LATO_BASSO == WIN_LATO_BASSO);
 +#include <exos/kbd_proto.h>
@@ -2433,6 +2436,7 @@ index 0000000..38ef49a
 +
 +  guint32 next_serial;
 +  guint server;               /* the pid of wserver */
++  gint schermo_w, schermo_h;  /* the screen's size WIN_EV_SCHERMO last said */
 +  GSource *sorgente;
 +  GHashTable *per_id;         /* GDK's id -> Finestra */
 +  GHashTable *per_sid;        /* the server's id -> Finestra */
@@ -2889,6 +2893,21 @@ index 0000000..38ef49a
 +        fuoco (server, f->id);
 +      else if (server->fuoco == f->id)
 +        fuoco (server, 0);
++      break;
++    case WIN_EV_SCHERMO:
++      /* (voce 184) the screen changed mode: to every top-level window, so
++       * only the first one with a new size tells GDK; GDK's maximized
++       * windows ask the server's work area again */
++      if (e->x && e->y && ((gint) e->x != server->schermo_w || (gint) e->y != server->schermo_h))
++        {
++          server->schermo_w = (gint) e->x;
++          server->schermo_h = (gint) e->y;
++          base (server, &m, EXWIN_EVENT_SCREEN_SIZE_CHANGED, e->tempo);
++          m.screen_resize_notify.width = e->x;
++          m.screen_resize_notify.height = e->y;
++          m.screen_resize_notify.scale = 1;
++          consegna (&m);
++        }
 +      break;
 +    case WIN_EV_DISEGNA:
 +      if (f->ultima)
@@ -5195,10 +5214,10 @@ index 0000000..1fbc5e9
 +G_END_DECLS
 diff --git a/gdk/exwin/gdksurface-exwin.c b/gdk/exwin/gdksurface-exwin.c
 new file mode 100644
-index 0000000..658edca
+index 0000000..7a78e96
 --- /dev/null
 +++ b/gdk/exwin/gdksurface-exwin.c
-@@ -0,0 +1,1744 @@
+@@ -0,0 +1,1775 @@
 +/* GDK - The GIMP Drawing Kit
 + * Copyright (C) 1995-2007 Peter Mattis, Spencer Kimball,
 + * Josh MacDonald, Ryan Lortie
@@ -5486,6 +5505,17 @@ index 0000000..658edca
 +  G_OBJECT_CLASS (gdk_exwin_surface_parent_class)->finalize (object);
 +}
 +
++/* the thaw at the next frame (voce 182): see _gdk_exwin_roundtrip_notify */
++static void
++disgela_dopo (gpointer data)
++{
++  GdkSurface *surface = data;
++
++  if (!GDK_SURFACE_DESTROYED (surface))
++    gdk_surface_thaw_updates (surface);
++  g_object_unref (surface);
++}
++
 +void
 +_gdk_exwin_roundtrip_notify (GdkSurface  *surface,
 +                                guint32      tag,
@@ -5496,8 +5526,28 @@ index 0000000..658edca
 +
 +  /* ! EVERY REPLY IS LOCAL ON EX-OS: the pixels are in the server's zone
 +   * already (gdkexwin-server.c answers from the main loop). Broadway's
-+   * "no web client, once a second" would have made every animation crawl */
-+  gdk_surface_thaw_updates (surface);
++   * "no web client, once a second" would have made every animation crawl.
++   * ! BUT NOT AT ONCE EITHER (voce 182): thawed right after each paint, the
++   * frame clock ran tens of thousands of cycles a second for the entry's
++   * blinking cursor alone - the processor full with an idle window
++   * (ciaogtk4's GTK-FRAME). A compositor answers at the next vblank: so do
++   * we, at the next 1/60 s after the last thaw. */
++  {
++    gint64 ora = g_get_monotonic_time ();
++    gint64 prossimo = impl->ultimo_disgelo + G_USEC_PER_SEC / 60;
++
++    if (impl->ultimo_disgelo && ora < prossimo)
++      {
++        impl->ultimo_disgelo = prossimo;
++        g_timeout_add_once ((guint) ((prossimo - ora + 999) / 1000),
++                            disgela_dopo, g_object_ref (surface));
++      }
++    else
++      {
++        impl->ultimo_disgelo = ora;
++        gdk_surface_thaw_updates (surface);
++      }
++  }
 +
 +  gdk_frame_clock_submitted (clock,
 +                             impl->pending_frame_counter,
@@ -6945,10 +6995,10 @@ index 0000000..658edca
 +}
 diff --git a/gdk/exwin/gdksurface-exwin.h b/gdk/exwin/gdksurface-exwin.h
 new file mode 100644
-index 0000000..970ee5b
+index 0000000..f00f2ad
 --- /dev/null
 +++ b/gdk/exwin/gdksurface-exwin.h
-@@ -0,0 +1,93 @@
+@@ -0,0 +1,94 @@
 +/* GDK - The GIMP Drawing Kit
 + * Copyright (C) 1995-1997 Peter Mattis, Spencer Kimball and Josh MacDonald
 + *
@@ -7010,6 +7060,7 @@ index 0000000..970ee5b
 +  int pre_maximize_height;
 +
 +  gint64 pending_frame_counter;
++  gint64 ultimo_disgelo;       /* the last thaw, us (voce 182): the next at +1/60 s */
 +
 +  gboolean dirty;
 +  gboolean last_synced;

@@ -541,7 +541,7 @@ A ogni `netupdate -check` si guardano le schede sul bus PCI:
           `<driver> -install` lo accende al prossimo avvio. Accanto a una
           scheda che va gia' non si mette (oggi una scheda per volta): dice
           come passare all'altra
-  video   solo le istruzioni (cambiare modo vuole un riavvio): il driver
+  video   solo le istruzioni (accendere il driver vuole un riavvio): il driver
           dedicato si scarica e si dice come accenderlo, per esempio
           bga.drv -install 1280x800 su QEMU e VirtualBox
 Ogni cosa si dice una volta sola (/boot/netupdate.schede).
@@ -1022,7 +1022,9 @@ Sulle schede con l'uscita VGA (la GeForce 210 / N210, GT218):
                         console resta dov'era (torna col riavvio)
   nv50.drv -modo 1024x768[@Hz]   il modo, e la console ci passa
   nv50.drv -install 1024x768     modo e motore 2D a ogni avvio
-Il modo va sul DAC che il BIOS ha acceso. Sulla N210 a 1024x768 il
+Il modo va sul DAC che il BIOS ha acceso. Con -2dservizio acceso (0.016,
+kernel 0.392) il modo si cambia dalla scrivania, Impostazioni > Video,
+senza riavviare; Applica riscrive la riga di /boot/avvio.sh. Sulla N210 a 1024x768 il
 processore scrive lo schermo a 2,9 GB/s e il motore lo riempie a 1,1.
 
 [bga.drv bga bochs virtualbox vga qemu risoluzione 80ee:beef]
@@ -1031,13 +1033,37 @@ lo schermo di QEMU e di VirtualBox (VirtualBox VGA) a qualunque misura
   bga.drv -stato        la scheda, il massimo, il modo di adesso
   bga.drv -modi         i modi possibili (qualunque LxA fino al massimo)
   bga.drv -modo 1280x800   il modo adesso, la console ci passa
-  bga.drv -install 1280x800   lo stesso a ogni avvio (/boot/avvio.sh)
+  bga.drv -install 1280x800   lo stesso a ogni avvio (/boot/avvio.sh),
+                        con -servizio
+  bga.drv -servizio &   i modi per la scrivania (kernel 0.392)
+  bga.drv -ferma        rimette il modo d'avvio e ferma il servizio,
+                        anche con la scrivania accesa (kernel 0.393)
   bga.drv -remove       toglie il blocco
 
 La larghezza va in multipli di 8 (per 1366x768 si usa 1368x768). Con la
-scrivania accesa il modo non cambia: chiudila, o -install e riavvia.
+scrivania accesa il modo si cambia da Impostazioni > Video, se gira
+-servizio: Prova (15 s per tenerlo) o Applica, senza riavviare.
 Non ha motore 2D: l'accelerazione di VirtualBox e' VMSVGA (vmsvga.drv).
 Su un'altra scheda -avvio esce zitto e resta il modo di svga.drv.
+
+[svga.drv svga vesa vbe risoluzione x86emu]
+la risoluzione delle schede senza un driver loro, col BIOS della scheda (VESA)
+
+  svga.drv              come e' configurata
+  svga.drv 1024x768     il modo a ogni avvio (lo mette Stage 2, serve un riavvio)
+  svga.drv -lista       i modi che la scheda offre (letti all'avvio)
+  svga.drv -servizio &  i modi senza riavvio: il BIOS della scheda gira
+                        dentro un emulatore (x86emu di X.Org, kernel 0.393)
+  svga.drv -modo 1024x768   il modo adesso (col servizio, senza scrivania)
+  svga.drv -ferma       rimette il modo d'avvio e ferma il servizio
+  svga.drv -install     il servizio a ogni avvio (se non c'e' un driver
+                        della scheda); hwconfig lo scrive da solo
+  svga.drv -remove      lo toglie da /boot/avvio.sh
+
+Con -servizio acceso, Impostazioni > Video cambia il modo subito (Prova,
+Applica) come con un driver della scheda. Non parte dove c'e' gia' un
+driver della scheda (bga, nv50...): i suoi modi sono migliori. Un BIOS che
+non torna entro 5 s viene fermato e resta il modo di prima.
 
 [vmsvga.drv vmsvga vmware svga ii virtualbox qemu -vga vmware 15ad:0405]
 la VMSVGA di VirtualBox e la SVGA II di VMware (QEMU: -vga vmware),
@@ -2429,10 +2455,18 @@ prova se un host risponde
   ping esempio.it -n 4             quante volte
   ping host -w 500 -l 64           attesa in ms, byte per pacchetto
 
-[host]
+[host hosts]
 il nome di un host in indirizzo, e viceversa
 
   host esempio.it
+
+/boot/hosts, i nomi di casa senza DNS (come /etc/hosts di Linux):
+
+  192.168.0.30   nas nas.casa      # indirizzo, poi i nomi
+  192.168.0.253  banco
+
+letto prima del DNS da tutti: host, ping, netupdate, Exilla, i programmi
+portati; le maiuscole non contano; righe IPv6 saltate. Lo scrive root.
 
 [telnet]
 apre una sessione su un host: server Unix, BBS, MUD
@@ -2911,7 +2945,7 @@ macchina e' 127.0.0.1, non localhost. Impostazioni in
 /exos/php/etc/php.ini, temporanei in /exos/php/tmp (EX-OS non ha /tmp).
 Mancano le estensioni su libxml2, sqlite, curl, gd, intl. Manuale 4.12.
 
-[limiti procmax fdmax tcpmax netrx nettx]
+[limiti procmax fdmax tcpmax netrx nettx memlock mlock]
 quanti processi, file e connessioni: i tetti
 
 Nessun numero fisso nel sistema: i tetti vengono dalla memoria, e si
@@ -2928,6 +2962,9 @@ abbassano (non si alzano oltre l'hardware) in /boot/kernel.cfg [kernel]:
   inotify_eventi = N  eventi in coda per descrittore inotify (di serie
                   16384, poi un IN_Q_OVERFLOW; dal kernel 0.373)
   netrx = N       descrittori di ricezione, tutte le schede (uno per MB)
+  memlock = N     KB che un utente (non root) puo' tenere fuori dallo swap
+                  con mlock/mlockall (di serie 8192, come Linux; 0 = niente;
+                  root e i driver senza limite; dal kernel 0.393)
   nettx = N       descrittori di invio della scheda (un quarto di netrx)
 
 Spiegati in /boot/kernel.txt. `ipcfg -tcp` mostra le connessioni, `ps`

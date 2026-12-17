@@ -14,7 +14,13 @@
 #   perso*  the first question is not answered (a lost datagram);
 #   lento*  every answer comes after 2.5 s (more than the first wait);
 #   nx*     NXDOMAIN at once (a name that does not exist: no retries);
+#   alias*  a CNAME to fine.<name> and no address: the alias asked next
+#           (voce 180 L 4.2), fine.* is 10.9.8.6;
+#   tronca* TC=1 and no answer over UDP: the whole answer over TCP, 10.9.8.5;
+#   estraneo* an A of another name only: no address for the name asked;
 #   anything else: 10.9.8.7 at once.
+# getaddrinfo (the libc of this tree) through tools/prove/risolvi, lib/dns.c
+# through the CD's `host`.
 # EX-OS asks it with tools/prove/risolvi (getaddrinfo, as Firefox) after
 # `ipcfg -d 10.0.0.2`. perso and lento must resolve, nx must say "nome
 # sconosciuto" quickly, and the DNS must see a second question only for
@@ -38,7 +44,15 @@ fi
 [ -x "$GCC" ] || { echo "manca $GCC" >&2; exit 1; }
 D=/tmp/exos-prove/dns-$BIT
 rm -rf "$D"; mkdir -p "$D/disco" /tmp/exos
-"$GCC" -O2 tools/prove/risolvi.c -o "$D/disco/risolvi" -lpthread || exit 1
+# the libc of this tree, not the toolchain's
+if [ $BIT = 64 ]; then
+    CF="-m64 -ffreestanding -fno-builtin -fno-stack-protector -fno-pic -fno-pie -O2 -std=c11 -ffunction-sections -fdata-sections -DEXOS_LIBC_PORTATI"
+else
+    CF="-m32 -march=pentium-mmx -mtune=pentium-mmx -ffreestanding -fno-builtin -fno-stack-protector -fno-pic -fno-pie -fno-asynchronous-unwind-tables -O2 -std=c11 -ffunction-sections -fdata-sections -DEXOS_LIBC_PORTATI"
+fi
+mkdir -p "$D/lib"
+gcc $CF -w -Ilib/include -iquote lib -c lib/libc.c -o "$D/lib/libc.o" && ar rcs "$D/lib/libc.a" "$D/lib/libc.o" || exit 1
+"$GCC" -O2 -static -L"$D/lib" tools/prove/risolvi.c -o "$D/disco/risolvi" -lpthread || exit 1
 IMG=$D/hd.img
 /sbin/mke2fs -q -t ext2 -L dns -d "$D/disco" "$D/part.img" 16M || exit 1
 qemu-img create -f raw "$IMG" 18M > /dev/null
@@ -56,12 +70,41 @@ def nome(q):
     while q[p]:
         parti.append(q[p + 1:p + 1 + q[p]].decode("latin-1")); p += q[p] + 1
     return ".".join(parti), p + 5
-def risposta(q, fine, nx):
+def filo(n):
+    return b"".join(bytes([len(x)]) + x.encode() for x in n.split(".")) + b"\0"
+def risposta(q, fine, nx, n=""):
     r = bytearray(q[:fine])
     r[2] = 0x81; r[3] = 0x83 if nx else 0x80
     r[6:8] = b"\0\0" if nx else b"\0\1"; r[8:12] = b"\0\0\0\0"
-    if not nx: r += b"\xc0\x0c\0\1\0\1\0\0\0\x3c\0\4" + bytes([10, 9, 8, 7])
+    if nx: return bytes(r)
+    if n.startswith("alias"):                       # a CNAME, no address
+        t = filo("fine." + n)
+        r += b"\xc0\x0c\0\5\0\1\0\0\0\x3c" + len(t).to_bytes(2, "big") + t
+    elif n.startswith("estraneo"):                  # somebody else's A
+        r += filo("altro.nome.lan") + b"\0\1\0\1\0\0\0\x3c\0\4" + bytes([10, 9, 8, 4])
+    elif n.startswith("tronca"):                    # TC over UDP, the A over TCP
+        r[2] |= 0x02; r[6:8] = b"\0\0"
+    else:
+        ip = [10, 9, 8, 6] if n.startswith("fine.") else [10, 9, 8, 7]
+        r += b"\xc0\x0c\0\1\0\1\0\0\0\x3c\0\4" + bytes(ip)
     return bytes(r)
+def tcp():
+    t = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    t.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    t.bind(("127.0.0.1", 53)); t.listen(5)
+    while True:
+        c, _ = t.accept()
+        try:
+            l = int.from_bytes(c.recv(2), "big"); q = b""
+            while len(q) < l: q += c.recv(l - len(q))
+            n, fine = nome(q)
+            log.write("TCP %s\n" % n)
+            r = bytearray(q[:fine]); r[2] = 0x81; r[3] = 0x80; r[6:8] = b"\0\1"; r[8:12] = b"\0" * 4
+            r += b"\xc0\x0c\0\1\0\1\0\0\0\x3c\0\4" + bytes([10, 9, 8, 5])
+            c.sendall(len(r).to_bytes(2, "big") + r)
+        finally:
+            c.close()
+threading.Thread(target=tcp, daemon=True).start()
 def manda_dopo(r, da, t):
     time.sleep(t); s.sendto(r, da)
 while True:
@@ -70,7 +113,7 @@ while True:
     visti[n] = visti.get(n, 0) + 1
     log.write("DNS %s %d %d\n" % (n, visti[n], (q[0] << 8) | q[1]))
     if n.startswith("perso") and visti[n] == 1: continue
-    r = risposta(q, fine, n.startswith("nx"))
+    r = risposta(q, fine, n.startswith("nx"), n)
     if n.startswith("lento"): threading.Thread(target=manda_dopo, args=(r, da, 2.5)).start()
     else: s.sendto(r, da)
 PY
@@ -85,7 +128,8 @@ export EXOS_QEMU_EXTRA="$KVM $CPU -drive file=$IMG,format=raw,if=ide -netdev use
 rm -f /tmp/exos/serialdns$BIT.txt
 timeout 900 python3 tools/qemu_drive.py "netdetect -c@12" "dhcp@8" "ipcfg -d 10.0.0.2@3" \
     "mount hd0p1 /disk@5" \
-    "/disk/risolvi 1 perso1.prova.lan lento1.prova.lan nx1.prova.lan altro1.prova.lan perso2.prova.lan@60" \
+    "/disk/risolvi 1 perso1.prova.lan lento1.prova.lan nx1.prova.lan altro1.prova.lan perso2.prova.lan alias1.prova.lan tronca1.prova.lan estraneo1.prova.lan@60" \
+    "host alias2.prova.lan@6" "host tronca2.prova.lan@8" "host estraneo2.prova.lan@6" \
     "echo FINE-DNS@2" > "$D/qemu.log" 2>&1
 kill %1 2>/dev/null
 EOF
@@ -118,6 +162,15 @@ guarda("perso2.prova.lan", "OK 10.9.8.7", 4000)
 guarda("lento1.prova.lan", "OK 10.9.8.7", 4000)
 guarda("nx1.prova.lan", "NO -2", 1000)
 guarda("altro1.prova.lan", "OK 10.9.8.7", 1000)
+guarda("alias1.prova.lan", "OK 10.9.8.6", 2000)
+guarda("tronca1.prova.lan", "OK 10.9.8.5", 3000)
+guarda("estraneo1.prova.lan", "NO", 2000)
+for n, atteso in (("alias2", "ha indirizzo 10.9.8.6"), ("tronca2", "ha indirizzo 10.9.8.5"),
+                  ("estraneo2", "non esiste")):
+    if ("%s.prova.lan %s" % (n, atteso)) in s or (atteso == "non esiste" and ("'%s.prova.lan' non esiste" % n) in s):
+        ok("host %s.prova.lan: %s (lib/dns.c)" % (n, atteso))
+    else:
+        no("host %s.prova.lan: non dice '%s'" % (n, atteso))
 dom = {}
 ids = {}
 for l in d:
@@ -125,6 +178,8 @@ for l in d:
     if len(p) == 4 and p[0] == "DNS":
         dom[p[1]] = max(dom.get(p[1], 0), int(p[2])); ids.setdefault(p[1], set()).add(p[3])
 ok("il DNS ha visto la domanda ripetuta di perso1") if dom.get("perso1.prova.lan", 0) >= 2 else no("perso1: domande %r" % dom.get("perso1.prova.lan"))
+ok("tronca1 e tronca2 chiesti anche via TCP") if sum(1 for l in d if l.startswith("TCP tronca")) >= 2 else no("nessuna domanda TCP per tronca*")
+ok("il CNAME di alias1 seguito con una domanda per fine.alias1") if dom.get("fine.alias1.prova.lan", 0) >= 1 else no("fine.alias1 mai chiesto")
 ok("nx1 chiesto una volta sola in fila") if dom.get("nx1.prova.lan", 0) <= 2 else no("nx1 chiesto %r volte" % dom.get("nx1.prova.lan"))
 tutti = [i for v in ids.values() for i in v]
 ok("identificativi diversi: %d su %d" % (len(set(tutti)), len(tutti))) if len(set(tutti)) >= len(tutti) - 1 \

@@ -11,7 +11,8 @@
  * 100,100, see WinCrea): File ~ (115,112), the line edit (220,158), the
  * button (180,220), "Esci" in the open menu ~ (130,138). Every step it
  * sees is written on stdout as QT-<what>, which is the serial line in the
- * test. QT-ANIMA: a QPropertyAnimation on a dynamic property, 0 to 1 in
+ * test. QT-SCHERMO wxh: the screen changed mode under the window (voce
+ * 184). QT-ANIMA: a QPropertyAnimation on a dynamic property, 0 to 1 in
  * 300 ms, read after a second (VLC fades its cone in like this): 1 when Qt's
  * animation timer runs. QT-PNG: a 16x8 picture written as PNG in memory and
  * read back (libpng of the sysroot; VLC's cone is a PNG), with the formats
@@ -36,6 +37,7 @@
 #include <QMenuBar>
 #include <QPropertyAnimation>
 #include <QPushButton>
+#include <QScreen>
 #include <QSocketNotifier>
 #include <QTimer>
 #include <cstdio>
@@ -68,6 +70,10 @@ int main(int argc, char **argv)
     bottone->setGeometry(20, 80, 120, 32);
     QObject::connect(bottone, &QPushButton::clicked, [] { di("CLIC"); });
     w.setCentralWidget(centro);
+    /* (voce 184) the screen changed mode: QT-SCHERMO wxh */
+    QObject::connect(QGuiApplication::primaryScreen(), &QScreen::geometryChanged, [](const QRect &g) {
+        di("SCHERMO", QStringLiteral("%1x%2").arg(g.width()).arg(g.height()));
+    });
 
     {
         QImage a(16, 8, QImage::Format_RGB32);

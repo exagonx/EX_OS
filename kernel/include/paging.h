@@ -346,6 +346,10 @@ int      paging_utente_pronta(struct Process *p, vaddr_t va, uint32_t len);
  * (PG_PIGRA): rende 1 se adesso c'e', 0 se non era una pigra o la memoria e'
  * finita. */
 int      paging_pigra_tocca(struct Process *p, vaddr_t virt);
+/* the page at virt made present as a fault would (0.393, mlock): 1, or 0
+ * when nothing is there - see paging.c */
+int      paging_porta_dentro(struct Process *p, vaddr_t virt);
+int      paging_porta_dentro_tutto(struct Process *p);   /* 0 or -ENOMEM */
 
 /* A page for a program, making room if need be (disk cache, file cache,
  * swap): the one the page fault uses. 0 = the RAM is gone. */

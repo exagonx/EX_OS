@@ -148,6 +148,11 @@ int     strcmp(const char *a, const char *b);
 /* Confronto che ignora maiuscole e minuscole. Non e' del C standard —
  * <strings.h>, POSIX — ma lo chiama tutto il codice di terzi. */
 int     strcasecmp(const char *a, const char *b);
+/* the first bit set, from 1; 0 for 0 (POSIX <strings.h>, glibc's ffsl and
+ * ffsll; D58: alsa-lib's masks) */
+int ffs(int i);
+int ffsl(long i);
+int ffsll(long long i);
 /* Nella locale "C" l'ordine di collazione e' quello dei byte: strcoll e'
  * strcmp. C'e' perche' chi ordina nomi per l'utente scrive strcoll. */
 int     strcoll(const char *a, const char *b);
@@ -171,6 +176,7 @@ int     memcmp(const void *a, const void *b, size_t n);
 
 char   *strncat(char *dst, const char *src, size_t n);
 char   *strstr(const char *fieno, const char *ago);
+char   *strcasestr(const char *fieno, const char *ago);   /* GNU, ASCII case */
 char   *strpbrk(const char *s, const char *accetta);
 
 /* =============================================================================
@@ -1323,7 +1329,9 @@ int console_info(ConsoleInfo *ci);
 int console_switch(unsigned int n);
 
 /* Chi tiene la console della GRAFICA. `azione`: 0 chiedi (rende il numero
- * della console, -1 se nessuna), 1 prendi (quella del chiamante), 2 lascia.
+ * della console, -1 se nessuna), 1 prendi (quella del chiamante), 2 lascia;
+ * kernel 0.392 (voce 184): 3 pausa per un cambio di modo, 4 riprendi, 5 il
+ * pid di chi la tiene (un kernel piu' vecchio: il numero della console).
  *
  * ! LO STATO STA NEL KERNEL, non nel server grafico: quando il server muore —
  * anche ucciso — qualcuno deve poter dire «li' non c'e' piu' niente», e un
@@ -1937,6 +1945,17 @@ int truncate64(const char *path, off64_t size);
 #define F_SETFD     2
 #define F_GETFL     3
 #define F_SETFL     4
+/* Signal-driven I/O, Linux's numbers (D58, 17 December 2026: alsa-lib's hw
+ * plugin names them). EX-OS sends no SIGIO yet (domande D67): F_SETFL keeps
+ * only O_APPEND and O_NONBLOCK, so O_ASYNC does not come back from F_GETFL,
+ * and the kernel answers EINVAL to F_SETOWN and the others - a program sees
+ * that it has no SIGIO, nobody waits for one. */
+#define O_ASYNC     0x2000
+#define FASYNC      O_ASYNC
+#define F_SETOWN    8
+#define F_GETOWN    9
+#define F_SETSIG    10
+#define F_GETSIG    11
 
 /* FD_CLOEXEC (kernel 0.349): exec closes the descriptor, as on every Unix.
  * Up to 0.348 F_GETFD answered 0 and fork + exec kept every descriptor.
@@ -1949,6 +1968,13 @@ int dup(int fd);
 int dup2(int vecchio, int nuovo);
 int dup3(int vecchio, int nuovo, int flag);    /* flag: O_CLOEXEC (0.349) */
 int fcntl(int fd, int cmd, ...) EXOS_LFS(fcntl);
+/* lockf: Linux's numbers */
+#define F_ULOCK 0
+#define F_LOCK  1
+#define F_TLOCK 2
+#define F_TEST  3
+int lockf(int fd, int cmd, off_t lung) EXOS_LFS(lockf);
+int lockf64(int fd, int cmd, long long lung);
 
 /* =============================================================================
  * Posizionamento e informazioni sui file
@@ -2398,6 +2424,7 @@ int     listdir(const char *path, DirEntry *buf, int max);
 #define EBADMSG          74
 #define ENOLINK          67
 #define EPROTO           71
+#define EBADFD           77      /* a descriptor in a bad state: ALSA's (D58) */
 
 /* =============================================================================
  * PROCESSI — spawn con ambiente e redirezioni
@@ -2639,6 +2666,9 @@ int            scandir(const char *path, struct dirent ***lista,
                        int (*filtro)(const struct dirent *),
                        int (*confronta)(const struct dirent **, const struct dirent **));
 int            alphasort(const struct dirent **a, const struct dirent **b);
+/* GNU: digit runs by value, "a2" before "a10" (D58) */
+int            versionsort(const struct dirent **a, const struct dirent **b);
+int            strverscmp(const char *s1, const char *s2);
 
 /* =============================================================================
  * File temporanei, interrogazioni, rinomina
@@ -2866,6 +2896,11 @@ typedef struct {
             int          si_overrun;
             union sigval si_sigval;
         } _timer;
+        struct {                        /* SIGPOLL/SIGIO: Linux's _sigpoll (D58; no
+                                         * SIGIO is sent yet, domande D67) */
+            long         si_band;
+            int          si_fd;
+        } _sigpoll;
         struct {                        /* seccomp's SIGSYS (D42): Linux's _sigsys */
             void        *_call_addr;
             int          _syscall;
@@ -2886,6 +2921,8 @@ typedef struct {
 #define si_call_addr _campi._sigsys._call_addr
 #define si_syscall   _campi._sigsys._syscall
 #define si_arch      _campi._sigsys._arch
+#define si_band      _campi._sigpoll.si_band
+#define si_fd        _campi._sigpoll.si_fd
 #define SYS_SECCOMP  1                  /* si_code of seccomp's SIGSYS */
 #define SYS_USER_DISPATCH 2
 
@@ -3201,6 +3238,7 @@ int     getdtablesize(void);
 #define MAP_FIXED       0x10
 #define MAP_ANONYMOUS   0x20
 #define MAP_ANON        MAP_ANONYMOUS
+#define MAP_FILE        0       /* the old BSD name for "not anonymous": 0, as Linux */
 /* Accettato e tolto: EX-OS non impegna la memoria prima del primo accesso
  * comunque (le pagine arrivano su fault). */
 #define MAP_NORESERVE   0x4000
@@ -3908,6 +3946,14 @@ static __inline__ int mmio_map_condivisa(MmioZona *m)
 #define BLKR3_SCRIVI              2
 #define BLKR3_SVUOTA              3
 #define BLKR3_SETTORI_RICHIESTA   8   /* il buffer non sia piu' piccolo di 8*512 */
+/* (kernel 0.393) r.dati = NULL, r.dati_max = BLKR3_AREA | bytes: no buffer of
+ * the driver's own, the kernel makes an AREA per device (a shared zone) and
+ * at every answer of blk_attendi puts its address in r.dati and its size in
+ * r.dati_max (with the bit): requests as big as the area, the sectors read
+ * and written in place, one copy instead of two. Keep r.dati between calls:
+ * a device ejected and offered again takes the same area back. An older
+ * kernel answers -EFAULT. */
+#define BLKR3_AREA                0x80000000u
 
 typedef struct {
     char         nome[12];        /* "usb0": il nome con cui si montera' */
@@ -4059,6 +4105,17 @@ typedef struct {
     unsigned int bit;           /* 16, 24 or 32 */
 } VideoCambio;
 int     video_cambia(const VideoCambio *v);
+/* (kernel 0.393, voce 184 step A) fisico == 0: the driver put the card back
+ * in the boot mode and gives the screen back (the console returns to the
+ * boot framebuffer, or to text). video_avvio: that boot mode (fisico 0 =
+ * text); -1 ENOSYS on an older kernel. */
+int     video_avvio(VideoInfo *v);
+/* bios_bassa (kernel 0.393, voce 184 step D): the first 0x600 bytes of memory
+ * as Stage 2 left them - the real-mode interrupt vectors and the BIOS data
+ * area - into buf, for a BIOS emulator (svga.drv). Root and a .drv only. 0,
+ * or -1 with errno (ENOSYS: an older kernel). */
+#define BIOS_BASSA_BYTE 0x600u
+int     bios_bassa(void *buf);
 
 /* avvio_blocco — `<driver> -install` / `-remove`: the driver's block in
  * /boot/avvio.sh, headed `# -install <name>` and ending at the first blank
@@ -4635,6 +4692,7 @@ typedef unsigned int    in_addr_t;
 #define SOL_NETLINK     270
 #define PF_UNSPEC       AF_UNSPEC
 #define PF_UNIX         AF_UNIX
+#define PF_LOCAL        AF_UNIX
 #define PF_INET         AF_INET
 #define PF_INET6        AF_INET6
 #define PF_IPX          AF_IPX
@@ -4777,7 +4835,18 @@ struct sockaddr_in {
     unsigned char  sin_zero[8];
 };
 
-struct in6_addr { unsigned char s6_addr[16]; };
+/* glibc's shape: bytes, 16-bit and 32-bit words (libcups, D58, reads
+ * s6_addr32), so 4-byte aligned as there; only ported code uses it */
+struct in6_addr {
+    union {
+        unsigned char  __u6_addr8[16];
+        unsigned short __u6_addr16[8];
+        unsigned int   __u6_addr32[4];
+    } __in6_u;
+};
+#define s6_addr   __in6_u.__u6_addr8
+#define s6_addr16 __in6_u.__u6_addr16
+#define s6_addr32 __in6_u.__u6_addr32
 
 /* The address tests of RFC 3493 (MariaDB's vio normalizes ::ffff:a.b.c.d to
  * a.b.c.d). Byte by byte: they hold for any alignment and byte order. */
@@ -4803,8 +4872,8 @@ struct in6_addr { unsigned char s6_addr[16]; };
 #define IN6_IS_ADDR_MC_SITELOCAL(a) EXOS_IN6_MC_AMBITO(a, 0x5)
 #define IN6_IS_ADDR_MC_ORGLOCAL(a)  EXOS_IN6_MC_AMBITO(a, 0x8)
 #define IN6_IS_ADDR_MC_GLOBAL(a)    EXOS_IN6_MC_AMBITO(a, 0xe)
-#define IN6ADDR_ANY_INIT      { { 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0 } }
-#define IN6ADDR_LOOPBACK_INIT { { 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1 } }
+#define IN6ADDR_ANY_INIT      { { { 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0 } } }
+#define IN6ADDR_LOOPBACK_INIT { { { 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1 } } }
 extern const struct in6_addr in6addr_any;       /* ::  (lib/libc_glib.c, libc.a only) */
 extern const struct in6_addr in6addr_loopback;  /* ::1 */
 
@@ -4973,14 +5042,25 @@ const char     *gai_strerror(int e);
 int             getnameinfo(const struct sockaddr *a, socklen_t len, char *host,
                             socklen_t hlen, char *serv, socklen_t slen, int flag);
 struct hostent *gethostbyname(const char *nome);   /* statica, non rientrante */
+/* /boot/hosts (D63), Linux's hosts format, read before the DNS by
+ * getaddrinfo, gethostbyname and dns.c: 1 found (ip; the line's first name
+ * in canon when not NULL), 0 not there */
+#define HOSTS_FILE      "/boot/hosts"
+int             hosts_cerca(const char *nome, unsigned char ip[4], char *canon, size_t ncanon);
 
 int             gethostname(char *nome, size_t n);
 
-/* mlock/munlock: EX-OS non manda su disco le pagine di chi le chiede (la swap
- * esiste, ma non c'e' modo di escluderne un intervallo): rendono 0 e non
- * bloccano niente. Le chiede NSS per la memoria delle chiavi. Solo in libc.a. */
+/* mlock/munlock/mlockall/munlockall: the pages stay in RAM, never in the
+ * swap (kernel 0.393, SYS_BLOCCA), as Linux: ENOMEM for a page not mapped or
+ * past RLIMIT_MEMLOCK (memlock in kernel.cfg, 8 MB; root has none), EPERM
+ * with a limit of 0. An older kernel: ENOSYS. NSS locks its keys with them. */
+#define MCL_CURRENT     1
+#define MCL_FUTURE      2
+#define MCL_ONFAULT     4
 int             mlock(const void *addr, size_t lung);
 int             munlock(const void *addr, size_t lung);
+int             mlockall(int flag);
+int             munlockall(void);
 
 #ifdef __cplusplus
 }   /* extern "C" — aperto molto piu' sopra, vedi il commento li' */

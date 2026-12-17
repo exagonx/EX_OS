@@ -23,6 +23,8 @@
  *   GTK-ICONA name file nodo/NO   the icon theme (voce 171): a -symbolic SVG
  *                      (GTK 4 draws SVG itself) and a PNG of Adwaita, at 16
  *                      px - the file the theme gave and whether it draws
+ *   GTK-SCHERMO wxh    the screen changed mode (voce 184, WIN_EV_SCHERMO):
+ *                      the monitor's geometry
  * ============================================================================= */
 #include <gtk/gtk.h>
 #include <stdio.h>
@@ -63,6 +65,64 @@ icona (GtkWidget *w, const char *nome)
 }
 
 /* the first frame after the window is mapped */
+/* (voce 182) CIAOGTK_FRAME=1: the frames GTK paints, every 5 s
+ * (GTK-FRAME n) - a window that does nothing should paint none */
+static guint frame_n, fase_n[3];
+
+static void
+frame_dipinto (GdkFrameClock *clock, gpointer data)
+{
+  frame_n++;
+}
+
+static guint timeout_n;
+
+static gboolean
+timeout_visto (gpointer data)
+{
+  timeout_n++;
+  return G_SOURCE_CONTINUE;
+}
+
+static gint64 ora_prima, tempo_prima;
+static guint ore_diverse, tempi_diversi;
+
+static void
+fase_vista (GdkFrameClock *clock, gpointer data)
+{
+  fase_n[GPOINTER_TO_UINT (data)]++;
+  if (GPOINTER_TO_UINT (data) == 0)
+    {
+      gint64 o = g_get_monotonic_time (), t = gdk_frame_clock_get_frame_time (clock);
+
+      if (o != ora_prima) ore_diverse++;
+      if (t != tempo_prima) tempi_diversi++;
+      ora_prima = o;
+      tempo_prima = t;
+    }
+}
+
+static gboolean
+frame_conta (gpointer data)
+{
+  char riga[64];
+
+  char altra[96];
+
+  g_snprintf (riga, sizeof (riga), "GTK-FRAME %u update %u layout %u paint %u",
+              frame_n, fase_n[0], fase_n[1], fase_n[2]);
+  di (riga);
+  g_snprintf (altra, sizeof (altra), "GTK-OROLOGIO ore-diverse %u tempi-diversi %u ora %" G_GINT64_FORMAT " tempo %" G_GINT64_FORMAT,
+              ore_diverse, tempi_diversi, ora_prima, tempo_prima);
+  di (altra);
+  g_snprintf (altra, sizeof (altra), "GTK-TIMEOUT5MS %u in 5 s", timeout_n);
+  di (altra);
+  timeout_n = 0;
+  frame_n = fase_n[0] = fase_n[1] = fase_n[2] = 0;
+  ore_diverse = tempi_diversi = 0;
+  return G_SOURCE_CONTINUE;
+}
+
 static gboolean
 dopo_il_primo (GtkWidget *w, GdkFrameClock *clock, gpointer data)
 {
@@ -78,6 +138,15 @@ dopo_il_primo (GtkWidget *w, GdkFrameClock *clock, gpointer data)
   di (riga);
   icona (w, "edit-find-symbolic");
   icona (w, "folder");
+  if (g_getenv ("CIAOGTK_FRAME"))
+    {
+      g_signal_connect (clock, "after-paint", G_CALLBACK (frame_dipinto), NULL);
+      g_signal_connect (clock, "update", G_CALLBACK (fase_vista), GUINT_TO_POINTER (0));
+      g_signal_connect (clock, "layout", G_CALLBACK (fase_vista), GUINT_TO_POINTER (1));
+      g_signal_connect (clock, "paint", G_CALLBACK (fase_vista), GUINT_TO_POINTER (2));
+      g_timeout_add_seconds (5, frame_conta, NULL);
+      g_timeout_add (5, timeout_visto, NULL);
+    }
   return G_SOURCE_REMOVE;
 }
 
@@ -160,6 +229,18 @@ misura (GdkSurface *sf, int lw, int lh, gpointer data)
     }
 }
 
+/* (voce 184) the screen's new size, as GDK's monitor says it */
+static void
+schermo (GdkMonitor *mo, GParamSpec *ps, gpointer data)
+{
+  GdkRectangle g;
+  char riga[64];
+
+  gdk_monitor_get_geometry (mo, &g);
+  g_snprintf (riga, sizeof (riga), "GTK-SCHERMO %dx%d", g.width, g.height);
+  di (riga);
+}
+
 static gboolean
 chiusa (GtkWindow *w, gpointer data)
 {
@@ -208,6 +289,8 @@ main (void)
   gtk_window_set_child (GTK_WINDOW (win), fisso);
   g_signal_connect (win, "notify::is-active", G_CALLBACK (fuoco), NULL);
   g_signal_connect (win, "close-request", G_CALLBACK (chiusa), NULL);
+  g_signal_connect (g_list_model_get_item (gdk_display_get_monitors (gdk_display_get_default ()), 0),
+                    "notify::geometry", G_CALLBACK (schermo), NULL);
   gtk_widget_add_tick_callback (win, dopo_il_primo, NULL, NULL);
   {
     GtkEventController *k = gtk_event_controller_key_new ();

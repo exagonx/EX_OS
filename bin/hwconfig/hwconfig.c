@@ -67,7 +67,7 @@
 #include "rete.h"
 
 /* +0.001 a ogni modifica: `hwconfig -version` la stampa. Vedi EX_VERSIONE in libc.h. */
-EX_VERSIONE("hwconfig", "0.012");   /* 0.012: a driver for every model of network card (voce 101) */
+EX_VERSIONE("hwconfig", "0.013");   /* 0.013: svga.drv -servizio where no card driver is started (voce 184 D); 0.012: a driver for every model of network card (voce 101) */
 
 #define PERC_MAX    256
 #define RIGHE_MAX   64
@@ -1135,6 +1135,22 @@ static void chiudi_avvio(char *out, unsigned int max, const char *radice)
             strncat(out, "pci.drv &\n", max - 1 - strlen(out));
         strncat(out, "nv50.drv -avvio\n", max - 1 - strlen(out));
     }
+    /* (0.013, voce 184 D, the user: "si', dove manca un driver") the VBE
+     * modes without a reboot through the card's BIOS, the same block as
+     * `svga.drv -install`, where no card driver is started; the service
+     * steps aside by itself when nv50 (above, on any card) takes the card */
+    unisci(p, radice[0] ? radice : "", "dev");
+    unisci(p, p, "svga.drv");
+    if (access(p, F_OK) == 0 && strstr(out, "# -install svga.drv") == NULL &&
+        strstr(out, "bga.drv") == NULL && strstr(out, "vmsvga.drv") == NULL &&
+        strstr(out, "sis.drv") == NULL && strstr(out, "nv40.drv") == NULL)
+        strncat(out,
+            "\n# -install svga.drv\n"
+            "# I modi VESA senza riavviare: il BIOS della scheda in un emulatore\n"
+            "# (voce 184). Si fa da parte se un driver della scheda c'e'.\n"
+            "# `svga.drv -remove` toglie questo blocco.\n"
+            "svga.drv -servizio &\n",
+            max - 1 - strlen(out));
     /* (3/12/2026) the boot's kernel messages on disk, the same block as
      * `dmesg -install`: the [WARN]s of a machine nobody watched boot can be
      * read afterwards in /boot/avvio.log (the boot before in .1). */

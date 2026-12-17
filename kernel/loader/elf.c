@@ -664,7 +664,7 @@ if (n <= 0) {
      * DISPOSIZIONE (variante II di i386, modello local-exec):
      *
      *      +----------------------+-------------------+
-     *      |  blocco TLS (memsz)  |  TCB (8 byte)     |
+     *      |  blocco TLS (memsz)  |  TCB (TLS_TCB_SIZE)|
      *      +----------------------+-------------------+
      *      ^ tls_base             ^ tp = tls_tp
      *
@@ -691,7 +691,7 @@ if (n <= 0) {
         }
 
         /* ! IL BLOCCO SI FA ANCHE A CHI NON HA VARIABILI __thread, dal 4
-         * settembre 2026, e ridotto al solo TCB: otto byte in una pagina.
+         * settembre 2026, e ridotto al solo TCB: TLS_TCB_SIZE byte in una pagina.
          *
          * Serve alla libc, che tiene errno per filo e per trovarlo legge il
          * thread pointer da `%gs:0`. Con un processo senza blocco, la base di

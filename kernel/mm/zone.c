@@ -296,6 +296,7 @@ void zone_tutte_via(Process *p)
     uint32_t  n, i;
 
     if (p == NULL) return;
+    blocchi_via(p);             /* mlock's ranges go with the image (0.393) */
     lista = p->zone;
     n     = p->n_zone;
     p->zone = NULL;
@@ -461,4 +462,110 @@ void zone_racconta(Process *p, uint32_t va)
              i ? "dopo" : "prima", c->zone[k].vstart, c->zone[k].vend, c->zone[k].file_off,
              c->zone[k].handle, vfs_rif(c->zone[k].handle));
     }
+}
+
+int blocchi_dentro(const Process *capo, uint32_t va);   /* below */
+void blocchi_via(Process *capo);
+
+/* =============================================================================
+ * PAGES THAT NEVER GO TO THE SWAP - mlock's ranges (0.393, voce 181 step 1)
+ *
+ * On the leader of the space: pairs [from, to) of page addresses, sorted and
+ * apart (touching ranges are joined), blocchi_pagine the pages they hold.
+ * Read by paging_vittima with interrupts off: a new list is filled first and
+ * put in place by one store, the old one freed after, so the reader sees one
+ * list or the other, whole.
+ * ============================================================================= */
+static void blocchi_conta(Process *c)
+{
+    uint32_t i, n = 0;
+
+    for (i = 0; i < c->blocchi_n; i++) n += (c->blocchi[2 * i + 1] - c->blocchi[2 * i]) / PAGE_SIZE;
+    c->blocchi_pagine = n;
+}
+
+/* the list rebuilt with [da, a) added (aggiungi) or taken away */
+static int blocchi_rifai(Process *c, uint32_t da, uint32_t a, int aggiungi)
+{
+    uint32_t *nuova, *vecchia = c->blocchi, i, n = 0, posti = c->blocchi_n + 2;
+    int       messo = !aggiungi;
+
+    nuova = (uint32_t *)kmalloc(posti * 2 * sizeof(uint32_t));
+    if (nuova == NULL) return -ENOMEM;
+    for (i = 0; i < c->blocchi_n; i++) {
+        uint32_t x = vecchia[2 * i], y = vecchia[2 * i + 1];
+
+        if (aggiungi) {
+            if (y < da) { nuova[2 * n] = x; nuova[2 * n + 1] = y; n++; continue; }
+            if (x > a) {
+                if (!messo) { nuova[2 * n] = da; nuova[2 * n + 1] = a; n++; messo = 1; }
+                nuova[2 * n] = x; nuova[2 * n + 1] = y; n++;
+                continue;
+            }
+            if (x < da) da = x;                 /* touching or overlapping: one */
+            if (y > a)  a  = y;
+        } else {
+            if (y <= da || x >= a) { nuova[2 * n] = x; nuova[2 * n + 1] = y; n++; continue; }
+            if (x < da) { nuova[2 * n] = x;  nuova[2 * n + 1] = da; n++; }
+            if (y > a)  { nuova[2 * n] = a;  nuova[2 * n + 1] = y;  n++; }
+        }
+    }
+    if (!messo) { nuova[2 * n] = da; nuova[2 * n + 1] = a; n++; }
+    {
+        uint32_t fl = read_eflags();
+
+        interrupts_disable();
+        c->blocchi = nuova;
+        c->blocchi_n = n;
+        c->blocchi_posti = posti;
+        blocchi_conta(c);
+        if (fl & 0x200u) interrupts_enable();
+    }
+    if (vecchia) kfree(vecchia);
+    return 0;
+}
+
+int blocchi_aggiungi(Process *capo, uint32_t da, uint32_t a)
+{
+    if (capo == NULL || a <= da) return 0;
+    return blocchi_rifai(capo, da, a, 1);
+}
+
+void blocchi_togli(Process *capo, uint32_t da, uint32_t a)
+{
+    if (capo == NULL || a <= da || capo->blocchi_n == 0) return;
+    (void)blocchi_rifai(capo, da, a, 0);    /* no room: they stay, harmless */
+}
+
+void blocchi_via(Process *capo)
+{
+    uint32_t *l;
+    uint32_t  fl;
+
+    if (capo == NULL) return;
+    fl = read_eflags();
+    interrupts_disable();
+    l = capo->blocchi;
+    capo->blocchi = NULL;
+    capo->blocchi_n = capo->blocchi_posti = capo->blocchi_pagine = 0;
+    capo->blocca_tutto = 0;
+    if (fl & 0x200u) interrupts_enable();
+    if (l) kfree(l);
+}
+
+int blocchi_dentro(const Process *capo, uint32_t va)
+{
+    uint32_t lo = 0, hi;
+
+    if (capo == NULL) return 0;
+    if (capo->blocca_tutto) return 1;
+    hi = capo->blocchi_n;
+    while (lo < hi) {                           /* sorted: halve */
+        uint32_t m = (lo + hi) / 2;
+
+        if (va < capo->blocchi[2 * m]) hi = m;
+        else if (va >= capo->blocchi[2 * m + 1]) lo = m + 1;
+        else return 1;
+    }
+    return 0;
 }

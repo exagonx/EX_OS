@@ -53,6 +53,9 @@
 #include "sched.h"
 #include "syscall.h"   /* gli errno del kernel stanno li' */
 #include "posti.h"     /* the table grows (voce 35) */
+#include "paging.h"    /* the physical window: the area's pages (0.393) */
+#include "pmm.h"
+#include "shm.h"
 
 
 /* Lo stato della casella. */
@@ -74,7 +77,20 @@ typedef struct {
     int      esito;
     uint32_t dorme;           /* the server asleep in blkr3_attendi, 0 = none */
     uint8_t  dati[BLKR3_BYTE_MAX];
+    /* (0.393, voce 181 step 2) the device's AREA, see BLKR3_AREA in
+     * syscall.h: the frames of a shared zone the server maps at area_virt,
+     * each with one owner more held here (they outlive an ejection and the
+     * server's death); NULL = the old way through dati[] */
+    uint32_t *area;
+    uint32_t  area_pagine;
+    uint32_t  area_virt;
+    uint32_t  area_pid;       /* the server that maps it */
+    uint8_t   via_area;       /* this request's sectors are in the area */
 } R3Dev;
+
+/* the zones' names: "blkr3-" and a counter (SHM_NOME_LEN 16) */
+#define AREA_PREFISSO  "blkr3-"
+static uint32_t g_area_num;
 
 /* No ceiling (voce 35, it was 8): pointers to slots that double, posti.h.
  * Who sleeps in blkr3_attendi() is R3Dev.dorme, to wake it without a search. */
@@ -86,6 +102,49 @@ static void copia(uint8_t *dst, const uint8_t *src, uint32_t n)
 {
     uint32_t k;
     for (k = 0; k < n; k++) dst[k] = src[k];
+}
+
+/* The area's bytes from or to a kernel buffer, page by page through the
+ * physical window (frames past the kernel's map at 32 bit too). The window
+ * turns interrupts off and puts them back as they were. */
+static void area_copia(const R3Dev *d, uint8_t *buf, uint32_t byte, int verso_area)
+{
+    uint32_t fatti = 0;
+
+    while (fatti < byte) {
+        uint32_t q = byte - fatti;
+        uint8_t *f;
+
+        if (q > PAGE_SIZE) q = PAGE_SIZE;
+        f = (uint8_t *)paging_finestra_apri(d->area[fatti / PAGE_SIZE]);
+        if (verso_area) copia(f, buf + fatti, q);
+        else            copia(buf + fatti, f, q);
+        paging_finestra_chiudi();
+        fatti += q;
+    }
+}
+
+/* The kernel's hold on an area goes (interrupts off or on: pmm only). */
+static void area_lascia(R3Dev *d)
+{
+    uint32_t *a = d->area, n = d->area_pagine, i;
+
+    d->area = NULL;
+    d->area_pagine = 0;
+    d->area_virt = 0;
+    d->area_pid = 0;
+    d->via_area = 0;
+    if (a == NULL) return;
+    for (i = 0; i < n; i++) pmm_free_page(a[i]);
+    kfree(a);
+}
+
+/* sectors one round can carry: the area's, or dati[]'s */
+static uint32_t giro_max(const R3Dev *d)
+{
+    uint32_t s = d->area != NULL ? d->area_pagine * (PAGE_SIZE / 512) : 0;
+
+    return s > BLKR3_SETTORI_MAX ? s : BLKR3_SETTORI_MAX;
 }
 
 /* Il dispositivo servito da `pid` che ha una richiesta nello stato voluto.
@@ -147,9 +206,10 @@ int blkr3_offri(uint32_t pid, const char *nome, uint64_t settori,
  * Il lato del CHIAMANTE — chi sta leggendo un file
  * --------------------------------------------------------------------------- */
 
-/* Un giro solo: al massimo BLKR3_SETTORI_MAX settori. Rende 0 o -errno. */
+/* Un giro solo: at most what the area or dati[] holds; *fatti says how many
+ * went. Rende 0 o -errno. */
 static int un_giro(R3Dev *d, uint32_t op, uint64_t lba, uint32_t n,
-                   const uint8_t *scrivi, uint8_t *leggi)
+                   const uint8_t *scrivi, uint8_t *leggi, uint32_t *fatti)
 {
     Process *me = proc_get_current();
     uint32_t scadenza;
@@ -212,12 +272,20 @@ static int un_giro(R3Dev *d, uint32_t op, uint64_t lba, uint32_t n,
         interrupts_disable();
     }
 
+    /* ! WHAT FITS IS DECIDED HERE, with the box held: the area may have come
+     * since the caller looked (it never goes while its server lives) */
+    if (n > giro_max(d)) n = giro_max(d);
+    *fatti           = n;
     d->op            = op;
     d->lba           = lba;
     d->n             = n;
     d->pid_chiamante = me->pid;
     d->esito         = -EIO;
-    if (op == BLKR3_SCRIVI && scrivi != NULL) copia(d->dati, scrivi, n * 512);
+    d->via_area      = d->area != NULL;
+    if (op == BLKR3_SCRIVI && scrivi != NULL) {
+        if (d->via_area) area_copia(d, (uint8_t *)scrivi, n * 512, 1);
+        else             copia(d->dati, scrivi, n * 512);
+    }
     d->stato = CASELLA_PRONTA;
 
     /* Passo 4: il servente, se dormiva. */
@@ -243,15 +311,21 @@ static int un_giro(R3Dev *d, uint32_t op, uint64_t lba, uint32_t n,
 
     /* Passo 7 */
     esito = d->esito;
-    if (esito == 0 && op == BLKR3_LEGGI && leggi != NULL)
-        copia(leggi, d->dati, n * 512);
+    if (esito == 0 && op == BLKR3_LEGGI && leggi != NULL) {
+        /* ! the area may have gone meanwhile (ejected: the answer is -EIO,
+         * never 0), so via_area and the area are looked at together */
+        if (d->via_area && d->area != NULL) area_copia(d, leggi, n * 512, 0);
+        else if (!d->via_area)              copia(leggi, d->dati, n * 512);
+        else                                esito = -EIO;
+    }
     d->stato = CASELLA_LIBERA;
 
     interrupts_enable();
     return esito;
 }
 
-/* Spezza una richiesta lunga in giri da BLKR3_SETTORI_MAX. */
+/* Spezza una richiesta lunga in giri: as big as the device's area, or
+ * BLKR3_SETTORI_MAX for a driver with a buffer of its own. */
 static int spezza(int i, uint32_t op, uint64_t lba, uint32_t n,
                   const uint8_t *scrivi, uint8_t *leggi)
 {
@@ -261,14 +335,14 @@ static int spezza(int i, uint32_t op, uint64_t lba, uint32_t n,
     if (d == NULL) return -ENODEV;
 
     while (fatti < n) {
-        uint32_t q = n - fatti;
+        uint32_t q = 0;
         int      r;
 
-        if (q > BLKR3_SETTORI_MAX) q = BLKR3_SETTORI_MAX;
-        r = un_giro(d, op, lba + fatti, q,
+        r = un_giro(d, op, lba + fatti, n - fatti,
                     scrivi ? scrivi + fatti * 512 : NULL,
-                    leggi  ? leggi  + fatti * 512 : NULL);
+                    leggi  ? leggi  + fatti * 512 : NULL, &q);
         if (r != 0) return r;
+        if (q == 0) return -EIO;
         fatti += q;
     }
     return 0;
@@ -286,9 +360,11 @@ int blkr3_write(int i, uint64_t lba, uint32_t n, const void *buf)
 
 int blkr3_flush(int i)
 {
-    R3Dev *d = da_blkdev(i);
+    R3Dev   *d = da_blkdev(i);
+    uint32_t q;
+
     if (d == NULL) return -ENODEV;
-    return un_giro(d, BLKR3_SVUOTA, 0, 0, NULL, NULL);
+    return un_giro(d, BLKR3_SVUOTA, 0, 0, NULL, NULL, &q);
 }
 
 /* -----------------------------------------------------------------------------
@@ -386,6 +462,106 @@ uint32_t blkr3_n_in_corso(uint32_t pid)
     return n;
 }
 
+int blkr3_in_corso(uint32_t pid, int *via_area, uint32_t *area_virt,
+                   uint32_t *area_byte)
+{
+    R3Dev *d;
+    int    rc = -ENOENT;
+
+    interrupts_disable();
+    d = cerca_per_pid(pid, CASELLA_IN_CORSO);
+    if (d != NULL) {
+        if (via_area)  *via_area  = d->via_area && d->area != NULL;
+        if (area_virt) *area_virt = d->area != NULL ? d->area_virt : 0;
+        if (area_byte) *area_byte = d->area != NULL ? d->area_pagine * PAGE_SIZE : 0;
+        rc = 0;
+    }
+    interrupts_enable();
+    return rc;
+}
+
+/* -----------------------------------------------------------------------------
+ * THE AREA (0.393, voce 181 step 2). Up to 0.392 every request carried at
+ * most 8 sectors through dati[] and was copied twice: the caller's buffer
+ * into dati[], dati[] into the driver's buffer at blk_attendi (and back the
+ * same way). A driver that asks for an area gets a shared zone per device:
+ * the caller copies straight into its pages and the driver works in place,
+ * one copy and requests as big as the zone.
+ *
+ * ! A SHARED ZONE, NOT KERNEL MEMORY MAPPED IN: fork shares it, exit and exec
+ * unmap it, with the page counts shm.c already keeps. The kernel's own count
+ * on each page (shm_tieni_pagine) is why an ejection or the server's death
+ * can never leave the caller copying into a page given to someone else.
+ * --------------------------------------------------------------------------- */
+int blkr3_area_prepara(struct Process *proc, uint32_t byte, uint32_t riusa)
+{
+    uint32_t *a = NULL, pagine = 0, virt = 0, dato = 0, i;
+    R3Dev    *d;
+    int       rc, k;
+    char      nome[16];
+
+    if (proc == NULL) return -ESRCH;
+    interrupts_disable();
+    d = cerca_per_pid(proc->pid, CASELLA_IN_CORSO);
+    if (d != NULL && d->area != NULL) {
+        /* already there: still where the server has it? (an exec takes it) */
+        int ok = d->area_pid == proc->pid &&
+                 paging_get_physical(proc->page_directory, d->area_virt) == (paddr_t)d->area[0];
+
+        interrupts_enable();
+        return ok ? 0 : -ENXIO;
+    }
+    interrupts_enable();
+    if (d == NULL) return -ENOENT;
+
+    byte = ALIGN_UP(byte < BLKR3_BYTE_MAX ? BLKR3_BYTE_MAX : byte, PAGE_SIZE);
+
+    /* the zone of an ejected device, if the driver passes it back and no
+     * live device of its uses it (a stick pulled and plugged again) */
+    if (riusa != 0) {
+        int usata = 0;
+
+        interrupts_disable();
+        for (k = 0; k < g_r3_n; k++)
+            if (g_r3[k]->usato && g_r3[k]->area != NULL && g_r3[k]->area_pid == proc->pid &&
+                g_r3[k]->area_virt == riusa) usata = 1;
+        interrupts_enable();
+        if (!usata && shm_tieni_pagine(proc, riusa, AREA_PREFISSO, &a, &pagine) == 0) {
+            if (pagine * PAGE_SIZE >= byte) virt = riusa;
+            else { for (i = 0; i < pagine; i++) pmm_free_page(a[i]); kfree(a); a = NULL; }
+        }
+    }
+    if (a == NULL) {
+        uint32_t num = __sync_add_and_fetch(&g_area_num, 1u);
+
+        for (k = 0; AREA_PREFISSO[k] != '\0'; k++) nome[k] = AREA_PREFISSO[k];
+        for (i = 0; i < 8; i++) nome[k + i] = "0123456789abcdef"[(num >> (28 - 4 * i)) & 15u];
+        nome[k + 8] = '\0';
+        rc = shm_apri(proc, nome, byte, SHM_CREA | SHM_ESCL | (0600u << 16), &virt, &dato);
+        if (rc != 0) return rc;
+        rc = shm_tieni_pagine(proc, virt, AREA_PREFISSO, &a, &pagine);
+        if (rc != 0) { shm_chiudi(proc, virt); return rc; }
+    }
+
+    interrupts_disable();
+    /* ! THE BOX AGAIN: shm_apri may sleep, and the caller may have given up
+     * (5 s) or the device been ejected meanwhile */
+    if (cerca_per_pid(proc->pid, CASELLA_IN_CORSO) != d || d->area != NULL) {
+        interrupts_enable();
+        for (i = 0; i < pagine; i++) pmm_free_page(a[i]);
+        kfree(a);
+        return -EIO;
+    }
+    d->area        = a;
+    d->area_pagine = pagine;
+    d->area_virt   = virt;
+    d->area_pid    = proc->pid;
+    interrupts_enable();
+    klog(LOG_INFO, "BLKR3: PID %u, disco %d: area di %u KB a 0x%08x",
+         proc->pid, d->blkdev, pagine * (PAGE_SIZE / 1024), virt);
+    return 0;
+}
+
 int blkr3_risposta(uint32_t pid, int esito)
 {
     R3Dev *d;
@@ -456,6 +632,7 @@ int blkr3_espelli(int blkdev)
          * dormire senza accorgersi di niente. */
         g_r3[i]->usato = 0;
         if (g_r3[i]->dorme != 0) { sched_unblock_locked(g_r3[i]->dorme); g_r3[i]->dorme = 0; }
+        area_lascia(g_r3[i]);       /* the server keeps its mapping (0.393) */
 
         blk_ritira(blkdev);
         trovato = 1;
@@ -496,6 +673,7 @@ void blkr3_processo_morto(uint32_t pid)
         blk_ritira(g_r3[i]->blkdev);
         g_r3[i]->usato = 0;
         g_r3[i]->dorme    = 0;
+        area_lascia(g_r3[i]);
     }
 
     interrupts_enable();

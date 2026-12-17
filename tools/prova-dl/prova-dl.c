@@ -30,7 +30,7 @@ static int (*g_tls)(int);
 
 /* dl_iterate_phdr (D29): who is listed, and whether its PT_LOAD holds a
  * function we know is there */
-typedef struct { int n, programma, uno, due, uno_ok, adds; const void *cerca; } Giro;
+typedef struct { int n, programma, uno, due, uno_ok, adds; const void *cerca; void *uno_tls; } Giro;
 
 static int giro(struct dl_phdr_info *i, size_t dim, void *d)
 {
@@ -47,7 +47,7 @@ static int giro(struct dl_phdr_info *i, size_t dim, void *d)
     g->n++;
     g->adds = (int)i->dlpi_adds;
     if (g->n == 1 && i->dlpi_name[0] == 0 && i->dlpi_phnum > 0) g->programma = 1;
-    if (strstr(i->dlpi_name, "libuno.so")) { g->uno = 1; g->uno_ok = dentro; }
+    if (strstr(i->dlpi_name, "libuno.so")) { g->uno = 1; g->uno_ok = dentro; g->uno_tls = i->dlpi_tls_data; }
     if (strstr(i->dlpi_name, "libdue.so")) g->due = 1;
     printf("        %s  base %p  %d phdr%s\n", i->dlpi_name[0] ? i->dlpi_name : "(il programma)",
            (void *)(uintptr_t)i->dlpi_addr, (int)i->dlpi_phnum, dentro ? "  <- uno_copia" : "");
@@ -104,6 +104,8 @@ int main(int argc, char **argv)
         ok("dl_iterate_phdr: libuno.so and libdue.so", g.uno && g.due);
         ok("dl_iterate_phdr: uno_copia inside libuno.so's PT_LOAD", g.uno_ok);
         ok("dl_iterate_phdr: dlpi_adds counts the loads", g.adds >= 2);
+        ok("dl_iterate_phdr: dlpi_tls_data is this thread's t_mio (9)",
+           g.uno_tls && *(int *)g.uno_tls == 9);
     }
 
     {

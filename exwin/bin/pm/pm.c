@@ -39,9 +39,10 @@
 #include "kbd_proto.h"
 #include "exuser.h"           /* exuser_e_amministratore, for come_root */
 #include "wifid_proto.h"      /* the WiFi icon (@WIFI) */
+#include "video_proto.h"      /* the card's modes, now (voce 184) */
 
 /* +0.001 a ogni modifica: `pm -version` la stampa. Vedi EX_VERSIONE in libc.h. */
-#define VERSIONE_APP "0.039"   /* 0.039: a window that asks for attention blinks in the taskbar until it gets the keyboard (exwin.so 0.045, wserver 0.031, exirc voce 166); 0.038: deleting from the desktop does not follow a symbolic link into its folder (kernel 0.382); 0.037: the row of the Start menu under the pointer lights up as with the arrows; 0.036: <root=1> in the menu, the password asked before starting (voce 152); 0.035: la misura del puntatore in Impostazioni > Scrivania (voce 139 D14) */
+#define VERSIONE_APP "0.040"   /* 0.040: the Video panel changes the mode now through the card's driver, no reboot (exwin.so 0.047, wserver 0.032, voce 184); the desktop and the taskbar follow a new screen size (EXM_SCREEN); 0.039: a window that asks for attention blinks in the taskbar until it gets the keyboard (exwin.so 0.045, wserver 0.031, exirc voce 166); 0.038: deleting from the desktop does not follow a symbolic link into its folder (kernel 0.382); 0.037: the row of the Start menu under the pointer lights up as with the arrows; 0.036: <root=1> in the menu, the password asked before starting (voce 152); 0.035: la misura del puntatore in Impostazioni > Scrivania (voce 139 D14) */
 EX_VERSIONE("pm", VERSIONE_APP);
 
 #define BARRA_H     28
@@ -160,6 +161,7 @@ static int g_riavvia = 0;
 static unsigned int g_sw, g_sh;
 
 static void menu_chiudi(void);
+static void schermo_cambiato(long lp);   /* (0.040) EXM_SCREEN */
 
 /* A path of the list as it is on this boot: under /cdrom when the list came
  * from the CD (the root is not the CD then). malloc'd; free it. */
@@ -1796,11 +1798,53 @@ static void app_nuovo_tipo(void)
  * colour count (24 and 32 bits are the same "16 milioni" to whoever
  * chooses: Stage 2 takes the deeper), then "testo". Without the card's list
  * (the machine started in text mode) the four of always. */
+/* (0.040, voce 184) the card's driver offers its modes and changes them
+ * while the desktop runs ("video", drivers/accel/video_proto.h): its name
+ * ("bga", "nv50") and its list; 0 = no such driver, the old way. */
+static char g_v_driver[16];
+
+static int video_driver_mio(const IpcMessage *m, void *dato)
+{
+    if (m->tipo == VID_MSG_MODI_R && m->sender_pid == *(unsigned int *)dato) return IPC_MIO;
+    return IPC_ALTRUI;
+}
+
+static int video_dal_driver(VideoModo *m, int max)
+{
+    static VidModi r;               /* 1.2 KB: not on pm's stack */
+    VidChiediModi  q;
+    IpcMessage     meta;
+    int            pid = ipc_lookup(VID_SERVIZIO), n = 0;
+    unsigned int   chi, i;
+
+    g_v_driver[0] = 0;
+    if (pid <= 0) return 0;
+    chi = (unsigned int)pid;
+    q.da = 0;
+    do {
+        memset(&r, 0, sizeof(r));
+        if (ipc_send(chi, VID_MSG_MODI, &q, sizeof(q)) < 0 ||
+            ipc_scegli(video_driver_mio, &chi, &meta, &r, sizeof(r), 2000) < 0) return 0;
+        for (i = 0; i < r.n && n < max; i++) {
+            memset(&m[n], 0, sizeof(m[n]));
+            m[n].larghezza = r.modi[i].larghezza;
+            m[n].altezza   = r.modi[i].altezza;
+            m[n].bit       = r.modi[i].bit;
+            n++;
+        }
+        q.da += r.n;
+    } while (r.n > 0 && q.da < r.totale && n < max);
+    memcpy(g_v_driver, r.nome, sizeof(g_v_driver) - 1);
+    g_v_driver[sizeof(g_v_driver) - 1] = 0;
+    return n;
+}
+
 static int video_lista_fai(void)
 {
     VideoModo m[64];
-    int       n = video_modi(m, 64), i, j, k = 0;
+    int       n = video_dal_driver(m, 64), i, j, k = 0;
 
+    if (n <= 0) n = video_modi(m, 64);
     g_v_da_scheda = n > 0;
     if (n <= 0) {
         static const unsigned short d[3][2] = { { 640, 480 }, { 800, 600 }, { 1024, 768 } };
@@ -1815,7 +1859,12 @@ static int video_lista_fai(void)
 
             for (j = 0; j < k; j++)
                 if (g_v[j].larghezza == m[i].larghezza && g_v[j].altezza == m[i].altezza &&
-                    (g_v[j].bit != 16) == profondo) doppio = 1;
+                    (g_v[j].bit != 16) == profondo) {
+                    doppio = 1;
+                    /* the deeper of 24 and 32: svga.drv's VESA list has
+                     * 24 first, and the desktop went to 24 bit */
+                    if (m[i].bit > g_v[j].bit) g_v[j] = m[i];
+                }
             if (doppio || k >= 63) continue;
             g_v[k++] = m[i];
         }
@@ -1921,6 +1970,89 @@ static int svga_lancia(char **av)
     return come_root(av, "Cambiare la risoluzione");
 }
 
+/* -----------------------------------------------------------------------------
+ * (0.040, voce 184) THE MODE NOW, through the card's driver: no reboot.
+ * --------------------------------------------------------------------------- */
+static ExWindow g_pv = 0, g_pv_conto = 0;
+static int      g_pv_resto = 30, g_pv_vivo = 0;
+static unsigned int g_pv_w, g_pv_h, g_pv_bit;      /* the mode to go back to */
+static char     g_pv_nome[24];                     /* the one being tried */
+static long prova_proc(ExWindow f, unsigned int msg, unsigned int wp, long lp);
+
+static const char *video_perche(int e)
+{
+    switch (e) {
+    case -EINVAL:    return "la scheda non ha questo modo";
+    case -EBUSY:     return "il kernel e' piu' vecchio della 0.392: serve il riavvio";
+    case -ENOENT:    return "il driver della scheda non cambia il modo dal vivo";
+    case -ENOSYS:    return "il server a finestre e' piu' vecchio della 0.032";
+    case -EPERM:     return "il driver non accetta la richiesta da questo utente";
+    case -ETIMEDOUT: return "il driver non ha risposto";
+    default:         return "errore della scheda";
+    }
+}
+
+/* for every boot: the driver writes its line in /boot/avvio.sh, as root */
+static void video_ricorda(const char *nome)
+{
+    char  prog[48], m[256];
+    char *av[4];
+    int   rc;
+
+    snprintf(prog, sizeof(prog), "/dev/%s.drv", g_v_driver);
+    av[0] = prog; av[1] = (char *)"-install"; av[2] = (char *)nome; av[3] = 0;
+    rc = come_root(av, "Tenere il modo video a ogni avvio");
+    if (rc == 0) return;
+    snprintf(m, sizeof(m), "Lo schermo resta a %s fino allo spegnimento, ma non e' "
+             "stato scritto per i prossimi avvii%s.", nome,
+             rc == COME_ROOT_NO ? " (serve root)" : " (il motivo e' sulla console di testo)");
+    ex_dlg_avviso("Video", m);
+}
+
+static void video_vivo(unsigned int s, int prova)
+{
+    VideoInfo v;
+    char      m[200];
+    int       e;
+
+    memset(&v, 0, sizeof(v));
+    video_info(&v);
+    snprintf(g_pv_nome, sizeof(g_pv_nome), "%ux%u", g_v[s].larghezza, g_v[s].altezza);
+    e = ex_screen_set_mode(g_v[s].larghezza, g_v[s].altezza, g_v[s].bit, 0);
+    if (e != 0) {
+        snprintf(m, sizeof(m), "%s non e' stato impostato: %s.", g_pv_nome, video_perche(e));
+        ex_dlg_avviso("Video", m);
+        return;
+    }
+    if (!prova) { video_ricorda(g_pv_nome); return; }
+
+    /* ! THE OLD MODE COMES BACK BY ITSELF: a screen that the monitor does
+     * not show cannot be answered */
+    g_pv_w = v.larghezza; g_pv_h = v.altezza; g_pv_bit = v.bit;
+    g_pv_vivo = 1;
+    if (g_pv) ex_destroy(g_pv);
+    {
+        unsigned int sw = 0, sh = 0;
+        char         t[96];
+        ExWindow     b;
+
+        ex_screen_size(&sw, &sh);
+        g_pv = ex_create("window", "Nuovo modo video", EX_CAPTION | EX_BORDER | EX_TOPMOST,
+                         ((int)sw - 380) / 2, ((int)sh - 150) / 2, 380, 150, 0, 0, prova_proc);
+        if (!g_pv) { ex_screen_set_mode(g_pv_w, g_pv_h, g_pv_bit, 0); g_pv_vivo = 0; return; }
+        snprintf(t, sizeof(t), "Prova: %s. Si vede bene?", g_pv_nome);
+        ex_create("label", t, EX_CHILD, 12, 12, 356, 18, g_pv, 0, 0);
+        g_pv_resto = 15;
+        g_pv_conto = ex_create("label", "Senza risposta torna il modo di prima fra 15 s.",
+                               EX_CHILD, 12, 36, 356, 18, g_pv, 0, 0);
+        b = ex_create("button", "Tieni questo modo", EX_CHILD, 12, 80, 170, 30, g_pv, ID_P_TIENI, 0);
+        ex_create("button", "Torna a prima", EX_CHILD, 198, 80, 170, 30, g_pv, ID_P_TORNA, 0);
+        if (b) ex_set_focus(b);
+        ex_default_proc(g_pv, EXM_PAINT, 0, 0);
+        ex_set_timer(g_pv, 1000);
+    }
+}
+
 static void video_scegli(int prova)
 {
     unsigned int s = ex_list_get_selected(g_v_lista);
@@ -1934,6 +2066,9 @@ static void video_scegli(int prova)
     }
     if (g_v[s].larghezza == 0) strcpy(nome, "testo");
     else snprintf(nome, sizeof(nome), "%ux%u", g_v[s].larghezza, g_v[s].altezza);
+
+    /* the card's driver changes it now; text mode still goes through Stage 2 */
+    if (g_v_driver[0] && g_v[s].larghezza != 0) { video_vivo(s, prova); return; }
 
     if (prova) {
         if (g_v[s].larghezza == 0) {
@@ -1975,14 +2110,20 @@ static void video_scegli(int prova)
 /* -----------------------------------------------------------------------------
  * After a trial reboot: 30 seconds to keep the new mode
  * --------------------------------------------------------------------------- */
-static ExWindow g_pv = 0, g_pv_conto = 0;
-static int      g_pv_resto = 30;
-
 static void prova_finisci(int tieni)
 {
     char *av[3];
 
     ex_set_timer(g_pv, 0);
+    if (g_pv_vivo) {                    /* (0.040) a live trial */
+        ex_destroy(g_pv);
+        g_pv = 0;
+        g_pv_vivo = 0;
+        if (tieni) video_ricorda(g_pv_nome);
+        else ex_screen_set_mode(g_pv_w, g_pv_h, g_pv_bit, 0);
+        if (g_impost) ex_default_proc(g_impost, EXM_PAINT, 0, 0);
+        return;
+    }
     av[0] = (char *)"/dev/svga.drv";
     av[1] = (char *)(tieni ? "-conferma" : "-annulla");
     av[2] = 0;
@@ -2269,15 +2410,35 @@ static void impostazioni_apri(void)
          * read «I modi della scheda:» over an empty box (22 October 2026). */
         ex_list_add(g_v_lista, r);
     }
+    /* (voce 184) the mode now chosen and in sight: with svga.drv's whole
+     * VESA list (320x200 first) the box showed six rows from the top and
+     * 800x600, 1024x768 were below its edge */
+    for (i = 0; i < g_v_n; i++)
+        if (g_v[i].larghezza == sw && g_v[i].altezza == sh && (g_v[i].bit == 16) == adesso16) {
+            /* the list scrolls only as far as the chosen row: a row three
+             * below first, so the bigger modes show under the current one */
+            ex_list_select(g_v_lista, (unsigned int)(i + 3 < g_v_n ? i + 3 : g_v_n - 1));
+            ex_list_select(g_v_lista, (unsigned int)i);
+            break;
+        }
     metti(0, ex_create("button", "Prova...", EX_CHILD, 12, 224, 150, 26, g_impost, ID_V_PROVA, 0));
     metti(0, ex_create("button", "Applica", EX_CHILD, IMP_W - 162, 224, 150, 26,
                        g_impost, ID_V_APPLICA, 0));
-    metti(0, ex_create("label", "Prova riavvia nel modo scelto e chiede conferma:", EX_CHILD,
-                       12, 254, IMP_W - 24, 16, g_impost, 0, 0));
-    metti(0, ex_create("label", "senza risposta in 30 s torna quello di prima.", EX_CHILD,
-                       12, 270, IMP_W - 24, 16, g_impost, 0, 0));
-    metti(0, ex_create("label", "Applica: dal prossimo avvio, senza prova.", EX_CHILD,
-                       12, 286, IMP_W - 24, 16, g_impost, 0, 0));
+    if (g_v_driver[0]) {                /* (0.040) the driver changes it now */
+        metti(0, ex_create("label", "Prova passa subito al modo scelto e chiede conferma:",
+                           EX_CHILD, 12, 254, IMP_W - 24, 16, g_impost, 0, 0));
+        metti(0, ex_create("label", "senza risposta in 15 s torna quello di prima.", EX_CHILD,
+                           12, 270, IMP_W - 24, 16, g_impost, 0, 0));
+        metti(0, ex_create("label", "Applica: subito e a ogni avvio, senza prova.", EX_CHILD,
+                           12, 286, IMP_W - 24, 16, g_impost, 0, 0));
+    } else {
+        metti(0, ex_create("label", "Prova riavvia nel modo scelto e chiede conferma:", EX_CHILD,
+                           12, 254, IMP_W - 24, 16, g_impost, 0, 0));
+        metti(0, ex_create("label", "senza risposta in 30 s torna quello di prima.", EX_CHILD,
+                           12, 270, IMP_W - 24, 16, g_impost, 0, 0));
+        metti(0, ex_create("label", "Applica: dal prossimo avvio, senza prova.", EX_CHILD,
+                           12, 286, IMP_W - 24, 16, g_impost, 0, 0));
+    }
 
     /* the screen saver and the screen (voce 116): in Video, under a line
      * (the user, 25 November 2026: modes above, screen saver below) */
@@ -3238,6 +3399,7 @@ static int vb_sotto(int x, int y)
 static long barra_proc(ExWindow f, unsigned int msg, unsigned int wp, long lp)
 {
     if (msg == EXM_COMMAND && wp == ID_AVVIO) { menu_apri(); return 0; }
+    if (msg == EXM_SCREEN) { schermo_cambiato(lp); return 0; }
 
     /* Ctrl+Alt+Canc (@TASTI-SISTEMA): the three roads, and «Annulla» last —
      * Enter pressed without reading must do nothing. A second Ctrl+Alt+Canc
@@ -3350,6 +3512,24 @@ static const char *g_sfondo = 0;
 static int g_suono_avvio = 1;      /* declared above, with the Settings window */
 
 static void desk_disegna(void);      /* the icons: see @PM-DESKTOP below */
+
+static void desk_disponi(void);
+static int  scrivania_disegna(void);
+
+/* (0.040, voce 184) EXM_SCREEN, to the desktop and to the bar, in either
+ * order: the second finds g_sw already right and only redraws. */
+static void schermo_cambiato(long lp)
+{
+    unsigned int w = (unsigned int)EX_X(lp), h = (unsigned int)EX_Y(lp);
+
+    if (w == 0 || h == 0) ex_screen_size(&w, &h);
+    g_sw = w;
+    g_sh = h;
+    if (g_menu) menu_chiudi();          /* it was placed for the old screen */
+    desk_disponi();
+    if (g_scr) { scrivania_disegna(); ex_update(g_scr); }
+    if (g_barra) { vb_disponi(); ex_default_proc(g_barra, EXM_PAINT, 0, 0); }
+}
 
 static int scrivania_disegna(void)
 {
@@ -4071,6 +4251,10 @@ static long scr_proc(ExWindow f, unsigned int msg, unsigned int wp, long lp)
      * sarebbe giusta nella memoria del processo e grigia sullo schermo — che
      * e' esattamente il difetto di prima, con una causa in piu' da cercare. */
     if (msg == EXM_PAINT) { scrivania_disegna(); ex_update(f); return 0; }
+
+    /* (0.040, voce 184) the screen changed mode: the server has already sized
+     * this window and the bar; the icons are laid again by the new size */
+    if (msg == EXM_SCREEN) { schermo_cambiato(lp); return 0; }
 
     /* The icons (@PM-DESKTOP, @PM-UNITA): a click selects, a double click
      * opens, and the clock looks for new drives and files. */

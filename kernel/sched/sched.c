@@ -28,6 +28,8 @@
 #include "paging.h"
 #include "kmalloc.h"
 #include "gdt.h"
+#include "tsc.h"   /* g_tick_tsc (voce 182) */
+#include "testo.h" /* testo_tick (0.393) */
 #include "smp.h"   /* cpu_n, il lucchetto del kernel: la tappa 3 */
 #include "cpufreq.h" /* cpufreq_battito: the frequency follows the load (0.311) */
 #include "idt.h"
@@ -43,6 +45,7 @@
 
 /* Tick counter globale (100Hz → 1 tick ogni 10ms) */
 volatile uint32_t g_ticks = 0;
+volatile uint64_t g_tick_tsc;
 
 /* =============================================================================
  * ! IL PROCESSO CORRENTE E L'OZIO SONO UNO PER PROCESSORE (0.246)
@@ -1185,6 +1188,10 @@ for (uint32_t pi = 0; pi < npages; pi++) {
     } else {
         /* I processi utente hanno la loro PD (con kernel mappato) */
         proc->page_directory = paging_create_directory();
+        if (proc->page_directory != NULL && spazio_registra(proc->page_directory) != 0) {
+            paging_destroy_directory(proc->page_directory);
+            proc->page_directory = NULL;
+        }
         if (proc->page_directory == NULL) {
             pila_libera(kstack);
             fd_tabella_libera(&proc->fdt_mia);
@@ -2118,6 +2125,8 @@ static void sched_irq0_handler(InterruptFrame *frame)
     (void)frame;    /* Non usiamo il frame direttamente */
 
     g_ticks++;
+    if (tsc_c_e()) g_tick_tsc = tsc_leggi();   /* SYS_MONOTONO's base (voce 182) */
+    testo_tick();               /* a few pieces of the kernel's code (0.393) */
     guardia_controlla();
     segnali_allarmi_tick();             /* SIGALRM (0.317): one comparison if none due */
 
@@ -2476,15 +2485,149 @@ int proc_spazio_vivi(const void *pd, const Process *tranne)
 }
 
 /* Every PCB that still points at `pd` forgets it: the space is about to be
- * destroyed, and a zombie reaped later must not destroy it again. */
+ * destroyed, and a zombie reaped later must not destroy it again.
+ * ! NOT ONE BEING REAPED (0.391, D59): its reaper holds a reference
+ * (spazio_tieni_di) and walks p->page_directory - nulling it under its feet
+ * was the panic: voce_pd with a NULL directory in the middle of a thread's
+ * stack, 2 runs in 41 of tools/prova_forkfili.sh 64, the shell's waitpid
+ * against init's reaper. That reaper nulls its own pointer at the end. */
 void proc_spazio_scorda(const void *pd)
 {
     uint32_t i;
 
     for (i = 0; i < g_proc_posti; i++)
-        if ((const void *)(*PROC_POSTO(i)).page_directory == pd)
+        if ((const void *)(*PROC_POSTO(i)).page_directory == pd &&
+            !(*PROC_POSTO(i)).in_raccolta)
             (*PROC_POSTO(i)).page_directory = NULL;
 }
+
+/* =============================================================================
+ * ! THE REFERENCES OF AN ADDRESS SPACE (0.391, D59)
+ *
+ * A space was destroyed by whoever saw no live member left, while somebody
+ * else could be walking it: a second reaper unmapping a thread's stack (it
+ * gives the processor away - TLB rounds, preemption), /proc reading it, the
+ * swap writing one of its pages to the disk. Now each registered directory
+ * has ONE existence reference, given back once (spazio_uccidi, idempotent:
+ * two reapers may both see "nobody alive"), plus one per walker
+ * (spazio_tieni_di, spazio_tieni / spazio_lascia); the last one out destroys
+ * it. When it dies is the same as before - the last live member gone - only
+ * the destruction waits for the walkers. PCBs hold no reference: a PCB's
+ * non-NULL pointer is a live space because proc_spazio_scorda nulls them
+ * before the existence reference goes.
+ *
+ * The table grows (no ceiling); a slot is free when pd is NULL. Changed with
+ * interrupts off, as the rest of the process table: with several processors
+ * the kernel's lock keeps the others out.
+ * ============================================================================= */
+typedef struct {
+    PDE      *pd;
+    uint32_t  n;        /* existence (unless morto) + walkers */
+    uint32_t  morto;    /* existence reference already given back */
+} SpazioRif;
+
+static SpazioRif *g_spazi;
+static uint32_t   g_spazi_posti;
+
+static SpazioRif *spazio_trova(const PDE *pd)
+{
+    uint32_t i;
+
+    if (pd == NULL) return NULL;
+    for (i = 0; i < g_spazi_posti; i++)
+        if (g_spazi[i].pd == pd) return &g_spazi[i];
+    return NULL;
+}
+
+/* 0, or -1 with no memory for the table: then the caller destroys pd itself */
+int spazio_registra(PDE *pd)
+{
+    for (;;) {
+        uintptr_t  fl = read_eflags();
+        SpazioRif *nuovo, *vecchio;
+        uint32_t   i, posti;
+
+        interrupts_disable();
+        for (i = 0; i < g_spazi_posti; i++)
+            if (g_spazi[i].pd == NULL) {
+                g_spazi[i].pd = pd; g_spazi[i].n = 1; g_spazi[i].morto = 0;
+                if (fl & (1u << 9)) interrupts_enable();
+                return 0;
+            }
+        posti = g_spazi_posti;
+        if (fl & (1u << 9)) interrupts_enable();
+
+        /* full: a bigger copy made outside, swapped in only if nobody grew it */
+        nuovo = (SpazioRif *)kmalloc((posti * 2u + 32u) * sizeof(SpazioRif));
+        if (nuovo == NULL) return -1;
+        fl = read_eflags();
+        interrupts_disable();
+        if (g_spazi_posti != posti) {
+            if (fl & (1u << 9)) interrupts_enable();
+            kfree(nuovo);
+            continue;
+        }
+        for (i = 0; i < posti; i++) nuovo[i] = g_spazi[i];
+        for (; i < posti * 2u + 32u; i++) { nuovo[i].pd = NULL; nuovo[i].n = 0; nuovo[i].morto = 0; }
+        vecchio = g_spazi;
+        g_spazi = nuovo;
+        g_spazi_posti = posti * 2u + 32u;
+        if (fl & (1u << 9)) interrupts_enable();
+        if (vecchio) kfree(vecchio);
+    }
+}
+
+/* with interrupts already off; NULL for a space not registered (the kernel's) */
+static PDE *spazio_tieni_qui(PDE *pd)
+{
+    SpazioRif *r = spazio_trova(pd);
+
+    if (r == NULL || r->n == 0) return NULL;
+    r->n++;
+    return pd;
+}
+
+PDE *spazio_tieni(PDE *pd)
+{
+    uintptr_t fl = read_eflags();
+    PDE      *q;
+
+    interrupts_disable();
+    q = spazio_tieni_qui(pd);
+    if (fl & (1u << 9)) interrupts_enable();
+    return q;
+}
+
+/* p's space, read and held in one step: NULL if it has none (or the kernel's) */
+PDE *spazio_tieni_di(const Process *p)
+{
+    uintptr_t fl = read_eflags();
+    PDE      *q;
+
+    interrupts_disable();
+    q = spazio_tieni_qui(p->page_directory);
+    if (fl & (1u << 9)) interrupts_enable();
+    return q;
+}
+
+static void spazio_giu(PDE *pd, int esistenza)
+{
+    uintptr_t  fl = read_eflags();
+    SpazioRif *r;
+    int        via = 0;
+
+    interrupts_disable();
+    r = spazio_trova(pd);
+    if (r != NULL && r->n > 0 && (!esistenza || !r->morto)) {
+        if (esistenza) r->morto = 1;
+        if (--r->n == 0) { r->pd = NULL; r->morto = 0; via = 1; }
+    }
+    if (fl & (1u << 9)) interrupts_enable();
+    if (via) paging_destroy_directory(pd);
+}
+
+void spazio_lascia(PDE *pd)  { spazio_giu(pd, 0); }
+void spazio_uccidi(PDE *pd)  { spazio_giu(pd, 1); }
 
 int proc_gruppo_vivi(uint32_t tgid)
 {
@@ -2773,11 +2916,12 @@ int proc_thread_crea(uint32_t entry, uint32_t arg)
      * un parametro in piu' su una funzione usata da mezzo kernel. Una pagina
      * allocata e liberata subito costa una manciata di istruzioni; un
      * parametro in piu' costa a chi legge, per sempre. */
-    if (filo->page_directory &&
-        filo->page_directory != paging_get_kernel_directory())
-        paging_destroy_directory(filo->page_directory);
+    {   /* registered by proc_create; the pointer moves first, then it dies */
+        PDE *suo = filo->page_directory;
 
-    filo->page_directory = capo->page_directory;
+        filo->page_directory = capo->page_directory;
+        if (suo && suo != paging_get_kernel_directory()) spazio_uccidi(suo);
+    }
     filo->tgid           = capo->tgid;
     sched_aff_eredita(filo, g_current, 1);     /* the creating thread's set, whole (0.319) */
     fd_tabella_libera(&filo->fdt_mia);         /* its own is not used (0.281) */
@@ -2831,7 +2975,7 @@ int proc_thread_crea(uint32_t entry, uint32_t arg)
      * il blocco, quindi crescendo si allontana invece di avvicinarsi.
      * ===================================================================== */
     /* Anche quando il programma non ha variabili __thread il blocco si fa: sono
-     * gli otto byte del TCB, e servono alla libc per trovare errno (vedi
+     * i byte del TCB (TLS_TCB_SIZE), e servono alla libc per trovare errno (vedi
      * elf_load, dove per la stessa ragione lo si fa a tutti i processi). */
     if (capo->tls_tp != 0) {
         uint32_t tot  = tls_tot;    /* misurato e controllato piu' sopra */
@@ -3506,8 +3650,10 @@ void proc_esci_segnale(int32_t exit_code, int sig)
  * ============================================================================= */
 void proc_reap_zombie(Process *p)
 {
-    uint32_t child_pid  = p->pid;
-    int32_t  child_code = p->exit_code;
+    uint32_t  child_pid  = p->pid;
+    int32_t   child_code = p->exit_code;
+    PDE      *spazio;           /* held for the whole reap (0.391, D59) */
+    uintptr_t fl_presa;
 
     /* ! ONE REAPER PER ZOMBIE, AND THE OTHERS GO AWAY (0.288). A zombie can
      * be wanted by two reapers at once: its parent in sys_waitpid and
@@ -3526,18 +3672,27 @@ void proc_reap_zombie(Process *p)
      * SMP: a cli would not be enough), and only on a PCB that is still a
      * zombie once taken. Whoever comes second finds it taken or no longer
      * a zombie and does nothing. */
+    /* the PCB taken and its space held in one step, interrupts off: between
+     * the two another reaper could otherwise destroy the space and a new
+     * process get the same page as its directory */
+    fl_presa = read_eflags();
+    interrupts_disable();
     if (p->state != PROC_ZOMBIE ||
         !__sync_bool_compare_and_swap(&p->in_raccolta, 0u, 1u)) {
+        if (fl_presa & (1u << 9)) interrupts_enable();
         klog(LOG_DEBUG, "SCHED: PCB 0x%x (PID %u) gia' raccolto da un altro",
              (unsigned)(uintptr_t)p, child_pid);
         return;
     }
     if (p->state != PROC_ZOMBIE || p->pid != child_pid) {
         p->in_raccolta = 0;
+        if (fl_presa & (1u << 9)) interrupts_enable();
         klog(LOG_DEBUG, "SCHED: PCB 0x%x (PID %u) gia' raccolto da un altro",
              (unsigned)(uintptr_t)p, child_pid);
         return;
     }
+    spazio = spazio_tieni_di(p);
+    if (fl_presa & (1u << 9)) interrupts_enable();
 
     /* L'eseguibile tenuto aperto per il caricamento su richiesta. Va
      * chiuso qui e non prima: finche' il processo esiste puo' faultare su
@@ -3602,19 +3757,20 @@ void proc_reap_zombie(Process *p)
      * giri (2 MB, dal 28 settembre 2026), e cosi' non dipende da quanto lo
      * stack fosse cresciuto.
      * ========================================================================= */
-    if (p->filo_posto != 0 && p->page_directory != NULL &&
+    /* on the space held at the start (0.391): never re-read from the PCB */
+    if (p->filo_posto != 0 && spazio != NULL &&
         p->user_stack_limit != 0) {
         uint32_t v;
         /* its brothers may be running on other processors: one TLB round,
          * the frames after it (0.321, paging.h) */
-        int lotto = paging_lotto_apri(p->page_directory);
+        int lotto = paging_lotto_apri(spazio);
 
         for (v = p->user_stack_limit;
              v < p->user_stack_limit + FILO_STACK_SIZE; v += PAGE_SIZE) {
-            paddr_t f = paging_get_physical(p->page_directory, v);
+            paddr_t f = paging_get_physical(spazio, v);
 
             if (f == 0) continue;
-            paging_unmap_page(p->page_directory, v);
+            paging_unmap_page(spazio, v);
             paging_lotto_libera(f);
         }
         paging_lotto_chiudi(lotto);
@@ -3626,29 +3782,25 @@ void proc_reap_zombie(Process *p)
      * termina tutti, potrebbe comunque essere raccolto PRIMA che i loro PCB
      * siano stati raccolti. Contare i vivi e' l'unico modo di sapere se questa
      * page directory serve ancora a qualcuno. */
-    if (p->page_directory && p->page_directory != paging_get_kernel_directory() &&
-        proc_spazio_vivi(p->page_directory, p) == 0) {
-        PDE     *pd = p->page_directory;
-        uint32_t k;
+    /* ! THE LAST LIVE MEMBER GONE: THE SPACE DIES (0.391, D59). Its existence
+     * reference goes (once: two reapers can both see nobody alive), every
+     * other PCB not being reaped forgets it so no later reap finds it, and
+     * the destruction itself is done by whoever lets go last - this reaper
+     * at the spazio_lascia below, or another still walking it. Up to 0.390
+     * the first to see nobody alive destroyed it at once, under the feet of
+     * a reaper unmapping a thread's stack in it. */
+    if (spazio != NULL) {
+        uintptr_t fl = read_eflags();
+        int       muore;
 
-        /* ! E SI DISTRUGGE UNA VOLTA SOLA, non una per PCB. «Nessun vivo» non
-         * vuol dire «nessun altro PCB»: quando il capogruppo esce, i fili
-         * diventano zombie tutti insieme e vengono raccolti uno dopo l'altro,
-         * ognuno con lo STESSO puntatore in mano. Senza questo giro, il primo
-         * riassorbimento distruggeva la directory e i successivi la
-         * ripercorrevano da liberata — leggendo tabelle che nel frattempo
-         * possono gia' essere di qualcun altro, e restituendo al PMM pagine
-         * che non c'entrano niente. Il conto arriva altrove e molto dopo.
-         *
-         * Il puntatore basta a riconoscere il gruppo: una page directory ce
-         * l'ha uno solo, e chi la condivide e' per definizione del gruppo. */
-        for (k = 0; k < g_proc_posti; k++)
-            if (PROC_POSTO(k) != p && (*PROC_POSTO(k)).page_directory == pd)
-                (*PROC_POSTO(k)).page_directory = NULL;
-
-        paging_destroy_directory(pd);
+        interrupts_disable();
+        muore = proc_spazio_vivi(spazio, p) == 0;
+        if (muore) proc_spazio_scorda(spazio);
+        if (fl & (1u << 9)) interrupts_enable();
+        if (muore) spazio_uccidi(spazio);
     }
     p->page_directory = NULL;
+    if (spazio != NULL) spazio_lascia(spazio);
     if (p->kernel_stack_base) {
         uint32_t usata = proc_pila_usata(p);
 

@@ -200,8 +200,10 @@ static int        g_dl_n_da_avviare, g_dl_posti_da_avviare;
 
 static void dl_dici(const char *cosa, const char *chi)
 {
-    snprintf(g_dl_testo, sizeof(g_dl_testo), "%s: %s", chi ? chi : "?", cosa);
-    g_dl_errore = g_dl_testo;
+    char *s = dl_testo();
+
+    snprintf(s, DL_TESTO, "%s: %s", chi ? chi : "?", cosa);
+    g_dl_errore = s;
 }
 
 /* a table with room for at least `minimo` entries, the old ones copied in;
@@ -482,6 +484,26 @@ static uintptr_t dl_tp(void)
     return tp;
 }
 
+/* ! THE DTV IN THE TCB (kernel 0.393, voce 180 J): every __thread access in
+ * a library walked the list of all threads' blocks. Now each thread keeps
+ * dtv[id] -> its block in its own TCB (dtv[0] = slots); the list stays the
+ * record that dl_tls_lascia and dlinfo read. Grown only by its own thread. */
+static void dl_dtv_metti(TcbExos *t, int id, void *b)
+{
+    void    **d = t->dtv, **n;
+    uintptr_t k, vecchi = d ? (uintptr_t)d[0] : 0, nuovi;
+
+    if ((uintptr_t)id < vecchi) { d[id] = b; return; }
+    nuovi = ((uintptr_t)id + 16) & ~(uintptr_t)15;
+    n = (void **)calloc(nuovi, sizeof(void *));
+    if (!n) return;                     /* the list still answers */
+    for (k = 1; k < vecchi; k++) n[k] = d[k];
+    n[0] = (void *)nuovi;
+    n[id] = b;
+    t->dtv = n;
+    free(d);
+}
+
 void *__tls_get_addr(DlTlsIndice *ti)
 {
     uintptr_t   tp = dl_tp();
@@ -490,10 +512,16 @@ void *__tls_get_addr(DlTlsIndice *ti)
     DlTab      *mt;
     DlTlsPezzo *z, *ultimo = 0;
     void       *b = 0;
+    TcbExos    *t = tcb_mio();
 
+    if (t && t->dtv && (uintptr_t)id < (uintptr_t)t->dtv[0] && id > 0 && t->dtv[id])
+        return (char *)t->dtv[id] + ti->offset;
     for (z = &g_dl_tls_primo; z; z = __atomic_load_n(&z->succ, __ATOMIC_ACQUIRE))
         for (i = 0; i < DL_TLS_PEZZO; i++)
-            if (z->p[i].tp == tp && z->p[i].id == id) return (char *)z->p[i].blocco + ti->offset;
+            if (z->p[i].tp == tp && z->p[i].id == id) {
+                if (t && id > 0) dl_dtv_metti(t, id, z->p[i].blocco);
+                return (char *)z->p[i].blocco + ti->offset;
+            }
     mt = dl_tab_leggi(&g_dl_tls_tab);
     m = (mt && id > 0 && id < mt->n) ? (DlModulo *)mt->v[id] : 0;
     if (!m) return 0;
@@ -513,7 +541,25 @@ posto:
     z->p[i].id = id; z->p[i].blocco = b;
     __atomic_store_n(&z->p[i].tp, tp, __ATOMIC_RELEASE);
     mutex_lascia(&g_dl_tls_lucchetto);
+    if (t) dl_dtv_metti(t, id, b);
     return (char *)b + ti->offset;
+}
+
+/* this thread's block of module id, if it made one already (no allocation):
+ * dlinfo's RTLD_DI_TLS_DATA and dl_iterate_phdr's dlpi_tls_data */
+static void *dl_tls_dato_mio(int id)
+{
+    uintptr_t   tp = dl_tp();
+    TcbExos    *t = tcb_mio();
+    DlTlsPezzo *z;
+    int         i;
+
+    if (id <= 0) return 0;
+    if (t && t->dtv && (uintptr_t)id < (uintptr_t)t->dtv[0] && t->dtv[id]) return t->dtv[id];
+    for (z = &g_dl_tls_primo; z; z = __atomic_load_n(&z->succ, __ATOMIC_ACQUIRE))
+        for (i = 0; i < DL_TLS_PEZZO; i++)
+            if (z->p[i].tp == tp && z->p[i].id == id) return z->p[i].blocco;
+    return 0;
 }
 
 /* a thread that ends gives its blocks back (thread_esci calls it) */
@@ -522,8 +568,11 @@ void dl_tls_lascia(void)
     uintptr_t   tp = dl_tp();
     DlTlsPezzo *z;
     int         i;
+    TcbExos    *t = tcb_mio();
 
     if (!tp) return;
+    if (t && t->dtv) { void **d = t->dtv; t->dtv = 0; free(d); }
+    if (t && t->dltesto) { char *s = t->dltesto; t->dlerr = 0; t->dltesto = 0; free(s); }
     for (z = &g_dl_tls_primo; z; z = __atomic_load_n(&z->succ, __ATOMIC_ACQUIRE))
         for (i = 0; i < DL_TLS_PEZZO; i++)
             if (z->p[i].tp == tp) { free(z->p[i].blocco); z->p[i].blocco = 0; z->p[i].tp = 0; }
@@ -1489,9 +1538,14 @@ int dl_iterate_phdr(int (*fn)(DlPhdrInfo *, size_t, void *), void *dato)
     info.dlpi_adds = g_dl_aggiunti;
     info.dlpi_subs = g_dl_tolti;
     if (f) {
+        uintptr_t dim = dl_tls_programma();
+
         info.dlpi_name  = "";
         info.dlpi_phdr  = f;
         info.dlpi_phnum = (unsigned short)n;
+        /* (voce 180 L 4.5) the calling thread's TLS of each object, as glibc:
+         * the program's static block under the thread pointer */
+        if (dim) info.dlpi_tls_data = (void *)(dl_tp() - dim);
         r = fn(&info, sizeof(info), dato);
     }
     t = dl_tab_leggi(&g_dlm_tab);
@@ -1513,6 +1567,7 @@ int dl_iterate_phdr(int (*fn)(DlPhdrInfo *, size_t, void *), void *dato)
         info.dlpi_adds  = g_dl_aggiunti;
         info.dlpi_subs  = g_dl_tolti;
         info.dlpi_tls_modid = (size_t)m->tls_id;
+        info.dlpi_tls_data  = dl_tls_dato_mio(m->tls_id);   /* NULL until this thread used it */
         r = fn(&info, sizeof(info), dato);
     }
     dl_lascia();

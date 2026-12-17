@@ -10,6 +10,7 @@
  * ============================================================================= */
 #include "qexwin.h"
 
+#include <QtGui/QScreen>
 #include <QtCore/QSocketNotifier>
 #include <QtCore/QPointer>
 #include <QtCore/QTimer>
@@ -29,6 +30,9 @@
 #include <string.h>
 #include <libc.h>
 #include <exos/win_proto.h>
+#ifndef WIN_EV_SCHERMO
+#define WIN_EV_SCHERMO 14   /* wserver 0.032: an older sysroot's win_proto.h */
+#endif
 #include <exos/kbd_proto.h>
 
 QT_BEGIN_NAMESPACE
@@ -840,6 +844,20 @@ void QExwinWindow::evento(const void *p)
             });
         }
         break;
+    case WIN_EV_SCHERMO: {
+        /* (voce 184) the screen changed mode: to every top-level window, so
+         * only a new size is told to Qt (maximized windows were laid again
+         * by the server, their configure follows) */
+        QScreen *sc = w->screen();
+        QExwinScreen *xs = sc ? static_cast<QExwinScreen *>(sc->handle()) : nullptr;
+        const QRect g(0, 0, int(e->x), int(e->y));
+
+        if (xs && e->x && e->y && xs->m_geometria != g) {
+            xs->m_geometria = g;
+            QWindowSystemInterface::handleScreenGeometryChange(sc, g, g);
+        }
+        break;
+    }
     case WIN_EV_DISEGNA:
         QWindowSystemInterface::handleExposeEvent(w, QRect(QPoint(), geometry().size()));
         break;

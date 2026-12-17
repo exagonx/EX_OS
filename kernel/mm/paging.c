@@ -25,6 +25,7 @@
 #include "zone.h"       /* zones of files at the first touch (0.371) */
 #include "vfs.h"   /* vfs_read: le pagine mancanti arrivano dall'eseguibile */
 #include "syscall.h" /* PROT_* and the errno values of paging_proteggi */
+#include "testo.h"   /* a panic says if the code changed (0.393) */
 
 /* =============================================================================
  * Struttura Page Directory Entry (PDE) — formato hardware x86
@@ -1174,6 +1175,7 @@ int paging_vittima(PDE **out_pd, uint32_t *out_virt, uint32_t *out_frame)
      * davvero in uso, e insistere costerebbe solo tempo. */
     for (tentativi = 0; tentativi < 2 * g_proc_posti; tentativi++) {
         Process *p = PROC_POSTO(g_giro_proc % g_proc_posti);
+        Process *capo;
         uint32_t pdi;
 
         g_giro_proc++;
@@ -1186,6 +1188,9 @@ int paging_vittima(PDE **out_pd, uint32_t *out_virt, uint32_t *out_frame)
          * a scriverci dopo che la pagina e' stata data a un altro. Si passa
          * al processo dopo; con un processore solo non succede mai. */
         if (sched_spazio_altrove(p->page_directory)) continue;
+        /* (0.393, voce 181) mlockall: none of its pages; mlock: its ranges */
+        capo = proc_spazio_capo(p);
+        if (capo != NULL && capo->blocca_tutto) continue;
 
         for (pdi = PD_INDEX(USER_SPACE_BASE); pdi < 1024; pdi++) {
             PDE *pd = p->page_directory;
@@ -1204,6 +1209,8 @@ int paging_vittima(PDE **out_pd, uint32_t *out_virt, uint32_t *out_frame)
                 if (pte & PG_FISSA)      continue;
                 /* shm, MAP_SHARED: the swap would bring it back private */
                 if (pte & PG_CONDIVISA)  continue;
+                if (capo != NULL && capo->blocchi_n &&
+                    blocchi_dentro(capo, (pdi << 22) | (pti << 12))) continue;
 
                 frame = PG_ADDR(pte);
 
@@ -2129,6 +2136,62 @@ static int pf_torna_da_swap(Process *p, vaddr_t addr)
 }
 
 /* =============================================================================
+ * paging_porta_dentro - a user page made present without a fault (0.393,
+ * voce 181: mlock populates what it locks, as Linux)
+ *
+ * The same ways the fault handler tries, in its order: a promised page, the
+ * swap, the program's file, a mapped file. 1 present (or made so), 0 there is
+ * nothing at va (mlock answers ENOMEM, as Linux for an unmapped range). Runs
+ * in the process's own system call: the reads may sleep.
+ * ============================================================================= */
+int paging_porta_dentro(Process *p, vaddr_t va)
+{
+    vaddr_t pagina = PAGINA_DI(va);
+
+    if (p == NULL || p->page_directory == NULL) return 0;
+    if (pagina < USER_SPACE_BASE || pagina >= USER_SPACE_END) return 0;
+    if (paging_get_physical(p->page_directory, pagina) != 0) return 1;
+    if (paging_pigra_tocca(p, pagina)) return 1;
+    if (pf_torna_da_swap(p, pagina)) return 1;
+    if (pf_carica_da_file(p, pagina)) return 1;
+    if (zona_carica(p, pagina)) return 1;
+    return paging_get_physical(p->page_directory, pagina) != 0;
+}
+
+/* every page the process has, made present (mlockall MCL_CURRENT): the
+ * promised and swapped ones of the page tables, the program's segments not
+ * read yet, the mapped files' zones. 0, or -ENOMEM when one cannot come. */
+#if defined(__x86_64__)
+#define TAB_PASSO  (512u * PAGE_SIZE)
+#else
+#define TAB_PASSO  (1024u * PAGE_SIZE)
+#endif
+int paging_porta_dentro_tutto(Process *p)
+{
+    Process *im = immagine_di(p), *capo = proc_spazio_capo(p);
+    PDE     *pd;
+    vaddr_t  va;
+    uint32_t i;
+
+    if (p == NULL || (pd = p->page_directory) == NULL) return 0;
+    for (va = USER_SPACE_BASE; va < USER_SPACE_END && va >= USER_SPACE_BASE; ) {
+        PTE pte;
+
+        if (!TAB_C_E(pd, va) || TAB_GRANDE(pd, va)) { va = (va & ~(vaddr_t)(TAB_PASSO - 1)) + TAB_PASSO; continue; }
+        pte = TAB_DI(pd, va)[NELLA_TAB(va)];
+        if ((PTE_E_PIGRA(pte) || SWAP_PTE_E_SWAP(pte)) && !paging_porta_dentro(p, va)) return -ENOMEM;
+        va += PAGE_SIZE;
+    }
+    for (i = 0; im != NULL && i < im->n_vma; i++)
+        for (va = im->vma[i].vstart; va < im->vma[i].vend; va += PAGE_SIZE)
+            if (!paging_porta_dentro(p, va)) return -ENOMEM;
+    for (i = 0; capo != NULL && i < capo->n_zone; i++)
+        for (va = capo->zone[i].vstart; va < capo->zone[i].vend; va += PAGE_SIZE)
+            if (!paging_porta_dentro(p, va)) return -ENOMEM;
+    return 0;
+}
+
+/* =============================================================================
  * COPY-ON-WRITE (5 November 2026, kernel 0.313, voce 33: fork)
  *
  * fork gives the child the SAME frames as the parent, read-only and marked
@@ -2757,6 +2820,7 @@ void page_fault_handler(InterruptFrame *frame)
     kprintf("|  Err code  : 0x%08x                    |\n", err);
     kprintf("+==============================================+\n");
 
+    testo_dici((uintptr_t)FR_IP(frame));       /* somebody wrote over the code? */
     kpanic("Page Fault non gestito in ring0 a 0x%08x (EIP=0x%08x)",
            fault_addr, (uint32_t)FR_IP(frame));
 }

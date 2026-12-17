@@ -1,0 +1,18 @@
+x86emu - the real-mode x86 emulator of X.Org (voce 184 step D, 16 December 2026)
+
+Taken whole and unchanged from xorg-server 26.1.0, hw/xfree86/x86emu:
+    https://www.x.org/releases/individual/xserver/xorg-server-26.1.0.tar.xz
+    sha256 c6733ccc95bef576112c8df23ad76284352e339fefbdf60758376522db835f1c
+    signature xorg-server-26.1.0.tar.xz.sig valid (Alan Coopersmith,
+    RSA key 3AB285232C46AE43D8E192F4DAB0F78EA6E7E2D2)
+Files: debug.c decode.c fpu.c ops.c ops2.c prim_ops.c sys.c x86emu.h
+x86emu/*.h. validate.c (a test program) is left out.
+X11/Xfuncproto.h is EX-OS's: the one macro x86emu takes from X11.
+
+License: the SciTech / Mosberger-Tang / Eich permission notice at the top
+of every file (MIT-style: use, copy, modify, distribute, with the notice).
+
+What runs it: drivers/svga/bios.c - the video BIOS of a card with no
+driver of its own, called live (VBE, int 10h) from svga.drv -servizio, at
+32 and at 64 bit alike (the user's choice: "x86emu, ovunque").
+To take a newer release: tools/x86emu-prendi.sh VERSION.

@@ -26,6 +26,7 @@
 #include "paging.h"
 #include "sched.h"
 #include "k64.h"
+#include "zone.h"     /* blocchi_dentro: mlock (0.393) */
 
 #define PG_HUGE     (1 << 7)
 #define PG_ADDR(v)  ((v) & 0x000FFFFFFFFFF000ull)
@@ -50,6 +51,7 @@ int paging_vittima(PDE **out_pd, vaddr_t *out_virt, paddr_t *out_frame)
         Process *p = PROC_POSTO(g_giro_proc % g_proc_posti);
         PDE     *pd;
         vaddr_t  blocco;
+        Process *capo;
 
         g_giro_proc++;
 
@@ -60,6 +62,8 @@ int paging_vittima(PDE **out_pd, vaddr_t *out_virt, paddr_t *out_frame)
          * pagina puo' essere letta mentre la si manda via */
         if (sched_spazio_altrove(p->page_directory)) continue;
         pd = p->page_directory;
+        capo = proc_spazio_capo(p);                 /* mlock's ranges (0.393) */
+        if (capo != NULL && capo->blocca_tutto) continue;
 
         for (blocco = USER_SPACE_BASE; blocco < USER_SPACE_END; blocco += MB2) {
             uint64_t  v2 = paging64_voce_pd(pd, blocco);
@@ -77,6 +81,7 @@ int paging_vittima(PDE **out_pd, vaddr_t *out_virt, paddr_t *out_frame)
                 if (!(pte & PG_USER))    continue;
                 if (pte & PG_FISSA)      continue;         /* un dispositivo la usa */
                 if (pte & PG_CONDIVISA)  continue;         /* shm, MAP_SHARED: tornerebbe privata */
+                if (capo != NULL && capo->blocchi_n && blocchi_dentro(capo, (uint32_t)v)) continue;
 
                 frame = PG_ADDR(pte);
                 if (frame >= ram) continue;                 /* un dispositivo, non RAM */

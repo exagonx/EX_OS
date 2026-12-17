@@ -127,6 +127,11 @@ typedef struct {
      * it back up to this. */
     uint32_t    fd_max;
 
+    /* memlock = KB: what a program that is neither root nor a driver may keep
+     * out of the swap with mlock/mlockall (0.393, voce 181). 0, the default,
+     * is Linux's RLIMIT_MEMLOCK: 8 MB. Root and drivers have no limit. */
+    uint32_t    mem_blocca_kb;
+
     /* procmax: how many processes and threads the system holds together
      * (kernel 0.282). 0, the default, means "as many as the hardware
      * allows" (g_proc_max in sched.h); a higher value counts as that. The

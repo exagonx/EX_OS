@@ -20,6 +20,7 @@
 #include "smp.h"
 #include "kmalloc.h"
 #include "sched.h"
+#include "testo.h"
 
 /* =============================================================================
  * Nomi delle eccezioni CPU (per messaggi di errore)
@@ -873,6 +874,7 @@ void isr_handler(InterruptFrame *frame)
     kprintf("+==============================================+\n");
 
     dump_registers(frame);
+    testo_dici((uintptr_t)FR_IP(frame));       /* somebody wrote over the code? */
 
     kprintf("\nSistema bloccato. Riavvia il computer.\n");
 

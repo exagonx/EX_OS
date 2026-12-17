@@ -453,6 +453,13 @@ if [ -f /bin/hwconfig ]; then
             echo "  - hwconfig e' di prima della 0.010: riscrivendo /boot/avvio.sh non mette"
             echo "    il registro dell'avvio (dmesg -salva). netupdate -check -yes"
         fi
+        # voce 184 D: hwconfig 0.013 starts svga.drv -servizio where no
+        # card driver is started
+        /bin/hwconfig -version | grep "0\.01[0-2]" > /dev/null
+        if [ $? = 0 ]; then
+            echo "  - hwconfig e' di prima della 0.013: riscrivendo /boot/avvio.sh non"
+            echo "    accende svga.drv -servizio (i modi senza riavvio). netupdate -check -yes"
+        fi
     fi
 fi
 # ! ESEGUI IN THE FILE MANAGER (voce 146, filemgr 0.018, term 0.003,
@@ -1149,6 +1156,106 @@ if [ -f /bin/grep ] && [ -f /dev/es1371.drv ]; then
     /dev/es1371.drv -version | grep "0\.00[0-4]" > /dev/null
     if [ $? = 0 ]; then
         echo "  - es1371.drv e' di prima della 0.005: suona un programma alla volta. netupdate -check -yes"
+    fi
+fi
+# ! KERNEL 0.393 (17 December 2026): the monotonic clock to the nanosecond
+# (voce 182: on 10 ms steps GTK 4 kept a processor busy with an idle window)
+# and the TCB's words for errno, pthread_self and the DTV (voce 180 J);
+# mlock as Linux and the disks' areas (voce 181).
+if [ -f /bin/grep ] && [ -f /bin/uname ]; then
+    uname -r | grep "^0\.[0-2][0-9][0-9]\|^0\.3[0-8][0-9]\|^0\.39[0-2]" > /dev/null
+    if [ $? = 0 ]; then
+        echo "  - il kernel e' di prima della 0.393: l'orologio monotono va a scatti di"
+        echo "    10 ms e i programmi GTK 4 tengono occupato il processore; mlock non"
+        echo "    blocca niente. netupdate -check -yes, poi riavvia"
+    fi
+fi
+if [ -f /bin/grep ] && [ -f /dev/ramdisk.drv ]; then
+    /dev/ramdisk.drv -version | grep "0\.00[0-3]" > /dev/null
+    if [ $? = 0 ]; then
+        echo "  - ramdisk.drv e' di prima della 0.004: il disco in RAM (/tmp del CD)"
+        echo "    passa 4 KB per volta. netupdate -check -yes"
+    fi
+fi
+# ! /boot/hosts (D63, 17 December 2026): the libc and lib/dns.c read it before
+# the DNS; a program built before does not know it (the file's name is in it)
+if [ -f /bin/grep ] && [ -f /bin/host ]; then
+    grep "/boot/hosts" /bin/host > /dev/null
+    if [ $? != 0 ]; then
+        echo "  - host, ping e netupdate sono di prima di /boot/hosts: i nomi scritti"
+        echo "    li' non valgono. netupdate -check -yes"
+    fi
+fi
+# ! THE SCREEN'S MODE WITHOUT A REBOOT (voce 184, 16 December 2026): kernel
+# 0.392, wserver 0.032, exwin.so 0.047, pm 0.040, and the card's driver
+# offering its modes (bga.drv 0.002 -servizio, nv50.drv 0.016 -2dservizio);
+# wserver 0.033 finds the 2D engine when it comes and goes (step C).
+if [ -f /bin/grep ] && [ -f /exwin/bin/wserver ]; then
+    /exwin/bin/wserver -version | grep "0\.0[0-2][0-9]\|0\.03[01]" > /dev/null
+    if [ $? = 0 ]; then
+        echo "  - wserver e' di prima della 0.032: la risoluzione si cambia solo"
+        echo "    riavviando. netupdate -check -yes, poi esci e rientra nella sessione grafica"
+    else
+        /exwin/bin/wserver -version | grep "0\.032" > /dev/null
+        if [ $? = 0 ]; then
+            echo "  - wserver e' la 0.032: un driver 2D avviato o fermato dopo la scrivania"
+            echo "    non viene seguito. netupdate -check -yes, poi esci e rientra"
+        fi
+    fi
+    if [ -f /exwin/lib/exwin.so ]; then
+        grep "ex_screen_set_mode" /exwin/lib/exwin.so > /dev/null
+        if [ $? != 0 ]; then
+            echo "  - /exwin/lib/exwin.so e' di prima della 0.047: il pannello Video nuovo"
+            echo "    non parte. netupdate -check -yes"
+        fi
+    fi
+    if [ -f /exwin/bin/pm ]; then
+        /exwin/bin/pm -version | grep "0\.0[0-3][0-9]" > /dev/null
+        if [ $? = 0 ]; then
+            echo "  - pm e' di prima della 0.040: il pannello Video cambia il modo solo"
+            echo "    al riavvio. netupdate -check -yes, poi esci e rientra"
+        fi
+    fi
+    if [ -f /boot/avvio.sh ]; then
+        grep "bga.drv -avvio" /boot/avvio.sh > /dev/null
+        if [ $? = 0 ]; then
+            grep "bga.drv -servizio" /boot/avvio.sh > /dev/null
+            if [ $? != 0 ]; then
+                echo "  - /boot/avvio.sh accende bga.drv senza -servizio: la risoluzione"
+                echo "    non si cambia dalla scrivania. Ridai bga.drv -install LxA (il"
+                echo "    modo di adesso) e riavvia"
+            fi
+            # voce 184 step A: bga.drv 0.003 -ferma
+            if [ -f /dev/bga.drv ]; then
+                /dev/bga.drv -version | grep "0\.00[0-2]" > /dev/null
+                if [ $? = 0 ]; then
+                    echo "  - bga.drv e' di prima della 0.003: non si ferma senza riavviare"
+                    echo "    (bga.drv -ferma). netupdate -check -yes"
+                fi
+            fi
+        fi
+    fi
+    if [ -f /dev/nv50.drv ]; then
+        /dev/nv50.drv -version | grep "0\.00[0-9]\|0\.01[0-5]" > /dev/null
+        if [ $? = 0 ]; then
+            echo "  - nv50.drv e' di prima della 0.016: la risoluzione si cambia solo"
+            echo "    riavviando. netupdate -check -yes"
+        else
+            # voce 184 step A: nv50.drv 0.017 -ferma, the boot mode (0x0)
+            /dev/nv50.drv -version | grep "0\.016" > /dev/null
+            if [ $? = 0 ]; then
+                echo "  - nv50.drv e' la 0.016: non si ferma senza riavviare (nv50.drv"
+                echo "    -ferma) e non torna al modo dell'avvio. netupdate -check -yes"
+            fi
+        fi
+    fi
+    # voce 184 step D: svga.drv 0.008 -servizio (the BIOS in x86emu)
+    if [ -f /dev/svga.drv ]; then
+        /dev/svga.drv -version | grep "0\.00[0-7]" > /dev/null
+        if [ $? = 0 ]; then
+            echo "  - svga.drv e' di prima della 0.008: senza driver della scheda il"
+            echo "    modo si cambia solo riavviando. netupdate -check -yes"
+        fi
     fi
 fi
 if [ "$NETUPDATE_SCHEDE" != 1 ]; then

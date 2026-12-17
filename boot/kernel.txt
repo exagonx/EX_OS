@@ -288,6 +288,18 @@ tetto con getrlimit(RLIMIT_NOFILE) e puo' abbassarselo con setrlimit; alzarlo
 oltre questo numero non puo' nessuno, nemmeno root. Conta solo un NUMERO.
 
 -------------------------------------------------------------------------------
+memlock = 8192            (commentata per default)
+-------------------------------------------------------------------------------
+
+Quanti KB un programma di un utente (non root, non un driver) puo' tenere
+fuori dallo swap con mlock e mlockall (dal kernel 0.393): le pagine restano
+in RAM anche quando la memoria manca. Senza la voce 8192, cioe' 8 MB, come
+il RLIMIT_MEMLOCK di Linux; 0 non lo permette a nessun utente (EPERM). Root
+e i driver non hanno limite: un driver del disco fuori dal kernel non deve
+mai aspettare se stesso per una sua pagina. Un programma lo legge con
+getrlimit(RLIMIT_MEMLOCK). Conta solo un NUMERO.
+
+-------------------------------------------------------------------------------
 procmax = 300             (commentata per default)
 -------------------------------------------------------------------------------
 

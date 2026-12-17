@@ -4,7 +4,7 @@
 
 **Scarica le ISO:** <http://exagonx.altervista.org/exos>
 
-**Versione:** 0.389
+**Versione:** 0.393
 **Autore:** Graziano Falcone <exagonx@hotmail.com>
 **Licenza:** GNU General Public License v2 (GPL-2.0)
 **Architettura:** x86 a 32 bit (dal Pentium MMX in su) e x86-64, dagli stessi sorgenti
@@ -120,14 +120,14 @@ Dentro EX-OS gli stessi manuali sono in `/doc/manuali` (dal CD:
 
 ## Ultime novità
 
+- [La risoluzione cambia senza riavviare: Impostazioni > Video la chiede al driver della scheda o al suo BIOS, le finestre e i programmi GTK e Qt seguono; GTK 4 non tiene più occupato il processore; mlock tiene le pagine in RAM](manuali/novita.it.md#la-risoluzione-dello-schermo-cambia-senza-riavviare-kernel-0393-wserver-0034-exwinso-0047-pm-0040-bgadrv-0003-svgadrv-0008-hwconfig-0013-vmsvgadrv-0003-nv50drv-0017-host-0002-voce-184--testato-in-qemu)
+- [I programmi tradotti parlano italiano, printf con %1$s, fork con fili al lavoro, l'ambiente da più fili](manuali/novita.it.md#i-programmi-parlano-italiano-printf-con-1s-fork-con-fili-al-lavoro-lambiente-da-più-fili-le-code-page-di-iconv-kernel-0391-ld-exosso-voce-180--testato-in-qemu) — *testato in QEMU*
 - [GIMP 3.2.8 dalla rete; ogni programma GTK trova i suoi caratteri; fopen("rb+") scrive](manuali/novita.it.md#gimp-328-si-installa-dalla-rete-ogni-programma-gtk-trova-i-suoi-caratteri-fopen-con-rb-scrive-fontconfig-2184-voci-178-181--testato-in-qemu-e-sul-253) — *testato in QEMU e sul .253*
 - [I progetti di ExIDE a 64 bit, i numeri di riga nel suo editor, elenchi a tendina che scorrono, chown utente:gruppo](manuali/novita.it.md#i-progetti-di-exide-si-compilano-a-64-bit-i-numeri-di-riga-nel-suo-editor-elenchi-a-tendina-che-scorrono-chown-utentegruppo-exide-0032-exwinso-0046-exirc-0002-chmod-0002-voci-174-176--testato-in-qemu) — *testato in QEMU*
 - [FreeBASIC legge i tasti alla console; il Terminale parla xterm, colori e mouse](manuali/novita.it.md#i-programmi-freebasic-leggono-la-tastiera-e-disegnano-alla-console-e-nel-terminale-che-ora-parla-xterm-kernel-0389-kbddrv-0015-exwinso-0046-voce-173--testato-in-qemu) — *testato in QEMU*
 - [Un crash dice che e' stato un segnale ($? 139), syscall() coi numeri di Linux, chi e' collegato, il dischetto a 32 bit su una serie di floppy](manuali/novita.it.md#come-e-finito-un-figlio-syscall-coi-numeri-di-linux-chi-e-collegato-il-dischetto-a-32-bit-su-una-serie-di-floppy-kernel-0388-d44-d45-d46-d47--testato-in-qemu) — *testato in QEMU*
 - [exirc, il client IRC; il CD a 32 bit parte col logo; pipe con nome, attributi estesi, la umask, i timer POSIX](manuali/novita.it.md#exirc-il-client-irc-il-cd-a-32-bit-parte-col-logo-pipe-con-nome-attributi-estesi-la-umask-i-timer-posix-exirc-0001-wserver-0031-exwinso-0045-pm-0039-kernel-0388-voci-166-e-164-d29--testato-in-qemu) — *testato in QEMU*
 - [L'arresto chiede conferma, GTK senza doppia barra, i temi di icone, un file d'ambiente per tutti](manuali/novita.it.md#larresto-chiede-conferma-le-finestre-gtk-come-quelle-di-exwin-i-temi-di-icone-di-gtk-un-file-dambiente-per-tutti-gli-utenti-shutdown-0002-login-0010-accesso-0005-netupdate-0063-voci-168-172--testato-in-qemu) — *testato in QEMU*
-- [Il client telnet per Unix e BBS: TLS, CP437 e ANSI, ZMODEM nei due sensi, XMODEM e YMODEM, rubrica; la console disegna le cornici doppie](manuali/novita.it.md#il-client-telnet-per-unix-e-per-le-bbs-tls-cp437-e-ansi-la-risposta-a-esc6n-zmodem-xmodem-e-ymodem-rubrica-e-cache-la-console-disegna-le-cornici-doppie-telnet-0002-kbddrv-0014-kernel-0387-voce-167--testato-in-qemu) — *testato in QEMU*
-- [Gestione risorse, il task manager; il tasto destro sull'orologio](manuali/novita.it.md#gestione-risorse-il-task-manager-processi-grafici-di-cpu-memoria-disco-rete-e-gpu-utenti-il-tasto-destro-sullorologio-risorse-0001-kernel-0385-ipdrv-0030-wserver-0029-exwinso-0044-orologio-0004-voce-143--testato-in-qemu) — *testato in QEMU*
 
 Tutte le altre, dalla più recente: [Novità](manuali/novita.it.md).
 

@@ -340,6 +340,27 @@ int main(void)
     prendi(SIGPROF, &si, 100);
     timer_delete(tm);
 
+    /* 16. (voce 182) CLOCK_MONOTONIC finer than the tick and never back:
+     * 50 ms of reads in a row give more than 1000 different values (10 ms
+     * steps gave 5, and GTK 4's frame clock spun on them) */
+    {
+        struct timespec a, b;
+        long diversi = 0, indietro = 0;
+
+        clock_gettime(CLOCK_MONOTONIC, &t0);
+        a = t0;
+        while (ms_da(&t0) < 50) {
+            clock_gettime(CLOCK_MONOTONIC, &b);
+            if (b.tv_sec < a.tv_sec || (b.tv_sec == a.tv_sec && b.tv_nsec < a.tv_nsec)) indietro++;
+            else if (b.tv_sec != a.tv_sec || b.tv_nsec != a.tv_nsec) diversi++;
+            a = b;
+        }
+        esito(diversi > 1000, "MONOTONIC piu' fine del tick (valori diversi in 50 ms)", diversi);
+        esito(indietro == 0, "MONOTONIC non torna mai indietro", indietro);
+        clock_getres(CLOCK_MONOTONIC, &a);
+        esito(a.tv_sec == 0 && a.tv_nsec <= 1000, "clock_getres(MONOTONIC) <= 1 us", a.tv_nsec);
+    }
+
     printf("TM FINE %s\n", g_male ? "CON ERRORI" : "TUTTO");
     return g_male != 0;
 }

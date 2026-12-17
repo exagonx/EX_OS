@@ -72,11 +72,12 @@
 #include "kbd_proto.h"
 #include "win_proto.h"
 #include "accel_proto.h"
+#include "video_proto.h"
 #include "cursori/ex_cursor.h"   /* the crystal pointers (voce 139) */
 
 /* +0.001 a ogni modifica: `wserver -version` la stampa. Vedi
  * EX_VERSIONE in libc.h. */
-EX_VERSIONE("wserver", "0.031");   /* 0.031: WIN_MSG_ATTENZIONE, a window asks for attention and its taskbar entry blinks until it gets the keyboard (exirc, voce 166); WIN_MSG_MASSIMIZZA, a window that draws its own title bar maximizes and restores through the server (GTK, voce 168); 0.030: WIN_MSG_MUOVI, the server drags or resizes a window that draws its own title bar (GTK's headerbar, voce 168); a frameless window (WIN_TELAIO_NUDO) stays in the taskbar; 0.029: WIN_MSG_CHIUDI, the X button of one window or of every window of a process (Gestione risorse, voce 143 D7); 0.028: WIN_MSG_FUOCO, a window told when it gets and loses the focus (WIN_EV_FUOCO: Qt's caret); 0.027: the rectangles shown go to a card that shows only what it is told (ACC_MSG_MOSTRA, SCHERMO: vmsvga.drv, voce 155); 0.026: WIN_PUNT_NESSUNO, no pointer over a window that asks (the screensaver); 0.025: -resta, the screen stays in graphics when the server ends: the graphical login starts the next one (voce 150); 0.024: the pointer at 48 px on large screens or by choice (WIN_MSG_PUNTATORE_MISURA, voce 139 D14); 0.023: resize from the four sides and corners, a 4 px band outside the frame, the crystal arrow of that side (voce 142); */ /* 0.022: crystal pointers, the shape chosen by the window (WIN_MSG_PUNTATORE, voce 139) */
+EX_VERSIONE("wserver", "0.034");   /* 0.034: WIN_MSG_SCHERMO_MODO 0x0 = the boot mode, for a driver that stops (voce 184 step A); 0.033: the 2D service looked for every 2 s: one started after the desktop is used, one that stops leaves the drawing to the server (voce 184 step C); 0.032: WIN_MSG_SCHERMO_MODO, the screen's mode changes while the desktop runs, the windows laid again, WIN_EV_SCHERMO to every window (voce 184); 0.031: WIN_MSG_ATTENZIONE, a window asks for attention and its taskbar entry blinks until it gets the keyboard (exirc, voce 166); WIN_MSG_MASSIMIZZA, a window that draws its own title bar maximizes and restores through the server (GTK, voce 168); 0.030: WIN_MSG_MUOVI, the server drags or resizes a window that draws its own title bar (GTK's headerbar, voce 168); a frameless window (WIN_TELAIO_NUDO) stays in the taskbar; 0.029: WIN_MSG_CHIUDI, the X button of one window or of every window of a process (Gestione risorse, voce 143 D7); 0.028: WIN_MSG_FUOCO, a window told when it gets and loses the focus (WIN_EV_FUOCO: Qt's caret); 0.027: the rectangles shown go to a card that shows only what it is told (ACC_MSG_MOSTRA, SCHERMO: vmsvga.drv, voce 155); 0.026: WIN_PUNT_NESSUNO, no pointer over a window that asks (the screensaver); 0.025: -resta, the screen stays in graphics when the server ends: the graphical login starts the next one (voce 150); 0.024: the pointer at 48 px on large screens or by choice (WIN_MSG_PUNTATORE_MISURA, voce 139 D14); 0.023: resize from the four sides and corners, a 4 px band outside the frame, the crystal arrow of that side (voce 142); */ /* 0.022: crystal pointers, the shape chosen by the window (WIN_MSG_PUNTATORE, voce 139) */
 
 /* ! NO FIXED NUMBER OF WINDOWS (wserver 0.013, the user's rule: only the
  * configuration and the hardware set limits). Up to 0.012 there were 16
@@ -833,6 +834,64 @@ static int acc_info_mio(const IpcMessage *meta, void *dato)
     if (meta->tipo == ACC_MSG_INFO_R &&
         meta->sender_pid == *(unsigned int *)dato) return IPC_MIO;
     return IPC_ALTRUI;
+}
+
+/* The 2D service found: say it, and ask whether the card wants to be told
+ * what changed (0.027, voce 155; an older service answers a shorter AccInfo:
+ * vuole stays 0). */
+static void acc_collega(int pid)
+{
+    char         r[96];
+    AccInfo      inf;
+    IpcMessage   meta;
+    unsigned int chi = (unsigned int)pid;
+
+    g_acc = pid;
+    g_acc_mostra = 0;
+    g_mostra_resta = 0;
+    snprintf(r, sizeof(r), "wserver: motore 2D '%s' (PID %d): i riempimenti grandi"
+             " vanno alla scheda", ACC_SERVIZIO, pid);
+    log_seriale(r);
+    memset(&inf, 0, sizeof(inf));
+    if (ipc_send(chi, ACC_MSG_INFO, &chi, sizeof(chi)) == 0 &&
+        ipc_scegli(acc_info_mio, &chi, &meta, &inf, sizeof(inf), 500) >= 0 &&
+        meta.len >= sizeof(inf) && (inf.vuole & ACC_VUOLE_MOSTRA)) {
+        g_acc_mostra = 1;
+        snprintf(r, sizeof(r), "wserver: la scheda '%s' mostra solo cio' che le si"
+                 " dice: le mando i rettangoli", inf.nome);
+        log_seriale(r);
+        acc_schermo(1);
+    }
+}
+
+/* =============================================================================
+ * acc_controlla (0.033, voce 184 step C): THE 2D SERVICE COMES AND GOES.
+ * ! IT WAS LOOKED FOR ONCE, AT START: a driver started after the desktop
+ * (avvio.sh puts the 2D service in the background) never got used, and one
+ * that stopped left g_acc on a dead pid - every fill paid a failed send.
+ * Now every two seconds one ipc_lookup: gone, we draw ourselves; back, or
+ * another one, we use it, and a card that shows only what it is told gets
+ * the whole screen once.
+ * ============================================================================= */
+static void acc_controlla(void)
+{
+    int pid = ipc_lookup(ACC_SERVIZIO);
+
+    if (pid < 0) pid = 0;
+    if (pid == g_acc) return;
+    if (g_acc) {
+        char r[96];
+
+        snprintf(r, sizeof(r), "wserver: il motore 2D (PID %d) non c'e' piu': disegno da me", g_acc);
+        log_seriale(r);
+        g_acc = 0;
+        g_acc_mostra = 0;
+        g_mostra_resta = 0;
+    }
+    if (pid > 0) {
+        acc_collega(pid);
+        sporca_tutto();
+    }
 }
 
 /* ! LA STRADA VELOCE A 32 BIT NON E' UN LUSSO: riempire lo sfondo di
@@ -3509,6 +3568,208 @@ static void massimizza_sempre(int idx)
 }
 
 /* =============================================================================
+ * schermo_modo - WIN_MSG_SCHERMO_MODO (wserver 0.032, voce 184): the screen's
+ * mode while the desktop runs. See win_proto.h and video_proto.h.
+ * ============================================================================= */
+
+/* a window pulled back inside a w x h screen, its frame included */
+static void dentro_schermo(int idx, unsigned int sw, unsigned int sh)
+{
+    Finestra    *f = &g_fin[idx];
+    unsigned int b = (f->stile & WIN_ST_BORDO) ? BORDO : 0;
+    unsigned int t = (f->stile & WIN_ST_TITOLO) ? BARRA_H : 0;
+    unsigned int mw = sw > 2 * b + MIN_W ? sw - 2 * b : MIN_W;
+    unsigned int mh = sh > t + 2 * b + MIN_H ? sh - t - 2 * b : MIN_H;
+    unsigned int nw = f->w < mw ? f->w : mw, nh = f->h < mh ? f->h : mh;
+    unsigned int nx = f->x, ny = f->y;
+
+    if (nx + nw + b > sw) nx = sw > nw + b ? sw - nw - b : b;
+    if (ny + nh + b > sh) ny = sh > nh + b ? sh - nh - b : t + b;
+    if (nx < b) nx = b;
+    if (ny < t + b) ny = t + b;
+    if (nx != f->x || ny != f->y || nw != f->w || nh != f->h)
+        metti_e_misura(idx, nx, ny, nw, nh);
+}
+
+/* a remembered place (restore, full screen) inside the new screen */
+static void dentro_ricordo(unsigned int *x, unsigned int *y, unsigned int *w,
+                           unsigned int *h, unsigned int sw, unsigned int sh)
+{
+    if (*w > sw) *w = sw;
+    if (*h > sh) *h = sh;
+    if (*x + *w > sw) *x = sw - *w;
+    if (*y + *h > sh) *y = sh - *h;
+}
+
+static int vid_esito_mio(const IpcMessage *meta, void *dato)
+{
+    if (meta->tipo == VID_MSG_ESITO &&
+        meta->sender_pid == *(unsigned int *)dato) return IPC_MIO;
+    return IPC_ALTRUI;
+}
+
+/* the new screen taken: the shadow, the windows, the pointer, the clients */
+static void schermo_nuovo(const VideoInfo *v)
+{
+    unsigned int vw = g_fb_w, vh = g_fb_h, k;
+    unsigned int sw = v->larghezza, sh = v->altezza;
+    char         r[120];
+
+    if (g_ombra) {
+        unsigned char *o = (v->passo * sh <= g_fb_passo * vh) ? g_fb
+                         : (unsigned char *)malloc(v->passo * sh);
+
+        if (o == 0) {                   /* no room: straight to the screen */
+            free(g_fb);
+            g_fb = g_schermo;
+            g_ombra = 0;
+            log_seriale("wserver: niente memoria per l'ombra del modo nuovo: compongo sullo schermo");
+        } else {
+            if (o != g_fb) free(g_fb);
+            memset(o, 0, v->passo * sh);
+            g_fb = o;
+        }
+    } else {
+        g_fb = g_schermo;
+    }
+    g_fb_passo = v->passo;
+    g_fb_w     = sw;
+    g_fb_h     = sh;
+    g_fb_bit   = v->bit;
+
+    /* ! THE BACKGROUND AND THE TASKBAR FIRST: a maximized window takes the
+     * work area from where the taskbar is now (barra_in_fondo). */
+    for (k = 0; k < g_fin_posti; k++) {
+        Finestra *f = &g_fin[k];
+
+        if (!f->usata || f->padre) continue;
+        if (f->stile & WIN_ST_SFONDO) {
+            /* what it left free keeps free (pm's desktop stops above the bar) */
+            unsigned int lw = vw > f->w ? vw - f->w : 0, lh = vh > f->h ? vh - f->h : 0;
+
+            metti_e_misura((int)k, f->x, f->y, sw > lw ? sw - lw : sw, sh > lh ? sh - lh : sh);
+        } else if ((f->stile & WIN_ST_SOPRA) && f->w + 2 >= vw && f->y + f->h >= vh &&
+                   f->y < vh) {
+            unsigned int alta = vh - f->y, larga = vw - f->w;   /* a bar at the bottom */
+
+            metti_e_misura((int)k, f->x, sh > alta ? sh - alta : 0,
+                           sw > larga ? sw - larga : sw, f->h);
+        }
+    }
+    for (k = 0; k < g_fin_posti; k++) {
+        Finestra *f = &g_fin[k];
+
+        if (!f->usata || f->padre || (f->stile & WIN_ST_SFONDO)) continue;
+        if ((f->stile & WIN_ST_SOPRA) && f->w + 2 >= sw) continue;      /* done */
+        if (f->stile & WIN_ST_SOPRA) {
+            /* the clock on the taskbar: its distance from the nearer edges */
+            unsigned int nx = f->x, ny = f->y;
+
+            if (f->x + f->w / 2 > vw / 2 && vw >= f->x) nx = sw > vw - f->x ? sw - (vw - f->x) : 0;
+            if (f->y + f->h / 2 > vh / 2 && vh >= f->y) ny = sh > vh - f->y ? sh - (vh - f->y) : 0;
+            if (nx != f->x || ny != f->y) metti_e_misura((int)k, nx, ny, f->w, f->h);
+            dentro_schermo((int)k, sw, sh);
+            continue;
+        }
+        if (f->telaio == WIN_TELAIO_SCHERMO) {
+            dentro_ricordo(&f->pieno_x, &f->pieno_y, &f->pieno_w, &f->pieno_h, sw, sh);
+            metti_e_misura((int)k, 0, 0, sw, sh);
+        } else if (f->massima) {
+            unsigned int px = f->prima_x, py = f->prima_y, pw = f->prima_w, ph = f->prima_h;
+
+            dentro_ricordo(&px, &py, &pw, &ph, sw, sh);
+            f->massima = 0;
+            massimizza_sempre((int)k);  /* from the new work area */
+            f->prima_x = px; f->prima_y = py; f->prima_w = pw; f->prima_h = ph;
+        } else {
+            dentro_schermo((int)k, sw, sh);
+        }
+    }
+
+    if (g_px >= (int)sw) g_px = (int)sw - 1;
+    if (g_py >= (int)sh) g_py = (int)sh - 1;
+    sporca_tutto();
+
+    /* every top-level window hears it: pm lays the icons again, a program
+     * keeps its dialogs on the screen */
+    for (k = 0; k < g_fin_posti; k++) {
+        Finestra *f = &g_fin[k];
+        WinEvento e;
+
+        if (!f->usata || f->padre) continue;
+        memset(&e, 0, sizeof(e));
+        e.id = f->id; e.tipo = WIN_EV_SCHERMO; e.x = sw; e.y = sh;
+        e.tempo = uptime_ms();
+        metti_evento(f, &e);
+    }
+    snprintf(r, sizeof(r), "wserver: schermo %ux%u a %u bit (era %ux%u), finestre risistemate",
+             sw, sh, g_fb_bit, vw, vh);
+    log_seriale(r);
+}
+
+static void schermo_modo(unsigned int chi, const WinRegione *q)
+{
+    WinSchermo   a;
+    VidModo      m;
+    VidEsito     e;
+    VideoInfo    v;
+    IpcMessage   meta;
+    int          vid = ipc_lookup(VID_SERVIZIO);
+    unsigned int vp;
+    unsigned char *nuovo;
+
+    memset(&a, 0, sizeof(a));
+    if (vid <= 0) { a.esito = -ENOENT; goto fine; }
+    /* ! A KERNEL BEFORE 0.392 KNOWS NO PAUSE: its answer to 5 is the
+     * console's number, never our pid. Asking it to pause would do nothing,
+     * the driver would get EBUSY from video_cambia, and fb_map would map the
+     * screen a second time. */
+    if (console_grafica(5) != getpid()) { a.esito = -EBUSY; goto fine; }
+    /* 0x0 = the boot mode (0.034, voce 184 step A: a driver that stops) */
+    if ((q->larghezza == 0) != (q->altezza == 0) || q->larghezza > 0xFFFF || q->altezza > 0xFFFF) {
+        a.esito = -EINVAL; goto fine;
+    }
+    memset(&m, 0, sizeof(m));
+    m.larghezza = (unsigned short)q->larghezza;
+    m.altezza   = (unsigned short)q->altezza;
+    m.bit       = (unsigned char)q->x;
+    m.hz        = (unsigned char)q->y;
+
+    /* from here to fb_map the screen is not in our space: nothing draws
+     * (one thread, and the messages wait on the shelf) */
+    if (console_grafica(3) != 0) { a.esito = -errno; goto fine; }
+    memset(&e, 0, sizeof(e));
+    e.esito = -ETIMEDOUT;
+    vp = (unsigned int)vid;
+    if (ipc_send(vp, VID_MSG_MODO, &m, sizeof(m)) < 0) e.esito = -errno;
+    else if (ipc_scegli(vid_esito_mio, &vp, &meta, &e, sizeof(e), 15000) < 0) e.esito = -ETIMEDOUT;
+    console_grafica(4);
+
+    nuovo = (unsigned char *)fb_map();
+    if (nuovo == 0 || video_info(&v) != 0 || v.fisico == 0) {
+        /* ! NO SCREEN TO DRAW ON: the card is in a mode the kernel cannot
+         * map. Staying alive would draw into nothing; the login starts a
+         * desktop again on whatever the console has. */
+        log_seriale("wserver: dopo il cambio di modo lo schermo non si mappa piu': esco");
+        console_grafica(2);
+        exit(3);
+    }
+    g_schermo = nuovo;
+    a.esito = e.esito;
+    if (v.larghezza != g_fb_w || v.altezza != g_fb_h || v.passo != g_fb_passo ||
+        v.bit != g_fb_bit)
+        schermo_nuovo(&v);
+    else {
+        if (!g_ombra) g_fb = g_schermo;
+        sporca_tutto();
+    }
+    a.larghezza = g_fb_w; a.altezza = g_fb_h; a.bit = g_fb_bit;
+fine:
+    if (a.larghezza == 0) { a.larghezza = g_fb_w; a.altezza = g_fb_h; a.bit = g_fb_bit; }
+    (void)ipc_send(chi, WIN_MSG_SCHERMATO, &a, sizeof(a));
+}
+
+/* =============================================================================
  * telaio - WIN_MSG_TELAIO (wserver 0.020, voce 121): see win_proto.h.
  *
  * ! THE FRAME IT WAS CREATED WITH IS KEPT, and every change starts from it:
@@ -4336,6 +4597,14 @@ static int servi_messaggio(unsigned int ms)
         break;
     }
 
+    case WIN_MSG_SCHERMO_MODO: {
+        WinRegione w;
+        if (meta.len < sizeof(WinRegione)) break;
+        memcpy(&w, buf, sizeof(w));
+        schermo_modo(meta.sender_pid, &w);
+        break;
+    }
+
     case WIN_MSG_ATTENZIONE: {
         WinRegione *w = (WinRegione *)buf;
         int idx;
@@ -4604,32 +4873,8 @@ int main(int argc, char **argv)
      * esiste. Le altre notizie d'avvio di questo server passano di li' per la
      * stessa ragione — vedi log_seriale() poco piu' sotto, per MMX. */
     g_acc = ipc_lookup(ACC_SERVIZIO);
-    if (g_acc > 0) {
-        char r[96];
-
-        snprintf(r, sizeof(r),
-                 "wserver: motore 2D '%s' (PID %d): i riempimenti grandi"
-                 " vanno alla scheda", ACC_SERVIZIO, g_acc);
-        log_seriale(r);
-        /* (0.027, voce 155) does the card want to be told what changed? An
-         * older service answers a shorter AccInfo: vuole stays 0 */
-        {
-            AccInfo      inf;
-            IpcMessage   meta;
-            unsigned int chi = (unsigned int)g_acc;
-
-            memset(&inf, 0, sizeof(inf));
-            if (ipc_send(chi, ACC_MSG_INFO, &chi, sizeof(chi)) == 0 &&
-                ipc_scegli(acc_info_mio, &chi, &meta, &inf, sizeof(inf), 500) >= 0 &&
-                meta.len >= sizeof(inf) && (inf.vuole & ACC_VUOLE_MOSTRA)) {
-                g_acc_mostra = 1;
-                snprintf(r, sizeof(r), "wserver: la scheda '%s' mostra solo cio' che le si"
-                         " dice: le mando i rettangoli", inf.nome);
-                log_seriale(r);
-                acc_schermo(1);
-            }
-        }
-    } else {
+    if (g_acc > 0) acc_collega(g_acc);
+    else {
         g_acc = 0;
         log_seriale(g_mmx
             ? "wserver: nessun motore 2D, riempio da me con MMX"
@@ -4755,7 +5000,7 @@ int main(int argc, char **argv)
 #define FOTOGRAMMA_MS  10u
     for (;;) {
         static unsigned int raccolto_ms = 0, detto_ms = 0, fotogramma_ms = 0;
-        static unsigned int contato_ms = 0;
+        static unsigned int contato_ms = 0, acc_ms = 0;
         unsigned int attesa = ATTESA_MS, ora;
         int n;
 
@@ -4787,6 +5032,7 @@ int main(int argc, char **argv)
          * che copia una tabella, per una cosa che cambia quando
          * un'applicazione si chiude e non ha fretta. */
         if (ora - raccolto_ms >= 1000u) { raccolto_ms = ora; raccogli_morti(); }
+        if (ora - acc_ms >= 2000u) { acc_ms = ora; acc_controlla(); }   /* 0.033 */
 
         elenco_manda();
 

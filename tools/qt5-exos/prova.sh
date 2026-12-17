@@ -116,6 +116,12 @@ F=/tmp/exos/foto-qt$BIT; rm -rf "$F"; mkdir -p "$F"
     # QT_AMBIENTE="VAR=valore ...": more variables, e.g. LANG=C.UTF-8 as the
     # ExWin session has since exwin 0.003 (ciaoqt starts from the console)
     for v in ${QT_AMBIENTE:-}; do echo "export $v@1"; done
+    # (voce 184) the desktop at 1024x768 through bga's service: later
+    # bga.drv -ferma takes it back to 800x600 with the window open
+    if [ "${SCHERMO:-1}" = 1 ]; then
+        echo "bga.drv -modo 1024x768@4"
+        echo "bga.drv -servizio &@3"
+    fi
     echo "exwin@14"
     echo "key:alt-f5@4"
     echo "foto:$F/fondo.ppm@2"
@@ -130,6 +136,12 @@ F=/tmp/exos/foto-qt$BIT; rm -rf "$F"; mkdir -p "$F"
     # the button
     echo "vai:180,220@1"
     echo "mon:mouse_button 1;mouse_button 0@3"
+    # (voce 184) the screen changes mode under the window: QT-SCHERMO 800x600
+    if [ "${SCHERMO:-1}" = 1 ]; then
+        echo "key:alt-f1@2"
+        echo "bga.drv -ferma@12"
+        echo "key:alt-f5@4"
+    fi
     # the menu, open; then its item.
     # ! NOT vai:115,112 - Qt lights "File" up when the pointer comes over
     # it, and vai() took that change for the pointer's tip and "corrected"
@@ -200,6 +212,10 @@ c=$(diversi "$F/finestra.ppm" "$F/menu.ppm")
 grep -aq "QT-MENU" "$D/seriale.txt" && [ "${c:-0}" -ge 1 ] && si "il menu si apre ($c% cambiato, $D/foto/menu.png)" \
     || no "il menu non si apre (QT-MENU $(grep -ac QT-MENU "$D/seriale.txt"), ${c:-0}% cambiato)"
 grep -aq "QT-ESCI" "$D/seriale.txt" && si "la voce Esci del menu chiude il programma (QT-ESCI)" || no "QT-ESCI non c'e'"
+if [ "${SCHERMO:-1}" = 1 ]; then
+    grep -aq "QT-SCHERMO 800x600" "$D/seriale.txt" && si "lo schermo cambia sotto la finestra: Qt lo sa (QT-SCHERMO 800x600)" \
+        || no "Qt non sa del cambio di schermo ($(grep -a 'QT-SCHERMO\|bga:' "$D/seriale.txt" | tr '\n' ' '))"
+fi
 grep -aq "\[FAULT\]\|PANIC" "$SER" && no "[FAULT] o PANIC sulla seriale" || si "nessun FAULT"
 grep -a -i "qt\|exwin:\|ciaoqt" "$D/seriale.txt" | grep -av "^/disk\|QT_\|export" | head -20
 echo "=== $ok riusciti, $no no ==="

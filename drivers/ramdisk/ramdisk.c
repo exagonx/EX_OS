@@ -48,7 +48,7 @@
 
 /* +0.001 a ogni modifica: `ramdisk.drv -version` la stampa. Vedi
  * EX_VERSIONE in libc.h. */
-EX_VERSIONE("ramdisk.drv", "0.003");
+EX_VERSIONE("ramdisk.drv", "0.004");
 
 #define KB_PRED       1024          /* 1 MB: ci sta una FAT16 con dentro qualcosa */
 /* (0.003) no ceiling: the size is the machine's RAM, and the mmap says no
@@ -60,6 +60,12 @@ EX_VERSIONE("ramdisk.drv", "0.003");
  * di cosi', ma non quelle, e blk_attendi() risponderebbe -EINVAL su ogni
  * scrittura — cioe' un disco che si monta e non si scrive. */
 static unsigned char g_buf[BLKR3_SETTORI_RICHIESTA * SETTORE];
+
+/* (0.004, kernel 0.393) the kernel's area for each request instead of g_buf:
+ * requests of up to AREA_BYTE, one copy (BLKR3_AREA in libc.h); -vecchio
+ * keeps g_buf, the way of every driver before - and of an older kernel */
+#define AREA_BYTE     (256u * 1024u)
+static int            g_vecchio = 0;
 
 static unsigned char *g_disco = 0;
 static unsigned int   g_settori = 0;
@@ -197,6 +203,8 @@ static void aiuto(void)
     printf("  ramdisk.drv -tmp        /tmp in RAM: tmp = MB in [boot] di kernel.cfg\n");
     printf("  ramdisk.drv -vita <s>   esce dopo <s> secondi: serve a provare\n");
     printf("                          cosa succede a chi lo teneva montato\n");
+    printf("  ramdisk.drv -vecchio    un buffer suo da 4 KB invece dell'area del\n");
+    printf("                          kernel (la strada di prima, per provarla)\n");
     printf("  ramdisk.drv -tabella    nasce partizionato in due: poi\n");
     printf("                          `blkscan ram0` e ci sono ram0p1 e ram0p2\n");
     printf("\n! SI LANCIA IN SECONDO PIANO con '&': finche' gira, il disco\n");
@@ -230,6 +238,7 @@ int main(int argc, char **argv)
         if (strcmp(argv[i], "-h") == 0) { aiuto(); return 0; }
         if (strcmp(argv[i], "-v") == 0) { g_verboso = 1; continue; }
         if (strcmp(argv[i], "-tabella") == 0) { g_tabella = 1; continue; }
+        if (strcmp(argv[i], "-vecchio") == 0) { g_vecchio = 1; continue; }
         if (strcmp(argv[i], "-tmp") == 0) { tmp = 1; continue; }
         if (strcmp(argv[i], "-vita") == 0 && i + 1 < argc) {
             g_vita = (unsigned int)atoi(argv[++i]);
@@ -285,8 +294,8 @@ int main(int argc, char **argv)
         printf("         mkfs -t fat16 ram0   e poi   mount ram0 /mnt\n");
     }
 
-    r.dati     = g_buf;
-    r.dati_max = sizeof(g_buf);
+    r.dati     = g_vecchio ? (void *)g_buf : NULL;
+    r.dati_max = g_vecchio ? sizeof(g_buf) : (BLKR3_AREA | AREA_BYTE);
 
     if (g_vita > 0)
         printf("ramdisk: fra %u secondi me ne vado, montato o no.\n", g_vita);
@@ -295,7 +304,8 @@ int main(int argc, char **argv)
         unsigned int fine = (unsigned int)time(NULL) + g_vita;
 
     for (;;) {
-        unsigned int off, len;
+        unsigned int   off, len, max;
+        unsigned char *buf;
 
         /* Senza scadenza si dorme finche' non arriva qualcosa; con -vita si
          * guarda l'orologio ogni mezzo secondo. */
@@ -310,10 +320,19 @@ int main(int argc, char **argv)
             continue;
         }
         if (rc == -EINTR) continue;
+        if (rc == -EFAULT && !g_vecchio) {
+            /* a kernel before 0.393: no area, our own buffer */
+            g_vecchio  = 1;
+            r.dati     = g_buf;
+            r.dati_max = sizeof(g_buf);
+            continue;
+        }
         if (rc < 0) {
             printf("ramdisk: blk_attendi ha risposto %d, esco\n", rc);
             break;
         }
+        buf = (unsigned char *)r.dati;
+        max = g_vecchio ? (unsigned int)sizeof(g_buf) : (r.dati_max & ~BLKR3_AREA);
 
         /* ! IL CONTROLLO SI RIFA' QUI, anche se il kernel l'ha gia' fatto.
          * La finestra di blk.c protegge il DISCO da chi legge; questo
@@ -325,7 +344,7 @@ int main(int argc, char **argv)
 
         if (r.op != BLKR3_SVUOTA &&
             (r.lba_hi != 0 || r.lba_lo >= g_settori ||
-             r.lba_lo + r.settori > g_settori || len > sizeof(g_buf))) {
+             r.lba_lo + r.settori > g_settori || len > max)) {
             printf("ramdisk: richiesta fuori dal disco (lba %u, %u settori)\n",
                    r.lba_lo, r.settori);
             blk_risposta(&r, -EIO);
@@ -334,14 +353,14 @@ int main(int argc, char **argv)
 
         switch (r.op) {
         case BLKR3_LEGGI:
-            memcpy(g_buf, g_disco + off, len);
+            memcpy(buf, g_disco + off, len);
             if (g_verboso) printf("ramdisk: letti %u settori da %u\n",
                                   r.settori, r.lba_lo);
             blk_risposta(&r, 0);
             break;
 
         case BLKR3_SCRIVI:
-            memcpy(g_disco + off, g_buf, len);
+            memcpy(g_disco + off, buf, len);
             if (g_verboso) printf("ramdisk: scritti %u settori da %u\n",
                                   r.settori, r.lba_lo);
             blk_risposta(&r, 0);

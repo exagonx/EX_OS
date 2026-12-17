@@ -290,6 +290,15 @@ if [ $# -eq 0 ]; then
                     -Idrivers/ar5k/ath5k -Ilib/include -Idrivers/net -Ilib/exwifi -c "$s" -o "$oo" >> "$r" 2>&1 || piu_ok=0
                 piu="$piu $oo"
             done ;;
+        svga)
+            # voce 184 step D: the video BIOS in X.Org's x86emu, kept as
+            # X.Org has it (GNU C, its warnings off); no braces: sh runs this
+            for s in drivers/svga/bios.c drivers/x86emu/debug.c drivers/x86emu/decode.c drivers/x86emu/fpu.c \
+                     drivers/x86emu/ops.c drivers/x86emu/ops2.c drivers/x86emu/prim_ops.c drivers/x86emu/sys.c; do
+                oo="$OGG/drv_svga_$(basename "$s" .c).o"
+                gcc $(echo "$CF" | sed 's/-std=c11/-std=gnu11/') -w $INC -Idrivers/x86emu -c "$s" -o "$oo" >> "$r" 2>&1 || piu_ok=0
+                piu="$piu $oo"
+            done ;;
         wserver)
             # the crystal pointers (voce 139): the user's module and its data
             for s in drivers/wserver/cursori/ex_cursor.c drivers/wserver/cursori/ex_cursor_data.c; do

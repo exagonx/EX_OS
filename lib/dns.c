@@ -258,8 +258,13 @@ static int attendi_da(int pid_ip, unsigned int tipo, unsigned char *buf,
 
 /* ms = 0: the usual TENTATIVI attempts of ATTESA_MS each. Otherwise the whole
  * search ends within ms: `date -auto` at boot has 5 seconds, not 15. */
-int dns_risolvi_entro(const char *nome, unsigned char *ip, unsigned char *da,
-                      unsigned int ms)
+/* dns_una's answers besides 0 and -errno (voce 180 L 4.2) */
+#define DNS_ALIAS      1        /* a CNAME without its address: ask its target */
+#define DNS_TRONCATA   2        /* TC=1 and no address in the part that came */
+#define DNS_ALIAS_MAX  8
+
+static int dns_una(const char *nome, unsigned char *ip, unsigned char *da,
+                   unsigned int ms, char *alias)
 {
     unsigned char  buf[IPC_MSG_MAX_DATA];
     unsigned char  msg[sizeof(IpUdpInvia) + MSG_MAX];
@@ -420,6 +425,13 @@ int dns_risolvi_entro(const char *nome, unsigned char *ip, unsigned char *da,
                 p += 4;
 
                 ancount = (unsigned int)r[6] << 8 | r[7];
+                /* ! TC FIRST: a truncated answer often carries no record at
+                 * all - it was "no such name" (found by prova_dns.sh) */
+                if (ancount == 0 && (r[2] & 0x02)) {
+                    if (da) memcpy(da, d.ip, 4);
+                    rc = DNS_TRONCATA;
+                    goto fine;
+                }
                 if (ancount == 0) { rc = -ENOENT; goto fine; }
 
                 /* (DNS001) an address counts only if it belongs to the name
@@ -443,13 +455,10 @@ int dns_risolvi_entro(const char *nome, unsigned char *ip, unsigned char *da,
 
                     if (p + rdlen > d.len) { rc = -EIO; goto fine; }
 
-                    /* ! SI SALTANO I CNAME INVECE DI SEGUIRLI. Un server
-                     * che risponde con un alias mette quasi sempre anche il
-                     * record A finale nella stessa risposta: prenderlo di
-                     * lì costa un giro di ciclo, mentre seguire la catena
-                     * vorrebbe dire fare altre domande. Se il record A non
-                     * c'è, si dice che il nome non si risolve — che è vero
-                     * per questo risolutore. */
+                    /* A CNAME moves the name whose A we take; the server
+                     * almost always puts the final A in the same answer.
+                     * When it does not, the alias is asked next (DNS_ALIAS,
+                     * voce 180 L 4.2: until then "no such name"). */
                     if (tipo == TIPO_CNAME && classe == CLASSE_IN &&
                         nome_uguale(proprio, pn, corrente, cn)) {
                         unsigned int nn = nome_espandi(r, d.len, p, corrente, sizeof(corrente));
@@ -467,6 +476,27 @@ int dns_risolvi_entro(const char *nome, unsigned char *ip, unsigned char *da,
                     p += rdlen;
                 }
 
+                /* (voce 180 L 4.2) no address for the name: its alias is
+                 * asked next (RFC 1034 5.3.3), a truncated answer goes to
+                 * the libc's resolver, which asks again over TCP */
+                if (r[2] & 0x02) {
+                    if (da) memcpy(da, d.ip, 4);    /* the server, asked again by TCP */
+                    rc = DNS_TRONCATA;
+                    goto fine;
+                }
+                if (cn != n || memcmp(corrente, dom + 12, n) != 0) {
+                    unsigned int a = 0, l = 0;
+
+                    while (a < cn && corrente[a] != 0 && l + corrente[a] + 1 < 256) {
+                        if (l) alias[l++] = '.';
+                        memcpy(alias + l, corrente + a + 1, corrente[a]);
+                        l += corrente[a];
+                        a += (unsigned int)corrente[a] + 1;
+                    }
+                    alias[l] = 0;
+                    rc = l ? DNS_ALIAS : -ENOENT;
+                    goto fine;
+                }
                 rc = -ENOENT;       /* risposta senza nessun indirizzo */
                 goto fine;
 
@@ -489,6 +519,43 @@ fine:
     attendi_da(pid_ip, IP_MSG_ESITO, buf, &len, 500);
 
     return rc;
+}
+
+int dns_risolvi_entro(const char *nome, unsigned char *ip, unsigned char *da,
+                      unsigned int ms)
+{
+    char         alias[256], cerco[256];
+    unsigned int fine = uptime_ms() + ms;
+    int          giro, rc = -ENOENT;
+
+    if (nome == NULL || ip == NULL) return -EINVAL;
+    if (strlen(nome) >= sizeof(cerco)) return -EINVAL;
+    if (hosts_cerca(nome, ip, NULL, 0)) {          /* /boot/hosts first (D63) */
+        if (da != NULL) da[0] = da[1] = da[2] = da[3] = 0;   /* no server asked */
+        return 0;
+    }
+    strcpy(cerco, nome);
+    for (giro = 0; giro <= DNS_ALIAS_MAX; giro++) {
+        unsigned int resta = 0;
+
+        if (ms) {
+            int r = (int)(fine - uptime_ms());
+            if (r <= 0) return -ETIMEDOUT;
+            resta = (unsigned int)r;
+        }
+        rc = dns_una(cerco, ip, da, resta, alias);
+        if (rc == DNS_ALIAS) { strcpy(cerco, alias); continue; }
+        if (rc == DNS_TRONCATA) {
+            /* the libc's resolver: UDP again, then the whole answer by TCP */
+            struct hostent *h = gethostbyname(cerco);
+
+            if (h == NULL || h->h_length != 4 || h->h_addr_list[0] == NULL) return -ENOENT;
+            memcpy(ip, h->h_addr_list[0], 4);
+            return 0;
+        }
+        return rc;
+    }
+    return -ENOENT;                 /* more than 8 aliases: a loop */
 }
 
 int dns_risolvi_da(const char *nome, unsigned char *ip, unsigned char *da)

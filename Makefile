@@ -470,7 +470,8 @@ DRIVER_SOLO_CD := ar5k.drv pci.drv ne2k.drv pcnet.drv nforce.drv nv50.drv nv40.d
 #         includono sis.drv, che il servizio lo OFFRE, e wserver, che lo
 #         CHIEDE. Non guida nessun hardware e non lo guidera' mai — e' il
 #         contratto fra chi ha i privilegi da driver e chi disegna senza.
-NON_DRIVER := net tty usb wserver audio accel
+# x86emu (voce 184 step D): X.Org's emulator that svga.drv carries inside.
+NON_DRIVER := net tty usb wserver audio accel x86emu
 
 # L'archivio degli utenti e le password: un modulo compilato dentro, non una
 # .so. Il perche' sta in cima a lib/exuser/exuser.h — login, install e su
@@ -1452,15 +1453,23 @@ SVGA_DRV_SRC := drivers/svga/svga.c
 SVGA_DRV_OUT := $(BUILD_DRIVERS)/svga.drv
 SVGA_DRV_LD  := drivers/svga/svga.ld
 
-$(SVGA_DRV_OUT): $(SVGA_DRV_SRC) $(SVGA_DRV_LD) $(LIBC_HDR) $(LIBC_DIN) $(LIBC_START) $(SEGNO_FLAG)
+# (voce 184 step D) bios.c runs the video BIOS in X.Org's x86emu
+# (drivers/x86emu, kept as X.Org has it: GNU C, its own warnings off)
+X86EMU_SRC := $(addprefix drivers/x86emu/,debug.c decode.c fpu.c ops.c ops2.c prim_ops.c sys.c)
+
+$(SVGA_DRV_OUT): $(SVGA_DRV_SRC) drivers/svga/bios.c drivers/svga/bios.h $(X86EMU_SRC) drivers/accel/video_proto.h drivers/accel/video_ferma.h drivers/wserver/win_proto.h $(SVGA_DRV_LD) $(LIBC_HDR) $(LIBC_DIN) $(LIBC_START) $(SEGNO_FLAG)
 	@echo "=== Compilazione driver ring3 svga.drv ==="
-	@mkdir -p $(BUILD_DRIVERS)
-	$(CC) $(CFLAGS_USER) -I lib/include -c $(SVGA_DRV_SRC) -o $(BUILD_DRIVERS)/svga_main.o
+	@mkdir -p $(BUILD_DRIVERS)/x86emu
+	$(CC) $(CFLAGS_USER) -I lib/include -I drivers/accel -I drivers/pci -I drivers/x86emu -c $(SVGA_DRV_SRC) -o $(BUILD_DRIVERS)/svga_main.o
+	$(CC) $(CFLAGS_USER) -I lib/include -I drivers/pci -I drivers/x86emu -c drivers/svga/bios.c -o $(BUILD_DRIVERS)/svga_bios.o
+	for f in $(X86EMU_SRC); do $(CC) $(subst -std=c11,-std=gnu11,$(CFLAGS_USER)) -w -I lib/include -I drivers/x86emu -c $$f -o $(BUILD_DRIVERS)/x86emu/$$(basename $$f .c).o || exit 1; done
 	$(CC) $(CFLAGS_USER) -c $(LIBC_SRC)   -o $(BUILD_DRIVERS)/svga_libc.o
 	$(CC) -m32 -c $(LIBC_START)            -o $(BUILD_DRIVERS)/svga_start.o
 	$(LD) -m $(CROSS_LD_EMU) -nostdlib --gc-sections -T $(SVGA_DRV_LD) \
 	    $(BUILD_DRIVERS)/svga_start.o \
 	    $(BUILD_DRIVERS)/svga_main.o  \
+	    $(BUILD_DRIVERS)/svga_bios.o  \
+	    $(patsubst drivers/x86emu/%.c,$(BUILD_DRIVERS)/x86emu/%.o,$(X86EMU_SRC)) \
 	    $(BUILD_DRIVERS)/svga_libc.o  \
 	    -o $@
 	@echo "[OK] svga.drv compilato: $@"
@@ -1899,7 +1908,7 @@ FONT_SRC    := kernel/arch/x86/font8x16.c
 WSERVER_CURSORI := drivers/wserver/cursori/ex_cursor.c drivers/wserver/cursori/ex_cursor_data.c
 
 $(WSERVER_OUT): $(WSERVER_SRC) $(WIN_PROTO) $(KBD_DRV_PROTO) $(WSERVER_LD) \
-                drivers/accel/accel_proto.h \
+                drivers/accel/accel_proto.h drivers/accel/video_proto.h \
                 $(FONT_SRC) $(LIBC_HDR) $(LIBC_DIN) $(LIBC_START) $(SEGNO_FLAG) \
                 $(WSERVER_CURSORI) drivers/wserver/cursori/ex_cursor.h
 	@echo "=== Compilazione /exwin/bin/wserver ==="
@@ -2745,12 +2754,12 @@ PM_SRC := exwin/bin/pm/pm.c
 PM_BIN := $(BUILD_EXWIN_BIN)/pm
 PM_LD  := exwin/bin/pm/pm.ld
 
-$(PM_BIN): $(EXINFO_SRC) $(EXINFO_HDR) $(EXUSER_SRC) $(PM_SRC) $(PM_LD) $(EXWIN_SO) $(EXDLG_SO) $(EXSUONO_STUB) $(EXSUONO_HDR) $(EXLIB_HDR) \
+$(PM_BIN): $(EXINFO_SRC) $(EXINFO_HDR) $(EXUSER_SRC) $(PM_SRC) drivers/accel/video_proto.h $(PM_LD) $(EXWIN_SO) $(EXDLG_SO) $(EXSUONO_STUB) $(EXSUONO_HDR) $(EXLIB_HDR) \
            $(EXWIN_HDR) $(WIN_PROTO) drivers/net/wifid_proto.h drivers/net/wifi_proto.h \
            $(FONT_SRC) $(LIBC_HDR) $(LIBC_DIN) $(LIBC_START) $(SEGNO_FLAG)
 	@echo "=== Compilazione /exwin/bin/pm ==="
 	@mkdir -p $(BUILD_EXWIN_BIN) $(BUILD_OBJ)
-	$(CC) $(CFLAGS_USER) -I lib/include -I lib/exwin -I lib/exdlg -I lib/exinfo -I lib/exsuono -I lib/exuser -I drivers/wserver -I drivers/kbd -I drivers/net -c $(PM_SRC) -o $(BUILD_OBJ)/pm_main.o
+	$(CC) $(CFLAGS_USER) -I lib/include -I lib/exwin -I lib/exdlg -I lib/exinfo -I lib/exsuono -I lib/exuser -I drivers/wserver -I drivers/kbd -I drivers/net -I drivers/accel -c $(PM_SRC) -o $(BUILD_OBJ)/pm_main.o
 	$(CC) $(CFLAGS_USER) -I lib/include -I lib/exuser -I drivers/kbd -c $(EXUSER_SRC) -o $(BUILD_OBJ)/pm_user.o
 	$(CC) $(CFLAGS_USER) -I lib/include -I lib/exinfo -c $(EXINFO_SRC) -o $(BUILD_OBJ)/pm_info.o
 	$(CC) $(CFLAGS_USER) -I lib/include -I lib/exsuono -c $(EXSUONO_STUB) -o $(BUILD_OBJ)/pm_suono.o
@@ -5766,7 +5775,7 @@ NV50_DRV_SRC  := drivers/nv50/nv50.c
 NV50_DRV_OUT  := $(BUILD_DRIVERS_CD)/nv50.drv
 NV50_DRV_LD   := drivers/nv50/nv50.ld
 
-$(NV50_DRV_OUT): $(NV50_DRV_SRC) $(PCI_DRV_PROTO) drivers/accel/accel_proto.h $(NV50_DRV_LD) $(LIBC_HDR) $(LIBC_DIN) $(LIBC_START) $(SEGNO_FLAG)
+$(NV50_DRV_OUT): $(NV50_DRV_SRC) drivers/accel/video_proto.h $(PCI_DRV_PROTO) drivers/accel/accel_proto.h $(NV50_DRV_LD) $(LIBC_HDR) $(LIBC_DIN) $(LIBC_START) $(SEGNO_FLAG)
 	@echo "=== Compilazione driver ring3 nv50.drv ==="
 	@mkdir -p $(BUILD_DRIVERS_CD)
 	$(CC) $(CFLAGS_USER) -I lib/include -I drivers/pci -I drivers/accel -c $(NV50_DRV_SRC) -o $(BUILD_DRIVERS_CD)/nv50_main.o
@@ -5787,10 +5796,10 @@ BGA_DRV_SRC   := drivers/bga/bga.c
 BGA_DRV_OUT   := $(BUILD_DRIVERS_CD)/bga.drv
 BGA_DRV_LD    := drivers/bga/bga.ld
 
-$(BGA_DRV_OUT): $(BGA_DRV_SRC) $(PCI_DRV_PROTO) $(BGA_DRV_LD) $(LIBC_HDR) $(LIBC_DIN) $(LIBC_START) $(SEGNO_FLAG)
+$(BGA_DRV_OUT): $(BGA_DRV_SRC) $(PCI_DRV_PROTO) drivers/accel/video_proto.h drivers/accel/video_ferma.h drivers/wserver/win_proto.h $(BGA_DRV_LD) $(LIBC_HDR) $(LIBC_DIN) $(LIBC_START) $(SEGNO_FLAG)
 	@echo "=== Compilazione driver ring3 bga.drv ==="
 	@mkdir -p $(BUILD_DRIVERS_CD)
-	$(CC) $(CFLAGS_USER) -I lib/include -I drivers/pci -c $(BGA_DRV_SRC) -o $(BUILD_DRIVERS_CD)/bga_main.o
+	$(CC) $(CFLAGS_USER) -I lib/include -I drivers/pci -I drivers/accel -c $(BGA_DRV_SRC) -o $(BUILD_DRIVERS_CD)/bga_main.o
 	$(CC) $(CFLAGS_USER) -c $(LIBC_SRC)   -o $(BUILD_DRIVERS_CD)/bga_libc.o
 	$(CC) -m32 -c $(LIBC_START)            -o $(BUILD_DRIVERS_CD)/bga_start.o
 	$(LD) -m $(CROSS_LD_EMU) -nostdlib --gc-sections -T $(BGA_DRV_LD) \
@@ -5808,7 +5817,7 @@ VMSVGA_DRV_SRC := drivers/vmsvga/vmsvga.c
 VMSVGA_DRV_OUT := $(BUILD_DRIVERS_CD)/vmsvga.drv
 VMSVGA_DRV_LD  := drivers/vmsvga/vmsvga.ld
 
-$(VMSVGA_DRV_OUT): $(VMSVGA_DRV_SRC) $(PCI_DRV_PROTO) drivers/accel/accel_proto.h $(VMSVGA_DRV_LD) $(LIBC_HDR) $(LIBC_DIN) $(LIBC_START) $(SEGNO_FLAG)
+$(VMSVGA_DRV_OUT): $(VMSVGA_DRV_SRC) $(PCI_DRV_PROTO) drivers/accel/accel_proto.h drivers/accel/video_proto.h drivers/accel/video_ferma.h drivers/wserver/win_proto.h $(VMSVGA_DRV_LD) $(LIBC_HDR) $(LIBC_DIN) $(LIBC_START) $(SEGNO_FLAG)
 	@echo "=== Compilazione driver ring3 vmsvga.drv ==="
 	@mkdir -p $(BUILD_DRIVERS_CD)
 	$(CC) $(CFLAGS_USER) -I lib/include -I drivers/pci -I drivers/accel -c $(VMSVGA_DRV_SRC) -o $(BUILD_DRIVERS_CD)/vmsvga_main.o
@@ -6281,6 +6290,7 @@ KERNEL_C_SRC   := $(KERNEL_DIR)/arch/x86/gdt.c \
                   $(KERNEL_DIR)/arch/x86/tsc.c \
                   $(KERNEL_DIR)/arch/x86/smp.c \
                   $(KERNEL_DIR)/arch/x86/mtrr.c \
+                  $(KERNEL_DIR)/arch/x86/testo.c \
                   $(KERNEL_DIR)/mm/pmm.c \
                   $(KERNEL_DIR)/mm/paging.c \
                   $(KERNEL_DIR)/mm/kmalloc.c \

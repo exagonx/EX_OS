@@ -19,6 +19,7 @@
 #include "fpu.h"
 #include "entropia.h"
 #include "tsc.h"
+#include "testo.h"
 #include "pmm.h"
 #include "paging.h"
 #include "swap.h"
@@ -782,6 +783,15 @@ static void compito_sistema(void)
  * ============================================================================= */
 void kernel_main(BootInfo *info)
 {
+    /* (0.393, voce 184 D) the real-mode vectors and the BIOS data area as
+     * Stage 2 left them, before anything else writes low memory: the
+     * BIOS emulator of svga.drv runs the video BIOS on them */
+    {
+        const volatile uint8_t *bassa = (const volatile uint8_t *)DA_FISICO(0);
+        uint32_t k;
+
+        for (k = 0; k < BIOS_BASSA_BYTE; k++) g_bios_bassa[k] = bassa[k];
+    }
     /* Checkpoint 3: kernel_main raggiunta */
 /* =========================================================================
      * PASSO 1: VGA init
@@ -892,12 +902,14 @@ klog(LOG_INFO, "[PASSO 9] Paginazione OK (CR0.PG=1)");
      * ===================================================================== */
     vga_modi_prendi(info);      /* the modes Stage 2 found, for SYS_VIDEO_MODI */
     vga_init_grafica(info);
+    vga_avvio_ricorda();        /* 0.393: what a driver gives back */
     vga_logo_inizia(info);      /* voce 150: the messages go on behind it */
 
     klog(LOG_INFO, "[PASSO 9b] Inizializzazione heap kernel...");
     kmalloc_init();
 kmalloc_stats();
     klog(LOG_INFO, "[PASSO 9b] Heap kernel OK");
+    testo_fotografa();          /* before disks, drivers and CPUs (0.393) */
     vga_logo_avanza(50);
 
 /* =========================================================================

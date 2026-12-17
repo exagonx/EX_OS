@@ -115,6 +115,7 @@
         ex_draw_raised;
         ex_draw_sunken;
         ex_screen_size;
+        ex_screen_set_mode;
         ex_font_open;
         ex_font_close;
         ex_font_height;

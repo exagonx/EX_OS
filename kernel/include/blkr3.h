@@ -63,6 +63,8 @@
 
 #include "kernel.h"
 
+struct Process;      /* blkr3_area_prepara (0.393) */
+
 /* Quanti settori al massimo viaggiano in una richiesta sola. Il chiamante che
  * ne chiede di piu' viene servito in piu' giri, dentro blk_read/blk_write: qui
  * il tetto serve a tenere il buffer del kernel di dimensione nota. */
@@ -101,6 +103,18 @@ void *blkr3_dati(uint32_t pid, uint32_t *max);
  * (syscall_impl.c) per sapere in che verso copiare i settori. */
 uint32_t blkr3_op_in_corso(uint32_t pid);
 uint32_t blkr3_n_in_corso(uint32_t pid);   /* sectors of the request in hand */
+
+/* (0.393) the request `pid` has in hand: whether its sectors travel in the
+ * device's area (then the system calls copy nothing), and where the area is
+ * in the server and how big. 0 or -ENOENT. */
+int  blkr3_in_corso(uint32_t pid, int *via_area, uint32_t *area_virt,
+                    uint32_t *area_byte);
+
+/* (0.393) the device of the request in hand gets its area if it has none:
+ * a shared zone of `byte` (rounded to pages, at least BLKR3_BYTE_MAX) made
+ * in `proc` - the server, the current process - or the one already at
+ * `riusa` there if it is a blkr3 area that no device uses. 0 or -errno. */
+int  blkr3_area_prepara(struct Process *proc, uint32_t byte, uint32_t riusa);
 
 /* Il servente dichiara com'e' andata. In lettura i settori sono gia' stati
  * messi nel buffer di blkr3_dati(). */

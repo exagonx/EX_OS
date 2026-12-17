@@ -75,6 +75,7 @@ typedef struct {
     uint16_t padre;               /* 16 bit: the table has no ceiling (voce 35) */
     int      indice;              /* its index in the table */
     uint32_t ram_base;            /* BLK_TIPO_RAM: where the volume is */
+    uint32_t r3_gen;              /* BLK_TIPO_RING3: moves at every write (blk.c, D65) */
     uint64_t primo;               /* LBA di partenza nel supporto sottostante */
     uint64_t settori;             /* lunghezza della finestra */
 } BlkDev;

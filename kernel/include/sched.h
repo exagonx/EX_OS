@@ -230,7 +230,13 @@ uint32_t         proc_tetto(void);  /* the ceiling in force: procmax or g_proc_m
  * codice reale — bfd ne dichiara una manciata di byte — e un binario che
  * ne chiede di piu' quasi certamente ha un program header sbagliato.
  * ============================================================================= */
-#define TLS_TCB_SIZE        8
+/* ! 64 BYTES SINCE 0.393 (voce 180 J): after the self pointer the libc's own
+ * words - the DTV of __tls_get_addr, the pthread descriptor, errno (lib/
+ * libc.c TcbExos) - found from %gs/%fs in one read instead of walking a
+ * table per thread. The libc asks SYS_TCB before using them: an older
+ * kernel's 8 bytes keep the tables. Above tp: the linker's offsets (below
+ * tp) do not move. */
+#define TLS_TCB_SIZE        64
 #define TLS_MAX             65536
 /* How far below the stack pointer a legal first touch may land. ! THE 64-BIT ABI
  * GIVES EVERY LEAF FUNCTION 128 BYTES BELOW RSP (the red zone): with 32 here
@@ -622,13 +628,13 @@ typedef struct Process {
      *
      *      indirizzi bassi                          indirizzi alti
      *      +----------------------+-------------------+
-     *      |  blocco TLS (memsz)  |  TCB (8 byte)     |
+     *      |  blocco TLS (memsz)  |  TCB (64 byte)    |
      *      +----------------------+-------------------+
      *      ^ tls_base             ^ tls_tp
      *
      * `tls_tp` e' cio' che finisce nella base del descrittore GDT_TLS_SEL,
      * quindi `%gs:0` legge la prima parola del TCB — che per convenzione
-     * contiene tls_tp stesso, ed e' l'unica cosa che ci sia dentro. Le
+     * contiene tls_tp stesso; dopo, le parole della libc (0.393). Le
      * variabili stanno a offset NEGATIVI da li', risolti da `ld` al momento
      * del link (rilocazioni R_386_TLS_LE): a runtime non c'e' niente da
      * rilocare, ed e' il motivo per cui questo modello costa cosi' poco.
@@ -673,6 +679,18 @@ typedef struct Process {
      * that doubles when full; each zone holds its file open. See mm/zone.c. */
     struct ProcZona *zone;
     uint32_t         n_zone, zone_posti, zone_gen;
+
+    /* --- Pages that never go to the swap: mlock, mlockall (0.393, voce 181
+     * step 1: a disk driver outside the kernel must never wait for itself to
+     * bring one of its pages back). On the leader of the space, as the zones:
+     * pairs [from, to) of page addresses, sorted and apart, a list that
+     * doubles when full. ! NOT A PTE BIT: the three a 32-bit PTE leaves free
+     * are PG_FISSA, PG_COW and PG_CONDIVISA. fork does not copy them (Linux),
+     * exec and exit drop them (mm/zone.c, blocchi_via). */
+    uint32_t        *blocchi;
+    uint32_t         blocchi_n, blocchi_posti;
+    uint32_t         blocchi_pagine;        /* pages in them: the users' limit */
+    uint8_t          blocca_tutto;          /* mlockall: every page, now and later */
 
     /* --- File descriptors (0.281: a growing table, see FdTabella) --- */
     FdTabella       fdt_mia;
@@ -1112,6 +1130,16 @@ typedef struct Process {
      * see sched_pick_next. */
     uint32_t        pronto_dal;
 
+    /* THE SCREEN MAPPED BY fb_map (0.392, voce 184): on the group's leader.
+     * fb_va and fb_posti are the virtual pages taken for it (kept: a new
+     * fb_map after a mode change maps there again when it fits), fb_mappato
+     * whether they map the screen now - a pause of the graphics (SYS_CONSOLE_
+     * GRAFICA 3) takes them away, so a desktop that draws while the card
+     * changes mode faults instead of writing into the card's memory. */
+    uintptr_t       fb_va;
+    uint32_t        fb_posti;
+    uint32_t        fb_mappato;
+
 } Process;
 #define ATTESA_COMUNE 1u
 
@@ -1243,6 +1271,14 @@ void     proc_gruppo_termina(uint32_t tgid, uint32_t risparmia_pid);
 void     proc_gruppo_aspetta(uint32_t tgid);  /* voce 6: up to 2 s, returns with cli */
 int      proc_spazio_vivi(const void *pd, const Process *tranne);  /* 0.321 */
 void     proc_spazio_scorda(const void *pd);                       /* 0.321 */
+/* The references of an address space (0.391, D59; sched.c): registered at
+ * birth with its existence reference, held by whoever walks a space that is
+ * not its own, destroyed by the last to let go after spazio_uccidi. */
+int      spazio_registra(PDE *pd);              /* 0, or -1: no memory */
+PDE     *spazio_tieni(PDE *pd);                 /* NULL: not registered */
+PDE     *spazio_tieni_di(const Process *p);     /* p's, read and held at once */
+void     spazio_lascia(PDE *pd);
+void     spazio_uccidi(PDE *pd);                /* the existence reference, once */
 /* CHIEDE a un filo del proprio gruppo di fermarsi: 0, oppure -ESRCH.
  * Va chiamata a interruzioni spente, come proc_attesa_sveglia. */
 int      proc_filo_ferma(uint32_t tid);
@@ -1337,5 +1373,8 @@ void sched_carico(uint32_t carico[3], uint32_t *pronti, uint32_t *tutti, uint32_
 
 /* Tick counter globale (incrementato da IRQ0) */
 extern volatile uint32_t g_ticks;
+/* (0.393, voce 182) the TSC read at the last tick: SYS_MONOTONO adds the
+ * cycles since it. Written by IRQ0 under the kernel's lock. */
+extern volatile uint64_t g_tick_tsc;
 
 #endif /* SCHED_H */

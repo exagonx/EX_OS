@@ -5,10 +5,12 @@
 # ! SERVE A GUARDARE, NON A CONFRONTARE: per dire «identico» si confrontano i
 #   byte della PPM. Questo e' per quando bisogna capire COSA c'e' storto.
 
-import sys, zlib, struct
+import sys, zlib, struct, re
 def conv(src, dst, box=None):
-    d=open(src,'rb').read(); h=d.index(b'255\n')+4
-    W,H=800,600; px=d[h:]
+    d=open(src,'rb').read()
+    # the size from the header: the screen is not always 800x600 (voce 184)
+    m=re.match(rb"P6\s+(\d+)\s+(\d+)\s+\d+\s", d)
+    W,H=int(m.group(1)),int(m.group(2)); px=d[m.end():]
     if box: x0,y0,w,hh=box
     else:   x0,y0,w,hh=0,0,W,H
     raw=bytearray()

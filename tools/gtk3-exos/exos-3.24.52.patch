@@ -2436,10 +2436,10 @@ index 0000000..d4c78d9
 +#endif /* __GDK_EXWIN_EVENT_SOURCE_H__ */
 diff --git a/gdk/exwin/gdkexwin-server.c b/gdk/exwin/gdkexwin-server.c
 new file mode 100644
-index 0000000..b02f975
+index 0000000..28bfd00
 --- /dev/null
 +++ b/gdk/exwin/gdkexwin-server.c
-@@ -0,0 +1,1573 @@
+@@ -0,0 +1,1591 @@
 +/* GDK - The GIMP Drawing Kit
 + * gdkexwin-server.c: GDK's windows as windows of ExWin (see
 + * gdkexwin-server.h). The same protocol as Qt's "exwin" platform plugin
@@ -2478,6 +2478,9 @@ index 0000000..b02f975
 +#include <poll.h>
 +#include <libc.h>
 +#include <exos/win_proto.h>
++#ifndef WIN_EV_SCHERMO
++#define WIN_EV_SCHERMO 14   /* wserver 0.032: an older sysroot's win_proto.h */
++#endif
 +G_STATIC_ASSERT (GDK_EXWIN_LATO_SINISTRA == WIN_LATO_SINISTRA && GDK_EXWIN_LATO_DESTRA == WIN_LATO_DESTRA &&
 +                 GDK_EXWIN_LATO_ALTO == WIN_LATO_ALTO && GDK_EXWIN_LATO_BASSO == WIN_LATO_BASSO);
 +#include <exos/kbd_proto.h>
@@ -2516,6 +2519,7 @@ index 0000000..b02f975
 +
 +  guint32 next_serial;
 +  guint server;               /* the pid of wserver */
++  gint schermo_w, schermo_h;  /* the screen's size WIN_EV_SCHERMO last said */
 +  GSource *sorgente;
 +  GHashTable *per_id;         /* GDK's id -> Finestra */
 +  GHashTable *per_sid;        /* the server's id -> Finestra */
@@ -2972,6 +2976,20 @@ index 0000000..b02f975
 +        fuoco (server, f->id);
 +      else if (server->fuoco == f->id)
 +        fuoco (server, 0);
++      break;
++    case WIN_EV_SCHERMO:
++      /* (voce 184) the screen changed mode: to every top-level window, so
++       * only the first one with a new size tells GDK; GDK's maximized
++       * windows ask the server's work area again */
++      if (e->x && e->y && ((gint) e->x != server->schermo_w || (gint) e->y != server->schermo_h))
++        {
++          server->schermo_w = (gint) e->x;
++          server->schermo_h = (gint) e->y;
++          base (server, &m, EXWIN_EVENT_SCREEN_SIZE_CHANGED, e->tempo);
++          m.screen_resize_notify.width = e->x;
++          m.screen_resize_notify.height = e->y;
++          consegna (&m);
++        }
 +      break;
 +    case WIN_EV_DISEGNA:
 +      if (f->ultima)

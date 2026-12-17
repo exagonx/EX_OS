@@ -520,6 +520,6 @@ int fallocate(int fd, int modo, off_t da, off_t quanti)
  * GInetAddress. libc.c has no struct in6_addr of its own: the same layout
  * as libc.h's, sixteen bytes.
  * -------------------------------------------------------------------------- */
-struct in6_addr { unsigned char s6_addr[16]; };
-const struct in6_addr in6addr_any      = { { 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0 } };
-const struct in6_addr in6addr_loopback = { { 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1 } };
+struct in6_addr { union { unsigned char a8[16]; unsigned int a32[4]; } u; };   /* libc.h's shape: 4-aligned */
+const struct in6_addr in6addr_any      = { { { 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0 } } };
+const struct in6_addr in6addr_loopback = { { { 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1 } } };

@@ -251,6 +251,9 @@ typedef char stat_56_byte[sizeof(Stat) == 56 ? 1 : -1];
 #define SYS_ATTENDI_UNIX 308     /* D44, kernel 0.388: the status as Unix encodes it */
 #define SYS_SECCOMP      309     /* D42: seccomp, no_new_privs (kernel/syscall/seccomp.c) */
 #define SYS_IOPERM       310     /* voce 173: ioperm, iopl (root's ports) */
+#define SYS_VIDEO_AVVIO  312     /* voce 184 A: the boot mode */
+#define SYS_BIOS_BASSA   313     /* voce 184 D: the real-mode vectors and BDA */
+#define SYS_MONOTONO     314     /* voce 182: the monotonic clock in ns (TSC) */
 /* I fili (4 settembre 2026): stessi numeri di kernel/include/syscall.h. */
 #define SYS_THREAD_CREA    201
 #define SYS_THREAD_ESCI    202
@@ -1261,6 +1264,45 @@ static inline int32_t _syscall1(uint32_t n, uintptr_t a)
 }
 
 /* =============================================================================
+ * THE LIBC'S WORDS IN THE TCB (kernel 0.393, voce 180 J)
+ *
+ * ! errno AND pthread_self WALKED A TABLE AT EVERY CALL, comparing each
+ * thread's tp: with Firefox's hundred threads every errno was a hundred
+ * compares. The kernel's TCB is now 64 bytes (TLS_TCB_SIZE) and the words
+ * after the self pointer are ours: one read from %gs/%fs. Asked once with
+ * SYS_TCB - an older kernel's TCB is 8 bytes and the tables stay, as before.
+ * ============================================================================= */
+#define SYS_TCB          315
+
+typedef struct TcbExos {
+    uintptr_t   se;     /* tp itself: what %gs:0 / %fs:0 read */
+    void      **dtv;    /* __tls_get_addr: dtv[0] slots, dtv[id] the block */
+    void       *filo;   /* the pthread descriptor (Filo) */
+    int         err;    /* errno */
+    const char *dlerr;  /* dlerror's pending message (voce 180 L 1.8) */
+    char       *dltesto;/* its text, DL_TESTO bytes, made at the first error */
+} TcbExos;
+
+static volatile int g_tcb_noto;         /* 0 not asked, 1 ours, -1 an older kernel */
+
+static TcbExos *tcb_mio(void)
+{
+    uintptr_t tp;
+
+    if (__builtin_expect(g_tcb_noto <= 0, 0)) {
+        if (g_tcb_noto < 0) return 0;
+        g_tcb_noto = _syscall1(SYS_TCB, 0) >= (int32_t)sizeof(TcbExos) ? 1 : -1;
+        if (g_tcb_noto < 0) return 0;
+    }
+#if defined(__x86_64__)
+    __asm__ __volatile__("mov %%fs:0, %0" : "=r"(tp));
+#else
+    __asm__ __volatile__("movl %%gs:0, %0" : "=r"(tp));
+#endif
+    return (TcbExos *)tp;              /* 0: a task without a TCB */
+}
+
+/* =============================================================================
  * mem_parola — il tipo con cui si leggono quattro byte per volta
  *
  * ! LEGGERE BYTE ATTRAVERSO UN uint32_t* E' ESATTAMENTE CIO' CHE LA REGOLA DI
@@ -1394,6 +1436,12 @@ int strncmp(const char *a, const char *b, size_t n)
  * scritto come capita. Il confronto passa da tolower(), quindi segue le
  * regole della locale "C", l'unica che EX-OS ha: sopra il 127 non
  * converte niente, e va bene cosi' finche' i nomi restano ASCII. */
+/* ffs, ffsl, ffsll: the first bit set counting from 1, 0 for 0 (POSIX;
+ * D58, alsa-lib's masks - the libc had none) */
+int ffs(int i)          { return __builtin_ffs(i); }
+int ffsl(long i)        { return __builtin_ffsl(i); }
+int ffsll(long long i)  { return __builtin_ffsll(i); }
+
 int strcasecmp(const char *a, const char *b)
 {
     while (*a && tolower((unsigned char)*a) == tolower((unsigned char)*b)) {
@@ -2102,6 +2150,35 @@ void funlockfile(FILE *f)
     f->padrone = 0;
     mutex_lascia(&f->lucch);
 }
+
+/* fork's child (voce 180 C): every stream lock another thread held at the
+ * fork is set free - that thread does not exist here, and the child's first
+ * printf waited for it for ever. The forking thread's own holds stay (it is
+ * in the middle of flockfile...funlockfile), with the child's identity. Not
+ * taken before the fork, as glibc: a thread asleep in fgets(stdin) holds its
+ * stream until a line comes, and fork would wait with it. A buffer that
+ * thread was filling stays as it was, as on glibc. Called with g_flussi_m
+ * held by fork, so the list stands still. */
+#ifndef EXOS_LIBC_SO     /* the floppy's libc.so has no fork */
+static void flussi_nel_figlio(unsigned int io_prima)
+{
+    unsigned int io = flusso_chi();
+    int          i;
+
+    for (i = -3; i < n_flussi; i++) {
+        FILE *g = i == -3 ? stdin : i == -2 ? stdout : i == -1 ? stderr : flussi[i];
+
+        if (g == NULL) continue;
+        if (g->conta > 0 && g->padrone == io_prima) {
+            g->padrone = io;
+            continue;
+        }
+        g->padrone = 0;
+        g->conta   = 0;
+        g->lucch   = 0;
+    }
+}
+#endif
 
 static void registra_flusso(FILE *f)
 {
@@ -3255,16 +3332,165 @@ static char *u_conv(uint64_t v, unsigned base, int maiuscole, char *fine)
     return p;
 }
 
+/* =============================================================================
+ * ! POSITIONAL ARGUMENTS, %1$s (voce 180 G). Translations swap the order of
+ * the arguments ("%1$s di %2$s" becomes "%2$s's %1$s" in English): gettext,
+ * GTK, GIMP and ExOffice in Italian pass such strings to printf, and
+ * formatta() printed "%1" and took the arguments out of step. POSIX: when
+ * the format has "N$", a first walk learns each argument's type, they are
+ * read in order into a table, and the conversions take theirs from it; a
+ * conversion without N$ in such a format takes the next one (as glibc).
+ * Without '$' nothing changes. NO %n, positional or not: it writes through
+ * an argument, the classic vehicle of format-string attacks.
+ * ============================================================================= */
+enum { PK_NIENTE, PK_INT, PK_LONG, PK_LLONG, PK_DOUBLE, PK_LDOUBLE, PK_PTR };
+typedef union { long long ll; double d; long double ld; void *p; } ArgPos;
+#define POS_SUBITO  16          /* on the stack; more are allocated */
+
+/* "N$" at *pf: N (1 or more) and *pf past it; otherwise 0, *pf unmoved */
+static int pos_numero(const char **pf)
+{
+    const char *f = *pf;
+    int         n = 0;
+
+    if (*f < '1' || *f > '9') return 0;
+    while (*f >= '0' && *f <= '9') {
+        n = n * 10 + (*f++ - '0');
+        if (n > 1000000) return 0;
+    }
+    if (*f != '$') return 0;
+    *pf = f + 1;
+    return n;
+}
+
+static int pos_tipo(char spec, int lungo)
+{
+    switch (spec) {
+        case 'd': case 'i': case 'u': case 'x': case 'X': case 'o':
+            return lungo >= 2 ? PK_LLONG : lungo == 1 ? PK_LONG : PK_INT;
+        case 'c':
+            return PK_INT;
+        case 'f': case 'F': case 'e': case 'E': case 'g': case 'G':
+            return lungo == 3 ? PK_LDOUBLE : PK_DOUBLE;
+        case 's': case 'p':
+            return PK_PTR;
+    }
+    return PK_NIENTE;
+}
+
+/* The first walk: the highest argument number if the format has an N$,
+ * else 0; tipi[1..cap] get the types (the rest is only counted). The same
+ * parsing as formatta, the same order: the stars' arguments before the
+ * conversion's own. */
+static int pos_tipi(const char *fmt, unsigned char *tipi, int cap)
+{
+    int seq = 0, max = 0, usa = 0;
+
+#define POS_METTI(i, t) do { int i_ = (i); if (i_ > max) max = i_; \
+                             if (i_ <= cap) tipi[i_] = (unsigned char)(t); } while (0)
+    while (*fmt) {
+        int  n, m, lungo = 0;
+        char spec;
+
+        if (*fmt++ != '%') continue;
+        if ((n = pos_numero(&fmt)) != 0) usa = 1;
+        while (*fmt == '-' || *fmt == '0' || *fmt == '+' || *fmt == ' ' || *fmt == '#') fmt++;
+        if (*fmt == '*') {
+            fmt++;
+            if ((m = pos_numero(&fmt)) != 0) usa = 1; else m = ++seq;
+            POS_METTI(m, PK_INT);
+        } else while (*fmt >= '0' && *fmt <= '9') fmt++;
+        if (*fmt == '.') {
+            fmt++;
+            if (*fmt == '*') {
+                fmt++;
+                if ((m = pos_numero(&fmt)) != 0) usa = 1; else m = ++seq;
+                POS_METTI(m, PK_INT);
+            } else while (*fmt >= '0' && *fmt <= '9') fmt++;
+        }
+        for (;;) {
+            if      (*fmt == 'l') { lungo++;   fmt++; }
+            else if (*fmt == 'h') { fmt++; }
+            else if (*fmt == 'z' || *fmt == 't') { lungo = 1; fmt++; }
+            else if (*fmt == 'j') { lungo = 2; fmt++; }
+            else if (*fmt == 'L') { lungo = 3; fmt++; }
+            else break;
+        }
+        spec = *fmt;
+        if (spec == '\0') break;
+        fmt++;
+        if (pos_tipo(spec, lungo) == PK_NIENTE) continue;   /* %% and unknown: nothing taken */
+        if (n == 0) n = ++seq;
+        POS_METTI(n, pos_tipo(spec, lungo));
+    }
+#undef POS_METTI
+    return usa ? max : 0;
+}
+
+/* Reads arguments 1..max in order, each by its type (a number no conversion
+ * names is taken as an int, as glibc). */
+static void pos_leggi(ArgPos *a, const unsigned char *tipi, int max, __builtin_va_list args)
+{
+    int i;
+
+    for (i = 1; i <= max; i++)
+        switch (tipi[i]) {
+            case PK_LONG:    a[i - 1].ll = __builtin_va_arg(args, long);        break;
+            case PK_LLONG:   a[i - 1].ll = __builtin_va_arg(args, long long);   break;
+            case PK_DOUBLE:  a[i - 1].d  = __builtin_va_arg(args, double);      break;
+            case PK_LDOUBLE: a[i - 1].ld = __builtin_va_arg(args, long double); break;
+            case PK_PTR:     a[i - 1].p  = __builtin_va_arg(args, void *);      break;
+            default:         a[i - 1].ll = __builtin_va_arg(args, int);         break;
+        }
+}
+
+static int formatta_conv(Uscita *u, const char *fmt, __builtin_va_list args, ArgPos *pos);
+
 static int formatta(Uscita *u, const char *fmt, __builtin_va_list args)
 {
+    unsigned char  tipi_s[POS_SUBITO + 1], *tipi = tipi_s;
+    ArgPos         pos_s[POS_SUBITO], *pos = pos_s;
+    int            max, n;
+
+    if (strchr(fmt, '$') == NULL || (max = pos_tipi(fmt, NULL, 0)) == 0)
+        return formatta_conv(u, fmt, args, NULL);
+    if (max > POS_SUBITO) {
+        tipi = (unsigned char *)malloc((size_t)max + 1);
+        pos  = (ArgPos *)malloc((size_t)max * sizeof(ArgPos));
+        if (tipi == NULL || pos == NULL) {
+            free(tipi); free(pos);
+            return formatta_conv(u, fmt, args, NULL);   /* no memory: as before */
+        }
+    }
+    memset(tipi, PK_NIENTE, (size_t)max + 1);
+    (void)pos_tipi(fmt, tipi, max);
+    pos_leggi(pos, tipi, max, args);
+    n = formatta_conv(u, fmt, args, pos);
+    if (tipi != tipi_s) { free(tipi); free(pos); }
+    return n;
+}
+
+/* The arguments: from the table when the format is positional (`pos`),
+ * else the next one. */
+#define ARG_I(T)    (pos ? (T)pos[nr - 1].ll : __builtin_va_arg(args, T))
+#define ARG_D(T)    (pos ? (T)pos[nr - 1].d  : __builtin_va_arg(args, T))
+#define ARG_LD(T)   (pos ? (T)pos[nr - 1].ld : __builtin_va_arg(args, T))
+#define ARG_P(T)    (pos ? (T)pos[nr - 1].p  : __builtin_va_arg(args, T))
+
+static int formatta_conv(Uscita *u, const char *fmt, __builtin_va_list args, ArgPos *pos)
+{
+    int seq = 0;                /* the next argument for a conversion without N$ */
+
     while (*fmt) {
         int  sinistra = 0, zeri = 0, segno = 0, spazio = 0, alt = 0;
         int  ampiezza = 0, precisione = -1;
         int  lungo = 0;             /* 1 = long, 2 = long long, 3 = long double */
+        int  nr = 0;                /* positional: this conversion's argument */
         char spec;
 
         if (*fmt != '%') { u_car(u, *fmt++); continue; }
         fmt++;
+        if (pos) nr = pos_numero(&fmt);
 
         for (;;) {
             if      (*fmt == '-') { sinistra = 1; fmt++; }
@@ -3276,9 +3502,13 @@ static int formatta(Uscita *u, const char *fmt, __builtin_va_list args)
         }
 
         if (*fmt == '*') {
-            ampiezza = __builtin_va_arg(args, int);
-            if (ampiezza < 0) { sinistra = 1; ampiezza = -ampiezza; }
             fmt++;
+            if (pos) {
+                int m = pos_numero(&fmt);
+                ampiezza = (int)pos[(m ? m : ++seq) - 1].ll;
+            } else
+                ampiezza = __builtin_va_arg(args, int);
+            if (ampiezza < 0) { sinistra = 1; ampiezza = -ampiezza; }
         } else {
             while (*fmt >= '0' && *fmt <= '9') ampiezza = ampiezza * 10 + (*fmt++ - '0');
         }
@@ -3287,8 +3517,12 @@ static int formatta(Uscita *u, const char *fmt, __builtin_va_list args)
             fmt++;
             precisione = 0;
             if (*fmt == '*') {
-                precisione = __builtin_va_arg(args, int);
                 fmt++;
+                if (pos) {
+                    int m = pos_numero(&fmt);
+                    precisione = (int)pos[(m ? m : ++seq) - 1].ll;
+                } else
+                    precisione = __builtin_va_arg(args, int);
             } else {
                 while (*fmt >= '0' && *fmt <= '9')
                     precisione = precisione * 10 + (*fmt++ - '0');
@@ -3317,6 +3551,7 @@ static int formatta(Uscita *u, const char *fmt, __builtin_va_list args)
         spec = *fmt;
         if (spec == '\0') { u_car(u, '%'); break; }
         fmt++;
+        if (pos && nr == 0 && pos_tipo(spec, lungo) != PK_NIENTE) nr = ++seq;
 
         switch (spec) {
             case 'd': case 'i': {
@@ -3327,12 +3562,11 @@ static int formatta(Uscita *u, const char *fmt, __builtin_va_list args)
                 int       len, pad, prefisso = 0;
 
                 if (lungo >= 2) {
-                    long long v = __builtin_va_arg(args, long long);
+                    long long v = ARG_I(long long);
                     neg = (v < 0);
                     uv  = neg ? (uint64_t)(-v) : (uint64_t)v;
                 } else {
-                    long v = (lungo == 1) ? __builtin_va_arg(args, long)
-                                          : (long)__builtin_va_arg(args, int);
+                    long v = (lungo == 1) ? ARG_I(long) : (long)ARG_I(int);
                     neg = (v < 0);
                     uv  = neg ? (uint64_t)(-(long long)v) : (uint64_t)v;
                 }
@@ -3368,9 +3602,9 @@ static int formatta(Uscita *u, const char *fmt, __builtin_va_list args)
                 unsigned  base = (spec == 'u') ? 10u : (spec == 'o' ? 8u : 16u);
                 int       len, pad, prefisso = 0;
 
-                if (lungo >= 2)      uv = __builtin_va_arg(args, unsigned long long);
-                else if (lungo == 1) uv = __builtin_va_arg(args, unsigned long);
-                else                 uv = __builtin_va_arg(args, unsigned int);
+                if (lungo >= 2)      uv = ARG_I(unsigned long long);
+                else if (lungo == 1) uv = ARG_I(unsigned long);
+                else                 uv = ARG_I(unsigned int);
 
                 p   = u_conv(uv, base, spec == 'X', tmp + sizeof(tmp) - 1);
                 len = (int)strlen(p);
@@ -3393,18 +3627,24 @@ static int formatta(Uscita *u, const char *fmt, __builtin_va_list args)
                 break;
             }
             case 'p': {
+                /* ! ALL THE POINTER'S DIGITS AND THE WIDTH (voce 180 L): it
+                 * padded to 8 digits at 64 bit too and ignored %20p and
+                 * %-20p. 0x and 8 digits at 32 bit as always, 16 at 64. */
                 char  tmp[24];
-                char *p = u_conv((uint64_t)(uintptr_t)__builtin_va_arg(args, void *),
+                char *p = u_conv((uint64_t)(uintptr_t)ARG_P(void *),
                                  16, 0, tmp + sizeof(tmp) - 1);
-                int   len = (int)strlen(p);
+                int   len = (int)strlen(p), cifre = (int)sizeof(void *) * 2;
+                int   pad = ampiezza - 2 - (len > cifre ? len : cifre);
 
+                if (!sinistra) u_ripeti(u, ' ', pad);
                 u_car(u, '0'); u_car(u, 'x');
-                u_ripeti(u, '0', 8 - len);
+                u_ripeti(u, '0', cifre - len);
                 while (*p) u_car(u, *p++);
+                if (sinistra) u_ripeti(u, ' ', pad);
                 break;
             }
             case 's': {
-                const char *s = __builtin_va_arg(args, const char *);
+                const char *s = ARG_P(const char *);
                 int         len = 0, pad;
 
                 if (s == NULL) s = "(null)";
@@ -3417,7 +3657,7 @@ static int formatta(Uscita *u, const char *fmt, __builtin_va_list args)
                 break;
             }
             case 'c': {
-                char c   = (char)__builtin_va_arg(args, int);
+                char c   = (char)ARG_I(int);
                 int  pad = ampiezza - 1;
 
                 if (!sinistra) u_ripeti(u, ' ', pad);
@@ -3437,8 +3677,8 @@ static int formatta(Uscita *u, const char *fmt, __builtin_va_list args)
                  * leggerlo come float darebbe quattro byte al posto di
                  * otto disallineando tutto il resto. Solo 'L' cambia
                  * davvero il tipo sullo stack. */
-                if (lungo == 3) v = __builtin_va_arg(args, long double);
-                else            v = (long double)__builtin_va_arg(args, double);
+                if (lungo == 3) v = ARG_LD(long double);
+                else            v = (long double)ARG_D(double);
 
                 conv = (char)(maiuscolo ? spec - 'A' + 'a' : spec);
 
@@ -3488,6 +3728,10 @@ static int formatta(Uscita *u, const char *fmt, __builtin_va_list args)
 
     return (int)u->n;
 }
+#undef ARG_I
+#undef ARG_D
+#undef ARG_LD
+#undef ARG_P
 
 int vfprintf(FILE *f, const char *fmt, __builtin_va_list args)
 {
@@ -4643,9 +4887,34 @@ static void heap_restituisci(void)
     cassetto_metti(b);
 }
 
+/* D64 step 1 (the user, 17 December 2026: "prima la 1"): free() of a block
+ * of HEAP_RENDI or more gives its whole pages back to the kernel at once
+ * (SYS_SCARTA, madvise DONTNEED's call) - the heap is one range that sbrk
+ * and the threads' mmaps share, so once a thread exists heap_restituisci
+ * cannot lower the top, and Exilla's 200 MB stayed its own until exit.
+ * The pages read zero at the next touch; the free-list links at the start
+ * of the merged block are never inside the range. An older kernel: ENOSYS,
+ * nothing given, as before. */
+#define HEAP_RENDI      (128u * 1024u)
+
+static void heap_rendi(uintptr_t o0, uintptr_t o1, Blocco *m)
+{
+    uintptr_t m0 = (uintptr_t)BLOCCO_DATI(m) + sizeof(Legami);
+    uintptr_t m1 = (uintptr_t)BLOCCO_DATI(m) + m->dim;
+    uintptr_t da = o0 & ~(uintptr_t)(HEAP_PAGINA - 1);
+    uintptr_t a  = (o1 + HEAP_PAGINA - 1) & ~(uintptr_t)(HEAP_PAGINA - 1);
+
+    /* the pages the freed block shared with its neighbours are whole now
+     * only if the neighbours are free too, that is inside the merged block */
+    if (da < m0) da = (m0 + HEAP_PAGINA - 1) & ~(uintptr_t)(HEAP_PAGINA - 1);
+    if (a > m1)  a  = m1 & ~(uintptr_t)(HEAP_PAGINA - 1);
+    if (a > da) _syscall2(300, da, a - da);
+}
+
 static void heap_free(void *ptr)
 {
-    Blocco *b;
+    Blocco   *b, *prima;
+    uintptr_t o0, o1;
 
     if (ptr == NULL) return;            /* heap_free(NULL) e' legittima */
 
@@ -4657,10 +4926,19 @@ static void heap_free(void *ptr)
      * l'heap comincia a consegnare due volte lo stesso indirizzo. */
     if (b->libero) return;
 
+    o0    = (uintptr_t)ptr;
+    o1    = o0 + b->dim;
+    prima = b->prec;
     b->libero = 1;
     cassetto_metti(b);
     heap_fondi_con_succ(b);
     if (b->prec) heap_fondi_con_succ(b->prec);
+    if (o1 - o0 >= HEAP_RENDI) {
+        /* b's header is gone if it went into the block before */
+        Blocco *m = (prima && prima->libero && (uintptr_t)BLOCCO_DATI(prima) + prima->dim >= o1)
+                    ? prima : b;
+        heap_rendi(o0, o1, m);
+    }
 
     /* Si prova a restituire solo se questa free ha toccato la CODA: negli
      * altri casi non c'e' niente da restituire e il controllo sarebbe
@@ -4934,15 +5212,19 @@ static volatile int g_heap_lucchetto = 0;
 #ifdef EXOS_LIBC_PORTATI
 #define CTL_ZONA     16u
 #define CTL_RITORNI  4
-#define CTL_TARGA    (8u + 4u * CTL_RITORNI)
+#define CTL_TARGA    (8u + (unsigned)sizeof(uintptr_t) * CTL_RITORNI)
 #define CTL_EXTRA    (CTL_ZONA + CTL_TARGA)
+/* the size asked plus the red zone; a size that would wrap becomes one no
+ * allocation can give (voce 180 L: it wrapped to a few bytes, and ctl_marca
+ * wrote the red zone past the block) */
+#define CTL_PIU(n)   ((n) > (size_t)-1 - CTL_EXTRA ? (size_t)-1 : (n) + CTL_EXTRA)
 #define CTL_MAGIA    0xC0DE5AFEu
 #define CTL_ROSSO    0xFDu
 
 typedef struct {
     uint32_t magia;
     uint32_t chiesti;
-    uint32_t ritorni[CTL_RITORNI];
+    uintptr_t ritorni[CTL_RITORNI];  /* uintptr_t (voce 180 L): 64-bit frames */
 } CtlTarga;
 
 static int g_heap_controlla = -1;           /* -1 = non ancora deciso */
@@ -5019,7 +5301,7 @@ static void ctl_racconta(const char *cosa, Blocco *b)
         ctl_hex("\n  targhetta: magia ", t->magia);
         ctl_hex("chiesti ", t->chiesti);
         ctl_scrivi("\n  chiesto da:");
-        for (i = 0; i < CTL_RITORNI; i++) ctl_hex(" ", t->ritorni[i]);
+        for (i = 0; i < CTL_RITORNI; i++) ctl_hex(" ", (uint32_t)t->ritorni[i]);
         ctl_scrivi("\n  fine dei dati e zona rossa:");
         if (t->chiesti <= b->dim) {
             size_t da = t->chiesti > 48 ? t->chiesti - 48 : 0;
@@ -5035,7 +5317,10 @@ static void *ctl_marca(void *p, size_t chiesti, void *cornice)
     Blocco        *b;
     CtlTarga      *t;
     unsigned char *z;
-    uint32_t      *fp = (uint32_t *)cornice;
+    /* ! A FRAME IS TWO WORDS OF THE MACHINE (voce 180 L): with uint32_t
+     * the 64-bit walk read half of the saved frame pointer as the return
+     * address and stopped at the first frame */
+    uintptr_t     *fp = (uintptr_t *)cornice;
     int            i;
 
     if (p == NULL) return NULL;
@@ -5046,10 +5331,10 @@ static void *ctl_marca(void *p, size_t chiesti, void *cornice)
     t->magia   = CTL_MAGIA;
     t->chiesti = (uint32_t)chiesti;
     for (i = 0; i < CTL_RITORNI; i++) {
-        uint32_t *succ;
-        if (fp == NULL || ((uintptr_t)fp & 3u) != 0) { t->ritorni[i] = 0; continue; }
+        uintptr_t *succ;
+        if (fp == NULL || ((uintptr_t)fp & (sizeof(uintptr_t) - 1u)) != 0) { t->ritorni[i] = 0; continue; }
         t->ritorni[i] = fp[1];
-        succ = (uint32_t *)(uintptr_t)fp[0];
+        succ = (uintptr_t *)fp[0];
         if (fp[1] == 0 || succ <= fp || (uintptr_t)succ - (uintptr_t)fp > 0x100000u) fp = NULL;
         else fp = succ;
     }
@@ -5121,6 +5406,7 @@ static void mm_dice(const char *op, uint32_t a, uint32_t l, uint32_t x, int32_t 
 
 #else  /* il controllo e' solo nella libc.a del software portato: vedi prepara-cross.sh */
 #define CTL_EXTRA 0u
+#define CTL_PIU(n) (n)
 typedef struct { uint32_t chiesti; } CtlTarga;
 static int       ctl_attivo(void) { return 0; }
 static CtlTarga *ctl_targa(Blocco *b) { (void)b; return NULL; }
@@ -5133,7 +5419,7 @@ void *malloc(size_t size)
     void *p;
     mutex_prendi(&g_heap_lucchetto);
     if (ctl_attivo())
-        p = ctl_marca(heap_malloc(size + CTL_EXTRA), size, __builtin_frame_address(0));
+        p = ctl_marca(heap_malloc(CTL_PIU(size)), size, __builtin_frame_address(0));
     else
         p = heap_malloc(size);
     mutex_lascia(&g_heap_lucchetto);
@@ -5157,7 +5443,7 @@ void *calloc(size_t nmemb, size_t size)
     if (nmemb != 0 && tot / nmemb != size) return NULL;
     mutex_prendi(&g_heap_lucchetto);
     if (ctl_attivo()) {
-        p = ctl_marca(heap_malloc(tot + CTL_EXTRA), tot, __builtin_frame_address(0));
+        p = ctl_marca(heap_malloc(CTL_PIU(tot)), tot, __builtin_frame_address(0));
         if (p) memset(p, 0, tot);
     } else {
         p = heap_calloc(nmemb, size);
@@ -5175,13 +5461,13 @@ void *realloc(void *ptr, size_t size)
         uint32_t vecchi;
         ctl_verifica(ptr, "realloc");
         vecchi = ctl_targa(DATI_BLOCCO(ptr))->chiesti;
-        p = ctl_marca(heap_malloc(size + CTL_EXTRA), size, __builtin_frame_address(0));
+        p = ctl_marca(heap_malloc(CTL_PIU(size)), size, __builtin_frame_address(0));
         if (p) {
             memcpy(p, ptr, vecchi < size ? vecchi : size);
             heap_free(ptr);
         }
     } else if (ctl_attivo() && ptr == NULL) {
-        p = ctl_marca(heap_malloc(size + CTL_EXTRA), size, __builtin_frame_address(0));
+        p = ctl_marca(heap_malloc(CTL_PIU(size)), size, __builtin_frame_address(0));
     } else if (ctl_attivo()) {
         ctl_verifica(ptr, "realloc a zero");
         heap_free(ptr);
@@ -5198,7 +5484,7 @@ void *memalign(size_t allineamento, size_t size)
     void *p;
     mutex_prendi(&g_heap_lucchetto);
     if (ctl_attivo())
-        p = ctl_marca(heap_memalign(allineamento, size + CTL_EXTRA), size,
+        p = ctl_marca(heap_memalign(allineamento, CTL_PIU(size)), size,
                       __builtin_frame_address(0));
     else
         p = heap_memalign(allineamento, size);
@@ -5216,7 +5502,7 @@ int posix_memalign(void **risultato, size_t allineamento, size_t size)
     int r;
     mutex_prendi(&g_heap_lucchetto);
     if (ctl_attivo()) {
-        r = heap_posix_memalign(risultato, allineamento, size + CTL_EXTRA);
+        r = heap_posix_memalign(risultato, allineamento, CTL_PIU(size));
         if (r == 0) ctl_marca(*risultato, size, __builtin_frame_address(0));
     } else {
         r = heap_posix_memalign(risultato, allineamento, size);
@@ -6726,6 +7012,7 @@ typedef struct {
     int          annulla_no;        /* pthread_setcancelstate: 1 = DISABLE */
     int          annulla_tipo;      /* pthread_setcanceltype (vedi pthread_cancel) */
     int          nel_punto;         /* inside a cancellation point (0.349) */
+    unsigned int gen;               /* which use of the place (voce 180 D) */
 } Filo;
 
 typedef struct FiliBlocco {
@@ -6763,17 +7050,21 @@ static unsigned int tp_mio(void)
     return tp;
 }
 
+static unsigned int g_fili_gen = 0;     /* under g_fili_m; Filo.gen */
+
 static Filo *filo_libero(void)
 {
     FiliBlocco *b, *ultimo = NULL;
     int         i;
 
     mutex_prendi(&g_fili_m);
+    if (++g_fili_gen == 0) g_fili_gen = 1;
     for (b = &g_fili; b; ultimo = b, b = b->succ)
         for (i = 0; i < PTHREAD_FILI; i++)
             if (!b->f[i].usato) {
                 memset(&b->f[i], 0, sizeof(Filo));
                 b->f[i].usato = 1;
+                b->f[i].gen   = g_fili_gen;
                 mutex_lascia(&g_fili_m);
                 return &b->f[i];
             }
@@ -6786,6 +7077,7 @@ static Filo *filo_libero(void)
             if (g_chiavi_usate[k])
                 for (j = 0; j < PTHREAD_FILI; j++) b->f[j].chiavi[k] = NULL;
         b->f[0].usato = 1;
+        b->f[0].gen   = g_fili_gen;
         ultimo->succ = b;
         mutex_lascia(&g_fili_m);
         return &b->f[0];
@@ -6796,6 +7088,11 @@ static Filo *filo_libero(void)
 
 static void filo_rilascia(Filo *f)
 {
+    TcbExos *t = tcb_mio();
+
+    /* the thread itself letting it go (detached): its TCB must not keep a
+     * descriptor somebody else gets next. Another thread's TCB is gone. */
+    if (t && t->filo == f && (unsigned int)f->tp == tp_mio()) t->filo = 0;
     mutex_prendi(&g_fili_m);
     f->usato = 0;
     f->tp    = 0;
@@ -6808,10 +7105,13 @@ static void filo_rilascia(Filo *f)
 pthread_t pthread_self(void)
 {
     unsigned int tp = tp_mio();
+    TcbExos     *t  = tcb_mio();
     Filo        *f;
     FiliBlocco  *b;
     int          i;
 
+    if (t && t->filo) return (pthread_t)t->filo;      /* voce 180 J */
+    if (!t)
     for (b = &g_fili; b; b = b->succ)
         for (i = 0; i < PTHREAD_FILI; i++)
             if (b->f[i].usato && (unsigned int)b->f[i].tp == tp && tp != 0)
@@ -6822,6 +7122,7 @@ pthread_t pthread_self(void)
     f->tp       = (int)tp;
     f->tid      = filo_id();
     f->staccato = 1;
+    if (t) t->filo = f;
     return (pthread_t)f;
 }
 
@@ -6897,17 +7198,21 @@ void pthread_exit(void *ris)
 __attribute__((force_align_arg_pointer, noinline))
 static void filo_trampolino(void *arg)
 {
-    Filo *f = (Filo *)arg;
+    Filo    *f = (Filo *)arg;
+    TcbExos *t = tcb_mio();
 
-    f->tp = (int)tp_mio();
+    f->tp  = (int)tp_mio();
+    if (t) t->filo = f;
+    f->tid = filo_id();             /* before anything: see pthread_create */
     pthread_exit(f->fn(f->arg));
 }
 
 int pthread_create(pthread_t *t, const pthread_attr_t *a,
                    void *(*fn)(void *), void *arg)
 {
-    Filo *f;
-    int   tid;
+    Filo        *f;
+    int          tid, staccato;
+    unsigned int gen;
 
     if (!t || !fn) return EINVAL;
     g_ci_sono_fili = 1;                 /* vedi heap_restituisci */
@@ -6915,7 +7220,8 @@ int pthread_create(pthread_t *t, const pthread_attr_t *a,
     if (!f) return EAGAIN;
     f->fn       = fn;
     f->arg      = arg;
-    f->staccato = a ? a->staccato : 0;
+    f->staccato = staccato = a ? a->staccato : 0;
+    gen         = f->gen;
 
     tid = thread_crea(filo_trampolino, f);
     if (tid < 0) {
@@ -6923,12 +7229,19 @@ int pthread_create(pthread_t *t, const pthread_attr_t *a,
         filo_rilascia(f);
         return e ? e : EAGAIN;
     }
-    f->tid = tid;
+    /* ! A DETACHED THREAD MAY BE OVER ALREADY (voce 180 D): it freed its
+     * place in pthread_exit, another pthread_create took it, and writing our
+     * tid there gave that thread a dead one (pthread_kill, join, the names
+     * went to the wrong thread). The trampoline writes its own tid first
+     * thing; here only while the place is still this use of it. */
+    mutex_prendi(&g_fili_m);
+    if (f->usato && f->gen == gen) f->tid = tid;
+    mutex_lascia(&g_fili_m);
     *t = (pthread_t)f;
     /* ! IL KERNEL LO SA DOPO, e va bene: se il filo e' gia' finito il kernel
      * lo trova zombie e lo passa a init lo stesso. Il descrittore qui non si
      * tocca piu': un filo staccato lo libera da se' in pthread_exit. */
-    if (f->staccato) _syscall1(SYS_THREAD_STACCA, (uint32_t)tid);
+    if (staccato) _syscall1(SYS_THREAD_STACCA, (uint32_t)tid);
     return 0;
 }
 
@@ -6983,9 +7296,11 @@ static int g_punto_noto = 0;            /* 1 the kernel knows SYS_PUNTO, -1 not 
 static Filo *filo_mio(void)             /* pthread_self without making one */
 {
     unsigned int tp = tp_mio();
+    TcbExos     *t  = tcb_mio();
     FiliBlocco  *b;
     int          i;
 
+    if (t) return (Filo *)t->filo;      /* voce 180 J */
     if (tp == 0) return NULL;
     for (b = &g_fili; b; b = b->succ)
         for (i = 0; i < PTHREAD_FILI; i++)
@@ -7307,20 +7622,28 @@ static unsigned int ms_a(const struct timespec *quando, int orologio)
     return ms > 0 ? (unsigned int)ms : 0;
 }
 
+/* ! THE THREE-STATE LOCK WITH A DEADLINE (voce 180 I): it tried again every
+ * 10 ms (a tick), so a thread waiting with a timeout got the lock up to 10 ms
+ * after it was free, and spun in nanosleep meanwhile. Now it sleeps on the
+ * word as mutex_prendi does, until the owner wakes it or the deadline
+ * passes (CLOCK_REALTIME, as POSIX). Errorcheck held by the caller: EDEADLK;
+ * a bad tv_nsec: EINVAL, as glibc - both only once the lock is busy. NULL
+ * waits for ever (glibc would fault). */
 int pthread_mutex_timedlock(pthread_mutex_t *m, const struct timespec *quando)
 {
-    for (;;) {
-        unsigned int resta;
-        int          r = pthread_mutex_trylock(m);
+    int r = pthread_mutex_trylock(m);
 
-        if (r != EBUSY) return r;
-        resta = quando ? ms_a(quando, 0) : 1;
-        if (resta == 0) return ETIMEDOUT;
-        {
-            struct timespec pausa = { 0, 1000000 };    /* un tick, arrotondato */
-            nanosleep(&pausa, NULL);
-        }
+    if (r != EBUSY) return r;
+    if (quando && (quando->tv_nsec < 0 || quando->tv_nsec >= 1000000000L)) return EINVAL;
+    if (m->tipo == 2 && m->padrone == filo_id()) return EDEADLK;
+    while (mutex_xchg(&m->m, 2) != 0) {
+        unsigned int resta = 0;
+
+        if (quando && (resta = ms_a(quando, 0)) == 0) return ETIMEDOUT;
+        futex_dormi(&m->m, 2, resta);
     }
+    if (m->tipo != 0) { m->padrone = filo_id(); m->conta = 1; }
+    return 0;
 }
 
 int pthread_mutexattr_init(pthread_mutexattr_t *a) { if (!a) return EINVAL; a->tipo = 0; return 0; }
@@ -7826,6 +8149,63 @@ void qsort(void *base, size_t n, size_t dim,
 int alphasort(const struct dirent **a, const struct dirent **b)
 {
     return strcoll((*a)->d_name, (*b)->d_name);
+}
+
+/* strverscmp (GNU; D58, alsa-lib sorts its configuration files with
+ * versionsort): "file2" before "file10" - digit runs compare by value, a
+ * run with leading zeros as a fraction ("01" before "1", "001" before
+ * "01"), as glibc's state machine: N plain text, I inside an integer, F
+ * inside a fraction, Z inside the leading zeros. */
+#define VS_N 0
+#define VS_I 3
+#define VS_F 6
+#define VS_Z 9
+#define VS_CMP 2
+#define VS_LEN 3
+static int vs_tipo(unsigned char c) { return (c == '0') + (c >= '0' && c <= '9'); }
+
+int strverscmp(const char *s1, const char *s2)
+{
+    static const unsigned char dopo[] = {
+        VS_N, VS_I, VS_Z,   VS_N, VS_I, VS_I,   VS_N, VS_F, VS_F,   VS_N, VS_F, VS_Z
+    };
+    static const signed char esito[] = {
+        /*        x/x     x/d     x/0     d/x     d/d     d/0     0/x     0/d     0/0 */
+        /* N */ VS_CMP, VS_CMP, VS_CMP, VS_CMP, VS_LEN, VS_CMP, VS_CMP, VS_CMP, VS_CMP,
+        /* I */ VS_CMP, -1,     -1,     +1,     VS_LEN, VS_LEN, +1,     VS_LEN, VS_LEN,
+        /* F */ VS_CMP, VS_CMP, VS_CMP, VS_CMP, VS_CMP, VS_CMP, VS_CMP, VS_CMP, VS_CMP,
+        /* Z */ VS_CMP, +1,     +1,     -1,     VS_CMP, VS_CMP, -1,     VS_CMP, VS_CMP
+    };
+    const unsigned char *p1 = (const unsigned char *)s1, *p2 = (const unsigned char *)s2;
+    unsigned char c1, c2;
+    int           stato, diff;
+
+    if (p1 == p2) return 0;
+    c1 = *p1++; c2 = *p2++;
+    stato = VS_N + vs_tipo(c1);
+    while ((diff = c1 - c2) == 0) {
+        if (c1 == '\0') return 0;
+        stato = dopo[stato];
+        c1 = *p1++; c2 = *p2++;
+        stato += vs_tipo(c1);
+    }
+    stato = esito[stato * 3 + vs_tipo(c2)];
+    if (stato == VS_CMP) return diff;
+    if (stato == VS_LEN) {
+        /* both inside integers: the longer run is the bigger number */
+        while (*p1 >= '0' && *p1 <= '9') {
+            p1++;
+            if (!(*p2 >= '0' && *p2 <= '9')) return 1;
+            p2++;
+        }
+        return (*p2 >= '0' && *p2 <= '9') ? -1 : diff;
+    }
+    return stato;
+}
+
+int versionsort(const struct dirent **a, const struct dirent **b)
+{
+    return strverscmp((*a)->d_name, (*b)->d_name);
 }
 
 /* The entries are copied as they come (readdir reuses one struct dirent per
@@ -9127,29 +9507,101 @@ char *strsignal(int sig)
 }
 
 /* =============================================================================
- * setlocale: the locales "C" (also "POSIX") and "C.UTF-8" (1 December 2026)
+ * setlocale: "C" (also "POSIX"), "C.UTF-8" and every NAME.UTF-8 (1 December
+ * 2026; the names since voce 180 H, 15 December 2026)
  *
  * They differ only in LC_CTYPE (see mbstowcs): dates, numbers, money and
- * messages are POSIX's in both, as in glibc's C.UTF-8. Any other name
- * (it_IT.UTF-8...) is refused with NULL, as glibc does for a locale that is
- * not installed: saying yes would promise Italian dates nobody wrote.
+ * collation are POSIX's in all of them, as in glibc's C.UTF-8.
+ * ! it_IT.UTF-8, en_US.utf8, de_DE.UTF-8@euro... ARE ACCEPTED, as musl does:
+ * LC_CTYPE is UTF-8, the rest keeps C's data (no Italian dates or decimal
+ * comma are pretended), and the NAME given is what setlocale answers. That
+ * is what translations need: gettext (GTK, GIMP, ExOffice) reads the name
+ * of LC_MESSAGES and translates nothing while it says "C"; until now
+ * setlocale(LC_ALL, "") with LANG=it_IT.UTF-8 answered NULL and every
+ * program stayed in English with "locale not supported by C library".
+ * A name with another codeset (it_IT, it_IT.ISO-8859-1) is still refused
+ * with NULL, as glibc for a locale that is not installed: its bytes are not
+ * UTF-8, and saying yes would make mbstowcs read them wrong.
  * "" reads LC_ALL, then LC_<category>, then LANG, as POSIX says.
  * LC_ALL with mixed categories answers glibc's composite form, and takes it
  * back (a program saves setlocale(LC_ALL, NULL) and restores it).
  * ============================================================================= */
 /* the numbers of libc.h's LC_*, which this file does not include */
 enum { LOC_ALL = 0, LOC_COLLATE, LOC_CTYPE, LOC_MONETARY, LOC_NUMERIC, LOC_TIME, LOC_MESSAGES };
-static unsigned char g_loc[7];           /* per category (1..6): 1 = C.UTF-8 */
+static unsigned char g_loc[7];           /* per category (1..6): 1 = UTF-8 */
+static const char   *g_loc_nome[7];      /* per category: its name, NULL = "C" */
 static const char *const g_loc_cat[7] = { "LC_ALL", "LC_COLLATE", "LC_CTYPE",
     "LC_MONETARY", "LC_NUMERIC", "LC_TIME", "LC_MESSAGES" };
 
-/* 0 "C", 1 "C.UTF-8", -1 none of ours */
+void *memchr(const void *s, int c, size_t n);
+
+static int loc_ugualei(const char *a, const char *b, size_t l)    /* ASCII, no case */
+{
+    size_t i;
+
+    for (i = 0; i < l; i++) {
+        char x = a[i], y = b[i];
+        if (x >= 'A' && x <= 'Z') x = (char)(x - 'A' + 'a');
+        if (y >= 'A' && y <= 'Z') y = (char)(y - 'A' + 'a');
+        if (x != y) return 0;
+    }
+    return 1;
+}
+
+/* 0 "C", 1 UTF-8 (C.UTF-8 or LANG_TERRITORY.UTF-8[@modifier]), -1 none of
+ * ours */
 static int loc_nome(const char *n, size_t l)
 {
+    const char *punto, *chi;
+    size_t      lc, i;
+
     if ((l == 1 && n[0] == 'C') || (l == 5 && !strncmp(n, "POSIX", 5))) return 0;
-    if (l == 7 && (!strncmp(n, "C.UTF-8", 7) || !strncmp(n, "C.utf-8", 7))) return 1;
-    if (l == 6 && (!strncmp(n, "C.utf8", 6) || !strncmp(n, "C.UTF8", 6))) return 1;
-    return -1;
+    punto = memchr(n, '.', l);
+    if (punto == NULL || punto == n) return -1;
+    for (i = 0; n + i < punto; i++) {           /* the language and territory */
+        char c = n[i];
+        if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_')) return -1;
+    }
+    chi = memchr(punto, '@', l - (size_t)(punto - n));
+    lc  = (size_t)((chi ? chi : n + l) - punto - 1);
+    if (!((lc == 5 && loc_ugualei(punto + 1, "utf-8", 5)) ||
+          (lc == 4 && loc_ugualei(punto + 1, "utf8", 4)))) return -1;
+    if (chi) {                                  /* the modifier: letters, digits */
+        for (i = 1; chi + i < n + l; i++) {
+            char c = chi[i];
+            if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '-'))
+                return -1;
+        }
+    }
+    return 1;
+}
+
+/* A name kept for ever: setlocale's answers stay good after later calls (a
+ * program saves the pointer and passes it back, without strdup). */
+typedef struct LocNome { struct LocNome *succ; char nome[1]; } LocNome;
+static LocNome *g_loc_nomi = NULL;
+
+static const char *loc_tieni(const char *n, size_t l)
+{
+    LocNome *x;
+
+    if (l == 1 && n[0] == 'C') return "C";
+    if (l == 5 && !strncmp(n, "POSIX", 5)) return "C";
+    if (l == 7 && !strncmp(n, "C.UTF-8", 7)) return "C.UTF-8";
+    for (x = g_loc_nomi; x; x = x->succ)
+        if (strlen(x->nome) == l && !strncmp(x->nome, n, l)) return x->nome;
+    x = (LocNome *)malloc(sizeof(LocNome) + l);
+    if (x == NULL) return NULL;
+    memcpy(x->nome, n, l);
+    x->nome[l]  = '\0';
+    x->succ     = g_loc_nomi;
+    g_loc_nomi  = x;
+    return x->nome;
+}
+
+static const char *loc_detto(int c)
+{
+    return g_loc_nome[c] ? g_loc_nome[c] : "C";
 }
 
 static const char *loc_ambiente(int cat)
@@ -9164,15 +9616,16 @@ static const char *loc_ambiente(int cat)
 
 char *setlocale(int categoria, const char *nome)
 {
-    static char risposta[160];
     unsigned char nuovo[7];
+    const char   *nomi[7];
     int c;
 
     if (categoria < 0 || categoria > 6) { errno = EINVAL; return NULL; }
     if (nome) {
         memcpy(nuovo, g_loc, sizeof nuovo);
+        memcpy(nomi, g_loc_nome, sizeof nomi);
         if (categoria == LOC_ALL && strchr(nome, '=')) {
-            /* composite: "LOC_CTYPE=C.UTF-8;LOC_NUMERIC=C;..." */
+            /* composite: "LC_CTYPE=C.UTF-8;LC_NUMERIC=C;..." */
             const char *p = nome;
             while (*p) {
                 const char *uguale = strchr(p, '='), *fine;
@@ -9185,6 +9638,7 @@ char *setlocale(int categoria, const char *nome)
                 if (c <= 6) v = loc_nome(uguale + 1, (size_t)(fine - uguale - 1));
                 if (c > 6 || v < 0) return NULL;
                 nuovo[c] = (unsigned char)v;
+                if ((nomi[c] = loc_tieni(uguale + 1, (size_t)(fine - uguale - 1))) == NULL) return NULL;
                 p = *fine ? fine + 1 : fine;
             }
         } else {
@@ -9196,22 +9650,31 @@ char *setlocale(int categoria, const char *nome)
                 v = loc_nome(n, strlen(n));
                 if (v < 0) return NULL;          /* nothing changed */
                 nuovo[c] = (unsigned char)v;
+                if ((nomi[c] = loc_tieni(n, strlen(n))) == NULL) return NULL;
             }
         }
         memcpy(g_loc, nuovo, sizeof g_loc);
+        memcpy(g_loc_nome, nomi, sizeof g_loc_nome);
         g_mb_globale = g_loc[LOC_CTYPE];
     }
-    if (categoria != LOC_ALL) return (char *)(g_loc[categoria] ? "C.UTF-8" : "C");
-    for (c = 2; c <= 6 && g_loc[c] == g_loc[1]; c++) ;
-    if (c > 6) return (char *)(g_loc[1] ? "C.UTF-8" : "C");
+    if (categoria != LOC_ALL) return (char *)loc_detto(categoria);
+    for (c = 2; c <= 6 && !strcmp(loc_detto(c), loc_detto(1)); c++) ;
+    if (c > 6) return (char *)loc_detto(1);
     {
         static const int ordine[6] = { LOC_CTYPE, LOC_NUMERIC, LOC_TIME, LOC_COLLATE, LOC_MONETARY, LOC_MESSAGES };
-        size_t l = 0;
-        for (c = 0; c < 6; c++)
-            l += (size_t)snprintf(risposta + l, sizeof risposta - l, "%s%s=%s", c ? ";" : "",
-                                  g_loc_cat[ordine[c]], g_loc[ordine[c]] ? "C.UTF-8" : "C");
+        size_t l = 0, k;
+        char  *b;
+        const char *t;
+
+        for (c = 0; c < 6; c++) l += strlen(g_loc_cat[ordine[c]]) + 2 + strlen(loc_detto(ordine[c]));
+        if ((b = (char *)malloc(l + 1)) == NULL) return NULL;
+        for (c = 0, k = 0; c < 6; c++)
+            k += (size_t)snprintf(b + k, l + 1 - k, "%s%s=%s", c ? ";" : "",
+                                  g_loc_cat[ordine[c]], loc_detto(ordine[c]));
+        t = loc_tieni(b, k);
+        free(b);
+        return (char *)t;
     }
-    return risposta;
 }
 
 /* =============================================================================
@@ -11641,10 +12104,9 @@ int timespec_get(struct timespec *ts, int base)
     return base;
 }
 
-/* clock_gettime — vedi lib/include/libc.h. REALTIME e' timespec_get,
- * MONOTONIC conta da uptime_ms(); i due «CPUTIME» non si misurano, e rendono
- * il monotono: un tempo che scorre e' meglio di un errore per chi misura
- * quanto ci mette un pezzo di codice. */
+/* clock_gettime - vedi lib/include/libc.h. REALTIME e' timespec_get,
+ * MONOTONIC e' SYS_MONOTONO (0.393, voce 182: il tick piu' il TSC, al
+ * nanosecondo; con un kernel piu' vecchio uptime_ms(), a scatti di 10 ms). */
 /* ! THE CPU CLOCKS ARE PROCESSOR TIME (0.388, D29): until then 2 and 3 read
  * the monotonic clock, and a JVM measuring a thread got the wall time.
  * SYS_TEMPO_CPU 299: the ticks a thread (or its process) ran, 10 ms each.
@@ -11678,6 +12140,23 @@ int clock_gettime(int orologio, struct timespec *ts)
     case 2: return tempo_cpu(0, 1, ts);                 /* PROCESS_CPUTIME_ID */
     case 3: return tempo_cpu(0, 0, ts);                 /* THREAD_CPUTIME_ID */
     case 1: case 4: case 6: case 7:                     /* il resto: monotono */
+        /* (0.393, voce 182) with the TSC's resolution: 10 ms steps made
+         * GTK 4's frame clock spin; an older kernel: the ticks */
+        {
+            static int vecchio;
+            unsigned int t[2];
+
+            if (!vecchio) {
+                long r = _syscall1(SYS_MONOTONO, (uintptr_t)t);
+
+                if (r == 0) {
+                    ts->tv_sec  = (time_t)t[0];
+                    ts->tv_nsec = (long)t[1];
+                    return 0;
+                }
+                if (r == -ENOSYS) vecchio = 1;
+            }
+        }
         ms = uptime_ms();
         ts->tv_sec  = (time_t)(ms / 1000u);
         ts->tv_nsec = (long)((ms % 1000u) * 1000000u);
@@ -11699,6 +12178,12 @@ int clock_getres(int orologio, struct timespec *ts)
     }
     if (orologio < 0 || orologio > 7) { errno = EINVAL; return -1; }
     if (ts) { ts->tv_sec = 0; ts->tv_nsec = 10000000; }   /* il tick: 10 ms */
+    /* the monotonic clocks to the microsecond where SYS_MONOTONO answers */
+    if (ts && (orologio == 1 || orologio == 4 || orologio == 6 || orologio == 7)) {
+        unsigned int t[2];
+
+        if (_syscall1(SYS_MONOTONO, (uintptr_t)t) == 0) ts->tv_nsec = 1000;
+    }
     return 0;
 }
 
@@ -12065,6 +12550,23 @@ typedef struct {
 int video_cambia(const VideoCambio *v)
 {
     int32_t r = _syscall1(SYS_VIDEO_CAMBIA, (uintptr_t)v);
+    if (r < 0) { errno = -r; return -1; }
+    return 0;
+}
+
+/* The boot mode (SYS_VIDEO_AVVIO, kernel 0.393); an older kernel: ENOSYS */
+int video_avvio(VideoInfo *v)
+{
+    int32_t r = _syscall1(SYS_VIDEO_AVVIO, (uintptr_t)v);
+    if (r < 0) { errno = -r; return -1; }
+    return 0;
+}
+
+/* The first 0x600 bytes of memory as Stage 2 left them (SYS_BIOS_BASSA,
+ * kernel 0.393): root .drv only */
+int bios_bassa(void *buf)
+{
+    int32_t r = _syscall1(SYS_BIOS_BASSA, (uintptr_t)buf);
     if (r < 0) { errno = -r; return -1; }
     return 0;
 }
@@ -12772,13 +13274,36 @@ static int shmfd_munmap(void *addr)
  * mapped, and dlopen had a second way for them. That way is gone, and the
  * exlib_* calls below are three lines over dlopen.
  * ============================================================================= */
-static const char *g_dl_errore = 0;
-static char        g_dl_testo[160];
+/* ! dlerror IS PER THREAD (POSIX; voce 180 L 1.8): one message for the
+ * whole program let a thread's successful dlopen wipe another thread's
+ * error before it asked, or hand it somebody else's. Message and text live
+ * in the thread's TCB; an older kernel: one for all, as before. */
+#define DL_TESTO 160
+static const char *g_dl_errore_comune;
+static char        g_dl_testo_comune[DL_TESTO];
+
+static const char **dl_errore_dove(void)
+{
+    TcbExos *t = tcb_mio();
+
+    return t ? &t->dlerr : &g_dl_errore_comune;
+}
+#define g_dl_errore (*dl_errore_dove())
+
+static char *dl_testo(void)
+{
+    TcbExos *t = tcb_mio();
+
+    if (t && !t->dltesto) t->dltesto = (char *)malloc(DL_TESTO);
+    return t && t->dltesto ? t->dltesto : g_dl_testo_comune;
+}
 
 static void dl_sbaglio(const char *cosa, const char *chi)
 {
-    snprintf(g_dl_testo, sizeof(g_dl_testo), "%s: %s", chi ? chi : "?", cosa);
-    g_dl_errore = g_dl_testo;
+    char *s = dl_testo();
+
+    snprintf(s, DL_TESTO, "%s: %s", chi ? chi : "?", cosa);
+    g_dl_errore = s;
 }
 
 #include "libc_dl.c"         /* ordinary ELF shared objects (14 October 2026) */
@@ -13173,13 +13698,8 @@ int dlinfo(void *h, int richiesta, void *arg)
         if (!m) {                                /* the static block under the thread pointer */
             uintptr_t dim = dl_tls_programma();
             if (dim) b = (void *)(dl_tp() - dim);
-        } else if (m->tls_id > 0) {              /* this thread's block, if made already */
-            uintptr_t   tp = dl_tp();
-            DlTlsPezzo *z;
-            int         i;
-            for (z = &g_dl_tls_primo; z && !b; z = __atomic_load_n(&z->succ, __ATOMIC_ACQUIRE))
-                for (i = 0; i < DL_TLS_PEZZO; i++)
-                    if (z->p[i].tp == tp && z->p[i].id == m->tls_id) { b = z->p[i].blocco; break; }
+        } else {                                 /* this thread's block, if made already */
+            b = dl_tls_dato_mio(m->tls_id);
         }
         *(void **)arg = b;
         break;
@@ -13768,6 +14288,11 @@ int *__errno_dove(void)
     ErrnoBlocco *b;
     int          i;
 
+    {
+        TcbExos *t = tcb_mio();                  /* voce 180 J: one read */
+
+        if (t) return &t->err;
+    }
     TP_LEGGI(tp);
     if (tp == 0) return &errno_condiviso;        /* nessun blocco: quello di scorta */
 
@@ -13855,6 +14380,14 @@ static char **g_env_mio  = NULL;
 static int    g_env_n    = 0;    /* voci usate, escluso il NULL finale */
 static int    g_env_max  = 0;
 
+/* ! THE ENVIRONMENT FROM SEVERAL THREADS (voce 180 E): putenv, setenv and
+ * unsetenv change it under g_env_m (fork takes it too); getenv reads without
+ * it, as glibc's, so it must never find freed memory: the table grows into a
+ * new one and the old one is NOT freed (a thread may be walking it), and no
+ * string is ever freed (a pointer getenv gave stays good). The doubling keeps
+ * what is left behind smaller than the live table. */
+static volatile int g_env_m = 0;
+
 static int env_lunghezza_nome(const char *voce)
 {
     int i = 0;
@@ -13888,15 +14421,66 @@ static int env_prendi_possesso(void)
     g_env_mio = (char **)malloc((size_t)(g_env_max + 1) * sizeof(char *));
     if (g_env_mio == NULL) { g_env_max = 0; return -1; }
 
-    for (i = 0; i < n; i++) {
-        g_env_mio[i] = strdup(environ[i]);
-        if (g_env_mio[i] == NULL) { g_env_n = i; g_env_mio[i] = NULL;
-                                    environ = g_env_mio; return -1; }
-    }
+    /* the strings stay where they are (the initial ones on the stack, never
+     * freed): a pointer getenv already gave keeps pointing at them */
+    for (i = 0; i < n; i++) g_env_mio[i] = environ[i];
     g_env_mio[n] = NULL;
     g_env_n      = n;
     environ      = g_env_mio;
     return 0;
+}
+
+/* The values of the kernel's configuration getenv falls back on (see
+ * getenv_buf): one copy per name and value, kept for ever - the static buffer
+ * was overwritten by the next call from any thread.
+ * ! ITS OWN LOCK AND ITS OWN PAGES, NO malloc: malloc itself calls getenv
+ * (EXOS_MALLOC_CONTROLLA) with the heap's lock held, and setenv holds
+ * g_env_m while it mallocs - one lock for both would deadlock. Nothing is
+ * called while g_env_conf_m is held but a copy; fork's child frees it. */
+typedef struct EnvConf { struct EnvConf *succ; char *nome; char *valore; } EnvConf;
+static EnvConf     *g_env_conf    = NULL;
+static char        *g_env_arena   = NULL;   /* the page being filled */
+static size_t       g_env_arena_l = 0;      /* bytes left in it */
+static volatile int g_env_conf_m  = 0;
+
+static char *env_conf(const char *nome)
+{
+    char     val[sizeof(getenv_buf)];
+    EnvConf *c;
+    size_t   ln, lv, serve;
+
+    if (getconf(nome, val, sizeof(val)) < 0) return NULL;
+    val[sizeof(val) - 1] = '\0';
+    ln    = strlen(nome) + 1;
+    lv    = strlen(val) + 1;
+    serve = (sizeof(EnvConf) + ln + lv + 7) & ~(size_t)7;
+    mutex_prendi(&g_env_conf_m);
+    for (c = g_env_conf; c; c = c->succ)
+        if (strcmp(c->nome, nome) == 0 && strcmp(c->valore, val) == 0) break;
+    if (c == NULL) {
+        if (serve > g_env_arena_l) {
+            size_t pag = (serve + 4095) & ~(size_t)4095;
+            char  *n   = (char *)pagine_tabella(pag);
+
+            if (n) { g_env_arena = n; g_env_arena_l = pag; }
+        }
+        if (serve <= g_env_arena_l) {
+            c = (EnvConf *)g_env_arena;
+            c->nome   = g_env_arena + sizeof(EnvConf);
+            c->valore = c->nome + ln;
+            memcpy(c->nome, nome, ln);
+            memcpy(c->valore, val, lv);
+            g_env_arena   += serve;
+            g_env_arena_l -= serve;
+            c->succ    = g_env_conf;
+            g_env_conf = c;             /* linked whole: a reader sees all of it */
+        }
+    }
+    mutex_lascia(&g_env_conf_m);
+    if (c) return c->valore;
+    /* no memory: the old way, good until the next call */
+    memcpy(getenv_buf, val, sizeof(val));
+    return getenv_buf;
 }
 
 char *getenv(const char *nome)
@@ -13914,8 +14498,37 @@ char *getenv(const char *nome)
     }
 
     /* Ripiego sulla configurazione del kernel: vedi sopra. */
-    if (getconf(nome, getenv_buf, sizeof(getenv_buf)) < 0) return NULL;
-    return getenv_buf;
+    return env_conf(nome);
+}
+
+/* putenv with g_env_m held; sovrascrivi 0 leaves a name already there. */
+static int env_metti(char *voce, int len, int sovrascrivi)
+{
+    int i;
+
+    if (env_prendi_possesso() != 0) return -1;
+    for (i = 0; i < g_env_n; i++) {
+        if (env_combacia(g_env_mio[i], voce, len)) {
+            if (sovrascrivi) g_env_mio[i] = voce;
+            return sovrascrivi ? 0 : 1;
+        }
+    }
+
+    if (g_env_n + 1 >= g_env_max) {
+        int    nuovo_max = g_env_max * 2 + 8;
+        char **nuovo = (char **)malloc((size_t)(nuovo_max + 1) * sizeof(char *));
+
+        if (nuovo == NULL) return -1;
+        memcpy(nuovo, g_env_mio, (size_t)(g_env_n + 1) * sizeof(char *));
+        g_env_mio = nuovo;              /* the old table is not freed: above */
+        g_env_max = nuovo_max;
+    }
+
+    g_env_mio[g_env_n + 1] = NULL;      /* the end first: a reader never runs off */
+    g_env_mio[g_env_n]     = voce;
+    g_env_n++;
+    environ = g_env_mio;
+    return 0;
 }
 
 /* La voce passata a putenv() diventa parte dell'ambiente COM'E', senza
@@ -13923,39 +14536,22 @@ char *getenv(const char *nome)
  * riutilizza si trova l'ambiente cambiato sotto. setenv() invece copia. */
 int putenv(char *voce)
 {
-    int len, i;
+    int len, r;
 
     if (voce == NULL) return -1;
     len = env_lunghezza_nome(voce);
     if (len == 0 || voce[len] != '=') return -1;
-    if (env_prendi_possesso() != 0) return -1;
-
-    for (i = 0; i < g_env_n; i++) {
-        if (env_combacia(g_env_mio[i], voce, len)) {
-            g_env_mio[i] = voce;
-            return 0;
-        }
-    }
-
-    if (g_env_n + 1 >= g_env_max) {
-        int    nuovo_max = g_env_max * 2 + 8;
-        char **nuovo = (char **)realloc(g_env_mio,
-                            (size_t)(nuovo_max + 1) * sizeof(char *));
-        if (nuovo == NULL) return -1;
-        g_env_mio = nuovo;
-        g_env_max = nuovo_max;
-        environ   = g_env_mio;
-    }
-
-    g_env_mio[g_env_n++] = voce;
-    g_env_mio[g_env_n]   = NULL;
-    return 0;
+    mutex_prendi(&g_env_m);
+    r = env_metti(voce, len, 1);
+    mutex_lascia(&g_env_m);
+    return r;
 }
 
 int setenv(const char *nome, const char *valore, int sovrascrivi)
 {
     char *voce;
     size_t ln, lv;
+    int    r;
 
     if (nome == NULL || *nome == '\0' || valore == NULL) return -1;
     if (env_lunghezza_nome(nome) != (int)strlen(nome)) return -1;  /* '=' nel nome */
@@ -13972,7 +14568,12 @@ int setenv(const char *nome, const char *valore, int sovrascrivi)
     memcpy(voce + ln + 1, valore, lv);
     voce[ln + lv + 1] = '\0';
 
-    return putenv(voce);
+    /* the check again under the lock: another thread may have set it */
+    mutex_prendi(&g_env_m);
+    r = env_metti(voce, (int)ln, sovrascrivi);
+    mutex_lascia(&g_env_m);
+    if (r != 0) free(voce);             /* never seen by anybody */
+    return r < 0 ? -1 : 0;
 }
 
 int unsetenv(const char *nome)
@@ -13980,17 +14581,20 @@ int unsetenv(const char *nome)
     int len, i;
 
     if (nome == NULL || *nome == '\0') return -1;
-    if (env_prendi_possesso() != 0) return -1;
+    mutex_prendi(&g_env_m);
+    if (env_prendi_possesso() != 0) { mutex_lascia(&g_env_m); return -1; }
 
     len = (int)strlen(nome);
-    for (i = 0; i < g_env_n; i++) {
+    for (i = 0; i < g_env_n; ) {
+        /* every copy of the name (putenv on environ's own table may leave
+         * two), the string not freed: a getenv pointer may be on it */
         if (env_combacia(g_env_mio[i], nome, len)) {
             int j;
             for (j = i; j < g_env_n; j++) g_env_mio[j] = g_env_mio[j + 1];
             g_env_n--;
-            return 0;
-        }
+        } else i++;
     }
+    mutex_lascia(&g_env_m);
     return 0;
 }
 
@@ -14380,6 +14984,18 @@ void *memchr(const void *s, int c, size_t n)
     return NULL;
 }
 
+/* strcasestr (GNU and the BSDs; D58, alsa-lib's UCM): strstr ignoring the
+ * case of ASCII letters, as glibc in the C locale */
+char *strcasestr(const char *fieno, const char *ago)
+{
+    size_t n = strlen(ago);
+
+    if (n == 0) return (char *)fieno;
+    for (; *fieno; fieno++)
+        if (strncasecmp(fieno, ago, n) == 0) return (char *)fieno;
+    return NULL;
+}
+
 char *strstr(const char *fieno, const char *ago)
 {
     size_t n;
@@ -14765,13 +15381,49 @@ int __exos_system_u(const char *comando) { return sistema(comando, __exos_waitpi
  * anche in testa a pipe() in lib/include/libc.h.
  * --------------------------------------------------------------------------- */
 
-/* Il PID del figlio, indicizzato per descrittore: pclose() deve sapere chi
- * aspettare, e FILE non ha un posto dove tenerlo.
- *
- * ! E' UNA TABELLA PICCOLA E FISSA (MAX_FD voci come il kernel): un
- * processo che apra piu' pipe di cosi' ha gia' finito i descrittori. */
-#define POPEN_MAX_FD 32
-static int g_popen_pid[POPEN_MAX_FD];
+/* Il PID del figlio di ogni popen(): pclose() deve sapere chi aspettare, e
+ * FILE non ha un posto dove tenerlo.
+ * ! A LIST THAT GROWS, KEYED BY THE FILE (voce 180 L): it was a table of 32
+ * by descriptor, from when the kernel had 32 descriptors - a popen on fd 32
+ * or more lost its pid, pclose said ECHILD and the child stayed a zombie.
+ * Under a lock: threads popen too. A child of fork keeps the parent's list,
+ * as glibc's (its pclose of an inherited stream waits for nobody's child). */
+typedef struct { FILE *f; int pid; } TuboVoce;
+static TuboVoce     *g_tubi;
+static int           g_tubi_n, g_tubi_posti;
+static volatile int  g_tubi_m;
+
+static int tubo_metti(FILE *f, int pid)
+{
+    int r = 0;
+
+    mutex_prendi(&g_tubi_m);
+    if (g_tubi_n == g_tubi_posti) {
+        int       posti = g_tubi_posti ? g_tubi_posti * 2 : 16;
+        TuboVoce *n = (TuboVoce *)realloc(g_tubi, (size_t)posti * sizeof(TuboVoce));
+
+        if (n == NULL) r = -1;
+        else { g_tubi = n; g_tubi_posti = posti; }
+    }
+    if (r == 0) { g_tubi[g_tubi_n].f = f; g_tubi[g_tubi_n].pid = pid; g_tubi_n++; }
+    mutex_lascia(&g_tubi_m);
+    return r;
+}
+
+static int tubo_togli(FILE *f)
+{
+    int i, pid = 0;
+
+    mutex_prendi(&g_tubi_m);
+    for (i = 0; i < g_tubi_n; i++)
+        if (g_tubi[i].f == f) {
+            pid = g_tubi[i].pid;
+            g_tubi[i] = g_tubi[--g_tubi_n];
+            break;
+        }
+    mutex_lascia(&g_tubi_m);
+    return pid;
+}
 
 FILE *popen(const char *comando, const char *modo)
 {
@@ -14817,19 +15469,26 @@ FILE *popen(const char *comando, const char *modo)
     f = fdopen(fd_mio, lettura ? "r" : "w");
     if (f == NULL) { close(fd_mio); return NULL; }
 
-    if (fd_mio >= 0 && fd_mio < POPEN_MAX_FD) g_popen_pid[fd_mio] = pid;
+    if (tubo_metti(f, pid) != 0) {
+        /* no memory to remember it: closed first, so the child cannot hang
+         * on a full pipe, then waited for - never a zombie left behind */
+        int st;
+
+        fclose(f);
+        waitpid(pid, &st, 0);
+        errno = ENOMEM;
+        return NULL;
+    }
     return f;
 }
 
 static int chiudi_tubo(FILE *f, int (*attendi)(int, int *, int))
 {
-    int fd, pid, stato;
+    int pid, stato;
 
     if (f == NULL) { errno = EINVAL; return -1; }
 
-    fd = fileno(f);
-    pid = (fd >= 0 && fd < POPEN_MAX_FD) ? g_popen_pid[fd] : 0;
-    if (fd >= 0 && fd < POPEN_MAX_FD) g_popen_pid[fd] = 0;
+    pid = tubo_togli(f);
 
     /* ! PRIMA SI CHIUDE, POI SI ASPETTA. Al contrario, un figlio che
      * scrive piu' di quanto sta nella pipe resterebbe fermo sulla write
@@ -15214,6 +15873,7 @@ char *strerror(int err)
         case 72:  return "tentativo multihop";
         case 74:  return "messaggio non valido";
         case 75:  return "valore troppo grande per il tipo";
+        case 77:  return "descrittore in uno stato sbagliato";
         case 84:  return "sequenza di byte non valida";
         case 88:  return "non e' un socket";
         case 89:  return "manca l'indirizzo di destinazione";
@@ -15955,6 +16615,36 @@ int flock(int fd, int come)
     return luc_chiedi(fd, (come & 4 /* LOCK_NB */) ? 6 : 7, 0, &k);
 }
 
+/* lockf (POSIX, XSI): write locks of fcntl from the current offset for
+ * `lung` bytes (0: to the end and past it, negative: the bytes before);
+ * F_TEST says EACCES when another process holds a part, as glibc. libcups
+ * locks its files with it (D58: OpenJDK's printing). */
+static int lockf_lungo(int fd, int cmd, long long lung)
+{
+    KFlock k;
+    int    r;
+
+    k.tipo = 1 /* F_WRLCK */; k.pid = 0; k.inizio = 0; k.lung = lung;
+    switch (cmd) {
+    case 0 /* F_ULOCK */: k.tipo = 2; return luc_chiedi(fd, 6, 1, &k);
+    case 1 /* F_LOCK */:  return luc_chiedi(fd, 7, 1, &k);
+    case 2 /* F_TLOCK */: return luc_chiedi(fd, 6, 1, &k);
+    case 3 /* F_TEST */:
+        r = luc_chiedi(fd, 5 /* F_GETLK */, 1, &k);
+        if (r < 0) return r;
+        if (k.tipo == 2 /* F_UNLCK */ || k.pid == getpid()) return 0;
+        errno = EACCES;
+        return -1;
+    default:
+        errno = EINVAL;
+        return -1;
+    }
+}
+
+/* lockf64: the same with a 64-bit length (_FILE_OFFSET_BITS=64 at 32 bit) */
+int lockf(int fd, int cmd, long lung) { return lockf_lungo(fd, cmd, lung); }
+int lockf64(int fd, int cmd, long long lung) { return lockf_lungo(fd, cmd, lung); }
+
 int posix_madvise(void *addr, size_t lung, int consiglio)
 {
     (void)addr; (void)lung; (void)consiglio;
@@ -15979,7 +16669,17 @@ int getrlimit(int risorsa, struct rlimit *r)
         } else r->rlim_cur = r->rlim_max = 4096ul;
         return 0;
     }
-    case 0: case 1: case 2: case 4: case 5: case 6: case 8: case 9:
+    case 8: {
+        /* RLIMIT_MEMLOCK: the kernel's (0.393, memlock in kernel.cfg; root
+         * none); an older kernel locks nothing and says so */
+        int32_t k = _syscall3(316 /* SYS_BLOCCA */, 4, 0, 0);
+
+        if (k == -38) r->rlim_cur = r->rlim_max = 0;
+        else if ((uint32_t)k == 0xFFFFFFFFu) r->rlim_cur = r->rlim_max = ~0ul;
+        else r->rlim_cur = r->rlim_max = (unsigned long)(uint32_t)k * 1024ul;
+        return 0;
+    }
+    case 0: case 1: case 2: case 4: case 5: case 6: case 9:
         r->rlim_cur = r->rlim_max = ~0ul;                      /* RLIM_INFINITY */
         return 0;
     default: errno = EINVAL; return -1;
@@ -16740,6 +17440,8 @@ int forkpty(int *master, char *nome, const struct termios *t,
  *                  thread that called fork: a lock another thread held at
  *                  that moment would stay held for ever in the child, and its
  *                  first malloc would wait for nobody.
+ *   the streams    each FILE's own lock is NOT taken (see flussi_nel_figlio):
+ *                  in the child the ones other threads held are freed.
  *   the threads    in the child the table keeps only the caller; the others
  *                  do not exist there (their stacks do, unused). The caller's
  *                  entry gets its new tid. Their errno places go too.
@@ -16747,7 +17449,7 @@ int forkpty(int *master, char *nome, const struct termios *t,
  *   the handlers   pthread_atfork: `prima` newest first before, `genitore`
  *                  and `figlio` oldest first after (POSIX). A growing table.
  *
- * ! THE ORDER OF THE LOCKS IS ALWAYS THIS ONE (atfork, loader, its TLS,
+ * ! THE ORDER OF THE LOCKS IS ALWAYS THIS ONE (atfork, loader, its TLS, environment,
  * streams, threads, heap): a fork that took them in another order than a
  * thread that holds one and waits for the next would wait for ever.
  * ============================================================================= */
@@ -16810,8 +17512,9 @@ static void fork_nel_figlio(void)
 
 int fork(void)
 {
-    int r, i;
-    int attesa[2] = { -1, -1 };     /* the sockets: see prese_al_figlio */
+    int          r, i;
+    int          attesa[2] = { -1, -1 };    /* the sockets: see prese_al_figlio */
+    unsigned int io = flusso_chi();         /* the streams: flussi_nel_figlio */
 
     if (g_prese_padre != NULL && pipe(attesa) != 0) attesa[0] = attesa[1] = -1;
     mutex_prendi(&g_atfork_m);
@@ -16821,6 +17524,8 @@ int fork(void)
     dl_prendi();
     mutex_prendi(&g_dl_tls_lucchetto);
 #endif
+    mutex_prendi(&g_env_m);             /* after the loader: dlopen calls getenv */
+    mutex_prendi(&g_tubi_m);            /* popen's list: realloc inside, before the heap */
     mutex_prendi(&g_flussi_m);
     mutex_prendi(&g_fili_m);
     mutex_prendi(&g_heap_lucchetto);
@@ -16831,7 +17536,11 @@ int fork(void)
         /* nobody else is in this process to wait on them: just free */
         g_heap_lucchetto = 0;
         g_fili_m         = 0;
+        flussi_nel_figlio(io);
         g_flussi_m       = 0;
+        g_env_m          = 0;
+        g_env_conf_m     = 0;
+        g_tubi_m         = 0;
 #ifndef EXOS_LIBC_SO
         g_dl_tls_lucchetto = 0;
         g_dl_lucchetto     = 0;
@@ -16855,15 +17564,19 @@ int fork(void)
     mutex_lascia(&g_heap_lucchetto);
     mutex_lascia(&g_fili_m);
     mutex_lascia(&g_flussi_m);
+    mutex_lascia(&g_tubi_m);
+    mutex_lascia(&g_env_m);
 #ifndef EXOS_LIBC_SO
     mutex_lascia(&g_dl_tls_lucchetto);
     dl_lascia();
 #endif
+    /* ! WITHOUT THE PIPE (no descriptor free) the child still gets its
+     * sockets: it skipped them before (voce 180 C) and the child could use
+     * none; now it only does not wait, and a request sent before the parent
+     * is done may be refused once. */
+    if (r > 0 && g_prese_padre != NULL) g_prese_padre(r);
     if (attesa[0] >= 0) {
-        if (r > 0) {
-            g_prese_padre(r);
-            (void)write(attesa[1], "", 1);
-        }
+        if (r > 0) (void)write(attesa[1], "", 1);
         close(attesa[0]);
         close(attesa[1]);
     }
@@ -16883,7 +17596,8 @@ pid_t vfork(void) { return fork(); }
 
 #if defined(EXOS_LIBC_SO) || !defined(EXOS_LIBC_PORTATI)
 /* syscall() alla Linux: solo gettid, che su EX-OS e' il pid del filo. The
- * libc for ported software answers Linux's numbers (D45): lib/libc_linux.c */
+ * libc for ported software and ld-exos.so answer Linux's numbers (D45):
+ * lib/libc_linux.c */
 long syscall(long numero, ...)
 {
     if (numero == 224) return filo_id();             /* SYS_gettid */
@@ -17594,9 +18308,25 @@ char *strptime(const char *s, const char *fmt, struct tm *tm)
     return (char *)s;
 }
 
-/* mlock/munlock: vedi lib/include/libc.h. */
-int mlock(const void *addr, size_t lung) { (void)addr; (void)lung; return 0; }
-int munlock(const void *addr, size_t lung) { (void)addr; (void)lung; return 0; }
+/* mlock and its family: SYS_BLOCCA (kernel 0.393, voce 181) - see libc.h.
+ * ! THEY WERE STUBS ANSWERING 0: a program believed its keys out of the swap. */
+#define SYS_BLOCCA       316
+int mlock(const void *addr, size_t lung)
+{
+    return err_posix(_syscall3(SYS_BLOCCA, 0, (uintptr_t)addr, (uintptr_t)lung));
+}
+int munlock(const void *addr, size_t lung)
+{
+    return err_posix(_syscall3(SYS_BLOCCA, 1, (uintptr_t)addr, (uintptr_t)lung));
+}
+int mlockall(int flag)
+{
+    return err_posix(_syscall3(SYS_BLOCCA, 2, (uintptr_t)(unsigned int)flag, 0));
+}
+int munlockall(void)
+{
+    return err_posix(_syscall3(SYS_BLOCCA, 3, 0, 0));
+}
 
 int pipe2(int fd[2], int flag)
 {
@@ -21874,43 +22604,85 @@ static int dns_manda(const unsigned char *q, unsigned int o, unsigned char *r, u
     return esito;
 }
 
+int dn_expand(const unsigned char *msg, const unsigned char *eom, const unsigned char *src,
+              char *dst, int dstsiz);
+int dn_skipname(const unsigned char *ptr, const unsigned char *eom);
+
+/* ! ONLY THE NAME ASKED, OR WHAT IT IS AN ALIAS OF (voce 180 L 4.2): the
+ * first A of any name in the answer was taken, whoever it belonged to; and
+ * a CNAME whose address was not in the same answer said "no such name".
+ * Now the owner of every record is compared, a CNAME moves the name looked
+ * for, and an alias without its address is asked again (RFC 1034 5.3.3),
+ * at most 8 links - a loop of aliases ends there. */
+#define DNS_ALIAS_MAX 8
+
+static void dns_senza_punto(char *s)
+{
+    size_t l = strlen(s);
+
+    if (l > 1 && s[l - 1] == '.') s[l - 1] = 0;
+}
+
 static int dns_chiedi(const char *nome, unsigned char ip[4])
 {
     unsigned char buf[IPC_MSG_MAX_DATA], q[300];
+    char          cerco[256], proprio[256];
     unsigned int  k, dom, ris, p;
-    int           o, n;
+    int           o, n, giro;
 
-    o = dns_componi(nome, 1, 1, 0, q, sizeof(q));       /* IN, A */
-    if (o < 0) return -2;
-    n = dns_manda(q, (unsigned int)o, buf, sizeof(buf));
-    if (n < 0) return n;
-    if (n > (int)sizeof(buf)) n = (int)sizeof(buf);
-    if ((buf[3] & 0x0F) == 3) return -2;                /* NXDOMAIN */
-    if ((buf[3] & 0x0F) != 0) return -4;
-    dom = (unsigned int)buf[4] << 8 | buf[5];
-    ris = (unsigned int)buf[6] << 8 | buf[7];
-    p = 12;
-    for (k = 0; k < dom && p < (unsigned int)n; k++) {        /* salta le domande */
-        while (p < (unsigned int)n && buf[p] && (buf[p] & 0xC0) != 0xC0) p += buf[p] + 1u;
-        p += (p < (unsigned int)n && (buf[p] & 0xC0) == 0xC0) ? 2u : 1u;
-        p += 4;
-    }
-    for (k = 0; k < ris && p + 10 < (unsigned int)n; k++) {    /* le risposte */
-        unsigned int tipo, lung;
+    if (strlen(nome) >= sizeof(cerco)) return -2;
+    strcpy(cerco, nome);
+    dns_senza_punto(cerco);
+    for (giro = 0; giro <= DNS_ALIAS_MAX; giro++) {
+        const unsigned char *eom;
+        int                  alias = 0, s;
 
-        while (p < (unsigned int)n && buf[p] && (buf[p] & 0xC0) != 0xC0) p += buf[p] + 1u;
-        p += (p < (unsigned int)n && (buf[p] & 0xC0) == 0xC0) ? 2u : 1u;
-        if (p + 10 > (unsigned int)n) break;
-        tipo = (unsigned int)buf[p] << 8 | buf[p + 1];
-        lung = (unsigned int)buf[p + 8] << 8 | buf[p + 9];
-        p += 10;
-        if (tipo == 1 && lung == 4 && p + 4 <= (unsigned int)n) {
-            memcpy(ip, buf + p, 4);
-            return 0;
+        o = dns_componi(cerco, 1, 1, 0, q, sizeof(q));      /* IN, A */
+        if (o < 0) return -2;
+        n = dns_manda(q, (unsigned int)o, buf, sizeof(buf));
+        if (n < 0) return n;
+        if (n > (int)sizeof(buf)) n = (int)sizeof(buf);
+        if (n < 12) return -4;
+        if ((buf[3] & 0x0F) == 3) return -2;                /* NXDOMAIN */
+        if ((buf[3] & 0x0F) != 0) return -4;
+        eom = buf + n;
+        dom = (unsigned int)buf[4] << 8 | buf[5];
+        ris = (unsigned int)buf[6] << 8 | buf[7];
+        p = 12;
+        for (k = 0; k < dom; k++) {                         /* the questions */
+            s = dn_skipname(buf + p, eom);
+            if (s < 0 || p + (unsigned int)s + 4 > (unsigned int)n) return -4;
+            p += (unsigned int)s + 4;
         }
-        p += lung;                              /* un CNAME: si va avanti */
+        for (k = 0; k < ris; k++) {                         /* the answers */
+            unsigned int tipo, classe, lung;
+
+            if (dn_expand(buf, eom, buf + p, proprio, sizeof(proprio)) < 0) return -4;
+            s = dn_skipname(buf + p, eom);
+            if (s < 0 || p + (unsigned int)s + 10 > (unsigned int)n) return -4;
+            p += (unsigned int)s;
+            tipo   = (unsigned int)buf[p] << 8 | buf[p + 1];
+            classe = (unsigned int)buf[p + 2] << 8 | buf[p + 3];
+            lung   = (unsigned int)buf[p + 8] << 8 | buf[p + 9];
+            p += 10;
+            if (p + lung > (unsigned int)n) return -4;
+            dns_senza_punto(proprio);
+            if (classe == 1 && strcasecmp(proprio, cerco) == 0) {
+                if (tipo == 1 && lung == 4) {
+                    memcpy(ip, buf + p, 4);
+                    return 0;
+                }
+                if (tipo == 5) {                            /* CNAME: its target now */
+                    if (dn_expand(buf, eom, buf + p, cerco, sizeof(cerco)) < 0) return -4;
+                    dns_senza_punto(cerco);
+                    alias = 1;
+                }
+            }
+            p += lung;
+        }
+        if (!alias) return -2;      /* an answer without an address: no name */
     }
-    return -2;                                  /* an answer without an address: no name */
+    return -2;                      /* a chain longer than 8 aliases */
 }
 
 /* the services EX-OS knows by name (there is no /etc/services): getaddrinfo
@@ -21971,6 +22743,49 @@ struct servent *getservbyport(int porta, const char *proto)
 
 void freeaddrinfo(struct addrinfo *ai);
 
+/* =============================================================================
+ * hosts_cerca (D63, 17 December 2026): /boot/hosts, Linux's /etc/hosts format
+ * - "192.168.0.30  nas nas.casa", # comments, any blanks - read before the
+ * DNS by getaddrinfo, gethostbyname and lib/dns.c, so a name is the same
+ * everywhere. IPv4 lines only (the stack has no IPv6: those lines are
+ * skipped, as unparsable ones). Names compared without case, as the DNS.
+ * Read at every lookup: a few lines, no cache to go stale. 1 found (ip, and
+ * the line's first name in canon if not NULL), 0 not there or no file.
+ * ============================================================================= */
+#define HOSTS_FILE "/boot/hosts"    /* the same in libc.h */
+int hosts_cerca(const char *nome, unsigned char ip[4], char *canon, size_t ncanon)
+{
+    char  riga[512];
+    FILE *f;
+    int   trovato = 0;
+
+    if (nome == NULL || nome[0] == '\0') return 0;
+    f = fopen(HOSTS_FILE, "r");
+    if (f == NULL) return 0;
+    while (!trovato && fgets(riga, sizeof(riga), f) != NULL) {
+        char         *p = strchr(riga, '#'), *ind, *n, *salva = NULL, *primo;
+        unsigned char a[4];
+
+        if (p) *p = '\0';
+        ind = strtok_r(riga, " \t\r\n", &salva);
+        if (ind == NULL || inet_pton(S_AF_INET, ind, a) != 1) continue;
+        primo = NULL;
+        while ((n = strtok_r(NULL, " \t\r\n", &salva)) != NULL) {
+            if (primo == NULL) primo = n;
+            if (strcasecmp(n, nome) != 0) continue;
+            memcpy(ip, a, 4);
+            if (canon != NULL && ncanon > 0) {
+                strncpy(canon, primo, ncanon - 1);
+                canon[ncanon - 1] = '\0';
+            }
+            trovato = 1;
+            break;
+        }
+    }
+    fclose(f);
+    return trovato;
+}
+
 int getaddrinfo(const char *nodo, const char *servizio,
                 const struct addrinfo *consigli, struct addrinfo **ris)
 {
@@ -21993,7 +22808,8 @@ int getaddrinfo(const char *nodo, const char *servizio,
         if (!(flag & 0x01)) { ip[0] = 127; ip[3] = 1; }                  /* non passivo */
     } else if (inet_pton(S_AF_INET, nodo, ip) != 1) {
         if (flag & 0x04) return -2;                                      /* NUMERICHOST */
-        if (strcmp(nodo, "localhost") == 0) { ip[0] = 127; ip[3] = 1; }
+        if (hosts_cerca(nodo, ip, NULL, 0)) { /* /boot/hosts first (D63) */ }
+        else if (strcmp(nodo, "localhost") == 0) { ip[0] = 127; ip[3] = 1; }
         else {
             int r = dns_chiedi(nodo, ip);
 
@@ -22384,11 +23200,13 @@ struct hostent *gethostbyname(const char *nome)
     static char          *alias[1];
 
     if (!nome) return NULL;
+    strncpy(nome_c, nome, sizeof(nome_c) - 1);
     if (inet_pton(S_AF_INET, nome, ip) != 1) {
-        if (strcmp(nome, "localhost") == 0) { ip[0] = 127; ip[1] = 0; ip[2] = 0; ip[3] = 1; }
+        /* /boot/hosts first (D63): h_name is the line's first name, as glibc */
+        if (hosts_cerca(nome, ip, nome_c, sizeof(nome_c))) { }
+        else if (strcmp(nome, "localhost") == 0) { ip[0] = 127; ip[1] = 0; ip[2] = 0; ip[3] = 1; }
         else if (dns_chiedi(nome, ip) != 0) return NULL;
     }
-    strncpy(nome_c, nome, sizeof(nome_c) - 1);
     lista[0] = (char *)ip; lista[1] = NULL; alias[0] = NULL;
     h.h_name = nome_c; h.h_aliases = alias; h.h_addrtype = S_AF_INET;
     h.h_length = 4; h.h_addr_list = lista;

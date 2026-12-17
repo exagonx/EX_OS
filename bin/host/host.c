@@ -24,7 +24,7 @@
 #include "rete.h"
 
 /* +0.001 a ogni modifica: `host -version` la stampa. Vedi EX_VERSIONE in libc.h. */
-EX_VERSIONE("host", "0.001");
+EX_VERSIONE("host", "0.002");   /* 0.002: says when the name came from /boot/hosts (D63) */
 
 static void stampa_ip(const unsigned char *p)
 {
@@ -52,8 +52,10 @@ int main(int argc, char **argv)
             printf("  (risposta da ");
             stampa_ip(da);
             printf(")");
-        } else {
+        } else if (inet_pton(AF_INET, argv[1], da) == 1) {
             printf("  (era gia' un indirizzo, nessuna domanda fatta)");
+        } else {
+            printf("  (da /boot/hosts)");
         }
         printf("\n");
         return 0;
