@@ -10887,6 +10887,16 @@ tools/netinst/velocita tolto da netinst.
          & C. rifiutati dal kernel - domande D67 -, si_fd, ffs, strverscmp,
          versionsort, strcasestr, EBADFD); tools/alsa-exos/prova.sh. Poi il
          configure di OpenJDK di nuovo.
+         [17/12] D-NOMI, risposta "Nascondere i nomi": gli header standard
+         mostrano solo i nomi di POSIX e del C, quelli di EX-OS solo a chi
+         include libc.h (EXOS_SOLO_POSIX acceso dalle specs dei 4
+         compilatori incrociati e da cross32.sh, cross64.sh, gcc-fili.sh),
+         i prototipi interni con __exos_. Trovato da OpenJDK: la class Mutex
+         di HotSpot contro il typedef Mutex di libc.h. Anche noreturn su
+         exit, _exit, _Exit, quick_exit, abort in libc.h.
+         [17/12] IN PAUSA per la voce 185 (l'utente: "per adesso fai solo
+         questo e metti in pausa il resto"): restano D-NOMI qui sopra, poi
+         di nuovo make di OpenJDK.
          PASSO 2: il port os_exos di HotSpot (src/hotspot/os/exos, da
          linux+posix), make/autoconf per OPENJDK_TARGET_OS=exos.
       Poi GIMP 3.2.8 (l'utente, 8/12/2026: "Gimp verra' destinato al gruppo
@@ -11183,6 +11193,82 @@ tools/netinst/velocita tolto da netinst.
         ferro di EX-OS.
       - 4.1 code per processore: utile solo dopo il BKL; prima no.
 
+  186. GIMP NON APRE JPG E ALTRI FORMATI (l'utente, 17/12/2026: "metti in
+      coda che Gimp non supporta formati come jpg e altri"). In coda, non
+      ancora guardata: vedere quali plug-in di file-* mancano nel pacchetto
+      (file-jpeg vuole libjpeg, file-tiff libtiff, file-webp libwebp...) e
+      costruirli con le loro librerie condivise, 32 e 64 bit.
+  185. EXEDITOR ED EXIDE COME EDITOR DI CODICE: ELENCO DEI NOMI, NUMERI DI
+      RIGA, COLORI PER LINGUAGGIO, SUGGERIMENTI MENTRE SI SCRIVE (l'utente,
+      17/12/2026: "La colonna a sinistra dove mostra l'elenco di funzioni,
+      variabili, puntatori, classi e la possibilita' di posizionarsi nel
+      testo dove si trova, nella parte centrale la finestra del testo deve
+      mostrare il numero riga, e riconoscere colorando funzioni, operatori,
+      variabili, chiavi, commenti, testo, ecc .. del linguaggio in uso, deve
+      supportare i seguenti linguaggi: C, C++, FreeBASIC, Java, Rust, PHP,
+      HTML, tale modalita' sara' attivabile in automatico quando apre o salva
+      il file con l'estensione .c .cpp .bas .php .htm ecc ecc, sarebbe anche
+      comodo che ci fosse un controllo di confronto delle variabili e nomi
+      cosi' che durante la scrittura del codice suggerisce con un riquadro
+      che sparisce e appare da solo [...] inoltre per le funzioni quando apre
+      le parentesi deve essere in grado di mostrare il suggerimento di quali
+      variabili o campi vanno inseriti, come fanno visualbasic e altri ide
+      [...] queste implementazioni vanno fatte in una libreria che sara'
+      condivisa anche con ex-ide [...] per adesso fai solo questo e metti in
+      pausa il resto.")
+      FATTO (17/12):
+      - lib/excodice/ (excodice.so 0.001, nuova): lingue.c (le parole di
+        C, C++, Java, Rust, PHP con ~60 firme di funzioni, FreeBASIC con
+        ~45, JavaScript; il lessico: commenti annidati di Rust, stringhe
+        grezze, lifetime, blocchi di testo di Java, @annotazioni, #[attr],
+        REM e ' di FreeBASIC, &H, le $variabili di PHP), html.c (tag,
+        attributi, entita', commenti, CSS di <style>, JavaScript di
+        <script>, le isole <?php ?>), indice.c (i nomi del testo e dei file
+        inclusi - "x.h" dalla cartella del file, <x.h> da /exos/include,
+        /exwin/include; i .bi di FreeBASIC da /exos/include/freebasic - con
+        tipo, firma, classe, riga, le variabili locali per funzione; i
+        file inclusi letti una volta e tenuti finche' data e misura non
+        cambiano), aiuto.c (il riquadro dei nomi, i membri dopo . -> ::,
+        i parametri dopo "(", l'albero dei nomi in gruppi)
+      - exwin.so 0.048: ex_textarea_set_key_hook (il gancio vede ogni tasto
+        prima e dopo l'area, anche Tab e Ctrl+Spazio), ex_textarea_set_popup
+        e ex_textarea_set_tip (disegnati dall'area sotto e sopra il
+        cursore, non finestre: la tastiera resta al testo),
+        ex_textarea_move_cursor, i ruoli VARIABLE, OPERATOR, TAG, ATTRIBUTE,
+        CONSTANT; una "textarea" con un coloritore si prende la catena degli
+        stati
+      - exeditor 0.011: la lingua dal nome all'apertura e al salvataggio,
+        numeri di riga, colori, elenco dei nomi a sinistra (Visualizza >
+        Elenco dei nomi), aiuto mentre si scrive; l'indice si rifa' 0,9 s
+        dopo l'ultimo cambio; il righello solo sui testi
+      - exide 0.033: lo stesso nei due editor (Sorgente: l'albero al posto
+        della lista fatta leggendo la colonna zero; l'editor dei file:
+        l'albero a sinistra per i file di una lingua conosciuta)
+      Provato sull'host: i sette esempi (prova/campioni), simboli e colori;
+      sotto AddressSanitizer libc.c, exwin.c, exide.c, libc.h, String.java
+      e 140 file casuali, piu' 4000 tasti casuali su 77 file: nessun guasto.
+      Velocita': libc.c (25 mila righe) 127 ms sull'host.
+      [17/12 sera] FATTO IN QEMU: tools/prova_codice.sh 32/64 sui CD
+      costruiti dall'albero, server locale aggiornato.
+      [17/12 sera] L'UTENTE: "Quando in html scrivo sty mi suggerisce style
+      ma non mi fa vedere la sintassi, inoltre gli style in css non me li fa
+      vedere con un esempio completo": excodice.so 0.002 - guida.c (ogni
+      tag, attributo e proprieta' CSS con sintassi ed esempio, i valori di
+      ogni proprieta'), aiuto.c sa dove e' il cursore (testo, nome del tag,
+      attributi, valore, style="", <style>: selettore, proprieta', valore)
+      e scrive <tag></tag>, nome="", "prop: " aprendo il riquadro dopo;
+      exwin.so 0.049: la scheda su piu' righe e a capo sugli spazi.
+      [17/12 sera] L'UTENTE sul .253: "con i files cpp e' lentissimo", la
+      foto della console: RAM finita 200 volte al secondo, telnetd senza shell.
+      Ogni header copiava i nomi di tutti i suoi inclusi, una volta per ogni
+      strada: <iostream> = 9,6 GB. excodice.so 0.003: ogni header tiene i
+      suoi nomi e l'elenco degli inclusi, il testo li visita una volta sola
+      (15 MB); cerca anche in /exos/include/c++/VERSIONE (cout, std::string).
+      Poi (regola dell'utente: overhead, stack, leak): la visita degli header
+      senza ricorsione; gli indici degli header cambiati si liberano (3000
+      salvataggi: 1,6 MB fermi, prima 69 MB). DA COSTRUIRE nell'albero
+      (make iso-exos, costruisci-utente64.sh, iso64, netinst, server locale).
+      DA FARE: il .253 (riavviarlo: e' senza RAM).
   184. IL VIDEO CHE SI CAMBIA SENZA RIAVVIARE (l'utente, 16/12/2026: un modo
       minimo nel kernel all'avvio - VGA 640x480 a 16 o 256 colori - poi il
       controllo passa al driver della scheda con i suoi modi, e i driver si

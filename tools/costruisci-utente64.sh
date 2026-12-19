@@ -110,6 +110,9 @@ if [ $# -eq 0 ]; then
     so_fai exwin   lib/exwin/exwin.ver     "lib/exwin/exwin.c lib/exwin/extema.c $(ls lib/exwin/temi/*.c | tr '\n' ' ') \
         lib/exfont/exfont.c kernel/arch/x86/font8x16.c" ""
     so_fai exdlg   lib/exdlg/exdlg.ver     "lib/exdlg/exdlg.c lib/exdlg/scarichi.c" "exwin.so"
+    # voce 185: the code editors' languages, shared by exeditor and exide
+    so_fai excodice lib/excodice/excodice.ver "lib/excodice/lingue.c lib/excodice/html.c \
+        lib/excodice/indice.c lib/excodice/aiuto.c lib/excodice/guida.c" "exwin.so"
     so_fai eximg   lib/eximg/eximg.ver     "lib/eximg/eximg.c lib/eximg/png.c lib/eximg/ico.c lib/eximg/jpg.c \
         lib/eximg/gif.c lib/eximg/bmp.c lib/eximg/inflate.c lib/eximg/webp.c lib/eximg/vp8.c" ""
     so_fai exfont  lib/exfont/exfont.ver   "lib/exfont/exfont_ttf.c lib/exfont/ttf.c lib/exfont/raster.c" ""
@@ -162,7 +165,7 @@ fi
 # without, as the 32-bit Makefile links them. The others (eximg, exfont,
 # excss, exsuono, the JavaScript engines) are opened when wanted, by exlib.
 SO_PROGRAMMI=""
-for n in exdlg exwin exdom exhtml exhttp exzip; do
+for n in exdlg exwin exdom exhtml exhttp exzip excodice; do
     [ -f "$SOD/$n.so" ] && SO_PROGRAMMI="$SO_PROGRAMMI $SOD/$n.so"
 done
 
@@ -195,7 +198,7 @@ for s in lib/rete.c lib/dns.c lib/audio.c lib/schede_video.c lib/wifi.c kernel/a
         lib/exdlg/exdlg.c|lib/exdlg/scarichi.c|lib/exhttp/exhttp.c|lib/exhttp/http.c|lib/exhttp/srotola.c|lib/exhttp/h2.c|lib/exhtml/html.c|\
         lib/excss/css.c|lib/exdom/exdom.c|lib/exzip/exzip.c|lib/exsuono/exsuono.c|\
         lib/eximg/eximg.c|lib/eximg/png.c|lib/eximg/ico.c|lib/eximg/jpg.c|lib/eximg/gif.c|lib/eximg/bmp.c|\
-        lib/eximg/webp.c|lib/eximg/vp8.c) ;;
+        lib/eximg/webp.c|lib/eximg/vp8.c|lib/excodice/*) ;;
         *) ar rc "$LIBD/libexos_din.a" "$o" ;;
         esac
         fatte=$((fatte + 1))

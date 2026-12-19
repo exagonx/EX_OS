@@ -41,7 +41,7 @@ mkdir -p "$B"
 cd "$B" || exit 1
 echo "=== OpenJDK 27 per $T ($JVM) in $B ==="
 # our sysroot has lib/ and include/, no usr/: the libraries' own --with-*
-# options say where (tools/alsa-exos/costruisci.sh puts libasound there)
+# options say where (tools/alsa-exos and tools/cups-exos put libasound and libcups there)
 bash "$R/openjdk/configure" \
     --openjdk-target=$T \
     --with-sysroot="$CROSS/$T" \
@@ -54,10 +54,12 @@ bash "$R/openjdk/configure" \
     --with-debug-level=release \
     --with-version-opt=exos \
     --with-alsa-include="$CROSS/$T/include" --with-alsa-lib="$CROSS/$T/lib" \
-    > "$B/configure.log" 2>&1
+    --with-cups-include="$CROSS/$T/include" \
+    --with-freetype=system --with-freetype-include="$CROSS/$T/include" --with-freetype-lib="$CROSS/$T/lib" \
+    > "$B/configura.log" 2>&1
 r=$?
-tail -40 "$B/configure.log"
-[ $r = 0 ] || { echo "! configure: $r ($B/configure.log)"; exit 1; }
+tail -40 "$B/configura.log"
+[ $r = 0 ] || { echo "! configure: $r ($B/configura.log)"; exit 1; }
 [ "$COSA" = tutto ] || exit 0
 make images > "$B/make.log" 2>&1; r=$?
 tail -30 "$B/make.log"

@@ -6,6 +6,7 @@
 
 **Contents**
 
+- [ExEditor and ExIDE write code: the list of names, line numbers, the colours of seven languages, suggestions while you type (exeditor 0.011, exide 0.033, excodice.so 0.003, exwin.so 0.049, voce 185) — tested in QEMU](#exeditor-and-exide-write-code-the-list-of-names-line-numbers-the-colours-of-seven-languages-suggestions-while-you-type-exeditor-0011-exide-0033-excodiceso-0003-exwinso-0049-voce-185--tested-in-qemu)
 - [The screen's resolution changes without a reboot (kernel 0.393, wserver 0.034, exwin.so 0.047, pm 0.040, bga.drv 0.003, svga.drv 0.008, hwconfig 0.013, vmsvga.drv 0.003, nv50.drv 0.017, host 0.002, voce 184) — tested in QEMU](#the-screens-resolution-changes-without-a-reboot-kernel-0393-wserver-0034-exwinso-0047-pm-0040-bgadrv-0003-svgadrv-0008-hwconfig-0013-vmsvgadrv-0003-nv50drv-0017-host-0002-voce-184--tested-in-qemu)
 - [Programs speak Italian, printf with %1$s, fork with busy threads, the environment from several threads, iconv's code pages (kernel 0.391, ld-exos.so, voce 180) — tested in QEMU](#programs-speak-italian-printf-with-1s-fork-with-busy-threads-the-environment-from-several-threads-iconvs-code-pages-kernel-0391-ld-exosso-voce-180--tested-in-qemu)
 - [GIMP 3.2.8 installs from the network, every GTK program finds its fonts, fopen with rb+ writes (fontconfig 2.18.4, voci 178-181) — tested in QEMU and on the .253](#gimp-328-installs-from-the-network-every-gtk-program-finds-its-fonts-fopen-with-rb-writes-fontconfig-2184-voci-178-181--tested-in-qemu-and-on-the-253)
@@ -317,6 +318,23 @@
 - [Compilation chain](#compilation-chain)
 
 ---
+
+## ExEditor and ExIDE write code: the list of names, line numbers, the colours of seven languages, suggestions while you type (exeditor 0.011, exide 0.033, excodice.so 0.003, exwin.so 0.049, voce 185) — tested in QEMU
+
+17 December 2026: the user asked for ExEditor to become a code editor like the ones in IDEs, with the work in a library that ExIDE shares (voce 185).
+
+- **The language is told by the extension**, when the file is opened and when it is saved: C (.c .h), C++ (.cpp .cc .cxx .hpp .hh), FreeBASIC (.bas .bi), Java (.java), Rust (.rs), PHP (.php) and HTML (.htm .html). A new text saved as prova.c becomes code at that moment; a .txt stays text, as before.
+- **Line numbers** to the left of the text.
+- **Colours**: keywords, types, functions, variables and fields, constants, strings, numbers, comments, directives and operators. In HTML also tags, attributes and comments, the CSS inside `<style>` and the JavaScript inside `<script>`; in a .php, the HTML outside `<?php ... ?>`.
+- **The list of names on the left**: structs or classes (with their fields and methods under them), functions, variables, pointers, constants and types. A click takes the text to the name and selects it. It updates one second after the last key, and closed groups stay closed. In ExEditor it hides from Visualizza > Elenco dei nomi (codice).
+- **A box offers names while you type**, from the second letter: the file's names (a function's variables only inside that function), those of the included files (`#include "x.h"` from the file's folder, `<x.h>` from /exos/include), the keywords and the words already written. Up and Down choose, Enter or Tab write, Esc closes, Ctrl+Space opens it whenever you want. After `x.`, `x->` and `x::` it offers the fields and methods of x's type; `this.` and `$this->` those of the class you are in.
+- **After a function's `(`** its signature appears above the line, with the parameter you are writing highlighted, until the bracket closes.
+- **In HTML, the syntax and a complete example** (the user: "quando in html scrivo sty mi suggerisce style ma non mi fa vedere la sintassi"): for the chosen row the box shows, above the line, the syntax and under it an example, for every tag, attribute and CSS property. In the text "sty" offers `style` and Tab writes `<style></style>`; in a tag Tab writes `style=""` and opens the CSS properties; Tab on a property writes `color: ` and offers its values, with the example `color: #336699;`. It works inside `style="..."` and inside `<style>` (there also selectors and states such as `hover`). The tip wraps by itself when it is wider than the area (exwin.so 0.049).
+- **C++ files with `<iostream>` no longer use up the RAM**: every header copied the names of everything it included, once per path, and with the C++ library's web of headers one `#include <iostream>` reached almost 10 GB (on the .253 the console said "RAM finita" and telnetd could not start). Now each header keeps only its own names and the open file visits each one once: 15 MB. The C++ headers in `/exos/include/c++` are really searched, so the box offers `cout`, `std::string`, `vector` too.
+- **The same in ExIDE**: in the Sorgente window (the list of names in place of the list of functions) and in the file editor.
+- For programmers: it all lives in /exwin/lib/excodice.so (`excodice.h`). exwin.so 0.048 gives text areas a hook that sees every key (`ex_textarea_set_key_hook`), a box and a tip drawn by the area itself (`ex_textarea_set_popup`, `ex_textarea_set_tip`), `ex_textarea_move_cursor` and five new colours for code. In exwin.bi too.
+- `help exeditor` explains it all. If ExEditor or ExIDE do not start after a half-done update: `netupdate -check -yes`.
+- Tested: tools/prova_codice.sh at 32 and 64 bit in QEMU, every check passed (the list with somma() and punto left of the text, the line numbers, "so" offers somma, after `(` the signature with int a highlighted and after "1, " int b, "origine." offers x and y, a click on conta in the list goes to line 6, ExIDE's file editor with its list and the box). On the host the seven samples of lib/excodice/prova, and under AddressSanitizer libc.c, exwin.c, exide.c, 140 random files and 4000 random keys over 77 files, without a fault. libc.c (25 thousand lines) is indexed in 127 ms on the host. Not yet on the test PC.
 
 ## The screen's resolution changes without a reboot (kernel 0.393, wserver 0.034, exwin.so 0.047, pm 0.040, bga.drv 0.003, svga.drv 0.008, hwconfig 0.013, vmsvga.drv 0.003, nv50.drv 0.017, host 0.002, voce 184) — tested in QEMU
 

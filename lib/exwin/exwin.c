@@ -627,6 +627,11 @@ typedef struct {
     unsigned char *stato;               /* uno per riga, o 0 se non si colora */
     unsigned int   stati_validi;        /* quante righe di `stato` valgono */
     unsigned int   numeri;              /* (voce 176) 1: line numbers on the left */
+    /* (0.048) a code editor's helper (excodice.so): sees every key before and
+     * after the area; the box and the tip it asks for are drawn by the area */
+    ExAreaHook     gancio;
+    void          *gancio_dato;
+    int            pop_su, tip_su;      /* this area shows them (g_pop, g_tip) */
 } Area;
 
 static Area       **g_area = 0;
@@ -4351,6 +4356,8 @@ static void area_colonne(Area *A, int w)
     A->cols = (c > 0) ? (unsigned int)c : 1;
 }
 static void area_barre_disegna(const Oggetto *o, Area *A, int x, int y);
+static void area_aiuto_disegna(const Oggetto *o, Area *A, int x, int y, int gx);
+static int  area_aiuto_riga(Area *A, int px, int py);
 static int  g_area_barra = 0;       /* 1 vertical, 2 horizontal: a thumb dragged */
 static int  g_area_presa = 0;       /* where the thumb was taken */
 /* The scroll bar of a list (23 October 2026): see lista_barra_clic. */
@@ -5933,6 +5940,11 @@ static unsigned int area_stato_di(Area *A, unsigned int r)
 static unsigned int ruolo_colore(unsigned int ruolo)
 {
     switch (ruolo) {
+    case EX_CODE_VARIABLE:  return 0x00000060u;   /* blu notte */
+    case EX_CODE_OPERATOR:  return 0x00A00050u;   /* porpora */
+    case EX_CODE_TAG:       return 0x00800000u;   /* marrone */
+    case EX_CODE_ATTRIBUTE: return 0x00B03000u;   /* ruggine */
+    case EX_CODE_CONSTANT:  return 0x00006000u;   /* verde bosco */
     case EX_CODE_KEYWORD:   return 0x000000C0u;   /* blu */
     case EX_CODE_TYPE:     return 0x00007070u;   /* verde-azzurro */
     case EX_CODE_STRING:  return 0x00A00000u;   /* rosso scuro */
@@ -6757,6 +6769,7 @@ static void disegna_oggetto_nudo(Oggetto *o)
                 if (sotto[0]) ex_draw_text(o->padre, cx, cy, sotto, EX_WHITE);
             }
         }
+        if (col_fuoco) area_aiuto_disegna(o, A, x, y, gx);   /* (0.048) */
         area_barre_disegna(o, A, x, y);
         break;
     }
@@ -9812,10 +9825,17 @@ static int tasto_al_fuoco(ExWindow f, unsigned int k)
 
     if (!r) return 0;
 
+    /* (0.048) an area's helper sees the key first - Ctrl+Space, and Up, Down,
+     * Enter, Tab, Esc while its box is open - before the filters below take
+     * Tab and the Ctrl keys away from the area */
+    o = ogg(r->fuoco);
+    if (o && o->classe == CL_AREA && area_di(o) && area_di(o)->gancio &&
+        area_di(o)->gancio(area_di(o)->gancio_dato, r->fuoco, k, EX_AREA_PRIMA))
+        return 1;
+
     /* ! AN AREA WITH TAB STOPS (ex_textarea_set_tab > 1) TAKES TAB AS A
      * CHARACTER: the program asked for tabs, so it is an editor. Shift+Tab
      * still moves the focus; areas without stops are as before. (0.022) */
-    o = ogg(r->fuoco);
     if (c == '\t' && !(k & (KBD_MOD_SHIFT | KBD_MOD_CTRL)) && o && o->classe == CL_AREA &&
         area_di(o) && area_di(o)->tab > 1) {
         /* to the area, below */
@@ -9894,7 +9914,13 @@ static int tasto_al_fuoco(ExWindow f, unsigned int k)
          * il solo carattere: senza il bit dello Shift non c'e' modo di
          * distinguere una freccia che sposta il cursore da una che allarga la
          * selezione. E' l'unico controllo a cui serva. */
-        return A ? area_tasto(A, k) : 0;
+        int preso;
+
+        if (!A) return 0;
+        preso = area_tasto(A, k);
+        if (preso && A->gancio && ogg(r->fuoco) == o)
+            A->gancio(A->gancio_dato, r->fuoco, k, EX_AREA_DOPO);
+        return preso;
     }
 
     /* =====================================================================
@@ -11620,6 +11646,26 @@ static int prendi_msg(ExMsg *m, int bloccante)
             if (co && co->classe == CL_AREA) {
                 Area *A = area_di(co);
 
+                /* (0.048) a click on a row of the helper's box writes it, as
+                 * Enter would; any other click closes box and tip */
+                if (A && A->gancio) {
+                    int riga_box = area_aiuto_riga(A, (int)e.x, (int)e.y);
+
+                    if (riga_box >= 0) {
+                        Oggetto *rd = radice(f);
+
+                        A->gancio(A->gancio_dato, c, (unsigned int)riga_box, EX_AREA_SCELTA);
+                        ridisegna_finestra(f);
+                        if (!rd || !rd->avvisa_cambi || !ogg(c)) continue;
+                        m->finestra = destinatario(c);
+                        m->msg = EXM_CHANGED;
+                        m->wp  = co->id;
+                        m->lp  = (long)c;
+                        return 1;
+                    }
+                    A->gancio(A->gancio_dato, c, 0, EX_AREA_CLIC);
+                }
+
                 /* A press on a scroll bar moves the view, not the caret. */
                 if (area_barra_clic(co, (int)e.x, (int)e.y)) {
                     g_trascinato = c;
@@ -12303,7 +12349,7 @@ void ex_item_rename(ExWindow c, unsigned int i, const char *testo)
  * modifica di lib/exwin. 0.001 = le tendine laterali e questa funzione;
  * 0.002 = ex_enable() ed EX_DISABLED; 0.003 = 192 oggetti, e il ridisegno
  * dell'applicazione quando si apre una tendina. */
-#define EXWIN_VERSIONE "0.047"   /* 0.047: EXM_SCREEN, lo schermo ha cambiato modo con la scrivania accesa (wserver 0.032, voce 184); ex_create non butta piu' i messaggi che arrivano mentre aspetta la finestra (eventi, zone nuove, posizioni); 0.046: ex_textarea_set_line_numbers, i numeri di riga a sinistra delle aree (exide, voce 176); le voci di combo e linguette senza tetto di lunghezza (erano tagliate a 31 caratteri), il testo del combo chiuso e della tendina finisce con "..." dentro il controllo, la tendina mostra al piu' 16 righe e scorre - barra, rotella, PagSu/PagGiu', iniziali scritte - Invio ed Esc la chiudono (voce 175); il Terminale parla xterm - posizioni, colori a 256, cancellazioni, regione di scorrimento, secondo schermo, mouse ?1000/?1002/?1003/?1006, risposte a 6n e c, TERM=xterm-256color al figlio (voce 173: LOCATE, COLOR, CLS di FreeBASIC e ncurses); 0.045: ex_window_attention, la voce della barra delle applicazioni lampeggia finche' la finestra non prende la tastiera (exirc, voce 166; wserver 0.031); 0.044: ex_list_set_text ed ex_list_truncate, una lista aggiornata ogni secondo resta dov'era (Gestione risorse, voce 143); 0.043: il cursore delle caselle di testo largo 2 pixel, staccato dal bordo del fuoco (si vede anche nella casella vuota: l'accesso), lampeggia ogni 500 ms solo nella finestra che ha la tastiera (WIN_MSG_FUOCO, wserver 0.028); 0.042: ex_draw_children, i controlli nel buffer senza ex_update (accesso: niente lampo bianco); 0.041: EX_POINTER_NONE (lo salvaschermo senza puntatore); una sola riga accesa in un menu - quella del puntatore, o quella scelta coi tasti; 0.040: <root=1> nelle voci del menu Avvio (ExAppNode.root, in fondo alla struttura; voce 152); EXWIN_SERVER, il server della scrivania anche per un programma avviato da root; 0.039: le etichette restano nel loro rettangolo - una riga: taglio con "...", piu' righe: a capo sulle parole, EX_NOWRAP (voce 119); ex_pointer_size, il puntatore a 32 o 48 pixel (D14); la vista a icone delle liste, ex_list_set_view a 48 o 16 pixel, ex_list_item_at (voce 145); EXM_DROP_HOVER, le righe trascinate ferme un secondo su una riga di arrivo (D12); 0.038: le righe trascinate accendono la riga di arrivo di una lista che le accetta (ex_list_set_drop_target, voce 127); la selezione col rettangolo nelle liste a scelta multipla (voce 129), dal vuoto sotto le righe e da una colonna scelta con ex_list_set_rubber_column; 0.037: ex_terminal_create, un terminale che avvia un programma con i suoi argomenti (il file manager: Esegui nella shell, voce 146); 0.036: ridimensionare dai bordi (voce 142) - le finestre MDI figlie con EX_RESIZABLE si prendono da ogni lato e angolo con la freccia di cristallo, EXM_SIZE al rilascio; il bordo delle colonne della griglia mostra la freccia sinistra-destra; 0.035: l'albero, classe "tree" (ex_tree_*, albero.c, voce 140): voci con figli senza tetto, cartelle che si aprono, icone, tasti, rotella, spostamento trascinando se il programma lo permette; 0.034: la griglia, classe "grid" (ex_grid_*, griglia.c, voce 141): colonne coi tipi, intestazioni e numeri di riga come un foglio di calcolo, modifica nella cella, controllo del programma prima del cambio, Ctrl+C/X/V a righe e colonne, larghezza delle colonne trascinando; 0.033: ex_spawn_big, l'avviso "si sta caricando" e il registro anche per un programma piccolo con librerie grandi (Exilla, Exbird); 0.032: i puntatori di cristallo - le aree di testo dicono al server dove mostrare la I (WIN_MSG_PUNTATORE_ZONE), ex_window_pointer, ex_pointer_busy (voce 139); 0.031: il Terminale sceglie il testo col mouse e lo copia (Ctrl+Shift+C, Ctrl+Ins), doppio clic una parola; 0.030: gli appunti nel server a finestre, senza tetto, gli stessi di Exilla e Thunderbird (ex_clipboard_take); 0.029: il controllo "menuitem" (icona in un pulsante quadrato, nome accanto, triangolino con EX_SUBMENU; voce 122); 0.028: ex_window_frame, schermo intero e senza telaio (voce 121); 0.027: il foglio accanto al puntatore quando si trascinano righe di una lista, tre fogli per piu' righe (voce 114); 0.026: i temi (extema.c, debug/implementazione_TEMA001), il classico rifinito, ex_tema_colore e ex_tema_nome; 0.025: ex_update_rect (debug/bug_EXIDE001), gli appunti di misura sbagliata rifiutati (debug/bug_SHM001); 0.024: ex_open_file apre le cartelle col programma del tipo "/" (il file manager); 0.023: i programmi per tipo scelti in Impostazioni (ex_types, ex_type_set, ex_type_program, /boot/tipi.cfg); 0.022: tabulazioni nelle aree (ex_textarea_set_tab, ex_textarea_get_column), voci di menu spente (ex_menu_enable) */
+#define EXWIN_VERSIONE "0.049"   /* 0.049: la scheda sopra il cursore va a capo a ogni "\n" e sugli spazi quando e' piu' larga dell'area (la sintassi, sotto un esempio: HTML e CSS in excodice.so 0.002); 0.048: l'aiuto degli editor di codice (excodice.so, voce 185) - ex_textarea_set_key_hook, il gancio che vede ogni tasto prima e dopo l'area; ex_textarea_set_popup, il riquadro dei nomi sotto il cursore; ex_textarea_set_tip, la riga dei parametri sopra; ex_textarea_move_cursor; i ruoli EX_CODE_VARIABLE, OPERATOR, TAG, ATTRIBUTE, CONSTANT; una "textarea" che riceve un coloritore si prende la catena degli stati; 0.047: EXM_SCREEN, lo schermo ha cambiato modo con la scrivania accesa (wserver 0.032, voce 184); ex_create non butta piu' i messaggi che arrivano mentre aspetta la finestra (eventi, zone nuove, posizioni); 0.046: ex_textarea_set_line_numbers, i numeri di riga a sinistra delle aree (exide, voce 176); le voci di combo e linguette senza tetto di lunghezza (erano tagliate a 31 caratteri), il testo del combo chiuso e della tendina finisce con "..." dentro il controllo, la tendina mostra al piu' 16 righe e scorre - barra, rotella, PagSu/PagGiu', iniziali scritte - Invio ed Esc la chiudono (voce 175); il Terminale parla xterm - posizioni, colori a 256, cancellazioni, regione di scorrimento, secondo schermo, mouse ?1000/?1002/?1003/?1006, risposte a 6n e c, TERM=xterm-256color al figlio (voce 173: LOCATE, COLOR, CLS di FreeBASIC e ncurses); 0.045: ex_window_attention, la voce della barra delle applicazioni lampeggia finche' la finestra non prende la tastiera (exirc, voce 166; wserver 0.031); 0.044: ex_list_set_text ed ex_list_truncate, una lista aggiornata ogni secondo resta dov'era (Gestione risorse, voce 143); 0.043: il cursore delle caselle di testo largo 2 pixel, staccato dal bordo del fuoco (si vede anche nella casella vuota: l'accesso), lampeggia ogni 500 ms solo nella finestra che ha la tastiera (WIN_MSG_FUOCO, wserver 0.028); 0.042: ex_draw_children, i controlli nel buffer senza ex_update (accesso: niente lampo bianco); 0.041: EX_POINTER_NONE (lo salvaschermo senza puntatore); una sola riga accesa in un menu - quella del puntatore, o quella scelta coi tasti; 0.040: <root=1> nelle voci del menu Avvio (ExAppNode.root, in fondo alla struttura; voce 152); EXWIN_SERVER, il server della scrivania anche per un programma avviato da root; 0.039: le etichette restano nel loro rettangolo - una riga: taglio con "...", piu' righe: a capo sulle parole, EX_NOWRAP (voce 119); ex_pointer_size, il puntatore a 32 o 48 pixel (D14); la vista a icone delle liste, ex_list_set_view a 48 o 16 pixel, ex_list_item_at (voce 145); EXM_DROP_HOVER, le righe trascinate ferme un secondo su una riga di arrivo (D12); 0.038: le righe trascinate accendono la riga di arrivo di una lista che le accetta (ex_list_set_drop_target, voce 127); la selezione col rettangolo nelle liste a scelta multipla (voce 129), dal vuoto sotto le righe e da una colonna scelta con ex_list_set_rubber_column; 0.037: ex_terminal_create, un terminale che avvia un programma con i suoi argomenti (il file manager: Esegui nella shell, voce 146); 0.036: ridimensionare dai bordi (voce 142) - le finestre MDI figlie con EX_RESIZABLE si prendono da ogni lato e angolo con la freccia di cristallo, EXM_SIZE al rilascio; il bordo delle colonne della griglia mostra la freccia sinistra-destra; 0.035: l'albero, classe "tree" (ex_tree_*, albero.c, voce 140): voci con figli senza tetto, cartelle che si aprono, icone, tasti, rotella, spostamento trascinando se il programma lo permette; 0.034: la griglia, classe "grid" (ex_grid_*, griglia.c, voce 141): colonne coi tipi, intestazioni e numeri di riga come un foglio di calcolo, modifica nella cella, controllo del programma prima del cambio, Ctrl+C/X/V a righe e colonne, larghezza delle colonne trascinando; 0.033: ex_spawn_big, l'avviso "si sta caricando" e il registro anche per un programma piccolo con librerie grandi (Exilla, Exbird); 0.032: i puntatori di cristallo - le aree di testo dicono al server dove mostrare la I (WIN_MSG_PUNTATORE_ZONE), ex_window_pointer, ex_pointer_busy (voce 139); 0.031: il Terminale sceglie il testo col mouse e lo copia (Ctrl+Shift+C, Ctrl+Ins), doppio clic una parola; 0.030: gli appunti nel server a finestre, senza tetto, gli stessi di Exilla e Thunderbird (ex_clipboard_take); 0.029: il controllo "menuitem" (icona in un pulsante quadrato, nome accanto, triangolino con EX_SUBMENU; voce 122); 0.028: ex_window_frame, schermo intero e senza telaio (voce 121); 0.027: il foglio accanto al puntatore quando si trascinano righe di una lista, tre fogli per piu' righe (voce 114); 0.026: i temi (extema.c, debug/implementazione_TEMA001), il classico rifinito, ex_tema_colore e ex_tema_nome; 0.025: ex_update_rect (debug/bug_EXIDE001), gli appunti di misura sbagliata rifiutati (debug/bug_SHM001); 0.024: ex_open_file apre le cartelle col programma del tipo "/" (il file manager); 0.023: i programmi per tipo scelti in Impostazioni (ex_types, ex_type_set, ex_type_program, /boot/tipi.cfg); 0.022: tabulazioni nelle aree (ex_textarea_set_tab, ex_textarea_get_column), voci di menu spente (ex_menu_enable) */
 
 const char *ex_version(void) { return EXWIN_VERSIONE; }
 
@@ -12747,6 +12793,323 @@ void ex_textarea_set_highlighter(ExWindow f, ExHighlighter fn, void *dato)
     A->colora      = fn;
     A->colora_dato = dato;
     A->stati_validi = 0;        /* la catena di prima non vale piu' */
+    /* (0.048) a "textarea" that becomes a code editor (exeditor opening a .c)
+     * gets its chain now: without it a block comment would start again at
+     * every visible line */
+    if (fn && !A->stato) A->stato = (unsigned char *)malloc(A->righe_max);
+}
+
+/* =============================================================================
+ * THE HELPER'S BOX AND TIP (0.048, voce 185)
+ *
+ * ! NOT A WINDOW: a popup window takes the keyboard, and the user is typing.
+ * The area draws them over its own text, under the caret, only while it has
+ * the focus; the keys stay the area's and its hook decides (excodice.so).
+ *
+ * ! THE ROWS ARE COPIED: they come from an index the program makes again a
+ * second after the last key, while the box may still be open.
+ * One box and one tip in the process - only the area with the focus shows
+ * them - so a slot reused by another area (memset) leaks nothing.
+ * ============================================================================= */
+static struct {
+    Area          *A;
+    char          *testo;               /* the rows, each with its 0 */
+    unsigned int   testo_posti;
+    unsigned int  *da;                  /* where each row starts */
+    unsigned char *ruoli;
+    unsigned int   posti, n, scelta, col, primo;
+    int            x, y, w, h;          /* where it was drawn; w 0 = nowhere */
+} g_pop;
+
+static struct {
+    Area        *A;
+    char        *testo;
+    unsigned int posti, da, a, col;
+} g_tip;
+
+#define POP_RIGHE 10                    /* rows shown; the rest scroll */
+
+void ex_textarea_set_key_hook(ExWindow f, ExAreaHook fn, void *dato)
+{
+    Area *A = area_da_h(f);
+
+    if (!A) return;
+    A->gancio = fn;
+    A->gancio_dato = dato;
+}
+
+void ex_textarea_set_popup(ExWindow f, const char *const *voci, const unsigned char *ruoli,
+                           unsigned int n, unsigned int scelta, unsigned int col)
+{
+    Area *A = area_da_h(f);
+    unsigned int i, tot = 0, o = 0;
+
+    if (!A) return;
+    if (!voci || n == 0) {
+        A->pop_su = 0;
+        if (g_pop.A == A) { g_pop.A = 0; g_pop.n = 0; g_pop.w = 0; }
+        return;
+    }
+    for (i = 0; i < n; i++) tot += (unsigned int)strlen(voci[i] ? voci[i] : "") + 1;
+    if (!buf_cresci(&g_pop.testo, &g_pop.testo_posti, tot)) return;
+    if (n > g_pop.posti) {
+        unsigned int  *d = (unsigned int *)realloc(g_pop.da, n * sizeof(unsigned int));
+        unsigned char *r;
+
+        if (!d) return;
+        g_pop.da = d;
+        r = (unsigned char *)realloc(g_pop.ruoli, n);
+        if (!r) return;
+        g_pop.ruoli = r;
+        g_pop.posti = n;
+    }
+    for (i = 0; i < n; i++) {
+        unsigned int l = (unsigned int)strlen(voci[i] ? voci[i] : "");
+
+        g_pop.da[i] = o;
+        memcpy(g_pop.testo + o, voci[i] ? voci[i] : "", l + 1);
+        o += l + 1;
+        g_pop.ruoli[i] = ruoli ? ruoli[i] : EX_CODE_NORMAL;
+    }
+    if (g_pop.A && g_pop.A != A) g_pop.A->pop_su = 0;
+    if (g_pop.A != A || col != g_pop.col) g_pop.primo = 0;
+    g_pop.A = A;
+    g_pop.n = n;
+    g_pop.scelta = scelta < n ? scelta : 0;
+    g_pop.col = col;
+    /* the chosen row stays in view */
+    if (g_pop.scelta < g_pop.primo) g_pop.primo = g_pop.scelta;
+    if (g_pop.scelta >= g_pop.primo + POP_RIGHE) g_pop.primo = g_pop.scelta + 1 - POP_RIGHE;
+    if (g_pop.primo + POP_RIGHE > n) g_pop.primo = n > POP_RIGHE ? n - POP_RIGHE : 0;
+    A->pop_su = 1;
+}
+
+void ex_textarea_set_tip(ExWindow f, const char *testo, unsigned int da, unsigned int a,
+                         unsigned int col)
+{
+    Area *A = area_da_h(f);
+
+    if (!A) return;
+    if (!testo) {
+        A->tip_su = 0;
+        if (g_tip.A == A) g_tip.A = 0;
+        return;
+    }
+    if (!buf_cresci(&g_tip.testo, &g_tip.posti, (unsigned int)strlen(testo) + 1)) return;
+    strcpy(g_tip.testo, testo);
+    if (g_tip.A && g_tip.A != A) g_tip.A->tip_su = 0;
+    g_tip.A = A;
+    g_tip.da = da;
+    g_tip.a = a > da ? a : da;
+    g_tip.col = col;
+    A->tip_su = 1;
+}
+
+/* The caret moves and the view follows it, as a typed key would: not centred
+ * as ex_textarea_set_cursor, which is for jumping somewhere. */
+void ex_textarea_move_cursor(ExWindow f, unsigned int riga, unsigned int col)
+{
+    Area *A = area_da_h(f);
+    unsigned int l;
+
+    if (!A || A->n == 0) return;
+    if (riga >= A->n) riga = A->n - 1;
+    l = area_lung(A, riga);
+    A->cy = riga;
+    A->cx = col > l ? l : col;
+    A->sel = 0;
+    area_segui(A);
+}
+
+static unsigned int u8_colonne(const char *t, unsigned int fino)
+{
+    unsigned int i, c = 0;
+
+    for (i = 0; t[i] && i < fino; i++)
+        if (((unsigned char)t[i] & 0xC0) != 0x80) c++;
+    return c;
+}
+
+/* The bytes of the first `col` columns of t. */
+static unsigned int u8_byte_di(const char *t, unsigned int col)
+{
+    unsigned int i = 0, c = 0;
+
+    while (t[i]) {
+        if (((unsigned char)t[i] & 0xC0) != 0x80) {
+            if (c == col) break;
+            c++;
+        }
+        i++;
+    }
+    return i;
+}
+
+/* Draws the tip and the box of area o (x, y its corner, gx the numbers'
+ * strip): after the text and the caret, before the scroll bars. */
+static void area_aiuto_disegna(const Oggetto *o, Area *A, int x, int y, int gx)
+{
+    static char *pezzo = 0;
+    static unsigned int pezzo_posti = 0;
+    const char  *rc;
+    int          cy, sx0 = x + 2 + gx, sx1 = x + o->w - AREA_BARRA - 2;
+    int          sy0 = y + 2, sy1 = y + o->h - AREA_BARRA - 2;
+    int          tip_y = 0, tip_h = 0, sotto = 0;
+
+    if (g_pop.A == A) g_pop.w = 0;
+    if (!(A->pop_su && g_pop.A == A) && !(A->tip_su && g_tip.A == A)) return;
+    if (A->cy < A->top || A->cy >= A->top + A->righe) return;
+    rc = area_riga(A, A->cy);
+    cy = y + 2 + (int)(A->cy - A->top) * AREA_RIGA_H;
+    if (sx1 - sx0 < 8 * AREA_CAR_W) return;
+
+    /* the tip: above the caret's line, below when there is no room. A '\n'
+     * starts a line (a syntax, then its example), a line wider than the area
+     * goes on under itself, broken at a space; the marked part [da, a) is in
+     * bytes of the whole text */
+    if (A->tip_su && g_tip.A == A) {
+        unsigned int lt = (unsigned int)strlen(g_tip.testo), nr = 0, nc = 0, k;
+        unsigned int maxc = (unsigned int)((sx1 - sx0 - 8) / AREA_CAR_W);
+        unsigned int vcol = area_vcol(A, rc, g_tip.col <= area_lung(A, A->cy) ? g_tip.col : area_lung(A, A->cy));
+        unsigned int maxr = (unsigned int)((sy1 - sy0 - 4) / AREA_RIGA_H);
+        int w, tx;
+
+        if (maxr < 1) maxr = 1;
+        /* the pieces: counted first, drawn after with the same walk */
+        for (k = 0; k < 2; k++) {
+            unsigned int p = 0, riga_n = 0;
+
+            if (k == 1) {
+                if (nc > maxc) nc = maxc;
+                w = (int)nc * AREA_CAR_W + 8;
+                tx = sx0 + (vcol > A->left ? (int)(vcol - A->left) : 0) * AREA_CAR_W - 4;
+                if (tx + w > sx1) tx = sx1 - w;
+                if (tx < sx0) tx = sx0;
+                tip_h = (int)nr * AREA_RIGA_H + 4;
+                tip_y = cy - tip_h - 1;
+                if (tip_y < sy0) { tip_y = cy + AREA_RIGA_H + 1; sotto = 1; }
+                if (tip_y + tip_h > sy1 || !buf_cresci(&pezzo, &pezzo_posti, lt + 1)) { tip_h = 0; break; }
+                ex_fill_rect(o->padre, tx, tip_y, w, tip_h, 0x00FFFFE1u);
+                ex_draw_rect(o->padre, tx, tip_y, w, tip_h, 0x00505050u);
+            }
+            while (p <= lt && riga_n < maxr) {
+                unsigned int fine_l = p, fine, cols, sp = 0;
+                int ty = tip_y + 2 + (int)riga_n * AREA_RIGA_H;
+
+                while (fine_l < lt && g_tip.testo[fine_l] != '\n') fine_l++;
+                /* this piece: the rest of the line, or what fits up to a space */
+                fine = p + u8_byte_di(g_tip.testo + p, maxc);
+                if (fine >= fine_l) fine = fine_l;
+                else {
+                    unsigned int b;
+
+                    for (b = fine; b > p + 1; b--)
+                        if (g_tip.testo[b - 1] == ' ') { sp = b; break; }
+                    if (sp) fine = sp;
+                }
+                cols = u8_colonne(g_tip.testo + p, fine - p);
+                if (k == 0) { if (cols > nc) nc = cols; nr++; }
+                else {
+                    unsigned int da = g_tip.da, a = g_tip.a;
+                    int px = tx + 4;
+
+                    if (da < p) da = p;
+                    if (a > fine) a = fine;
+                    if (da > fine) da = fine;
+                    if (a < da) a = da;
+                    /* before, the current parameter on a tint, after */
+                    memcpy(pezzo, g_tip.testo + p, da - p);
+                    pezzo[da - p] = '\0';
+                    ex_draw_text(o->padre, px, ty, pezzo, EX_BLACK);
+                    px += (int)u8_colonne(pezzo, da - p) * AREA_CAR_W;
+                    if (a > da) {
+                        memcpy(pezzo, g_tip.testo + da, a - da);
+                        pezzo[a - da] = '\0';
+                        ex_fill_rect(o->padre, px, ty, (int)u8_colonne(pezzo, a - da) * AREA_CAR_W,
+                                     AREA_RIGA_H, 0x00C8DCFFu);
+                        ex_draw_text(o->padre, px, ty, pezzo, 0x00000090u);
+                        ex_draw_text(o->padre, px + 1, ty, pezzo, 0x00000090u);   /* bold */
+                        px += (int)u8_colonne(pezzo, a - da) * AREA_CAR_W;
+                    }
+                    memcpy(pezzo, g_tip.testo + a, fine - a);
+                    pezzo[fine - a] = '\0';
+                    ex_draw_text(o->padre, px, ty, pezzo, EX_BLACK);
+                }
+                riga_n++;
+                p = fine == fine_l ? fine_l + 1 : fine;
+            }
+        }
+    }
+
+    /* the box: under the caret's line (and the tip, if that went below), or
+     * above it when there is no room */
+    if (A->pop_su && g_pop.A == A && g_pop.n) {
+        unsigned int i, vis = g_pop.n < POP_RIGHE ? g_pop.n : POP_RIGHE, larga = 8;
+        unsigned int vcol = area_vcol(A, rc, g_pop.col <= area_lung(A, A->cy) ? g_pop.col : area_lung(A, A->cy));
+        unsigned int maxc = (unsigned int)((sx1 - sx0 - 12) / AREA_CAR_W);
+        int w, h, bx, by;
+
+        for (i = 0; i < g_pop.n; i++) {
+            unsigned int c = u8_colonne(g_pop.testo + g_pop.da[i], ~0u);
+
+            if (c > larga) larga = c;
+        }
+        if (larga > maxc) larga = maxc;
+        if (larga > 48) larga = 48;
+        w = (int)larga * AREA_CAR_W + 12;
+        bx = sx0 + (vcol > A->left ? (int)(vcol - A->left) : 0) * AREA_CAR_W - 3;
+        if (bx + w > sx1) bx = sx1 - w;
+        if (bx < sx0) bx = sx0;
+        /* fewer rows when the area is small */
+        while (vis > 1 && (int)vis * AREA_RIGA_H + 4 > (sy1 - sy0) / 2) vis--;
+        h = (int)vis * AREA_RIGA_H + 4;
+        by = cy + AREA_RIGA_H + 1 + (sotto ? tip_h + 1 : 0);
+        if (by + h > sy1) by = cy - h - 1 - (sotto ? 0 : tip_h ? tip_h + 1 : 0);
+        if (by < sy0) by = sy0;
+        if (g_pop.scelta < g_pop.primo) g_pop.primo = g_pop.scelta;
+        if (g_pop.scelta >= g_pop.primo + vis) g_pop.primo = g_pop.scelta + 1 - vis;
+        if (!buf_cresci(&pezzo, &pezzo_posti, 4 * larga + 1)) return;
+
+        ex_fill_rect(o->padre, bx, by, w, h, EX_WHITE);
+        ex_draw_rect(o->padre, bx, by, w, h, 0x00505050u);
+        for (i = 0; i < vis && g_pop.primo + i < g_pop.n; i++) {
+            unsigned int k = g_pop.primo + i;
+            const char  *t = g_pop.testo + g_pop.da[k];
+            unsigned int nb = u8_byte_di(t, larga);
+            int          ry = by + 2 + (int)i * AREA_RIGA_H;
+
+            memcpy(pezzo, t, nb);
+            pezzo[nb] = '\0';
+            if (k == g_pop.scelta) {
+                ex_fill_rect(o->padre, bx + 2, ry, w - 4, AREA_RIGA_H, EX_BLUE);
+                ex_draw_text(o->padre, bx + 4, ry, pezzo, EX_WHITE);
+            } else {
+                unsigned int c = ruolo_colore(g_pop.ruoli[k]);
+
+                ex_draw_text(o->padre, bx + 4, ry, pezzo, c);
+            }
+        }
+        /* more rows than shown: a thin bar on the right says where we are */
+        if (g_pop.n > vis) {
+            int bh = h - 4, th = bh * (int)vis / (int)g_pop.n;
+            int ty = by + 2 + bh * (int)g_pop.primo / (int)g_pop.n;
+
+            if (th < 4) th = 4;
+            ex_fill_rect(o->padre, bx + w - 5, ty, 3, th, 0x00808080u);
+        }
+        g_pop.x = bx;
+        g_pop.y = by;
+        g_pop.w = w;
+        g_pop.h = h;
+    }
+}
+
+/* A press at (px, py): on a row of the box, its number; -1 elsewhere. */
+static int area_aiuto_riga(Area *A, int px, int py)
+{
+    if (!A->pop_su || g_pop.A != A || g_pop.w == 0) return -1;
+    if (px < g_pop.x || px >= g_pop.x + g_pop.w || py < g_pop.y + 2 || py >= g_pop.y + g_pop.h - 2) return -1;
+    return (int)g_pop.primo + (py - g_pop.y - 2) / AREA_RIGA_H;
 }
 
 /* =============================================================================

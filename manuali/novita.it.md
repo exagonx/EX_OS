@@ -6,6 +6,7 @@
 
 **Indice**
 
+- [ExEditor ed ExIDE scrivono codice: l'elenco dei nomi, i numeri di riga, i colori di sette linguaggi, i suggerimenti mentre scrivi (exeditor 0.011, exide 0.033, excodice.so 0.003, exwin.so 0.049, voce 185) — testato in QEMU](#exeditor-ed-exide-scrivono-codice-lelenco-dei-nomi-i-numeri-di-riga-i-colori-di-sette-linguaggi-i-suggerimenti-mentre-scrivi-exeditor-0011-exide-0033-excodiceso-0003-exwinso-0049-voce-185--testato-in-qemu)
 - [La risoluzione dello schermo cambia senza riavviare (kernel 0.393, wserver 0.034, exwin.so 0.047, pm 0.040, bga.drv 0.003, svga.drv 0.008, hwconfig 0.013, vmsvga.drv 0.003, nv50.drv 0.017, host 0.002, voce 184) — testato in QEMU](#la-risoluzione-dello-schermo-cambia-senza-riavviare-kernel-0393-wserver-0034-exwinso-0047-pm-0040-bgadrv-0003-svgadrv-0008-hwconfig-0013-vmsvgadrv-0003-nv50drv-0017-host-0002-voce-184--testato-in-qemu)
 - [I programmi parlano italiano, printf con %1$s, fork con fili al lavoro, l'ambiente da più fili, le code page di iconv (kernel 0.391, ld-exos.so, voce 180) — testato in QEMU](#i-programmi-parlano-italiano-printf-con-1s-fork-con-fili-al-lavoro-lambiente-da-più-fili-le-code-page-di-iconv-kernel-0391-ld-exosso-voce-180--testato-in-qemu)
 - [GIMP 3.2.8 si installa dalla rete, ogni programma GTK trova i suoi caratteri, fopen con rb+ scrive (fontconfig 2.18.4, voci 178-181) — testato in QEMU e sul .253](#gimp-328-si-installa-dalla-rete-ogni-programma-gtk-trova-i-suoi-caratteri-fopen-con-rb-scrive-fontconfig-2184-voci-178-181--testato-in-qemu-e-sul-253)
@@ -317,6 +318,23 @@
 - [Catena di compilazione](#catena-di-compilazione)
 
 ---
+
+## ExEditor ed ExIDE scrivono codice: l'elenco dei nomi, i numeri di riga, i colori di sette linguaggi, i suggerimenti mentre scrivi (exeditor 0.011, exide 0.033, excodice.so 0.003, exwin.so 0.049, voce 185) — testato in QEMU
+
+17 dicembre 2026: l'utente ha chiesto che ExEditor diventi un editor di codice come quelli degli IDE, con il lavoro in una libreria condivisa con ExIDE (voce 185).
+
+- **Il linguaggio si riconosce dall'estensione**, quando il file si apre e quando si salva: C (.c .h), C++ (.cpp .cc .cxx .hpp .hh), FreeBASIC (.bas .bi), Java (.java), Rust (.rs), PHP (.php) e HTML (.htm .html). Un testo nuovo salvato come prova.c diventa codice in quel momento; un .txt resta testo, come prima.
+- **I numeri di riga** a sinistra del testo.
+- **I colori**: parole chiave, tipi, funzioni, variabili e campi, costanti, stringhe, numeri, commenti, direttive e operatori. Nell'HTML anche tag, attributi e commenti, il CSS dentro `<style>` e il JavaScript dentro `<script>`; in un .php l'HTML fuori da `<?php ... ?>`.
+- **L'elenco dei nomi a sinistra**: strutture o classi (con i loro campi e metodi sotto), funzioni, variabili, puntatori, costanti e tipi. Un clic porta il testo al nome e lo seleziona. Si aggiorna un secondo dopo l'ultimo tasto, e i gruppi chiusi restano chiusi. In ExEditor si nasconde da Visualizza > Elenco dei nomi (codice).
+- **Un riquadro propone i nomi mentre scrivi**, dalla seconda lettera: quelli del file (le variabili di una funzione solo dentro quella funzione), quelli dei file inclusi (`#include "x.h"` dalla cartella del file, `<x.h>` da /exos/include), le parole chiave e le parole già scritte. Su e Giù scelgono, Invio o Tab scrivono, Esc chiude, Ctrl+Spazio lo apre quando vuoi. Dopo `x.`, `x->` e `x::` propone i campi e i metodi del tipo di x; `this.` e `$this->` quelli della classe in cui sei.
+- **Dopo la `(` di una funzione** sopra la riga compare la sua firma, con evidenziato il parametro che stai scrivendo, finché la parentesi non si chiude.
+- **In HTML la sintassi e un esempio completo** (l'utente: «quando in html scrivo sty mi suggerisce style ma non mi fa vedere la sintassi»): per la riga scelta il riquadro mostra sopra la riga la sintassi e sotto un esempio, per ogni tag, attributo e proprietà CSS. Nel testo «sty» propone `style` e Tab scrive `<style></style>`; in un tag Tab scrive `style=""` e apre le proprietà CSS; Tab su una proprietà scrive `color: ` e propone i suoi valori, con l'esempio `color: #336699;`. Vale dentro `style="..."` e dentro `<style>` (lì anche selettori e stati come `hover`). La scheda va a capo da sola quando è più larga dell'area (exwin.so 0.049).
+- **I file C++ con `<iostream>` non esauriscono più la RAM**: ogni header copiava i nomi di tutti quelli che includeva, una volta per ogni strada, e con la rete di header della libreria C++ un solo `#include <iostream>` arrivava a quasi 10 GB (sul .253 la console diceva «RAM finita» e telnetd non partiva più). Ora ogni header tiene solo i suoi nomi e il file aperto li visita una volta sola: 15 MB. Gli header C++ di `/exos/include/c++` sono cercati davvero, quindi il riquadro propone anche `cout`, `std::string`, `vector`.
+- **La stessa cosa in ExIDE**: nella finestra Sorgente (l'elenco dei nomi al posto di quello delle funzioni) e nell'editor dei file.
+- Per chi programma: tutto sta in /exwin/lib/excodice.so (`excodice.h`). exwin.so 0.048 dà alle aree di testo un gancio che vede ogni tasto (`ex_textarea_set_key_hook`), un riquadro e un suggerimento disegnati dall'area stessa (`ex_textarea_set_popup`, `ex_textarea_set_tip`), `ex_textarea_move_cursor` e cinque colori nuovi per il codice. Anche in exwin.bi.
+- `help exeditor` spiega tutto. Se ExEditor o ExIDE non partono dopo un aggiornamento a metà: `netupdate -check -yes`.
+- Testato: tools/prova_codice.sh a 32 e 64 bit in QEMU, tutti i controlli passati (l'elenco con somma() e punto a sinistra del testo, i numeri di riga, «so» propone somma, dopo la `(` la firma con int a evidenziato e dopo «1, » int b, «origine.» propone x e y, un clic su conta nell'elenco porta alla riga 6, l'editor dei file di ExIDE con il suo elenco e il riquadro). Sull'host i sette esempi di lib/excodice/prova, e sotto AddressSanitizer libc.c, exwin.c, exide.c, 140 file casuali e 4000 tasti casuali su 77 file, senza un guasto. libc.c (25 mila righe) si indicizza in 127 ms sull'host. Non ancora sul PC di prova.
 
 ## La risoluzione dello schermo cambia senza riavviare (kernel 0.393, wserver 0.034, exwin.so 0.047, pm 0.040, bga.drv 0.003, svga.drv 0.008, hwconfig 0.013, vmsvga.drv 0.003, nv50.drv 0.017, host 0.002, voce 184) — testato in QEMU
 

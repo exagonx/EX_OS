@@ -49,10 +49,11 @@
 #include "exwin.h"
 #include "exdlg.h"
 #include "exinfo.h"
+#include "excodice.h"
 
 /* +0.001 a ogni modifica, aggiunta o prova: `exide -version` la stampa.
  * Vedi EX_VERSIONE in libc.h; la stessa stringa la mostra «Informazioni su». */
-#define VERSIONE_APP "0.032"   /* 0.032: line numbers and "Riga N, Col M" in both editors (voce 176) */
+#define VERSIONE_APP "0.033"   /* 0.033: the code editors with excodice.so - the names in a tree, colours by language, the box of names and the parameters while typing (voce 185); 0.032: line numbers and "Riga N, Col M" in both editors (voce 176) */
 EX_VERSIONE("exide", VERSIONE_APP);
 
 /* -----------------------------------------------------------------------------
@@ -121,6 +122,7 @@ EX_VERSIONE("exide", VERSIONE_APP);
 #define ID_FE_SOSTIT  986
 #define ID_FE_TAB     987
 #define ID_FE_APRI    988
+#define ID_FE_NOMI    989       /* the file editor's names (voce 185) */
 
 /* La finestra dell'editor: il suo menu e i suoi controlli. */
 #define ID_ED_SALVA   941
@@ -3266,6 +3268,116 @@ static int handler_assicura(const Ctrl *c)
 static ExWindow g_ed, g_ed_cod, g_ed_funz, g_ed_tab, g_ed_stato, g_ed_pos;
 
 /* =============================================================================
+ * (voce 185) THE CODE EDITORS' HELP, excodice.so - the same as exeditor's
+ *
+ * Each editor has an area, a tree of its names, a language and an index:
+ * colours by language and by what the index knows (variables, fields, types),
+ * the box of names while typing and the parameters after "(", a click on a
+ * name in the tree brings the text there. The index is made again a second
+ * after the last change (EXM_CHANGED), on the 200 ms timer both windows have.
+ * ============================================================================= */
+typedef struct {
+    ExWindow   area, albero;
+    int        lingua;
+    ExcIndice *ix;
+    ExcColora  colora;
+    ExcAiuto  *aiuto;
+    int        atteso;
+    long long  quando;
+} Codice;
+
+static Codice g_ed_c, g_fe_c;
+
+static long long ora_ms(void)
+{
+    struct timespec t;
+
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return (long long)t.tv_sec * 1000 + t.tv_nsec / 1000000;
+}
+
+/* The area and the tree of a window just created, in language `lingua`. */
+static void codice_attacca(Codice *C, ExWindow area, ExWindow albero, int lingua)
+{
+    C->area = area;
+    C->albero = albero;
+    C->atteso = 0;
+    C->lingua = -1;
+    if (!C->ix) C->ix = excodice_indice_nuovo();
+    C->aiuto = C->ix ? excodice_aiuto_attacca(area, EXC_TESTO, C->ix) : 0;
+    (void)lingua;
+}
+
+static void codice_lingua(Codice *C, int lingua)
+{
+    if (!C->ix) lingua = EXC_TESTO;
+    if (C->aiuto) excodice_aiuto_chiudi(C->aiuto);
+    if (lingua == C->lingua) return;
+    C->lingua = lingua;
+    C->colora.lingua = lingua;
+    C->colora.ix = C->ix;
+    ex_textarea_set_highlighter(C->area, lingua == EXC_TESTO ? 0 : excodice_colora,
+                                lingua == EXC_TESTO ? 0 : &C->colora);
+    if (C->aiuto) excodice_aiuto_lingua(C->aiuto, lingua, lingua == EXC_TESTO ? 0 : C->ix);
+}
+
+static void codice_indice(Codice *C, const char *cartella)
+{
+    C->atteso = 0;
+    if (!C->area || !C->ix) return;
+    if (C->lingua == EXC_TESTO) { if (C->albero) ex_tree_clear(C->albero); return; }
+    excodice_indice_area(C->ix, C->lingua, C->area, cartella);
+    if (C->albero) excodice_albero(C->albero, C->ix);
+}
+
+static void codice_cambiato(Codice *C)
+{
+    C->atteso = 1;
+    C->quando = ora_ms() + 900;
+}
+
+/* On the timer: 1 when the index was made again (the window repaints). */
+static int codice_tempo(Codice *C, const char *cartella)
+{
+    if (!C->atteso || ora_ms() < C->quando) return 0;
+    codice_indice(C, cartella);
+    return 1;
+}
+
+/* A tree event: the name chosen, selected in the text. */
+static void codice_vai(Codice *C, long lp)
+{
+    const ExcSimbolo *s;
+    int ev = EX_TREE_EVENT(lp);
+
+    if (!C->albero || (ev != EX_TREE_SELECT && ev != EX_TREE_ACTIVATE)) return;
+    s = excodice_albero_voce(C->albero, C->ix, ex_tree_get_selected(C->albero));
+    if (!s) return;
+    if (C->aiuto) excodice_aiuto_chiudi(C->aiuto);
+    ex_textarea_select(C->area, s->riga, s->col, s->col + (unsigned int)strlen(s->nome));
+    if (ev == EX_TREE_ACTIVATE) ex_set_focus(C->area);
+}
+
+/* Before the window goes: the hook leaves the area while it still exists. */
+static void codice_stacca(Codice *C)
+{
+    if (C->aiuto) excodice_aiuto_stacca(C->aiuto);
+    C->aiuto = 0;
+    C->area = 0;
+    C->albero = 0;
+    C->lingua = -1;
+    C->atteso = 0;
+}
+
+static const char *cartella_src(void)
+{
+    static char c[PERC_MAX];
+
+    snprintf(c, sizeof(c), "%s/src", g_prog_dir);
+    return c;
+}
+
+/* =============================================================================
  * (voce 176, the user: "non ci sono i numeri di riga e le colonne nel editor
  * del codice di ex-ide") WHERE THE CARET IS: the area draws its line numbers
  * itself (ex_textarea_set_line_numbers); line and column go in a label at
@@ -3296,35 +3408,13 @@ static const char *const g_ed_nomi[3] = {
     "finestra.c", "finestra_gen.c", "finestra.h"
 };
 
-/* Le funzioni e le variabili di quel che c'e' nell'area, per la colonna di
- * sinistra. La regola e' grossolana e dichiarata: comincia a colonna zero, non
- * e' un commento ne' una direttiva. Con la parentesi e' una funzione, col punto
- * e virgola e' una variabile. */
-static unsigned int g_ed_riga[64];
-static unsigned int g_ed_n;
-
+/* (voce 185) the names of what is in the area, in the tree on the left: the
+ * index of excodice.so, with the included files of the project (finestra.h)
+ * and of the system. It took the place of a rule that read column zero. */
 static void ed_indice(void)
 {
-    unsigned int i, n = ex_textarea_line_count(g_ed_cod);
-
-    g_ed_n = 0;
-    ex_list_clear(g_ed_funz);
-
-    for (i = 0; i < n && g_ed_n < 64; i++) {
-        const char *r = ex_textarea_line(g_ed_cod, i);
-        unsigned int l = (unsigned int)strlen(r);
-
-        if (l == 0 || r[0] == ' ' || r[0] == '\t' || r[0] == '#') continue;
-        if (r[0] == '/' || r[0] == '*' || r[0] == '{' || r[0] == '}') continue;
-
-        if (strchr(r, '(') && r[l - 1] != ';') {
-            ex_list_add(g_ed_funz, r);
-            g_ed_riga[g_ed_n++] = i;
-        } else if (!strchr(r, '(') && l > 3 && r[l - 1] == ';') {
-            ex_list_add(g_ed_funz, r);
-            g_ed_riga[g_ed_n++] = i;
-        }
-    }
+    codice_lingua(&g_ed_c, excodice_lingua(g_ed_nomi[g_ed_file]));
+    codice_indice(&g_ed_c, cartella_src());
 }
 
 static int ed_carica(int quale)
@@ -3527,8 +3617,14 @@ static long proc_ed(ExWindow f, unsigned int msg, unsigned int wp, long lp)
 {
     switch (msg) {
 
-    case EXM_TIMER:
-        return posizione_aggiorna(g_ed_cod, g_ed_pos) ? 0 : EX_NO_REDRAW;
+    case EXM_TIMER: {
+        int ora = codice_tempo(&g_ed_c, cartella_src());
+
+        return posizione_aggiorna(g_ed_cod, g_ed_pos) || ora ? 0 : EX_NO_REDRAW;
+    }
+    case EXM_CHANGED:
+        codice_cambiato(&g_ed_c);
+        return EX_NO_REDRAW;
 
     /* Resized: the code takes the room, the function list keeps its width. */
     case EXM_SIZE: {
@@ -3550,6 +3646,7 @@ static long proc_ed(ExWindow f, unsigned int msg, unsigned int wp, long lp)
         case ID_ED_SALVA:  ed_salva(); break;
         case ID_ED_CHIUDI:
             ed_salva();
+            codice_stacca(&g_ed_c);
             ex_destroy(f);
             g_ed = 0;
             principale_ridisegna();
@@ -3570,15 +3667,9 @@ static long proc_ed(ExWindow f, unsigned int msg, unsigned int wp, long lp)
             if (nuovo >= 0 && nuovo < 3) ed_carica(nuovo);
             break;
         }
-        case ID_ED_FUNZ: {
-            unsigned int k = ex_list_get_selected(g_ed_funz);
-
-            if (k < g_ed_n) {
-                ex_textarea_set_cursor(g_ed_cod, g_ed_riga[k], 0);
-                ex_set_focus(g_ed_cod);
-            }
-            break;
-        }
+        case ID_ED_FUNZ:
+            codice_vai(&g_ed_c, lp);
+            return 0;
         default: break;
         }
         ed_indice();
@@ -3622,6 +3713,7 @@ static long proc_ed(ExWindow f, unsigned int msg, unsigned int wp, long lp)
 
     case EXM_CLOSE:
         ed_salva();
+        codice_stacca(&g_ed_c);
         ex_destroy(f);
         g_ed = 0;
         principale_ridisegna();
@@ -3684,7 +3776,7 @@ static void editor_apri(int quale, int riga, int dentro)
     g_ed_tab = ex_create("tab", "", EX_CHILD, 0, 22, w, 24, g_ed, ID_ED_TAB, 0);
     for (i = 0; i < 3; i++) ex_item_add(g_ed_tab, g_ed_nomi[i]);
 
-    g_ed_funz = ex_create("list", "", EX_CHILD, 4, 50, 200, h - 100,
+    g_ed_funz = ex_create("tree", "", EX_CHILD, 4, 50, 200, h - 100,
                         g_ed, ID_ED_FUNZ, 0);
     g_ed_cod  = ex_create("codearea", "", EX_CHILD, 208, 50, w - 214, h - 100,
                         g_ed, ID_ED_CODICE, 0);
@@ -3693,8 +3785,10 @@ static void editor_apri(int quale, int riga, int dentro)
     g_ed_pos = ex_create("label", "", EX_CHILD, w - 8 - POS_W, h - 44, POS_W, 16,
                          g_ed, 0, 0);
 
-    ex_textarea_set_highlighter(g_ed_cod, ex_highlight_c, 0);
     ex_textarea_set_line_numbers(g_ed_cod, 1);
+    codice_attacca(&g_ed_c, g_ed_cod, g_ed_funz, EXC_C);
+    if (!g_ed_c.ix) ex_textarea_set_highlighter(g_ed_cod, ex_highlight_c, 0);   /* no memory */
+    ex_notify_changes(g_ed, 1);
     ex_set_timer(g_ed, 200);
 
     /* ! UN EDITOR VUOTO NON DICE NIENTE A NESSUNO. Se il file non c'e' — e non
@@ -3728,6 +3822,7 @@ static void editor_chiudi(void)
 {
     if (!g_ed) return;
     ed_salva();
+    codice_stacca(&g_ed_c);
     ex_destroy(g_ed);
     g_ed = 0;
 }
@@ -5381,7 +5476,9 @@ static void progetto_scheda_apri(void)
  * libera (vedi il perche' in exwin.c) — e se non si azzera il coloritore un
  * file .txt aperto dopo un .c si vede colorato come se fosse C.
  * ============================================================================= */
-static ExWindow g_fe_f, g_fe_cod, g_fe_stato, g_fe_tab, g_fe_pos;
+static ExWindow g_fe_f, g_fe_cod, g_fe_stato, g_fe_tab, g_fe_pos, g_fe_nomi;
+static int      g_fe_w = 640, g_fe_h = 460;
+static void     fe_posto(void);
 static ExWindow g_fe_btn[5];      /* Salva, Cerca, Sostituisci, Chiudi, Apri */
 static char       g_fe_nome[64] = "";     /* relativo a <progetto>/src */
 
@@ -5399,12 +5496,24 @@ static void file_percorso(char *out, const char *nome)
     sprintf(out, "%s/src/%s", g_prog_dir, nome);
 }
 
-static int fe_estensione_c(const char *nome)
+/* (voce 185) the names' column shows only for a language excodice knows */
+static int fe_nomi_w(void)
 {
-    unsigned int n = (unsigned int)strlen(nome);
+    if (!g_fe_nomi || g_fe_c.lingua == EXC_TESTO || g_fe_c.lingua < 0 || g_fe_w < 520) return 0;
+    return 160;
+}
 
-    return (n > 2 && strcmp(nome + n - 2, ".c") == 0) ||
-           (n > 2 && strcmp(nome + n - 2, ".h") == 0);
+static void fe_posto(void)
+{
+    int nw = fe_nomi_w();
+
+    if (!g_fe_f) return;
+    if (g_fe_nomi) {
+        ex_show(g_fe_nomi, nw > 0);
+        if (nw) ex_resize(g_fe_nomi, nw - 4, g_fe_h - 84);
+    }
+    ex_move(g_fe_cod, 4 + nw, 28);
+    ex_resize(g_fe_cod, g_fe_w - 8 - nw, g_fe_h - 84);
 }
 
 static int fe_carica(const char *nome)
@@ -5415,7 +5524,6 @@ static int fe_carica(const char *nome)
 
     file_percorso(p, nome);
     ex_textarea_clear(g_fe_cod);
-    ex_textarea_set_highlighter(g_fe_cod, fe_estensione_c(nome) ? ex_highlight_c : 0, 0);
 
     fd = open(p, O_RDONLY, 0);
     if (fd < 0) { ex_set_text(g_fe_stato, "il file non c'e'"); return 0; }
@@ -5440,6 +5548,10 @@ pieno:
     strncpy(g_fe_nome, nome, sizeof(g_fe_nome) - 1);
     g_fe_nome[sizeof(g_fe_nome) - 1] = '\0';
     ex_set_title(g_fe_f, nome);
+    /* (voce 185) the language from the name: .c .h .bas .java .rs .php .html... */
+    codice_lingua(&g_fe_c, excodice_lingua(nome));
+    codice_indice(&g_fe_c, cartella_src());
+    fe_posto();
     return 1;
 }
 
@@ -5485,8 +5597,14 @@ static void fe_apri_altro(void);
 static long proc_fe(ExWindow f, unsigned int msg, unsigned int wp, long lp)
 {
     switch (msg) {
-    case EXM_TIMER:
-        return posizione_aggiorna(g_fe_cod, g_fe_pos) ? 0 : EX_NO_REDRAW;
+    case EXM_TIMER: {
+        int ora = codice_tempo(&g_fe_c, cartella_src());
+
+        return posizione_aggiorna(g_fe_cod, g_fe_pos) || ora ? 0 : EX_NO_REDRAW;
+    }
+    case EXM_CHANGED:
+        codice_cambiato(&g_fe_c);
+        return EX_NO_REDRAW;
     /* Resized: the code takes the room, the buttons stay under it. */
     case EXM_SIZE: {
         static const int bx[5] = { 4, 102, 200, 318, 416 };
@@ -5494,8 +5612,10 @@ static long proc_fe(ExWindow f, unsigned int msg, unsigned int wp, long lp)
 
         if (w < 520) w = 520;
         if (h < 200) h = 200;
+        g_fe_w = w;
+        g_fe_h = h;
         ex_resize(g_fe_tab, w - 8, 22);
-        ex_resize(g_fe_cod, w - 8, h - 84);
+        fe_posto();
         for (i = 0; i < 5; i++) ex_move(g_fe_btn[i], bx[i], h - 52);
         ex_move(g_fe_stato, 4, h - 20);
         ex_resize(g_fe_stato, w - 10 - POS_W, 16);
@@ -5507,6 +5627,7 @@ static long proc_fe(ExWindow f, unsigned int msg, unsigned int wp, long lp)
         switch (wp) {
         case ID_FE_SALVA:  fe_salva(); break;
         case ID_FE_APRI:   fe_apri_altro(); break;
+        case ID_FE_NOMI:   codice_vai(&g_fe_c, lp); return 0;
         case ID_FE_TAB:
             if (lp >= 0 && lp < g_fe_n && strcmp(g_fe_file[lp], g_fe_nome) != 0) {
                 fe_salva();
@@ -5518,6 +5639,7 @@ static long proc_fe(ExWindow f, unsigned int msg, unsigned int wp, long lp)
         case ID_FE_SOSTIT: area_sostituisci(g_fe_cod, g_fe_stato); break;
         case ID_FE_CHIUDI:
             fe_salva();
+            codice_stacca(&g_fe_c);
             ex_destroy(f);
             g_fe_f = 0;
             g_fe_n = 0;
@@ -5569,6 +5691,7 @@ static long proc_fe(ExWindow f, unsigned int msg, unsigned int wp, long lp)
 
     case EXM_CLOSE:
         fe_salva();
+        codice_stacca(&g_fe_c);
         ex_destroy(f);
         g_fe_f = 0;
         g_fe_n = 0;
@@ -5645,6 +5768,9 @@ static void file_editor_apri(const char *nome)
     g_fe_tab = ex_create("tab", "", EX_CHILD, 4, 4, 632, 22, g_fe_f, ID_FE_TAB, 0);
     ex_items_as_tabs(g_fe_tab, 1);
     g_fe_n = 0;
+    g_fe_w = 640;
+    g_fe_h = 460;
+    g_fe_nomi = ex_create("tree", "", EX_CHILD, 4, 28, 156, 376, g_fe_f, ID_FE_NOMI, 0);
     g_fe_cod = ex_create("codearea", "", EX_CHILD, 4, 28, 632, 376,
                        g_fe_f, 0, 0);
     g_fe_btn[0] = ex_create("button", "Salva", EX_CHILD, 4, 408, 90, 26, g_fe_f, ID_FE_SALVA, 0);
@@ -5656,6 +5782,8 @@ static void file_editor_apri(const char *nome)
     g_fe_stato = ex_create("label", "", EX_CHILD, 4, 440, 630 - POS_W, 16, g_fe_f, 0, 0);
     g_fe_pos = ex_create("label", "", EX_CHILD, 634 - POS_W, 440, POS_W, 16, g_fe_f, 0, 0);
     ex_textarea_set_line_numbers(g_fe_cod, 1);
+    codice_attacca(&g_fe_c, g_fe_cod, g_fe_nomi, EXC_TESTO);
+    ex_notify_changes(g_fe_f, 1);
     ex_set_timer(g_fe_f, 200);
 
     fe_scheda(nome);

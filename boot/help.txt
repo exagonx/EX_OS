@@ -485,6 +485,58 @@ qualcuno sta in mezzo; su una rete aziendale, che la CA interna e' fatta
 male. I siti veri provati (wikipedia, github, amazon.it, poste.it,
 agenziaentrate...) si aprono come prima.
 
+[exeditor exide codice excodice suggerimenti nomi colori linguaggi]
+exeditor ed exide: colori, elenco dei nomi, suggerimenti mentre scrivi
+
+Dalla 0.011 di exeditor e dalla 0.033 di exide, un file con l'estensione
+di un linguaggio conosciuto si apre come codice: .c .h (C), .cpp .cc .cxx
+.hpp .hh (C++), .bas .bi (FreeBASIC), .java, .rs (Rust), .php, .htm .html.
+La lingua si sceglie quando il file si apre e quando si salva: un testo
+senza nome salvato come prova.c diventa codice in quel momento. Un .txt
+resta testo, come prima.
+
+Nel codice:
+  - i numeri di riga a sinistra del testo;
+  - i colori: parole chiave, tipi, funzioni, variabili e campi, costanti,
+    stringhe, numeri, commenti, direttive, operatori; in HTML i tag, gli
+    attributi, i commenti, il CSS di <style> e il JavaScript di <script>,
+    in PHP anche le parti HTML fuori da <?php ... ?>;
+  - a sinistra l'elenco dei nomi del file - Strutture o Classi, Funzioni,
+    Variabili, Puntatori, Costanti, Tipi - coi campi e i metodi sotto la
+    loro classe. Un clic su un nome porta il testo li' e lo seleziona, il
+    doppio clic (o Invio) porta anche la tastiera nel testo. In exeditor
+    si nasconde da Visualizza > Elenco dei nomi (codice);
+  - mentre scrivi un nome, dalla seconda lettera, un riquadro sotto il
+    cursore propone cio' che comincia cosi': i nomi del file (le variabili
+    di una funzione solo dentro quella funzione), quelli dei file inclusi
+    (#include "x.h" dalla cartella del file, <x.h> da /exos/include), le
+    parole chiave e le parole gia' scritte. Su e Giu' scelgono, Invio o
+    Tab scrivono, Esc chiude, Ctrl+Spazio lo apre quando vuoi;
+  - dopo "x." "x->" "x::" il riquadro propone i campi e i metodi del tipo
+    di x (this. e $this-> quelli della classe in cui sei);
+  - dopo il "(" di una funzione conosciuta, sopra la riga, i suoi
+    parametri, con quello che stai scrivendo evidenziato, finche' la
+    parentesi non si chiude.
+
+In HTML il riquadro sa dove sei e mostra, per la riga scelta, la sintassi
+e sotto un esempio completo:
+  - nel testo della pagina i tag: "sty" propone style; Invio o Tab
+    scrivono <style></style> col cursore in mezzo (<br>, <img>, <input> e
+    gli altri senza chiusura da soli);
+  - dopo "<" i tag, dentro un tag gli attributi: Tab scrive nome="" col
+    cursore fra le virgolette (checked, disabled e gli altri senza valore
+    da soli);
+  - dentro style="..." e dentro <style> ... </style> le proprieta' CSS:
+    Tab scrive "color: " e il riquadro propone i valori (black, red...,
+    inherit), con l'esempio della proprieta' sopra; dopo ";" di nuovo le
+    proprieta'. In <style> fuori dalle graffe i selettori, dopo ":" gli
+    stati (hover, focus, first-child...).
+
+L'elenco e i colori dei nomi si aggiornano un secondo dopo l'ultimo
+tasto. Tutto questo sta in /exwin/lib/excodice.so, che exeditor ed exide
+condividono, e vuole /exwin/lib/exwin.so 0.048. Se exeditor o exide non
+partono dopo un aggiornamento a meta': netupdate -check -yes.
+
 [exeditor salvare exed~ byte 0 DOS]
 exeditor: "nome.exed~" accanto al file, "il file ha byte 0", "fine riga DOS"
 

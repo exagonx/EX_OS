@@ -922,6 +922,35 @@ if [ -f /bin/grep ] && [ -f /exwin/lib/exwin.so ] && [ -f /exwin/bin/exide ]; th
         fi
     fi
 fi
+# ! THE CODE EDITORS (voce 185, 17 December 2026): exeditor 0.011 and exide
+# 0.033 use /exwin/lib/excodice.so (colours by language, the names on the
+# left, the box of names and the parameters while typing), which needs the
+# key hook of exwin.so 0.048. Without the library they do not start; with an
+# older exwin.so neither does the library.
+if [ -f /bin/grep ] && [ -f /exwin/lib/exwin.so ]; then
+    for p in /exwin/bin/exeditor /exwin/bin/exide; do
+        [ -f $p ] || continue
+        grep "excodice.so" $p > /dev/null
+        if [ $? = 0 ]; then
+            if [ ! -f /exwin/lib/excodice.so ]; then
+                echo "  - manca /exwin/lib/excodice.so: $p non parte. netupdate -check -yes"
+            fi
+        fi
+    done
+    if [ -f /exwin/lib/excodice.so ]; then
+        grep "ex_textarea_set_key_hook" /exwin/lib/exwin.so > /dev/null
+        if [ $? != 0 ]; then
+            echo "  - /exwin/lib/exwin.so e' di prima della 0.048: exeditor ed exide non"
+            echo "    partono (excodice.so vuole il gancio dei tasti). netupdate -check -yes"
+        fi
+        # 0.003: before it a .cpp with <iostream> ate the whole RAM
+        grep "/exos/include/c++" /exwin/lib/excodice.so > /dev/null
+        if [ $? != 0 ]; then
+            echo "  - /exwin/lib/excodice.so e' di prima della 0.003: un file .cpp con"
+            echo "    #include <iostream> esaurisce la RAM. netupdate -check -yes"
+        fi
+    fi
+fi
 # ! EXIRC (voce 166, 9 December 2026): the IRC client in Avvio > Internet,
 # irc:// and ircs:// in tipi.txt. Its taskbar entry blinks on a highlight
 # with wserver 0.031, exwin.so 0.045 (ex_window_attention: exirc does not

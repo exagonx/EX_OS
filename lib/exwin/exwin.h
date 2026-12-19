@@ -1303,6 +1303,13 @@ void         ex_item_rename(ExWindow c, unsigned int i, const char *testo);
 #define EX_CODE_PREPROC   6      /* la riga che comincia con # */
 #define EX_CODE_FUNCTION  7      /* un nome seguito da ( */
 #define EX_CODE_SYMBOL   8      /* punteggiatura e operatori */
+/* (exwin.so 0.048) what a language index tells apart; an older exwin.so
+ * draws them black */
+#define EX_CODE_VARIABLE  9      /* a variable, a field, a parameter */
+#define EX_CODE_OPERATOR  10     /* + - * / = && ... when told from punctuation */
+#define EX_CODE_TAG       11     /* <div> in HTML */
+#define EX_CODE_ATTRIBUTE 12     /* class= in HTML, a CSS property */
+#define EX_CODE_CONSTANT  13     /* NULL, true, an enum value, a #define */
 
 typedef unsigned int (*ExHighlighter)(void *dato, const char *riga,
                                  unsigned char *ruoli, unsigned int stato);
@@ -1595,6 +1602,43 @@ unsigned int ex_textarea_get_column(ExWindow area, unsigned int *prima);
 void         ex_textarea_set_line(ExWindow area, unsigned int riga,
                                 const char *testo);
 
+/* =============================================================================
+ * THE HELPER OF A CODE EDITOR (exwin.so 0.048, voce 185)
+ *
+ * The area does not know the language: excodice.so does. These are the
+ * area's half - a hook that sees each key, and two things drawn over the
+ * text near the caret while the area has the focus:
+ *
+ *   ex_textarea_set_key_hook  fn(dato, area, tasto, fase):
+ *       EX_AREA_PRIMA   before the area and before Tab and the Ctrl keys are
+ *                       taken away from it; 1 = consumed
+ *       EX_AREA_DOPO    after the area took the key
+ *       EX_AREA_CLIC    a press in the area (tasto 0)
+ *       EX_AREA_SCELTA  a click on row `tasto` of the box
+ *   ex_textarea_set_popup     a box of rows under the caret (above it when
+ *                             there is no room), row `scelta` lit, starting
+ *                             at byte `col` of the caret's line; 0 rows hide
+ *                             it. The rows are copied.
+ *   ex_textarea_set_tip       above the caret's line, bytes [da, a) of its
+ *                             first line marked (the current parameter); a
+ *                             '\n' starts another line (0.049: a syntax, then
+ *                             its example); 0 hides it
+ *   ex_textarea_move_cursor   the caret moves and the view follows, without
+ *                             centring (ex_textarea_set_cursor centres)
+ * ============================================================================= */
+#define EX_AREA_PRIMA   0
+#define EX_AREA_DOPO    1
+#define EX_AREA_CLIC    2
+#define EX_AREA_SCELTA  3
+typedef int (*ExAreaHook)(void *dato, ExWindow area, unsigned int tasto, int fase);
+void         ex_textarea_set_key_hook(ExWindow area, ExAreaHook fn, void *dato);
+void         ex_textarea_set_popup(ExWindow area, const char *const *voci,
+                                   const unsigned char *ruoli, unsigned int n,
+                                   unsigned int scelta, unsigned int col);
+void         ex_textarea_set_tip(ExWindow area, const char *testo, unsigned int da,
+                                 unsigned int a, unsigned int col);
+void         ex_textarea_move_cursor(ExWindow area, unsigned int riga, unsigned int col);
+
 /* Selects columns [da, a) of one line, cursor at the end, and brings it into
  * view as ex_textarea_set_cursor() does: what «find» needs to show what it found — and
  * then a typed character replaces it, as with any selection (26 September
@@ -1820,6 +1864,10 @@ int  ex_screen_set_mode(unsigned int larghezza, unsigned int altezza,
 #define ex_area_mostra_da        ex_textarea_scroll_to
 #define ex_area_numeri_riga      ex_textarea_set_line_numbers
 #define ex_area_riga_metti       ex_textarea_set_line
+#define ex_area_gancio_tasti     ex_textarea_set_key_hook
+#define ex_area_riquadro         ex_textarea_set_popup
+#define ex_area_suggerimento     ex_textarea_set_tip
+#define ex_area_sposta_cursore   ex_textarea_move_cursor
 #define ex_area_seleziona        ex_textarea_select
 #define ex_area_seleziona_tutto  ex_textarea_select_all
 #define ex_area_copia            ex_textarea_copy
@@ -1897,6 +1945,12 @@ int  ex_screen_set_mode(unsigned int larghezza, unsigned int altezza,
 #define EX_COD_PREPROC           EX_CODE_PREPROC
 #define EX_COD_FUNZIONE          EX_CODE_FUNCTION
 #define EX_COD_SIMBOLO           EX_CODE_SYMBOL
+#define EX_COD_VARIABILE         EX_CODE_VARIABLE
+#define EX_COD_OPERATORE         EX_CODE_OPERATOR
+#define EX_COD_ETICHETTA         EX_CODE_TAG
+#define EX_COD_ATTRIBUTO         EX_CODE_ATTRIBUTE
+#define EX_COD_COSTANTE          EX_CODE_CONSTANT
+#define ExGancioArea             ExAreaHook
 #endif /* EXWIN_SENZA_NOMI_ITALIANI */
 
 #ifdef __cplusplus

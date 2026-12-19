@@ -158,6 +158,10 @@
         ex_textarea_get_view;
         ex_textarea_scroll_to;
         ex_textarea_set_line_numbers;
+        ex_textarea_set_key_hook;
+        ex_textarea_set_popup;
+        ex_textarea_set_tip;
+        ex_textarea_move_cursor;
         ex_watch_fd;
         ex_tab_content;
         ex_track_windows;

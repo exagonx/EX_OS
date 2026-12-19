@@ -1,0 +1,25 @@
+/* lib/excodice/excodice.ver - what excodice.so offers to programs: everything
+ * else stays inside it (voce 185, 17 December 2026).
+ * ! A NEW PUBLIC FUNCTION GOES HERE TOO, or programs will not link to it. */
+{
+    global:
+        excodice_lingua;
+        excodice_lingua_nome;
+        excodice_indice_nuovo;
+        excodice_indice_libera;
+        excodice_indice_area;
+        excodice_indice_righe;
+        excodice_indice_n;
+        excodice_indice_voce;
+        excodice_indice_trova;
+        excodice_indice_giro;
+        excodice_colora;
+        excodice_aiuto_attacca;
+        excodice_aiuto_lingua;
+        excodice_aiuto_chiudi;
+        excodice_aiuto_stacca;
+        excodice_albero;
+        excodice_albero_voce;
+        excodice_versione;
+    local: *;
+};

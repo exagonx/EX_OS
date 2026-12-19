@@ -34,9 +34,10 @@
 #include "exinfo.h"
 #include "kbd_proto.h"
 #include "exrtf_vista.h"
+#include "excodice.h"
 
 /* +0.001 a ogni modifica: `exeditor -version` la stampa. Vedi EX_VERSIONE in libc.h. */
-#define VERSIONE_APP "0.010"
+#define VERSIONE_APP "0.011"
 EX_VERSIONE("exeditor", VERSIONE_APP);
 
 /* ! LA FINESTRA NASCE LARGA QUANTO UNA COLONNA DI A4, se lo schermo lo
@@ -120,6 +121,8 @@ static int g_w0 = 640, g_h0 = 420;
 #define ID_BT_NUOVO   64        /* the bar's first button: a document like the tab's */
 #define ID_ANTEPRIMA  65
 #define ID_STAMPA     66
+#define ID_ALBERO     67        /* the names' column (voce 185) */
+#define ID_V_NOMI     68
 
 static char g_perc[PERC_MAX] = "";
 static int  g_parziale = 0;     /* letto SOLO IN PARTE: non si salva */
@@ -230,6 +233,8 @@ fine:
  * prima di richiamare salva(). Due passaggi al massimo.
  * --------------------------------------------------------------------------- */
 static int salva(void);
+static void codice_segui(void);         /* voce 185, with the code tabs */
+static void indice_presto(void);
 
 static int salva_come(void)
 {
@@ -391,6 +396,7 @@ static int salva(void)
 
     ex_textarea_set_unmodified(g_area);
     sprintf(g_avviso, "salvato: %u righe", n);
+    codice_segui();                     /* saved as .c: now it is code */
     return 1;
 }
 
@@ -752,6 +758,7 @@ static int      g_vedi_barra = 1, g_vedi_righello = 1, g_vedi_pagina = 1;
 static int      g_seg_g = -1, g_seg_c = -1, g_seg_s = -1, g_seg_al = -1;
 static void     righello_disegna(void);
 static void     barra_segni(void);
+static int      righello_su(void);
 
 static const unsigned int CORPI[] = { 8, 9, 10, 11, 12, 14, 16, 18, 20, 24, 28, 36, 48, 72 };
 #define CORPI_N   (sizeof(CORPI) / sizeof(CORPI[0]))
@@ -794,7 +801,7 @@ static void rtf_libera(Doc *D)
 static void vista_rett(int *x, int *y, int *w, int *h)
 {
     *x = AREA_X;
-    *y = AREA_Y + (g_vedi_barra ? RTF_BARRA_H : 0) + (g_vedi_righello ? RIGH_H : 0);
+    *y = AREA_Y + (g_vedi_barra ? RTF_BARRA_H : 0) + (righello_su() ? RIGH_H : 0);
     *w = g_fw - AREA_X * 2;
     *h = g_fh - *y - BASSO;
     if (*w < 60) *w = 60;
@@ -879,12 +886,157 @@ static void barra_segni(void)
  * character columns with the tab stops and the caret's column. Formato is
  * grey there, and undo and find are grey on an RTF tab, which has none yet.
  * ============================================================================= */
+/* =============================================================================
+ * THE CODE (voce 185, 17 December 2026)
+ *
+ * ! THE LANGUAGE COMES FROM THE NAME, when the file opens and when it is saved
+ * (.c .h .cpp .bas .bi .java .rs .php .html ... - excodice_lingua): a .txt
+ * stays plain text, as always. A code tab gets the line numbers, the colours,
+ * the column of its names on the left - click one and the text goes there -
+ * and the helper while typing: the box of names, the parameters after "(".
+ * All of it is excodice.so's, shared with exide.
+ *
+ * ! THE INDEX IS MADE AGAIN A SECOND AFTER THE LAST CHANGE, not at every key:
+ * a big file takes a moment, and the box of names needs the text, not the
+ * keystroke. One index for the area, as one area for the tabs: a tab chosen
+ * is indexed again.
+ * ============================================================================= */
+static int        g_st_fd;              /* the printing's pipe: defined below */
+static ExWindow   g_albero;
+static int        g_vedi_nomi = 1;
+static int        g_lingua = EXC_TESTO;
+static ExcIndice *g_ix;
+static ExcColora  g_colora;
+static ExcAiuto  *g_aiuto;
+static int        g_indice_atteso;      /* the text changed: an index at g_indice_quando */
+static long long  g_indice_quando;      /* ms, CLOCK_MONOTONIC */
+#define INDICE_DOPO_MS 900
+
+static long long ora_ms(void)
+{
+    struct timespec t;
+
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return (long long)t.tv_sec * 1000 + t.tv_nsec / 1000000;
+}
+
+static int righello_su(void)
+{
+    /* a code tab has the line numbers instead: the ruler's columns would not
+     * line up with the text, and code editors do not want one */
+    return g_vedi_righello && (g_rtf || g_lingua == EXC_TESTO);
+}
+
+static int albero_w(void)
+{
+    int w;
+
+    if (g_rtf || g_lingua == EXC_TESTO || !g_vedi_nomi || !g_albero) return 0;
+    w = g_fw / 5;
+    if (w < 140) w = 140;
+    if (w > 260) w = 260;
+    if (g_fw - w < 320) return 0;           /* the text first */
+    return w;
+}
+
+/* The printing's ticks (20 ms) or the index's (200 ms), or none. */
+static void timer_giusto(void)
+{
+    if (g_st_fd >= 0)          ex_set_timer(g_f, 20);
+    else if (g_indice_atteso)  ex_set_timer(g_f, 200);
+    else                       ex_set_timer(g_f, 0);
+}
+
+static void indice_presto(void)
+{
+    if (g_lingua == EXC_TESTO || g_rtf) return;
+    g_indice_quando = ora_ms() + INDICE_DOPO_MS;
+    if (!g_indice_atteso) { g_indice_atteso = 1; timer_giusto(); }
+}
+
+static const char *cartella_di(const char *perc)
+{
+    static char c[PERC_MAX];
+    char *u;
+
+    strncpy(c, perc, PERC_MAX - 1);
+    c[PERC_MAX - 1] = '\0';
+    u = strrchr(c, '/');
+    if (!u) return 0;
+    if (u == c) u[1] = '\0'; else *u = '\0';
+    return c;
+}
+
+static void indice_fai(void)
+{
+    g_indice_atteso = 0;
+    if (g_lingua == EXC_TESTO || g_rtf || !g_ix) {
+        if (g_albero) ex_tree_clear(g_albero);
+        timer_giusto();
+        return;
+    }
+    excodice_indice_area(g_ix, g_lingua, g_area, cartella_di(g_perc));
+    if (g_albero) excodice_albero(g_albero, g_ix);
+    timer_giusto();
+}
+
+static void area_posto(void);
+
+/* The chosen tab's language, from its name: after opening, saving and
+ * choosing a tab. */
+static void codice_segui(void)
+{
+    int l = g_rtf ? EXC_TESTO : excodice_lingua(g_perc);
+
+    if (l != EXC_TESTO && !g_ix) g_ix = excodice_indice_nuovo();
+    if (!g_ix) l = EXC_TESTO;               /* no memory: the plain editor */
+    if (g_aiuto) excodice_aiuto_chiudi(g_aiuto);
+    if (l != g_lingua) {
+        g_lingua = l;
+        g_colora.lingua = l;
+        g_colora.ix = g_ix;
+        if (l == EXC_TESTO) {
+            ex_textarea_set_highlighter(g_area, 0, 0);
+            ex_textarea_set_line_numbers(g_area, 0);
+        } else {
+            ex_textarea_set_highlighter(g_area, excodice_colora, &g_colora);
+            ex_textarea_set_line_numbers(g_area, 1);
+        }
+        if (g_aiuto) excodice_aiuto_lingua(g_aiuto, l, l == EXC_TESTO ? 0 : g_ix);
+        else if (l != EXC_TESTO) g_aiuto = excodice_aiuto_attacca(g_area, l, g_ix);
+        if (g_albero) ex_tree_clear(g_albero);
+        area_posto();
+    }
+    indice_fai();
+}
+
+/* A name of the column chosen: its line, the name selected. */
+static void albero_vai(long lp)
+{
+    ExTreeItem        v = ex_tree_get_selected(g_albero);
+    const ExcSimbolo *s = excodice_albero_voce(g_albero, g_ix, v);
+    int               ev = EX_TREE_EVENT(lp);
+
+    if (!s || (ev != EX_TREE_SELECT && ev != EX_TREE_ACTIVATE)) return;
+    if (g_aiuto) excodice_aiuto_chiudi(g_aiuto);
+    ex_textarea_select(g_area, s->riga, s->col, s->col + (unsigned int)strlen(s->nome));
+    if (ev == EX_TREE_ACTIVATE) ex_set_focus(g_area);
+}
+
 static void area_posto(void)
 {
-    int y = AREA_Y + (g_vedi_barra ? RTF_BARRA_H : 0) + (g_vedi_righello ? RIGH_H : 0);
+    int y = AREA_Y + (g_vedi_barra ? RTF_BARRA_H : 0) + (righello_su() ? RIGH_H : 0);
+    int aw = albero_w();
 
-    ex_move(g_area, AREA_X, y);
-    ex_resize(g_area, g_fw - AREA_X * 2 - BARRA_W, g_fh - y - BASSO);
+    if (g_albero) {
+        ex_show(g_albero, aw > 0);
+        if (aw > 0) {
+            ex_move(g_albero, AREA_X, y);
+            ex_resize(g_albero, aw - 4, g_fh - y - BASSO);
+        }
+    }
+    ex_move(g_area, AREA_X + aw, y);
+    ex_resize(g_area, g_fw - AREA_X * 2 - aw - BARRA_W, g_fh - y - BASSO);
 }
 
 static void menu_per_modo(void)
@@ -918,6 +1070,7 @@ static void modo_mostra(void)
      * typed into a text nobody sees. With no control focused they come to
      * this program, which gives them to the view. */
     ex_tab_content(g_f, g_rtf);           /* Tab is a letter of the text */
+    codice_segui();                       /* (voce 185) the language of this tab */
     area_posto();
     menu_per_modo();
     if (g_rtf) { ex_clear_focus(g_f); g_seg_g = -1; barra_rtf_segui(); }
@@ -1317,7 +1470,7 @@ static void righello_disegna(void)
     ExFont fo;
     int    x, y, w, h, cx, cw, q, a, b;
 
-    if (!g_rtf && g_vedi_righello && g_area) { righello_testo(); return; }
+    if (!g_rtf && righello_su() && g_area) { righello_testo(); return; }
     if (!g_rtf || !g_vedi_righello || !g_vista.doc) return;
     righello_rett(&x, &y, &w, &h);
     exrtf_vista_colonna(&g_vista, &cx, &cw);
@@ -1652,20 +1805,21 @@ static void vedi_leggi(void)
     g_vedi_barra    = vedi_voce(t, "barra", 1);
     g_vedi_righello = vedi_voce(t, "righello", 1);
     g_vedi_pagina   = vedi_voce(t, "pagina", 1);
+    g_vedi_nomi     = vedi_voce(t, "nomi", 1);
 }
 
 static void vedi_salva(void)
 {
-    char p[PERC_MAX], t[160];
+    char p[PERC_MAX], t[200];
     int  fd, n;
 
     if (!vedi_cfg(p, sizeof(p), 1)) return;
     fd = open(p, O_WRONLY | O_CREAT | O_TRUNC, 0644);
     if (fd < 0) return;         /* a read-only system: the choice lasts this run */
     n = snprintf(t, sizeof(t), "# exeditor: lo riscrive il menu Visualizza.\n"
-                               "barra = %s\nrighello = %s\npagina = %s\n",
+                               "barra = %s\nrighello = %s\npagina = %s\nnomi = %s\n",
                  g_vedi_barra ? "si" : "no", g_vedi_righello ? "si" : "no",
-                 g_vedi_pagina ? "si" : "no");
+                 g_vedi_pagina ? "si" : "no", g_vedi_nomi ? "si" : "no");
     write(fd, t, (unsigned int)n);
     close(fd);
 }
@@ -1675,6 +1829,7 @@ static void vedi_segna(void)
     ex_menu_check(g_menu, ID_V_BARRA, g_vedi_barra);
     ex_menu_check(g_menu, ID_V_RIGH, g_vedi_righello);
     ex_menu_check(g_menu, ID_V_PAG, g_vedi_pagina);
+    ex_menu_check(g_menu, ID_V_NOMI, g_vedi_nomi);
 }
 
 /* A command of the Visualizza menu. */
@@ -1683,6 +1838,7 @@ static void vedi(unsigned int id)
     if (id == ID_V_BARRA) g_vedi_barra = !g_vedi_barra;
     if (id == ID_V_RIGH)  g_vedi_righello = !g_vedi_righello;
     if (id == ID_V_PAG)   g_vedi_pagina = !g_vedi_pagina;
+    if (id == ID_V_NOMI)  g_vedi_nomi = !g_vedi_nomi;
     vedi_segna();
     vedi_salva();
     if (g_rtf) {
@@ -1788,6 +1944,7 @@ static void area_da_testo(const char *t)
         if (t[i] == '\n') i++;
     }
     free(r.p);
+    indice_presto();
 }
 
 /* Il testo e' cambiato rispetto al file: l'area lo deve sapere. Si
@@ -1916,6 +2073,7 @@ static void doc_apri(const char *perc)
                 g_nul ? ", BYTE 0: solo da guardare" : (g_parziale ? ", SOLO IN PARTE" : ""));
     else                strcpy(g_avviso, "non c'era: file nuovo");
     passo_tutti_via();
+    codice_segui();
 }
 
 /* ! CHIUDERE UNA SCHEDA MODIFICATA CHIEDE, come uscire. L'ultima non sparisce:
@@ -2403,7 +2561,7 @@ static void st_avanza(void)
         g_st_out_fatti += (unsigned int)n;
     }
     if (g_st_fd >= 0) { close(g_st_fd); g_st_fd = -1; }
-    ex_set_timer(g_f, 0);
+    timer_giusto();
 }
 
 /* lpt.drv's words, as they come; at the end the last line is the outcome. */
@@ -2426,7 +2584,7 @@ static void st_leggi(void *dato, int fd)
     if (rn) { riga[rn] = '\0'; strcpy(g_st_esito, riga); rn = 0; }
     ex_watch_fd(fd, 0, 0);
     close(fd);
-    if (g_st_fd >= 0) { close(g_st_fd); g_st_fd = -1; ex_set_timer(g_f, 0); }
+    if (g_st_fd >= 0) { close(g_st_fd); g_st_fd = -1; timer_giusto(); }
     if (g_st_pid > 0) { int st = 0; waitpid(g_st_pid, &st, 0); }
     g_st_pid = 0;
     if (strstr(g_st_esito, "alla stampante")) {
@@ -2480,7 +2638,7 @@ static void st_stampa(void)
         st_leggi(0, p[0]);
         return;
     }
-    ex_set_timer(g_f, 20);
+    timer_giusto();
     st_avanza();
     snprintf(g_avviso, sizeof(g_avviso), "stampa in corso: %u %s", g_st_pagine,
              g_st_pagine == 1 ? "pagina" : "pagine");
@@ -2601,12 +2759,13 @@ static long proc(ExWindow f, unsigned int msg, unsigned int wp, long lp)
             formato(wp, lp);
             break;
         }
-        if (wp >= ID_V_BARRA && wp <= ID_V_PAG) { vedi(wp); break; }
+        if ((wp >= ID_V_BARRA && wp <= ID_V_PAG) || wp == ID_V_NOMI) { vedi(wp); break; }
+        if (wp == ID_ALBERO)    { albero_vai(lp); return 0; }
         if (wp == ID_CHIUDI)    { doc_chiudi(g_attivo); break; }
         if (wp == ID_SCHEDE)    { doc_scegli((int)lp); break; }
         if (wp == ID_RICARICA)  {
             if (g_perc[0] && g_rtf) rtf_carica(g_perc);
-            else if (g_perc[0]) { carica(g_perc); passo_tutti_via(); }
+            else if (g_perc[0]) { carica(g_perc); passo_tutti_via(); codice_segui(); }
             else strcpy(g_avviso, "niente da ricaricare: non c'e' un file");
             break;
         }
@@ -2789,12 +2948,22 @@ static long proc(ExWindow f, unsigned int msg, unsigned int wp, long lp)
         /* The view over the grey the base painted; ex_update puts an open
          * menu or combo back on top of it. */
         if (g_rtf) { vista_disegna_se(); ex_update(g_f); }
-        else if (g_vedi_righello) { righello_testo(); ex_update(g_f); }
+        else if (righello_su()) { righello_testo(); ex_update(g_f); }
         return r;
     }
 
     case EXM_TIMER:
-        st_avanza();
+        if (g_st_fd >= 0) st_avanza();
+        if (g_indice_atteso && ora_ms() >= g_indice_quando) {
+            indice_fai();
+            ex_update(g_f);             /* the colours of the names it found */
+        }
+        timer_giusto();
+        return 0;
+
+    /* (voce 185) a key changed the text: the index a moment later */
+    case EXM_CHANGED:
+        indice_presto();
         return 0;
 
     /* The mouse on the rich text view (@RTF). */
@@ -2841,6 +3010,7 @@ static long proc(ExWindow f, unsigned int msg, unsigned int wp, long lp)
      * windows is open: the focus is theirs. */
     if (comando && g_rtf && !g_dp && !g_dg) ex_clear_focus(g_f);
     if (comando && !g_rtf && !g_dp && !g_dg && !g_da) ex_set_focus(g_area);      /* a text tab: to the area */
+    indice_presto();            /* cut, paste, undo, replace: the text may have changed */
     ridisegna();
     return 0;
 }
@@ -2929,6 +3099,7 @@ int main(int argc, char **argv)
     ex_menu_add_item(g_menu, "Visualizza", "Barra degli strumenti", ID_V_BARRA);
     ex_menu_add_item(g_menu, "Visualizza", "Righello",              ID_V_RIGH);
     ex_menu_add_item(g_menu, "Visualizza", "Vista pagina",          ID_V_PAG);
+    ex_menu_add_item(g_menu, "Visualizza", "Elenco dei nomi (codice)", ID_V_NOMI);
     vedi_segna();
 
     ex_menu_add_item(g_menu, "Info", "Istruzioni",      ID_ISTRUZIONI);
@@ -2949,6 +3120,12 @@ int main(int argc, char **argv)
 
     g_barra = 0;        /* vedi BARRA_W: la barra e' quella dell'area */
     ex_textarea_set_tab(g_area, TAB_TESTO);
+    /* (voce 185) the names' column, shown on a code tab; the changes of the
+     * text, for the index */
+    g_albero = ex_create("tree", "", EX_CHILD, AREA_X, AREA_Y, 140,
+                         FIN_H - AREA_Y - BASSO, g_f, ID_ALBERO, 0);
+    if (g_albero) ex_show(g_albero, 0);
+    ex_notify_changes(g_f, 1);
 
     g_stato = ex_create("label", "", EX_CHILD,
                       6, FIN_H - 22, FIN_W - 12, 16, g_f, 0, 0);

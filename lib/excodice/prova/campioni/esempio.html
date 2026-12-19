@@ -1,0 +1,23 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+<style>
+body { color: #333; font-size: 12px; } /* css */
+</style>
+</head>
+<body>
+<!-- a comment
+     on two lines -->
+<div id="principale" class="contenitore largo">
+  <a href="https://example.org" title='uno'>link &amp; altro</a>
+  <input type="text" id="campo" disabled>
+</div>
+<script>
+let conto = 0;
+function incrementa(passo) {
+  conto += passo; // more
+  document.getElementById("campo").value = conto;
+}
+</script>
+</body>
+</html>

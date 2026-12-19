@@ -493,6 +493,10 @@ declare function ex_appmenu_text cdecl alias "ex_appmenu_text" (byval m as const
 #define ex_area_mostra_da        ex_textarea_scroll_to
 #define ex_area_numeri_riga      ex_textarea_set_line_numbers
 #define ex_area_riga_metti       ex_textarea_set_line
+#define ex_area_gancio_tasti     ex_textarea_set_key_hook
+#define ex_area_riquadro         ex_textarea_set_popup
+#define ex_area_suggerimento     ex_textarea_set_tip
+#define ex_area_sposta_cursore   ex_textarea_move_cursor
 #define ex_area_seleziona        ex_textarea_select
 #define ex_area_seleziona_tutto  ex_textarea_select_all
 #define ex_area_copia            ex_textarea_copy
@@ -568,6 +572,11 @@ declare function ex_appmenu_text cdecl alias "ex_appmenu_text" (byval m as const
 #define EX_COD_PREPROC           EX_CODE_PREPROC
 #define EX_COD_FUNZIONE          EX_CODE_FUNCTION
 #define EX_COD_SIMBOLO           EX_CODE_SYMBOL
+#define EX_COD_VARIABILE         EX_CODE_VARIABLE
+#define EX_COD_OPERATORE         EX_CODE_OPERATOR
+#define EX_COD_ETICHETTA         EX_CODE_TAG
+#define EX_COD_ATTRIBUTO         EX_CODE_ATTRIBUTE
+#define EX_COD_COSTANTE          EX_CODE_CONSTANT
 #endif
 
 '' La selezione col rettangolo in una lista a scelta multipla (exwin.so

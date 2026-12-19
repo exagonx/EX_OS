@@ -120,6 +120,7 @@ Inside EX-OS the same manuals are in `/doc/manuali` (from the CD:
 
 ## Latest changes
 
+- [ExEditor and ExIDE write code: the list of names, line numbers, the colours of C, C++, FreeBASIC, Java, Rust, PHP and HTML, suggestions while you type](manuali/novita.md#exeditor-and-exide-write-code-the-list-of-names-line-numbers-the-colours-of-seven-languages-suggestions-while-you-type-exeditor-0011-exide-0033-excodiceso-0003-exwinso-0049-voce-185--tested-in-qemu) — *tested in QEMU*
 - [The screen's resolution changes without a reboot: Impostazioni > Video asks the card's driver or the card's BIOS, the windows and GTK and Qt programs follow; GTK 4 no longer keeps the processor busy; mlock keeps pages in RAM](manuali/novita.md#the-screens-resolution-changes-without-a-reboot-kernel-0393-wserver-0034-exwinso-0047-pm-0040-bgadrv-0003-svgadrv-0008-hwconfig-0013-vmsvgadrv-0003-nv50drv-0017-host-0002-voce-184--tested-in-qemu)
 - [Translated programs speak Italian, printf with %1$s, fork with busy threads, the environment from several threads](manuali/novita.md#programs-speak-italian-printf-with-1s-fork-with-busy-threads-the-environment-from-several-threads-iconvs-code-pages-kernel-0391-ld-exosso-voce-180--tested-in-qemu) — *tested in QEMU*
 - [GIMP 3.2.8 from the network; every GTK program finds its fonts; fopen("rb+") writes](manuali/novita.md#gimp-328-installs-from-the-network-every-gtk-program-finds-its-fonts-fopen-with-rb-writes-fontconfig-2184-voci-178-181--tested-in-qemu-and-on-the-253) — *tested in QEMU and on the .253*
@@ -127,7 +128,6 @@ Inside EX-OS the same manuals are in `/doc/manuali` (from the CD:
 - [FreeBASIC reads the keys at the console; the Terminale speaks xterm, colours and mouse](manuali/novita.md#freebasic-programs-read-the-keyboard-and-draw-at-the-console-and-in-the-terminale-which-now-speaks-xterm-kernel-0389-kbddrv-0015-exwinso-0046-voce-173--tested-in-qemu) — *tested in QEMU*
 - [A crash says it was a signal ($? 139), syscall() with Linux's numbers, who is logged in, the 32-bit boot disk on a set of floppies](manuali/novita.md#how-a-child-ended-syscall-with-linuxs-numbers-who-is-logged-in-the-32-bit-boot-disk-on-a-set-of-floppies-kernel-0388-d44-d45-d46-d47--tested-in-qemu) — *tested in QEMU*
 - [exirc, the IRC client; the 32-bit CD boots with the logo; named pipes, extended attributes, the umask, POSIX timers](manuali/novita.md#exirc-the-irc-client-the-32-bit-cd-boots-with-the-logo-named-pipes-extended-attributes-the-umask-posix-timers-exirc-0001-wserver-0031-exwinso-0045-pm-0039-kernel-0388-voci-166-and-164-d29--tested-in-qemu) — *tested in QEMU*
-- [The shutdown asks first, GTK without a double bar, the icon themes, one environment file for everybody](manuali/novita.md#the-shutdown-asks-first-gtk-windows-as-exwin-windows-gtks-icon-themes-one-environment-file-for-every-user-shutdown-0002-login-0010-accesso-0005-netupdate-0063-voci-168-172--tested-in-qemu) — *tested in QEMU*
 
 All the others, newest first: [What's new](manuali/novita.md).
 

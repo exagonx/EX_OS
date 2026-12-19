@@ -429,7 +429,7 @@ PROGRAMMI_FLOPPY := shell id date_prog chmod shutdown ls mem stack ps_prog kill_
 # =============================================================================
 PROGRAMMI_CD := sync_prog guardia polltest modulo wifid extaskbar prova64 sha256sum cattura grep readlink aggiungi dmesg smpprova cpu ahci cdinstall swaptest libctest filiprova hello netdetect nettest ping ipcfg dhcp host tcptest tcpserv crypttest ftp ftpswap soccorso scarica telnet telnetd sshd senderror netspeed xcp winprova exwincmd audio netupdate wifi blkscan automount eject gpm fbprova memprova gfedit zip_prog tar_prog runbas_prog shmtest help_prog kbprova nice_prog renice_prog traccia_prog ln_prog
 # Le applicazioni grafiche non stanno in PROGRAMMI_CD: hanno un albero loro.
-PROGRAMMI_EXWIN := exwin_so exdlg_so exsuono_so exzip_so exdb_so eximg_so exfont_so exhttp_so exhtml_so excss_so exjs_so exdom_so wserver pm filemgr exeditor term fontprova finestreprova orologio accesso exbrowser exide archivi calctor pennello immagini exklondike exspider excell exmajong exgo explayer exvolume exwifi risorse exirc expackage exilla exbird exoffice vlcapri scegli salvaschermo
+PROGRAMMI_EXWIN := exwin_so exdlg_so excodice_so exsuono_so exzip_so exdb_so eximg_so exfont_so exhttp_so exhtml_so excss_so exjs_so exdom_so wserver pm filemgr exeditor term fontprova finestreprova orologio accesso exbrowser exide archivi calctor pennello immagini exklondike exspider excell exmajong exgo explayer exvolume exwifi risorse exirc expackage exilla exbird exoffice vlcapri scegli salvaschermo
 
 # I driver, con la stessa regola dei programmi. Quelli di base stanno gia'
 # dentro PROGRAMMI_FLOPPY (floppy_drv, kbd_drv): sul floppy servono a
@@ -808,6 +808,7 @@ EXQJS_SO   := $(BUILD_EXWIN_LIB_PRIMA)/quickjs.so
 EXDOM_SO   := $(BUILD_EXWIN_LIB_PRIMA)/exdom.so
 EXWIN_SO   := $(BUILD_EXWIN_LIB_PRIMA)/exwin.so
 EXDLG_SO   := $(BUILD_EXWIN_LIB_PRIMA)/exdlg.so
+EXCODICE_SO := $(BUILD_EXWIN_LIB_PRIMA)/excodice.so
 EXZIP_SO   := $(BUILD_EXWIN_LIB_PRIMA)/exzip.so
 EXDB_SO    := $(BUILD_EXWIN_LIB_PRIMA)/exdb.so
 EXIMG_SO   := $(BUILD_EXWIN_LIB_PRIMA)/eximg.so
@@ -2362,6 +2363,31 @@ $(EXDLG_SO): $(EXDLG_SRC) $(EXDLG_HDR) lib/exdlg/scarichi.c \
 .PHONY: exdlg_so
 exdlg_so: dirs $(EXDLG_SO)
 
+# --- /exwin/lib/excodice.so: what the code editors know of a language --------
+#
+# (voce 185) The colours, the index of the names (with the included files),
+# the box of names and the parameters while typing, the tree of the names:
+# for C, C++, FreeBASIC, Java, Rust, PHP and HTML. exeditor and exide use it,
+# so the two editors know the same things. It uses exwin as exdlg does: the
+# stub, not a copy of the toolkit.
+EXCODICE_SRC := lib/excodice/lingue.c lib/excodice/html.c lib/excodice/indice.c lib/excodice/aiuto.c lib/excodice/guida.c
+EXCODICE_HDR := lib/excodice/excodice.h lib/excodice/interno.h
+EXCODICE_OBJ := $(patsubst lib/excodice/%.c,$(BUILD_OBJ)/socod_%.o,$(EXCODICE_SRC))
+
+$(BUILD_OBJ)/socod_%.o: lib/excodice/%.c $(EXCODICE_HDR) $(EXWIN_HDR) $(LIBC_HDR) $(SEGNO_FLAG)
+	@mkdir -p $(BUILD_OBJ)
+	$(CC) $(CFLAGS_SO) -I lib/include -I lib/exwin -I lib/excodice -I drivers/kbd -c $< -o $@
+
+$(EXCODICE_SO): $(EXCODICE_OBJ) $(EXWIN_SO) lib/excodice/excodice.ver $(LD_EXOS_SO)
+	@echo "=== Compilazione libreria condivisa /exwin/lib/excodice.so ==="
+	@mkdir -p $(BUILD_EXWIN_LIB)
+	$(LD) -m $(CROSS_LD_EMU) $(LD_SO) -soname excodice.so --version-script lib/excodice/excodice.ver \
+	    $(EXCODICE_OBJ) $(EXWIN_SO) $(LIBC_SO_DIN) -o $@
+	@echo "[OK] excodice.so compilata: $@"
+
+.PHONY: excodice_so
+excodice_so: dirs $(EXCODICE_SO)
+
 # --- /bin/zip: gli archivi dalla riga di comando -----------------------------
 #
 # ! IL FORMATO NON STA QUI, sta in exzip.so: questo programma conosce argomenti,
@@ -3276,11 +3302,11 @@ EXRTF_SRC := lib/exrtf/rtf.c lib/exrtf/vista.c lib/exrtf/doc95.c
 EXRTF_HDR := lib/exrtf/exrtf.h lib/exrtf/exrtf_vista.h
 
 $(EDIT_BIN): $(EXINFO_SRC) $(EXINFO_HDR) $(EDIT_SRC) $(EDIT_LD) $(EXWIN_SO) $(EXLIB_HDR) $(EXWIN_HDR) \
-             $(EXDLG_SO) $(EXDLG_HDR) $(EXRTF_SRC) $(EXRTF_HDR) \
+             $(EXDLG_SO) $(EXDLG_HDR) $(EXRTF_SRC) $(EXRTF_HDR) $(EXCODICE_SO) $(EXCODICE_HDR) \
              $(WIN_PROTO) $(FONT_SRC) $(LIBC_HDR) $(LIBC_DIN) $(LIBC_START) $(SEGNO_FLAG)
 	@echo "=== Compilazione /exwin/bin/exeditor ==="
 	@mkdir -p $(BUILD_EXWIN_BIN) $(BUILD_OBJ)
-	$(CC) $(CFLAGS_USER) -I lib/include -I lib/exwin -I lib/exdlg -I lib/exinfo -I lib/exrtf -I drivers/wserver -I drivers/kbd -c $(EDIT_SRC) -o $(BUILD_OBJ)/edit_main.o
+	$(CC) $(CFLAGS_USER) -I lib/include -I lib/exwin -I lib/exdlg -I lib/exinfo -I lib/exrtf -I lib/excodice -I drivers/wserver -I drivers/kbd -c $(EDIT_SRC) -o $(BUILD_OBJ)/edit_main.o
 	$(CC) $(CFLAGS_USER) -I lib/exrtf -c lib/exrtf/rtf.c -o $(BUILD_OBJ)/edit_rtf.o
 	$(CC) $(CFLAGS_USER) -I lib/exrtf -I lib/exwin -I drivers/kbd -c lib/exrtf/vista.c -o $(BUILD_OBJ)/edit_vista.o
 	$(CC) $(CFLAGS_USER) -I lib/exrtf -c lib/exrtf/doc95.c -o $(BUILD_OBJ)/edit_doc95.o
@@ -3290,7 +3316,7 @@ $(EDIT_BIN): $(EXINFO_SRC) $(EXINFO_HDR) $(EDIT_SRC) $(EDIT_LD) $(EXWIN_SO) $(EX
 	    $(BUILD_OBJ)/edit_start.o $(BUILD_OBJ)/edit_main.o \
 	    $(BUILD_OBJ)/edit_rtf.o $(BUILD_OBJ)/edit_vista.o $(BUILD_OBJ)/edit_doc95.o \
 	    $(EXWIN_SO) \
-	    $(EXDLG_SO) $(BUILD_OBJ)/edit_info.o \
+	    $(EXDLG_SO) $(EXCODICE_SO) $(BUILD_OBJ)/edit_info.o \
 	    $(LIBC_DIN) -o $@
 	@echo "[OK] exeditor compilato: $@"
 
@@ -3309,18 +3335,18 @@ EXIDE_LD  := exwin/bin/exide/exide.ld
 
 $(EXIDE_BIN): $(EXINFO_SRC) $(EXINFO_HDR) $(EXIDE_SRC) $(EXIDE_LD) \
               $(EXWIN_SO) $(EXLIB_HDR) $(EXWIN_HDR) \
-              $(EXDLG_SO) $(EXDLG_HDR) \
+              $(EXDLG_SO) $(EXDLG_HDR) $(EXCODICE_SO) $(EXCODICE_HDR) \
               $(WIN_PROTO) $(FONT_SRC) $(LIBC_HDR) $(LIBC_DIN) \
               $(LIBC_START) $(SEGNO_FLAG)
 	@echo "=== Compilazione /exwin/bin/exide ==="
 	@mkdir -p $(BUILD_EXWIN_BIN) $(BUILD_OBJ)
-	$(CC) $(CFLAGS_USER) -I lib/include -I lib/exwin -I lib/exdlg -I lib/exinfo -I drivers/wserver -I drivers/kbd -c $(EXIDE_SRC) -o $(BUILD_OBJ)/exide_main.o
+	$(CC) $(CFLAGS_USER) -I lib/include -I lib/exwin -I lib/exdlg -I lib/exinfo -I lib/excodice -I drivers/wserver -I drivers/kbd -c $(EXIDE_SRC) -o $(BUILD_OBJ)/exide_main.o
 	$(CC) $(CFLAGS_USER) -I lib/include -I lib/exinfo -c $(EXINFO_SRC) -o $(BUILD_OBJ)/exide_info.o
 	$(CC) -m32 -c $(LIBC_START)            -o $(BUILD_OBJ)/exide_start.o
 	$(LD) -m $(CROSS_LD_EMU) -nostdlib --gc-sections $(LD_DIN) \
 	    $(BUILD_OBJ)/exide_start.o $(BUILD_OBJ)/exide_main.o \
 	    $(EXWIN_SO) \
-	    $(EXDLG_SO) $(BUILD_OBJ)/exide_info.o \
+	    $(EXDLG_SO) $(EXCODICE_SO) $(BUILD_OBJ)/exide_info.o \
 	    $(LIBC_DIN) -o $@
 	@echo "[OK] exide compilato: $@"
 
@@ -7297,6 +7323,7 @@ FB_CD_DOC := $(wildcard $(TOOLS_DIR)/freebasic-exos/MODIFICHE-FBC.md) \
 # the .253). Every quoted #include of these headers must be in the list.
 ESOS_STUB := lib/exwin/exwin.h      lib/exwin/appmenu.h      lib/include/exlib.h \
              lib/exdlg/exdlg.h \
+             lib/excodice/excodice.h \
              lib/exhttp/exhttp.h      lib/exhttp/http.h \
              lib/exhtml/html.h \
              lib/excss/excss_stub.c   lib/excss/css.h \
