@@ -125,7 +125,22 @@ endif
 # on as before. Once per command: the sub-makes inherit AMBIENTE_VISTO.
 # `make ambiente-stato` lists every part, present or not.
 AMBIENTE_BERSAGLI := all iso iso-exos iso64 utente64 kernel64 tools64 netinst netinst64 usb usb64
+# ! QUICKJS SI SCARICA DA SOLO, MA CHIEDENDO (19 December 2026, the user: «who
+# downloads the repository from scratch must be able to rebuild everything»).
+# Its sources are not in the repository (.gitignore): when the tree is missing
+# or not adapted, tools/quickjs-exos/prendi.sh asks for confirmation, clones
+# the official quickjs-ng at a fixed tag and runs applica.py. Before the check
+# of ambiente.sh, so that a "yes" lets that check pass. Same targets as the
+# QuickJS entries of tools/ambiente.sh. `make quickjs-prendi` does it alone.
+QUICKJS_DIR       ?= quickjs
+QUICKJS_BERSAGLI  := all iso iso-exos iso64 utente64 netinst netinst64
 ifndef AMBIENTE_VISTO
+ifneq ($(filter $(QUICKJS_BERSAGLI),$(or $(MAKECMDGOALS),all)),)
+ifneq ($(shell grep -qs __EXOS__ $(QUICKJS_DIR)/cutils.h && [ -f $(QUICKJS_DIR)/quickjs.c ] && echo pronto),pronto)
+$(if $(filter 0,$(shell bash tools/quickjs-exos/prendi.sh $(QUICKJS_DIR) >&2; echo $$?)),,\
+  $(error QuickJS non e' pronto in '$(QUICKJS_DIR)': vedi i messaggi qui sopra (o tools/quickjs-exos/leggimi.md)))
+endif
+endif
 $(foreach b,$(filter $(AMBIENTE_BERSAGLI),$(or $(MAKECMDGOALS),all)),\
   $(if $(filter 0,$(shell bash tools/ambiente.sh -per $(b) >&2; echo $$?)),,\
     $(error 'make $(b)': mancano parti indispensabili, i rimedi sono qui sopra (tutto l'elenco: make ambiente-stato))))
@@ -2255,12 +2270,7 @@ EXQJS_LIBGCC  ?= $(firstword $(wildcard $(call dentro,exos-cross)/lib/gcc/i386-e
 $(EXQJS_SO): $(EXQJS_SRC) $(EXJS_HDR) \
              $(EXLIB_HDR) $(LIBC_HDR) lib/exjs/exjs.ver $(LD_EXOS_SO) $(SEGNO_FLAG)
 	@echo "=== Compilazione libreria condivisa /exwin/lib/quickjs.so ==="
-	@if [ ! -f $(QUICKJS_DIR)/quickjs.c ]; then \
-	    echo "   manca l'albero di QuickJS in '$(QUICKJS_DIR)':"; \
-	    echo "   vedi tools/quickjs-exos/leggimi.md"; exit 1; fi
-	@if ! grep -q "__EXOS__" $(QUICKJS_DIR)/cutils.h; then \
-	    echo "   l'albero non e' adattato. Lancia prima:"; \
-	    echo "     python3 tools/quickjs-exos/applica.py $(QUICKJS_DIR)"; exit 1; fi
+	@bash tools/quickjs-exos/prendi.sh $(QUICKJS_DIR)
 	@if [ ! -f "$(EXQJS_LIBM)" ]; then \
 	    echo "   manca openlibm per il bersaglio ($(EXQJS_LIBM)):"; \
 	    echo "   rimedio: tools/ricostruisci-bersaglio.sh libm"; exit 1; fi
@@ -2282,6 +2292,11 @@ $(EXQJS_SO): $(EXQJS_SRC) $(EXJS_HDR) \
 
 .PHONY: quickjs_so
 quickjs_so: dirs $(EXQJS_SO)
+
+# scarica (chiedendo) e adatta l'albero di QuickJS, e nient'altro
+.PHONY: quickjs-prendi
+quickjs-prendi:
+	@bash tools/quickjs-exos/prendi.sh $(QUICKJS_DIR) && echo "[OK] QuickJS pronto in '$(QUICKJS_DIR)'"
 
 # =============================================================================
 # /exwin/lib/exdom.so — il ponte fra l'albero e il motore
@@ -8538,8 +8553,7 @@ verifica-exdom: lib/exdom/exdom.c lib/exdom/exdom.h
 QUICKJS_DIR ?= quickjs
 
 prova-exqjs:
-	@if [ ! -f $(QUICKJS_DIR)/quickjs.c ]; then 	    echo "prova-exqjs: manca l'albero di QuickJS in '$(QUICKJS_DIR)'."; 	    echo "             Vedi tools/quickjs-exos/leggimi.md."; 	    exit 1; 	fi
-	@if ! grep -q "__EXOS__" $(QUICKJS_DIR)/cutils.h; then 	    echo "prova-exqjs: l'albero non e' adattato. Lancia prima:"; 	    echo "    python3 tools/quickjs-exos/applica.py $(QUICKJS_DIR)"; 	    exit 1; 	fi
+	@bash tools/quickjs-exos/prendi.sh $(QUICKJS_DIR)
 	@mkdir -p $(PROVE_HOST_DIR)
 	@cc -w -O1 -o $(PROVE_HOST_DIR)/domqjs \
 	    tools/prove/domprova.c lib/exdom/exdom.c lib/exhtml/html.c \

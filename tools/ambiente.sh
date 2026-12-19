@@ -126,10 +126,10 @@ voce "$S" fac "toolchain" "sorgenti di openlibm ($N32/openlibm-*)" \
     "cd $N32 && tar -xf openlibm-*.tar.gz"
 voce "$S" obbl "all iso iso-exos iso64 utente64 netinst netinst64" "albero di QuickJS (quickjs/)" \
     "[ -f quickjs/quickjs.c ]" \
-    "ripristinare quickjs/ dall'archivio di backup.sh; vedi tools/quickjs-exos/leggimi.md"
+    "make quickjs-prendi   (scarica quickjs-ng dal repository ufficiale, chiedendo conferma)"
 voce "$S" obbl "all iso iso-exos iso64 utente64 netinst netinst64" "QuickJS adattato a EX-OS" \
     "grep -q __EXOS__ quickjs/cutils.h 2>/dev/null" \
-    "python3 tools/quickjs-exos/applica.py quickjs"
+    "make quickjs-prendi   (oppure: python3 tools/quickjs-exos/applica.py quickjs)"
 # the git clones at the root (tools/cloni.txt): from a bare clone of EX-OS
 # they are fetched again, after MEGA their links, modes and .git come back
 voce "$S" fac "iso iso64 tools64" "cloni git dei sorgenti di terzi (mesa, php-src, httpd... in tools/cloni.txt)" \
