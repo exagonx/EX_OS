@@ -264,10 +264,12 @@ lib_config_sub() {
     find "$SRC" -name config.sub | while read -r f; do
         # three layouts: one system per line (config.sub of 2023 and later),
         # several on one line ending with "| mint* \" (older ones), or with a
-        # dash and the list ending "| -tirtos*)" (2015: libmypaint 1.6)
+        # dash and the list ending "| -tirtos*)" (2015: libmypaint 1.6), or
+        # older still, with no tirtos: "| -aos* | -aros* \" (2012: libmng)
         grep -q '| exos\* \|| -exos\*' "$f" || sed -i -e 's/^\t| mint\* \\$/\t| mint* \\\n\t| exos* \\/' \
             -e 's/^\(\t *| .*\)| mint\* \\$/\1| mint* | exos* \\/' \
             -e 's/| -tirtos\*)$/| -tirtos* | -exos*)/' "$f"
+        grep -q '| exos\* \|| -exos\*' "$f" || sed -i -e 's/^\(\t *| -aos\* | -aros\*\) \\$/\1 | -exos* \\/' "$f"
         [ "$("$f" $T)" = "${T%-exos}-pc-exos" ] || { echo "$f non riconosce exos"; exit 1; }
     done
 }

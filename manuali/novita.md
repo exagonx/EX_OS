@@ -6,6 +6,7 @@
 
 **Contents**
 
+- [GIMP opens HEIC, AVIF, JPEG XL, OpenEXR, FITS, WMF and QOI pictures, and writes MNG (voce 186) — tested in QEMU](#gimp-opens-heic-avif-jpeg-xl-openexr-fits-wmf-and-qoi-pictures-and-writes-mng-voce-186--tested-in-qemu)
 - [GIMP opens WebP pictures, and its formats are tested one by one (libwebp 1.6.0, voce 186) — tested in QEMU](#gimp-opens-webp-pictures-and-its-formats-are-tested-one-by-one-libwebp-160-voce-186--tested-in-qemu)
 - [ExEditor and ExIDE write code: the list of names, line numbers, the colours of seven languages, suggestions while you type (exeditor 0.011, exide 0.033, excodice.so 0.003, exwin.so 0.049, voce 185) — tested in QEMU](#exeditor-and-exide-write-code-the-list-of-names-line-numbers-the-colours-of-seven-languages-suggestions-while-you-type-exeditor-0011-exide-0033-excodiceso-0003-exwinso-0049-voce-185--tested-in-qemu)
 - [The screen's resolution changes without a reboot (kernel 0.393, wserver 0.034, exwin.so 0.047, pm 0.040, bga.drv 0.003, svga.drv 0.008, hwconfig 0.013, vmsvga.drv 0.003, nv50.drv 0.017, host 0.002, voce 184) — tested in QEMU](#the-screens-resolution-changes-without-a-reboot-kernel-0393-wserver-0034-exwinso-0047-pm-0040-bgadrv-0003-svgadrv-0008-hwconfig-0013-vmsvgadrv-0003-nv50drv-0017-host-0002-voce-184--tested-in-qemu)
@@ -319,6 +320,20 @@
 - [Compilation chain](#compilation-chain)
 
 ---
+
+## GIMP opens HEIC, AVIF, JPEG XL, OpenEXR, FITS, WMF and QOI pictures, and writes MNG (voce 186) — tested in QEMU
+
+21 December 2026: the rest of voce 186, after WebP. Each library is its own package, at 32 and 64 bit, and GIMP wants the ones it uses: `netupdate -check -yes` brings them with GIMP.
+
+- **HEIC and AVIF open** (iPhone photos, AV1 pictures): libheif 1.23.7 with libde265 1.1.3 (HEVC) and dav1d (AV1). They open; saving them needs encoders (x265, aom) not ported yet.
+- **JPEG XL opens and saves**: libjxl 0.13.0 on Highway 1.4.0, Brotli and Little CMS 2.
+- **OpenEXR opens and saves** (high dynamic range): OpenEXR 3.5.5 with Imath 3.2.3 and libdeflate 1.27.
+- **FITS opens and saves** (the astronomers' format): CFITSIO 4.8.0. For it the libc got `<sys/fcntl.h>`, the old name of `<fcntl.h>` that glibc keeps.
+- **WMF opens** (Windows Metafile drawings): libwmf 0.2.17, with its 35 standard fonts in `/exos/share/libwmf/fonts`.
+- **MNG saves** (PNG's animated cousin; GIMP writes it and never read it): libmng 2.0.3.
+- **QOI opens and saves**: qoi.h, a single header built into GIMP's plug-in.
+- Still missing: PostScript/EPS and PDF import (they go through Ghostscript, under the AGPL: not ported), XPM (libXpm wants X11's libraries), saving HEIC/AVIF.
+- Tested: tools/gimp-exos/prova-netinst.sh in QEMU at 64 bit, 31 of 31 (`netupdate -install:gimp` from the test repository with 68 packages; .jpg .tif .gif .bmp .webp .ico .tga .pcx .ppm .jp2 .png .jxl .exr .fits .qoi .wmf open 40x30 in the right colour, .heic and .avif 64x64, a PNG saves as .mng; GIMP's window, Ctrl+Q with code 0, no fault). The EXR, FITS, WMF and QOI samples are written by the test (tools/prove/), checked first with the libraries' own tools. GIMP is 64-bit only for now; the libraries are at 32 bit too.
 
 ## GIMP opens WebP pictures, and its formats are tested one by one (libwebp 1.6.0, voce 186) — tested in QEMU
 

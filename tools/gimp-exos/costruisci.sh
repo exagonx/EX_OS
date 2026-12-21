@@ -28,9 +28,11 @@
 #
 # Left out: Python, JavaScript and Lua plug-ins (no PyGObject, GJS or Lua
 # for EX-OS), X11 (no X server), ALSA (MIDI controllers), gudev, the help
-# browser over WebKit, the formats whose libraries EX-OS lacks today (HEIF,
-# JPEG XL, OpenEXR, WebP, WMF, MNG, FITS, xpm; JPEG 2000 is in, OpenJPEG is
-# there), the API docs, the tests, libunwind/libbacktrace.
+# browser over WebKit, PostScript and PDF import through Ghostscript (AGPL,
+# not ported), XPM (libXpm wants X11's libraries), the API docs, the tests,
+# libunwind/libbacktrace. The other formats are in (voce 186): WebP, HEIF
+# (HEIC, AVIF: open only, libheif has no encoders here), JPEG XL, OpenEXR,
+# FITS, MNG (write only, as upstream), WMF, QOI, JPEG 2000.
 # =============================================================================
 NOME=gimp
 VER=3.2.8
@@ -164,6 +166,22 @@ FINE
     lib_pc "$P" libwebp 1.6.0 "-I$I" "-L$L -lwebp"
     lib_pc "$P" libwebpdemux 1.6.0 "-I$I" "-L$L -lwebpdemux -lwebp"
     lib_pc "$P" libwebpmux 1.6.0 "-I$I" "-L$L -lwebpmux -lwebp"
+    # HEIF, HEIC, AVIF (tools/libheif-exos)
+    lib_pc "$P" libheif 1.23.7 "-I$I" "-L$L -lheif"
+    # JPEG XL (tools/libjxl-exos, on tools/highway-exos)
+    lib_pc "$P" libjxl 0.13.0 "-I$I" "-L$L -ljxl"
+    lib_pc "$P" libjxl_threads 0.13.0 "-I$I" "-L$L -ljxl_threads"
+    # MNG (tools/libmng-exos)
+    lib_pc "$P" libmng 2.0.3 "-I$I" "-L$L -lmng"
+    # QOI: no option, file-qoi is built when qoi.h is in the sysroot
+    # (tools/qoi-exos)
+    [ -f "$I/qoi.h" ] || { echo "manca qoi.h: prima tools/qoi-exos/costruisci.sh"; exit 1; }
+    # WMF (tools/libwmf-exos)
+    lib_pc "$P" libwmf 0.2.17 "-I$I -I$I/freetype2" "-L$L -lwmf -lwmflite"
+    # FITS (tools/cfitsio-exos)
+    lib_pc "$P" cfitsio 4.8.0 "-I$I" "-L$L -lcfitsio"
+    # OpenEXR (tools/openexr-exos, on tools/imath-exos)
+    lib_pc "$P" OpenEXR 3.5.5 "-I$I/OpenEXR -I$I/Imath" "-L$L -lOpenEXR-3_5 -lOpenEXRCore-3_5 -lIlmThread-3_5 -lIex-3_5 -lImath-3_2"
     lib_pc "$P" zlib 1.3.2 "-I$I" "-L$L -lz"
     lib_pc "$P" bzip2 1.0.8 "-I$I" "-L$L -lbz2"
     lib_pc "$P" liblzma 5.8.4 "-I$I" "-L$L -llzma"
@@ -213,9 +231,9 @@ FINE
         --buildtype=release -Db_ndebug=true --wrap-mode=nodownload \
         -Dcan-crosscompile-gir=true -Dbuild-id=org.exos.gimp \
         -Dcheck-update=no -Drelocatable-bundle=no -Dlibunwind=false -Dlibbacktrace=false \
-        -Daa=disabled -Dalsa=disabled -Dappdata-test=disabled -Dfits=disabled \
-        -Dghostscript=disabled -Dgudev=disabled -Dheif=disabled -Djpeg-xl=disabled \
-        -Dmng=disabled -Dopenexr=disabled -Dopenmp=disabled -Dwebp=enabled -Dwmf=disabled \
+        -Daa=disabled -Dalsa=disabled -Dappdata-test=disabled -Dfits=enabled \
+        -Dghostscript=disabled -Dgudev=disabled -Dheif=enabled -Djpeg-xl=enabled \
+        -Dmng=enabled -Dopenexr=enabled -Dopenmp=disabled -Dwebp=enabled -Dwmf=enabled \
         -Dxcursor=disabled -Dxpm=disabled -Dheadless-tests=disabled -Dgi-docgen=disabled \
         -Dlinux-input=disabled -Dvala=disabled -Djavascript=disabled -Dlua=false \
         -Dbash-completion=disabled -Dprint=true \

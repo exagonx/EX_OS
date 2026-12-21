@@ -120,6 +120,7 @@ Inside EX-OS the same manuals are in `/doc/manuali` (from the CD:
 
 ## Latest changes
 
+- [GIMP opens HEIC, AVIF, JPEG XL, OpenEXR, FITS, WMF and QOI, and writes MNG](manuali/novita.md#gimp-opens-heic-avif-jpeg-xl-openexr-fits-wmf-and-qoi-pictures-and-writes-mng-voce-186--tested-in-qemu) — *tested in QEMU*
 - [GIMP opens WebP; JPEG, TIFF, GIF, BMP and six more formats tested one by one](manuali/novita.md#gimp-opens-webp-pictures-and-its-formats-are-tested-one-by-one-libwebp-160-voce-186--tested-in-qemu) — *tested in QEMU*
 - [ExEditor and ExIDE write code: the list of names, line numbers, the colours of C, C++, FreeBASIC, Java, Rust, PHP and HTML, suggestions while you type](manuali/novita.md#exeditor-and-exide-write-code-the-list-of-names-line-numbers-the-colours-of-seven-languages-suggestions-while-you-type-exeditor-0011-exide-0033-excodiceso-0003-exwinso-0049-voce-185--tested-in-qemu) — *tested in QEMU*
 - [The screen's resolution changes without a reboot: Impostazioni > Video asks the card's driver or the card's BIOS, the windows and GTK and Qt programs follow; GTK 4 no longer keeps the processor busy; mlock keeps pages in RAM](manuali/novita.md#the-screens-resolution-changes-without-a-reboot-kernel-0393-wserver-0034-exwinso-0047-pm-0040-bgadrv-0003-svgadrv-0008-hwconfig-0013-vmsvgadrv-0003-nv50drv-0017-host-0002-voce-184--tested-in-qemu)
@@ -127,7 +128,6 @@ Inside EX-OS the same manuals are in `/doc/manuali` (from the CD:
 - [GIMP 3.2.8 from the network; every GTK program finds its fonts; fopen("rb+") writes](manuali/novita.md#gimp-328-installs-from-the-network-every-gtk-program-finds-its-fonts-fopen-with-rb-writes-fontconfig-2184-voci-178-181--tested-in-qemu-and-on-the-253) — *tested in QEMU and on the .253*
 - [ExIDE's projects at 64 bit, line numbers in its editor, drop-down lists that scroll, chown user:group](manuali/novita.md#exides-projects-build-at-64-bit-line-numbers-in-its-editor-drop-down-lists-that-scroll-chown-usergroup-exide-0032-exwinso-0046-exirc-0002-chmod-0002-voci-174-176--tested-in-qemu) — *tested in QEMU*
 - [FreeBASIC reads the keys at the console; the Terminale speaks xterm, colours and mouse](manuali/novita.md#freebasic-programs-read-the-keyboard-and-draw-at-the-console-and-in-the-terminale-which-now-speaks-xterm-kernel-0389-kbddrv-0015-exwinso-0046-voce-173--tested-in-qemu) — *tested in QEMU*
-- [A crash says it was a signal ($? 139), syscall() with Linux's numbers, who is logged in, the 32-bit boot disk on a set of floppies](manuali/novita.md#how-a-child-ended-syscall-with-linuxs-numbers-who-is-logged-in-the-32-bit-boot-disk-on-a-set-of-floppies-kernel-0388-d44-d45-d46-d47--tested-in-qemu) — *tested in QEMU*
 
 All the others, newest first: [What's new](manuali/novita.md).
 

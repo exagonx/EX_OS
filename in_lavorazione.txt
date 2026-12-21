@@ -11223,6 +11223,32 @@ tools/netinst/velocita tolto da netinst.
       buona), [libwebp] nel catalogo, GIMP -Dwebp=enabled. Da fare: la
       prova dira' se jpg non si apre davvero (allora il guasto e' a
       tempo di esecuzione, non un plug-in mancante); poi heif, jxl, xpm...
+      ESITO (21/12): GIMP dal pacchetto apre jpg tif gif bmp webp ico tga
+      pcx ppm jp2 png (prova-netinst.sh 23/23): il jpg del .253 non e' il
+      pacchetto - chiesto all'utente come lo apriva. Poi: tools/libde265-exos
+      (1.1.3), tools/libheif-exos (1.23.7, decodificatori dentro: libde265,
+      dav1d, jpeg, openjpeg; niente codificatori, quindi HEIC/AVIF si aprono
+      e non si salvano), tools/highway-exos (1.4.0), tools/libjxl-exos
+      (0.13.0) e tools/libjxl-exos/cjxl-host.sh (cjxl per l'host, solo per
+      fare il campione della prova); GIMP -Dheif=enabled -Djpeg-xl=enabled;
+      prova-netinst.sh con clap_cropped.heic/.avif (64x64) e un .jxl.
+      Poi (21/12 sera): tools/libdeflate-exos (1.27), tools/imath-exos
+      (3.2.3), tools/openexr-exos (3.5.5), tools/cfitsio-exos (4.8.0; alla
+      libc serviva <sys/fcntl.h>, aggiunto: lib/include/sys/fcntl.h),
+      tools/libmng-exos (2.0.3; lib_config_sub conosce anche i config.sub
+      del 2012), tools/libwmf-exos (0.2.17, con i 35 caratteri Type 1 in
+      share/libwmf); GIMP -Dopenexr -Dfits -Dmng -Dwmf enabled. Campioni
+      scritti dalla prova: tools/prove/exr_campione.py (controllato con
+      exrcheck), fits_campione.py (fitsverify), wmf_campione.py (wmf2gd);
+      MNG si prova salvando (GIMP non lo legge).
+      Prima prova 30/31: WMF senza caratteri (su-cd.sh non portava
+      share/libwmf): aggiunto. Il repository a 32 bit vuole make iso prima di
+      make netinst, se no i pacchetti delle librerie nuove escono vuoti.
+      ESITO (21/12 sera): prova-netinst.sh 31/31 a 64 bit; server locale
+      sincronizzato. Restano: PostScript/PDF (ghostscript, AGPL: chiedere),
+      XPM (X11), salvare HEIC/AVIF.
+      Restano: PostScript/PDF in lettura (ghostscript, AGPL: da chiedere),
+      XPM (libXpm vuole le librerie di X11), salvare HEIC/AVIF (x265, aom).
   185. EXEDITOR ED EXIDE COME EDITOR DI CODICE: ELENCO DEI NOMI, NUMERI DI
       RIGA, COLORI PER LINGUAGGIO, SUGGERIMENTI MENTRE SI SCRIVE (l'utente,
       17/12/2026: "La colonna a sinistra dove mostra l'elenco di funzioni,

@@ -66,14 +66,42 @@ for e in sys.argv[2:]:
     else:
         im.save("%s/campione.%s" % (sys.argv[1], e))
 PY2
+# JPEG XL: written by the host's cjxl from the PNG, when
+# tools/libjxl-exos/cjxl-host.sh has made it
+CJXL="${EXOS_FUORI:-$HOME/ex_os}/cross_build/libjxl-host/bin/cjxl"
+if [ -x "$CJXL" ] && "$CJXL" "$P/campione.png" "$P/campione.jxl" -d 0 > /dev/null 2>&1; then
+    FORMATI="$FORMATI jxl"
+else
+    echo "  (niente .jxl: prima tools/libjxl-exos/cjxl-host.sh)"
+fi
+# OpenEXR: written here (tools/prove/exr_campione.py, checked with
+# OpenEXR's own exrcheck), in linear light as EXR keeps it
+python3 tools/prove/exr_campione.py "$P/campione.exr" && FORMATI="$FORMATI exr"
+# FITS: tools/prove/fits_campione.py (checked with CFITSIO's fitsverify)
+python3 tools/prove/fits_campione.py "$P/campione.fits" && FORMATI="$FORMATI fits"
+# QOI: tools/prove/qoi_campione.py (read back by qoi.h itself)
+python3 tools/prove/qoi_campione.py "$P/campione.qoi" && FORMATI="$FORMATI qoi"
+# WMF: tools/prove/wmf_campione.py (drawn green by libwmf's wmf2gd); its
+# size follows the resolution GIMP loads it at, so only the colour counts
+python3 tools/prove/wmf_campione.py "$P/campione.wmf" && COLORE="wmf"
+# HEIC (HEVC) and AVIF (AV1): nothing on the host writes them, so libheif's
+# own test pictures, 64x64 once their clean aperture is applied (libheif's
+# tests/*.cc: clap_cropped.avif and .heic)
+VARI="heic avif"
+A=$(ls "${EXOS_FUORI:-$HOME/ex_os}"/cross_build/terze-parti/libheif/libheif-*.tar.gz 2>/dev/null | tail -1)
+for e in $VARI; do
+    tar xzf "$A" -O --wildcards "*/tests/data/clap_cropped.$e" > "$P/campione.$e" 2>/dev/null || rm -f "$P/campione.$e"
+done
 dd if="$IMG" of="$P/p1.img" bs=512 skip=2048 status=none
-{ echo "mkdir /boot/formati"; echo "cd /boot/formati"; for e in $FORMATI; do echo "write $P/campione.$e campione.$e"; done; } \
+{ echo "mkdir /boot/formati"; echo "cd /boot/formati"; for e in $FORMATI $VARI $COLORE; do echo "write $P/campione.$e campione.$e"; done; } \
     | /sbin/debugfs -w -f - "$P/p1.img" > /dev/null 2>&1
 dd if="$P/p1.img" of="$IMG" bs=512 seek=2048 conv=notrunc status=none
 rm -rf "$P"
-for e in $FORMATI; do
+for e in $FORMATI $VARI $COLORE; do
     printf '(catch (gimp-message "FORMATO-NO %s") (let* ((img (car (gimp-file-load RUN-NONINTERACTIVE "/boot/formati/campione.%s")))) (file-png-export #:image img #:file "/boot/da-%s.png") (gimp-message "FORMATO-SI %s")))\n' "$e" "$e" "$e" "$e"
 done > "$D/formati.scm"
+# MNG: GIMP writes it and does not read it - the PNG exported as MNG
+echo '(catch (gimp-message "FORMATO-NO mng") (let* ((img (car (gimp-file-load RUN-NONINTERACTIVE "/boot/formati/campione.png")))) (gimp-file-save RUN-NONINTERACTIVE img "/boot/a.mng") (gimp-message "FORMATO-SI mng")))' >> "$D/formati.scm"
 echo "(gimp-quit 0)" >> "$D/formati.scm"
 
 echo "=== 2. netupdate -install:gimp, poi GIMP ==="
@@ -148,6 +176,34 @@ except Exception:
         BUONO*) si "GIMP apre .$e (${r#BUONO })" ;;
         *) no "GIMP non apre .$e: $r; $(grep -a -m1 "FORMATO-NO $e\|campione.$e" "$S" | cut -c1-150)" ;;
     esac
+done
+for e in $COLORE; do      # WMF: green, whatever the size
+    /sbin/debugfs -R "dump /boot/da-$e.png $P/da-$e.png" "$P/p1.img" > /dev/null 2>&1
+    r=$(python3 -c "
+from PIL import Image
+try:
+    i = Image.open('$P/da-$e.png').convert('RGB'); p = i.getpixel((i.size[0] // 2, i.size[1] // 2))
+    print(('BUONO ' if abs(p[0]-30) < 12 and abs(p[1]-160) < 12 and abs(p[2]-60) < 12 else '') + str(i.size) + ' ' + str(p))
+except Exception:
+    print('nessun PNG')" 2>&1)
+    case "$r" in
+        BUONO*) si "GIMP apre .$e (${r#BUONO })" ;;
+        *) no "GIMP non apre .$e: $r; $(grep -a -m1 "FORMATO-NO $e\|campione.$e" "$S" | cut -c1-150)" ;;
+    esac
+done
+/sbin/debugfs -R "dump /boot/a.mng $P/a.mng" "$P/p1.img" > /dev/null 2>&1
+[ "$(head -c 8 "$P/a.mng" 2>/dev/null | od -An -tx1 | tr -d ' ')" = "8a4d4e470d0a1a0a" ] && si "GIMP scrive .mng" \
+    || no "GIMP non scrive .mng; $(grep -a -m1 "FORMATO-NO mng" "$S" | cut -c1-150)"
+for e in $VARI; do        # HEIC, AVIF: a 64x64 PNG
+    /sbin/debugfs -R "dump /boot/da-$e.png $P/da-$e.png" "$P/p1.img" > /dev/null 2>&1
+    r=$(python3 -c "
+from PIL import Image
+try:
+    print(Image.open('$P/da-$e.png').size)
+except Exception:
+    print('nessun PNG')" 2>&1)
+    [ "$r" = "(64, 64)" ] && si "GIMP apre .$e (64x64)" \
+        || no "GIMP non apre .$e: $r; $(grep -a -m1 "FORMATO-NO $e\|campione.$e" "$S" | cut -c1-150)"
 done
 rm -rf "$P"
 if [ -f "$D/foto/finestra.png" ] && [ -f "$D/foto/fondo.png" ]; then

@@ -63,7 +63,7 @@ fatte=""
 for NOME in zlib bzip2 xz lz4 zstd pcre2 fmt libpng freetype graphite harfbuzz openssl mariadb-connector-c mariadb-connector-cpp mariadb \
         expat apr apr-util httpd php valkey nano ogg vorbis opus flac libvpx dav1d ffmpeg vlc mesa \
         icu nspr nss sqlite fontconfig libintl libffi gdbm mpdecimal readline libuuid python \
-        shared-mime-info glib pixman fribidi libjpeg-turbo libxml2 libepoxy libtiff libwebp graphene cairo pango gdk-pixbuf atk hicolor-icon-theme adwaita-icon-theme gtk3 \
+        shared-mime-info glib pixman fribidi libjpeg-turbo libxml2 libepoxy libtiff libwebp libde265 libheif highway libjxl libdeflate imath openexr cfitsio libmng libwmf qoi graphene cairo pango gdk-pixbuf atk hicolor-icon-theme adwaita-icon-theme gtk3 \
         brotli nghttp2 lcms2 json-c json-glib babl gegl exiv2 gexiv2 libmypaint mypaint-brushes libarchive curl glib-networking libfyaml libxmlb appstream gobject-introspection openjpeg poppler librsvg gtk4 glade gimp; do
     # librsvg is Rust: 64 bit only until Rust builds for 32 (voce 159), and
     # GIMP wants it (domande D37)
@@ -126,8 +126,9 @@ for NOME in zlib bzip2 xz lz4 zstd pcre2 fmt libpng freetype graphite harfbuzz o
     # GLib's and GTK's data: the GSettings schemas, the themes, the icons
     # GTK draws with, the translations (exos/share, XDG_DATA_DIRS); the
     # .gir, Glade's catalogs, MyPaint's brushes, poppler-data (Chinese,
-    # Japanese, Korean PDFs), AppStream's data
-    for d in glib-2.0 gtk-3.0 gtk-4.0 icons themes locale mime gir-1.0 glade mypaint-data poppler appstream gimp; do
+    # Japanese, Korean PDFs), AppStream's data, libwmf's fonts (a WMF is
+    # drawn with them: without, "failed to load *any* font" and no picture)
+    for d in glib-2.0 gtk-3.0 gtk-4.0 icons themes locale mime gir-1.0 glade mypaint-data poppler appstream gimp libwmf; do
         if [ -d "$N/share/$d" ]; then
             mkdir -p "$E/share"; cp -rp --remove-destination "$N/share/$d" "$E/share/"
         fi

@@ -1305,6 +1305,172 @@ solo  = include/webp
 solo  = src/libwebp
 
 
+[libde265]
+nome  = libde265
+dice  = libde265 1.1.3: decodifica H.265/HEVC (le foto HEIC)
+prova = lib/libde265.so.0
+mbyte = 2
+solo  = lib/libde265.so
+solo  = lib/libde265.so.0
+solo  = include/libde265
+solo  = src/libde265
+
+
+[libheif]
+nome  = libheif
+dice  = libheif 1.23.7: le immagini HEIF, HEIC e AVIF (solo lettura)
+prova = lib/libheif.so.1
+vuole = libde265
+vuole = dav1d
+vuole = libjpeg
+vuole = openjpeg
+mbyte = 3
+solo  = lib/libheif.so
+solo  = lib/libheif.so.1
+solo  = include/libheif
+solo  = src/libheif
+
+
+[highway]
+nome  = Highway
+dice  = Highway 1.4.0: istruzioni SIMD portabili (per libjxl)
+prova = lib/libhwy.so.1
+mbyte = 1
+solo  = lib/libhwy.so
+solo  = lib/libhwy.so.1
+solo  = include/hwy
+solo  = src/highway
+
+
+[libjxl]
+nome  = libjxl
+dice  = libjxl 0.13.0: le immagini JPEG XL
+prova = lib/libjxl.so.0.13
+vuole = highway
+vuole = brotli
+vuole = lcms2
+mbyte = 6
+solo  = lib/libjxl.so
+solo  = lib/libjxl.so.0.13
+solo  = lib/libjxl_cms.so
+solo  = lib/libjxl_cms.so.0.13
+solo  = lib/libjxl_threads.so
+solo  = lib/libjxl_threads.so.0.13
+solo  = include/jxl
+solo  = src/libjxl
+
+
+[libdeflate]
+nome  = libdeflate
+dice  = libdeflate 1.27: compressione DEFLATE veloce (per OpenEXR)
+prova = lib/libdeflate.so.0
+mbyte = 1
+solo  = lib/libdeflate.so
+solo  = lib/libdeflate.so.0
+file  = libdeflate.h
+solo  = src/libdeflate
+
+
+[imath]
+nome  = Imath
+dice  = Imath 3.2.3: vettori, matrici e numeri half (per OpenEXR)
+prova = lib/libImath-3_2.so.30
+mbyte = 1
+solo  = lib/libImath.so
+solo  = lib/libImath-3_2.so
+solo  = lib/libImath-3_2.so.30
+solo  = include/Imath
+solo  = src/imath
+
+
+[openexr]
+nome  = OpenEXR
+dice  = OpenEXR 3.5.5: le immagini ad alta gamma dinamica (.exr)
+prova = lib/libOpenEXR-3_5.so.34
+vuole = imath
+vuole = libdeflate
+vuole = zstd
+mbyte = 6
+solo  = lib/libIex.so
+solo  = lib/libIex-3_5.so
+solo  = lib/libIex-3_5.so.34
+solo  = lib/libIlmThread.so
+solo  = lib/libIlmThread-3_5.so
+solo  = lib/libIlmThread-3_5.so.34
+solo  = lib/libOpenEXR.so
+solo  = lib/libOpenEXR-3_5.so
+solo  = lib/libOpenEXR-3_5.so.34
+solo  = lib/libOpenEXRCore.so
+solo  = lib/libOpenEXRCore-3_5.so
+solo  = lib/libOpenEXRCore-3_5.so.34
+solo  = lib/libOpenEXRUtil.so
+solo  = lib/libOpenEXRUtil-3_5.so
+solo  = lib/libOpenEXRUtil-3_5.so.34
+solo  = include/OpenEXR
+solo  = src/openexr
+
+
+[cfitsio]
+nome  = CFITSIO
+dice  = CFITSIO 4.8.0: le immagini FITS degli astronomi
+prova = lib/libcfitsio.so.10
+vuole = zlib
+mbyte = 2
+solo  = lib/libcfitsio.so
+solo  = lib/libcfitsio.so.10
+file  = fitsio.h
+file  = fitsio2.h
+file  = longnam.h
+file  = cfitsio_export.h
+solo  = src/cfitsio
+
+
+[libmng]
+nome  = libmng
+dice  = libmng 2.0.3: le animazioni MNG (e le JNG)
+prova = lib/libmng.so.2
+vuole = zlib
+vuole = libjpeg
+vuole = lcms2
+mbyte = 1
+solo  = lib/libmng.so
+solo  = lib/libmng.so.2
+file  = libmng.h
+file  = libmng_conf.h
+file  = libmng_types.h
+solo  = src/libmng
+
+
+[libwmf]
+nome  = libwmf
+dice  = libwmf 0.2.17: i disegni Windows Metafile (.wmf), con i loro caratteri
+prova = lib/libwmf-0.2.so.7
+vuole = freetype
+vuole = expat
+vuole = libpng
+vuole = libjpeg
+vuole = zlib
+mbyte = 3
+solo  = lib/libwmf.so
+solo  = lib/libwmf-0.2.so
+solo  = lib/libwmf-0.2.so.7
+solo  = lib/libwmflite.so
+solo  = lib/libwmflite-0.2.so
+solo  = lib/libwmflite-0.2.so.7
+solo  = include/libwmf
+solo  = share/libwmf
+solo  = src/libwmf
+
+
+[qoi]
+nome  = QOI
+dice  = qoi.h: il formato Quite OK Image, un solo header (per compilare)
+prova = include/qoi.h
+mbyte = 1
+file  = qoi.h
+solo  = src/qoi
+
+
 [graphene]
 nome  = Graphene
 dice  = Graphene 1.10.8: vettori e matrici per GTK 4
@@ -1953,6 +2119,12 @@ vuole = lcms2
 vuole = openjpeg
 vuole = libtiff
 vuole = libwebp
+vuole = libheif
+vuole = libjxl
+vuole = openexr
+vuole = cfitsio
+vuole = libmng
+vuole = libwmf
 vuole = libjpeg
 vuole = libpng
 vuole = icone-hicolor
