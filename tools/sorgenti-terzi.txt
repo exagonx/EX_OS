@@ -27,7 +27,7 @@ qtsvg|https://code.qt.io/qt/qtsvg.git|^v5\.15\.[0-9]+-lts-lgpl$|s/^v//;s/-lts-lg
 dejavu|https://github.com/dejavu-fonts/dejavu-fonts.git|^version_[0-9]+_[0-9]+$|s/^version_//;s/_/./g|https://github.com/dejavu-fonts/dejavu-fonts/releases/download/version_@U@/dejavu-fonts-ttf-@V@.tar.bz2
 nano|git://git.savannah.gnu.org/nano.git|^v[0-9]+\.[0-9]+(\.[0-9]+)?$|s/^v//|https://ftp.gnu.org/gnu/nano/nano-@V@.tar.xz
 ncurses|https://github.com/ThomasDickey/ncurses-snapshots.git|^v[0-9]+_[0-9]+$|s/^v//;s/_/./g|https://invisible-island.net/archives/ncurses/ncurses-@V@.tar.gz
-openssl|https://github.com/openssl/openssl.git|^openssl-[0-9.]+$|s/^openssl-//|https://github.com/openssl/openssl/releases/download/openssl-@V@/openssl-@V@.tar.gz
+openssl|https://github.com/openssl/openssl.git|^openssl-[0-9.]+$|s/^openssl-//|https://github.com/openssl/openssl/releases/download/openssl-@V@/openssl-@V@.tar.gz|openssl
 pcre2|https://github.com/PCRE2Project/pcre2.git|^pcre2-[0-9.]+$|s/^pcre2-//|https://github.com/PCRE2Project/pcre2/releases/download/pcre2-@V@/pcre2-@V@.tar.bz2
 php|https://github.com/php/php-src.git|^php-[0-9]+\.[0-9]+\.[0-9]+$|s/^php-//|https://www.php.net/distributions/php-@V@.tar.xz|php-src
 xz|https://github.com/tukaani-project/xz.git|^v[0-9.]+$|s/^v//|https://github.com/tukaani-project/xz/releases/download/v@V@/xz-@V@.tar.gz

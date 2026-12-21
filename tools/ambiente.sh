@@ -133,13 +133,13 @@ voce "$S" obbl "all iso iso-exos iso64 utente64 netinst netinst64" "QuickJS adat
 # the git clones at the root (tools/cloni.txt): from a bare clone of EX-OS
 # they are fetched again, after MEGA their links, modes and .git come back
 voce "$S" fac "iso iso64 tools64" "cloni git dei sorgenti di terzi (mesa, php-src, httpd... in tools/cloni.txt)" \
-    "tools/ripara-cloni.sh -n > /dev/null 2>&1" \
-    "tools/ripara-cloni.sh"
-voce "$S" fac "iso toolchain" "albero di OpenSSL (openssl/)" \
-    "[ -f openssl/Configure ]" "ripristinare openssl/ dall'archivio di backup.sh"
+    "bash tools/ripara-cloni.sh -n > /dev/null 2>&1" \
+    "bash tools/ripara-cloni.sh   (make iso e make iso64 lo chiedono da soli)"
+voce "$S" fac "iso iso64 toolchain" "clone di OpenSSL (openssl/)" \
+    "[ -f openssl/Configure ]" "bash tools/ripara-cloni.sh openssl   (make iso e make iso64 lo chiedono; poi lo costruiscono se mancano le librerie)"
 voce "$S" fac "iso toolchain" "albero di FreeBASIC 1.10.1" \
-    "ls -d freebasic/FreeBASIC-1.10.1-source-bootstrap FreeBASIC-1.10.1-source-bootstrap > /dev/null 2>&1" \
-    "ripristinare FreeBASIC-1.10.1-source-bootstrap/ dall'archivio di backup.sh"
+    "[ -d freebasic/FreeBASIC-1.10.1-source-bootstrap/src/compiler ] || [ -d FreeBASIC-1.10.1-source-bootstrap/src/compiler ]" \
+    "bash tools/freebasic-exos/prendi.sh   (make iso lo chiede da solo: scarica il pacchetto ufficiale e ne controlla lo SHA-256)"
 
 # --- 3. the 32-bit toolchain and what is built with it ----------------------------
 T="toolchain i386-exos (32 bit)"

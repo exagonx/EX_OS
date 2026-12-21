@@ -658,6 +658,13 @@ __pycache__/
 /gtk4/
 /openjdk/
 /glade/
+# librsvg: the clone at the root (2.63.4, GNOME's git), the port builds from
+# the archive (tools/librsvg-exos). ! IT WAS IN THE INDEX AS A GITLINK (mode
+# 160000, 6 December 2026), and so was php-src since 28 October: a folder git
+# tracks is not ignored whatever this file says. Both taken out of the index
+# on 19 December 2026; tools/ripara-cloni.sh now says it when a clone is not
+# ignored.
+/librsvg/
 # report tecnico locale di analisi del kernel (escluso da GitHub)
 /hydrogen.txt
 /hydrogen_libc.txt
