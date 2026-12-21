@@ -141,6 +141,56 @@ $(if $(filter 0,$(shell bash tools/quickjs-exos/prendi.sh $(QUICKJS_DIR) >&2; ec
   $(error QuickJS non e' pronto in '$(QUICKJS_DIR)': vedi i messaggi qui sopra (o tools/quickjs-exos/leggimi.md)))
 endif
 endif
+# ! I CLONI DEI SORGENTI DI TERZI SI PRENDONO CHIEDENDO (19 December 2026, the
+# user: «make iso e make iso64 dovrebbero chiedere se procedere al clone dei
+# sorgenti di terzi mesa, php ecc»). The git clones at the root (mesa/,
+# php-src/, httpd/... tools/sorgenti-terzi.txt and tools/cloni.txt) are not in
+# the repository: when one is missing or lost its .git, tools/ripara-cloni.sh
+# -chiedi lists what it would do and asks (s all, u one by one, N none). They
+# are optional: a "no" or no terminal, and make goes on. CLONI_SI=1 answers
+# yes in advance, CLONI_NO=1 does not ask.
+# ! EVERY TARGET THAT REPORTS THEM ASKS (the user, the same day: «make deve
+# chiedere se puo eseguirlo automaticamente» - make tools64 only printed the
+# remedy): the same targets as the clones' entry of tools/ambiente.sh.
+CLONI_BERSAGLI    := iso iso64 tools64
+ifneq ($(filter $(CLONI_BERSAGLI),$(MAKECMDGOALS)),)
+$(shell bash tools/ripara-cloni.sh -chiedi >&2)
+endif
+# ! OPENSSL SI COSTRUISCE DAL SUO CLONE (19 December 2026, the user: «da make
+# manca OpenSSL anche questo deve clonarlo metterlo in git ignore e
+# costruirlo per compilare le iso»; built from the clone openssl/, for both
+# CDs). After the clones' question: when the libraries the CD takes are
+# missing, tools/openssl-exos/costruisci.sh 32 for make iso, 64 for make
+# iso64. A failure is a warning: the CD is made without OpenSSL, as before.
+# Without make's variables: OpenSSL's own make would take -n from them
+# (seen: `make -n iso` left no library) and the jobserver of the outer one.
+ifneq ($(filter iso,$(MAKECMDGOALS)),)
+ifeq ($(wildcard $(EXOS_FUORI)/cross_build/openssl-build-exos/libcrypto.a),)
+$(shell echo "OpenSSL a 32 bit: manca, lo costruisco dal clone openssl/ (tools/openssl-exos/costruisci.sh 32)" >&2; env -u MAKEFLAGS -u MFLAGS -u MAKELEVEL -u MAKEOVERRIDES bash tools/openssl-exos/costruisci.sh 32 >&2 || echo "! OpenSSL a 32 bit non costruito: il CD si fa senza" >&2)
+endif
+endif
+ifneq ($(filter iso64,$(MAKECMDGOALS)),)
+ifeq ($(wildcard $(EXOS_FUORI)/cross_build/openssl-build-exos64/libcrypto.a),)
+$(shell echo "OpenSSL a 64 bit: manca, lo costruisco dal clone openssl/ (tools/openssl-exos/costruisci.sh 64)" >&2; env -u MAKEFLAGS -u MFLAGS -u MAKELEVEL -u MAKEOVERRIDES bash tools/openssl-exos/costruisci.sh 64 >&2 || echo "! OpenSSL a 64 bit non costruito" >&2)
+endif
+endif
+# ! FREEBASIC'S SOURCES ARE FETCHED BY THEMSELVES, ASKING (19 December 2026,
+# the user: «manca il sorgente di freebasic sembra che non ha scaricato
+# l'ultima versione 1.10.1»). Only `make iso` uses the tree (the 64-bit side
+# builds from cross_build/fb64/albero): when freebasic/FreeBASIC-VER-source-
+# bootstrap is missing, tools/freebasic-exos/prendi.sh asks, downloads the
+# official package, checks its SHA-256 and unpacks it. Here, before
+# tools/ambiente.sh looks for it and before FB_SORGENTI's $(wildcard) first
+# runs, so that a "yes" is found; a tree there but without EX-OS's port
+# (applica.py, bersaglio-exos-110.py) is adapted by the same script. The version is FB_VERSIONE's line further
+# down, read from this file: still written in one place only. A "no": the
+# CD's rule stops as before, with its message. FREEBASIC_SI=1 answers yes.
+FB_VERSIONE_QUI   := $(or $(FB_VERSIONE),$(shell sed -n 's/^FB_VERSIONE *?= *//p' $(firstword $(MAKEFILE_LIST)) | head -1))
+ifneq ($(filter iso,$(MAKECMDGOALS)),)
+ifneq ($(shell grep -qs FB_COMPTARGET_EXOS freebasic/FreeBASIC-$(FB_VERSIONE_QUI)-source-bootstrap/src/compiler/fbc.bas FreeBASIC-$(FB_VERSIONE_QUI)-source-bootstrap/src/compiler/fbc.bas && echo pronto),pronto)
+$(shell bash tools/freebasic-exos/prendi.sh $(FB_VERSIONE_QUI) >&2)
+endif
+endif
 $(foreach b,$(filter $(AMBIENTE_BERSAGLI),$(or $(MAKECMDGOALS),all)),\
   $(if $(filter 0,$(shell bash tools/ambiente.sh -per $(b) >&2; echo $$?)),,\
     $(error 'make $(b)': mancano parti indispensabili, i rimedi sono qui sopra (tutto l'elenco: make ambiente-stato))))
@@ -7160,6 +7210,9 @@ NASM_NATIVO   ?= $(call dentro,exos-native)/build-nasm
 # aver costruito il compilatore con tools/freebasic-exos/prepara-fb110.sh 32:
 FB_VERSIONE   ?= 1.10.1
 
+# (the sources are fetched, asking, at the top of this Makefile: FREEBASIC
+# next to QuickJS's question, before tools/ambiente.sh looks for them)
+
 # L'albero si cerca dove si scompattano i pacchetti e, per compatibilita',
 # anche nella radice — la 1.07.3 stava li'. Nessuno dei due e' tracciato in
 # git: sono sorgenti di terzi, come quelli di GCC.
@@ -7933,7 +7986,7 @@ $(ISO_IMG): Makefile $(BINARI_ESTERNI) $(ISO_MKISO) $(ISO_PROVE) $(ESOS_STUB) $(
 	F="$(FB_SORGENTI_CD)"; \
 	if [ ! -d "$$F" ]; then \
 	    echo "     sorgenti FreeBASIC assenti ($$F): niente /freebasic"; \
-	    echo "     rimedio: ripristinare FreeBASIC-1.10.1-source-bootstrap/ dall'archivio di backup.sh"; \
+	    echo "     rimedio: bash tools/freebasic-exos/prendi.sh $(FB_VERSIONE)   (scarica il pacchetto ufficiale, chiedendo)"; \
 	elif [ ! -f "$$F/makefile" ] || [ ! -d "$$F/src/compiler" ] || \
 	     [ ! -d "$$F/src/rtlib" ]; then \
 	    echo "     !  $$F NON e' un albero di sorgenti:"; \
@@ -7955,13 +8008,15 @@ $(ISO_IMG): Makefile $(BINARI_ESTERNI) $(ISO_MKISO) $(ISO_PROVE) $(ESOS_STUB) $(
 	    cp $(FB_CD_DOC) $(ISO_ROOT)/freebasic/ 2>/dev/null || true; \
 	    echo "     sorgenti FreeBASIC da $$F:"; \
 	    echo "       /freebasic ($$(du -sh $(ISO_ROOT)/freebasic | cut -f1), $$(find $(ISO_ROOT)/freebasic -type f | wc -l) file)"; \
-	    if [ -d "$(ISO_ROOT)/freebasic/src/rtlib/exos" ]; then \
+	    if grep -q HOST_EXOS "$(ISO_ROOT)/freebasic/src/rtlib/fb_config.h" 2>/dev/null && \
+	       grep -q FB_COMPTARGET_EXOS "$(ISO_ROOT)/freebasic/src/compiler/fbc.bas" 2>/dev/null; then \
 	        echo "       bersaglio exos: PRESENTE, si costruisce dentro EX-OS"; \
 	        sed 's/@VERSIONE@/$(FB_VERSIONE)/g' \
 	            $(TOOLS_DIR)/iso/bersaglio-exos.txt \
 	            > $(ISO_ROOT)/freebasic/BERSAGLIO-EXOS.txt; \
 	    else \
-	        echo "       !  bersaglio exos ASSENTE: manca src/rtlib/exos,"; \
+	        echo "       !  bersaglio exos ASSENTE: l'albero non ha il porting (HOST_EXOS, FB_COMPTARGET_EXOS),"; \
+	        echo "           rimedio: bash tools/freebasic-exos/prendi.sh $(FB_VERSIONE)"; \
 	        echo "           questo albero NON si costruisce con TARGET_OS=exos."; \
 	        echo "           Va portato: vedi tools/freebasic-exos/."; \
 	        { echo "QUESTO ALBERO NON SI COSTRUISCE PER EX-OS."; \

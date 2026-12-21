@@ -41,10 +41,28 @@
 # --with-rand-seed=getrandom as before: the libc's getentropy(), backed by
 # kernel/arch/x86/entropia.c.
 # =============================================================================
+# ! THE SOURCES ARE THE CLONE openssl/ AT THE PROJECT ROOT (19 December 2026,
+# the user: «da make manca OpenSSL anche questo deve clonarlo metterlo in git
+# ignore e costruirlo per compilare le iso», and the answer "dal clone
+# openssl/"). make iso and make iso64 offer the clone (tools/ripara-cloni.sh
+# -chiedi, branch exos-$VER at the tag openssl-$VER) and run this script when
+# the libraries are missing. The clone must stand at the tag's commit: its
+# committed tree becomes cross_build/openssl-dal-clone/openssl-$VER.tar.gz
+# (git archive), unpacked by lib_sorgente and put on the tools CD by lib_fine
+# as the archive was. The signed archive and its .asc are no longer read.
 NOME=openssl
 VER=4.1.0
 . "$(dirname "$0")/../librerie-exos/comune.sh"
-ARCHIVIO=$TP/openssl/openssl-$VER.tar.gz
+CLONE=$R/openssl
+[ -e "$CLONE/.git" ] || { echo "manca il clone $CLONE: bash tools/ripara-cloni.sh openssl (make iso e make iso64 lo chiedono)" >&2; exit 1; }
+TAG_C=$(git -C "$CLONE" rev-parse -q --verify "openssl-$VER^{commit}") ||
+    { echo "il clone $CLONE non ha il tag openssl-$VER (git -C $CLONE fetch --tags)" >&2; exit 1; }
+[ "$(git -C "$CLONE" rev-parse HEAD)" = "$TAG_C" ] ||
+    { echo "il clone $CLONE non e' al tag openssl-$VER ($TAG_C): portalo li' prima di costruire" >&2; exit 1; }
+mkdir -p "$TC/openssl-dal-clone"
+ARCHIVIO=$TC/openssl-dal-clone/openssl-$VER.tar.gz
+git -C "$CLONE" archive --format=tar.gz --prefix="openssl-$VER/" -o "$ARCHIVIO" "$TAG_C" ||
+    { echo "git archive del clone $CLONE fallito" >&2; exit 1; }
 
 costruisci() {
     lib_per "$1"

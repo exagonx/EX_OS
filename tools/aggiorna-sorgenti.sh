@@ -191,7 +191,7 @@ clona() {
     d=$CLONE
     # a clone that came through MEGA: links, modes or .git missing would
     # look like "modifiche non salvate" below (tools/ripara-cloni.sh)
-    if [ -e "$d" ]; then tools/ripara-cloni.sh "$1" || exit 1; fi
+    if [ -e "$d" ]; then bash tools/ripara-cloni.sh "$1" || exit 1; fi
     if [ ! -d "$d/.git" ]; then
         [ -e "$d" ] && { echo "! $d c'e' ma non e' un clone git: non lo tocco"; exit 1; }
         echo "$1: clono $GIT in $d"
@@ -231,7 +231,7 @@ clona() {
     fi
     echo "$d: uguale all'archivio firmato $file ($solo file solo da una parte: i generati)"
     # where it stands now, in tools/cloni.txt
-    tools/ripara-cloni.sh "$1" > /dev/null
+    bash tools/ripara-cloni.sh "$1" > /dev/null
 }
 
 prova() {
