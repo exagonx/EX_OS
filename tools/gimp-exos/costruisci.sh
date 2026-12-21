@@ -160,6 +160,10 @@ FINE
     lib_pc "$P" libpng 1.6.59 "-I$I/libpng16" "-L$L -lpng16"
     lib_pc "$P" libtiff-4 4.7.2 "-I$I" "-L$L -ltiff"
     lib_pc "$P" libjpeg 3.2.1 "-I$I" "-L$L -ljpeg"
+    # voce 186: WebP (tools/libwebp-exos)
+    lib_pc "$P" libwebp 1.6.0 "-I$I" "-L$L -lwebp"
+    lib_pc "$P" libwebpdemux 1.6.0 "-I$I" "-L$L -lwebpdemux -lwebp"
+    lib_pc "$P" libwebpmux 1.6.0 "-I$I" "-L$L -lwebpmux -lwebp"
     lib_pc "$P" zlib 1.3.2 "-I$I" "-L$L -lz"
     lib_pc "$P" bzip2 1.0.8 "-I$I" "-L$L -lbz2"
     lib_pc "$P" liblzma 5.8.4 "-I$I" "-L$L -llzma"
@@ -211,7 +215,7 @@ FINE
         -Dcheck-update=no -Drelocatable-bundle=no -Dlibunwind=false -Dlibbacktrace=false \
         -Daa=disabled -Dalsa=disabled -Dappdata-test=disabled -Dfits=disabled \
         -Dghostscript=disabled -Dgudev=disabled -Dheif=disabled -Djpeg-xl=disabled \
-        -Dmng=disabled -Dopenexr=disabled -Dopenmp=disabled -Dwebp=disabled -Dwmf=disabled \
+        -Dmng=disabled -Dopenexr=disabled -Dopenmp=disabled -Dwebp=enabled -Dwmf=disabled \
         -Dxcursor=disabled -Dxpm=disabled -Dheadless-tests=disabled -Dgi-docgen=disabled \
         -Dlinux-input=disabled -Dvala=disabled -Djavascript=disabled -Dlua=false \
         -Dbash-completion=disabled -Dprint=true \

@@ -1286,6 +1286,25 @@ file  = tiffvers.h
 solo  = src/libtiff
 
 
+[libwebp]
+nome  = libwebp
+dice  = libwebp 1.6.0: le immagini WebP
+prova = lib/libwebp.so.7
+mbyte = 1
+solo  = lib/libwebp.so
+solo  = lib/libwebp.so.7
+solo  = lib/libwebpdecoder.so
+solo  = lib/libwebpdecoder.so.3
+solo  = lib/libwebpdemux.so
+solo  = lib/libwebpdemux.so.2
+solo  = lib/libwebpmux.so
+solo  = lib/libwebpmux.so.3
+solo  = lib/libsharpyuv.so
+solo  = lib/libsharpyuv.so.0
+solo  = include/webp
+solo  = src/libwebp
+
+
 [graphene]
 nome  = Graphene
 dice  = Graphene 1.10.8: vettori e matrici per GTK 4
@@ -1933,6 +1952,7 @@ vuole = json-glib
 vuole = lcms2
 vuole = openjpeg
 vuole = libtiff
+vuole = libwebp
 vuole = libjpeg
 vuole = libpng
 vuole = icone-hicolor

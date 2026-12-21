@@ -11193,11 +11193,36 @@ tools/netinst/velocita tolto da netinst.
         ferro di EX-OS.
       - 4.1 code per processore: utile solo dopo il BKL; prima no.
 
+  187. UN CLIENT DELL'ASSISTENTE IA PER EX-OS (l'utente, 21/12/2026: un
+      client dello strumento da terminale dell'assistente IA, per usarlo
+      direttamente dentro EX-OS). MESSA DA PARTE dall'utente ("no ignora
+      per il momento"). Tre strade studiate:
+      A) lo strumento stesso: prodotto chiuso, eseguibile per Linux o
+         pacchetto per Node.js; servirebbe Node.js (V8 col JIT, libuv)
+         portato o la compatibilita' con gli ELF di Linux, e la licenza non
+         permette di metterlo nei nostri pacchetti. Settimane.
+      B) un client nostro in C (ExWin e riga di comando): l'API Messages
+         via HTTPS (OpenSSL, JSON), streaming, strumenti eseguiti in EX-OS
+         (file, comandi con conferma). Chiave API pagata a token, separata
+         dall'abbonamento. Pochi giorni, codice GPL.
+      C) ponte: lo strumento resta su Linux e lavora su EX-OS via
+         telnet/ssh o con un server MCP dentro EX-OS.
+      Consiglio dato: B, C subito se serve.
   186. GIMP NON APRE JPG E ALTRI FORMATI (l'utente, 17/12/2026: "metti in
       coda che Gimp non supporta formati come jpg e altri"). In coda, non
       ancora guardata: vedere quali plug-in di file-* mancano nel pacchetto
       (file-jpeg vuole libjpeg, file-tiff libtiff, file-webp libwebp...) e
       costruirli con le loro librerie condivise, 32 e 64 bit.
+      IN CORSO (21/12): nel pacchetto a 64 bit file-jpeg, file-tiff,
+      file-jp2 ci sono (libjpeg.so.8, libtiff.so.6 accanto); costruiti senza:
+      webp, heif, jpeg-xl, mng, openexr, wmf, xpm, fits, ghostscript, aa
+      (-D...=disabled in tools/gimp-exos/costruisci.sh). A 32 bit GIMP non
+      c'e' (D37, Rust). Fatto: tools/gimp-exos/prova.sh carica .jpg .tif
+      .gif .bmp .webp .ico .tga .pcx .ppm .jp2 .png fatti con PIL e li
+      riesporta in PNG (formati.scm); tools/libwebp-exos (1.6.0, firma
+      buona), [libwebp] nel catalogo, GIMP -Dwebp=enabled. Da fare: la
+      prova dira' se jpg non si apre davvero (allora il guasto e' a
+      tempo di esecuzione, non un plug-in mancante); poi heif, jxl, xpm...
   185. EXEDITOR ED EXIDE COME EDITOR DI CODICE: ELENCO DEI NOMI, NUMERI DI
       RIGA, COLORI PER LINGUAGGIO, SUGGERIMENTI MENTRE SI SCRIVE (l'utente,
       17/12/2026: "La colonna a sinistra dove mostra l'elenco di funzioni,

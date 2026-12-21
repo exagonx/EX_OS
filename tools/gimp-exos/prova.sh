@@ -13,6 +13,9 @@
 #   - gimp-console in batch: Script-Fu makes a 64x48 red image and exports
 #     it as PNG; the file is read back from the disk on the host (debugfs)
 #     and is a PNG of that size whose pixels are red;
+#   - voce 186: a picture made on the host as .jpg .tif .gif .bmp .webp .ico
+#     .tga .pcx .ppm .jp2 .png, each loaded by gimp-console and written
+#     back as PNG, 40x30 and green;
 #   - no "GEGL operation missing", no plug-in that fails to start;
 #   - GIMP's window in ExWin: the screen differs from the empty desktop;
 #   - GIMP still runs after a while (ps), then Ctrl+Q ends it with code 0;
@@ -125,6 +128,32 @@ cat > "$S/rosso.scm" <<'FINE'
   (file-png-export #:image img #:file "/disk/tmp/prova.png")
   (gimp-quit 0))
 FINE
+# voce 186 (the user, 17 December 2026: GIMP opens no JPEG and other
+# formats): the same 40x30 picture in many formats, made on the host by PIL;
+# gimp-console loads each with gimp-file-load and writes it back as PNG,
+# /disk/tmp/da-EXT.png, one failure never stopping the others
+FORMATI="jpg tif gif bmp webp ico tga pcx ppm jp2 png"
+mkdir -p "$S/formati"
+python3 - "$S/formati" $FORMATI <<'PY'
+import sys
+from PIL import Image
+d = sys.argv[1]
+im = Image.new("RGB", (40, 30), (30, 160, 60))
+for e in sys.argv[2:]:
+    if e == "ico":     # one size only: PIL writes several, smaller ones first
+        im.save("%s/campione.ico" % d, sizes=[(40, 30)])
+    else:
+        im.save("%s/campione.%s" % (d, e))
+PY
+{
+    for e in $FORMATI; do
+        printf '(catch (gimp-message "FORMATO-NO %s")\n' "$e"
+        printf '  (let* ((img (car (gimp-file-load RUN-NONINTERACTIVE "/disk/formati/campione.%s"))))\n' "$e"
+        printf '    (file-png-export #:image img #:file "/disk/tmp/da-%s.png")\n' "$e"
+        printf '    (gimp-message "FORMATO-SI %s")))\n' "$e"
+    done
+    echo "(gimp-quit 0)"
+} > "$S/formati.scm"
 
 MB=$(( $(du -sm "$S" | cut -f1) * 13 / 10 + 64 ))
 IMG="$D/hd.img"; PART="$D/part.img"
@@ -156,6 +185,7 @@ F=/tmp/exos/foto-gimp-$BIT; rm -rf "$F"; mkdir -p "$F"
     echo "export GIMP3_PLUGINDIR=/disk/gimp/lib/gimp/3.0@1"
     echo "export GIMP3_LOCALEDIR=/disk/gimp/share/locale@1"
     echo "/disk/gimp/bin/gimp-console-3.2 -i --quit -b - < /disk/rosso.scm@~${PAUSA_BATCH:-900}"
+    echo "/disk/gimp/bin/gimp-console-3.2 -i --quit -b - < /disk/formati.scm@~${PAUSA_BATCH:-900}"
     echo "echo BATCH-FINITO@1"
     echo "exwin@14"
     echo "key:alt-f5@4"
@@ -197,6 +227,10 @@ PY
 # the PNG, from the disk image on the host
 dd if="$IMG" of="$D/p1.img" bs=1M skip=1 status=none
 /sbin/debugfs -R "dump /tmp/prova.png $D/prova.png" "$D/p1.img" > /dev/null 2>&1
+rm -rf "$D/formati"; mkdir -p "$D/formati"
+for e in $FORMATI; do
+    /sbin/debugfs -R "dump /tmp/da-$e.png $D/formati/da-$e.png" "$D/p1.img" > /dev/null 2>&1
+done
 rm -f "$D/p1.img"
 r=$(python3 - "$D/prova.png" <<'PY'
 import struct, sys, zlib
@@ -222,6 +256,24 @@ case "$r" in
     "64x48 "*"(200, 30, 30)") si "gimp-console in batch: /disk/tmp/prova.png $r" ;;
     *) no "il PNG del batch: ${r:-?} (vedi $D/seriale.txt)" ;;
 esac
+for e in $FORMATI; do      # each format: the PNG it became, 40x30 and green
+    r=$(python3 - "$D/formati/da-$e.png" <<'PY'
+import sys
+from PIL import Image
+try:
+    im = Image.open(sys.argv[1]).convert("RGB")
+except Exception:
+    print("nessun PNG"); sys.exit()
+p = im.getpixel((20, 15))
+ok = im.size == (40, 30) and abs(p[0] - 30) < 12 and abs(p[1] - 160) < 12 and abs(p[2] - 60) < 12
+print(("BUONO " if ok else "") + "%dx%d %s" % (im.size + (p,)))
+PY
+)
+    case "$r" in
+        BUONO*) si "GIMP apre .$e (${r#BUONO })" ;;
+        *) no "GIMP non apre .$e: $r; $(grep -a -m1 "FORMATO-NO $e\|campione.$e" "$D/seriale.txt" | cut -c1-150)" ;;
+    esac
+done
 m=$(grep -a -m1 "GEGL operation missing\|plug-in.*crashed\|failed to run\|Unable to run plug-in\|unexpected EOF\|No batch interpreters" "$D/seriale.txt")
 [ -z "$m" ] && si "nessuna operazione GEGL mancante, nessun plug-in caduto" || no "$m"
 for f in "$F"/*.ppm; do python3 tools/ppm2png.py "$f" "$D/foto/$(basename "${f%.ppm}").png" > /dev/null 2>&1; done

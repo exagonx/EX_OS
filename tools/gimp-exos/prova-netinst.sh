@@ -50,6 +50,32 @@ cat > "$D/rosso.scm" <<'FINE'
   (gimp-quit 0))
 FINE
 
+# voce 186 (the user, 17 December 2026: GIMP opens no JPEG and other
+# formats): the same 40x30 picture in many formats, made by PIL and written
+# into the installed disk's /boot with debugfs; GIMP from the package loads
+# each and writes it back as /boot/da-EXT.png
+FORMATI="jpg tif gif bmp webp ico tga pcx ppm jp2 png"
+P=$(mktemp -d)
+python3 - "$P" $FORMATI <<'PY2'
+import sys
+from PIL import Image
+im = Image.new("RGB", (40, 30), (30, 160, 60))
+for e in sys.argv[2:]:
+    if e == "ico":
+        im.save("%s/campione.ico" % sys.argv[1], sizes=[(40, 30)])
+    else:
+        im.save("%s/campione.%s" % (sys.argv[1], e))
+PY2
+dd if="$IMG" of="$P/p1.img" bs=512 skip=2048 status=none
+{ echo "mkdir /boot/formati"; echo "cd /boot/formati"; for e in $FORMATI; do echo "write $P/campione.$e campione.$e"; done; } \
+    | /sbin/debugfs -w -f - "$P/p1.img" > /dev/null 2>&1
+dd if="$P/p1.img" of="$IMG" bs=512 seek=2048 conv=notrunc status=none
+rm -rf "$P"
+for e in $FORMATI; do
+    printf '(catch (gimp-message "FORMATO-NO %s") (let* ((img (car (gimp-file-load RUN-NONINTERACTIVE "/boot/formati/campione.%s")))) (file-png-export #:image img #:file "/boot/da-%s.png") (gimp-message "FORMATO-SI %s")))\n' "$e" "$e" "$e" "$e"
+done > "$D/formati.scm"
+echo "(gimp-quit 0)" >> "$D/formati.scm"
+
 echo "=== 2. netupdate -install:gimp, poi GIMP ==="
 F=/tmp/exos/foto-gn; rm -rf "$F"; mkdir -p "$F"
 {
@@ -64,6 +90,8 @@ F=/tmp/exos/foto-gn; rm -rf "$F"; mkdir -p "$F"
     while IFS= read -r r; do printf 'echo "%s" >> /tmp/verde.scm@1\n' "${r//\"/\\\"}"; done < "$D/rosso.scm"
     echo "/exos/bin/gimp-console-3.2 -i --quit -b - < /tmp/verde.scm@~${GN_PAUSA_BATCH:-900}"
     echo "cp /tmp/verde.png /boot/verde.png@3"
+    while IFS= read -r r; do printf 'echo "%s" >> /tmp/formati.scm@1\n' "${r//\"/\\\"}"; done < "$D/formati.scm"
+    echo "/exos/bin/gimp-console-3.2 -i --quit -b - < /tmp/formati.scm@~${GN_PAUSA_BATCH:-900}"
     echo "echo BATCH-FINITO@1"
     echo "sync@5"
     echo "exwin@14"
@@ -107,6 +135,20 @@ if [ -s "$P/verde.png" ]; then
 else
     no "Script-Fu: nessun verde.png"
 fi
+for e in $FORMATI; do      # each format: the PNG it became, 40x30 and green
+    /sbin/debugfs -R "dump /boot/da-$e.png $P/da-$e.png" "$P/p1.img" > /dev/null 2>&1
+    r=$(python3 -c "
+from PIL import Image
+try:
+    i = Image.open('$P/da-$e.png').convert('RGB'); p = i.getpixel((20, 15))
+    print(('BUONO ' if i.size == (40, 30) and abs(p[0]-30) < 12 and abs(p[1]-160) < 12 and abs(p[2]-60) < 12 else '') + str(i.size) + ' ' + str(p))
+except Exception:
+    print('nessun PNG')" 2>&1)
+    case "$r" in
+        BUONO*) si "GIMP apre .$e (${r#BUONO })" ;;
+        *) no "GIMP non apre .$e: $r; $(grep -a -m1 "FORMATO-NO $e\|campione.$e" "$S" | cut -c1-150)" ;;
+    esac
+done
 rm -rf "$P"
 if [ -f "$D/foto/finestra.png" ] && [ -f "$D/foto/fondo.png" ]; then
     c=$(python3 -c "

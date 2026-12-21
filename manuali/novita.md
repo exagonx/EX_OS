@@ -6,6 +6,7 @@
 
 **Contents**
 
+- [GIMP opens WebP pictures, and its formats are tested one by one (libwebp 1.6.0, voce 186) — tested in QEMU](#gimp-opens-webp-pictures-and-its-formats-are-tested-one-by-one-libwebp-160-voce-186--tested-in-qemu)
 - [ExEditor and ExIDE write code: the list of names, line numbers, the colours of seven languages, suggestions while you type (exeditor 0.011, exide 0.033, excodice.so 0.003, exwin.so 0.049, voce 185) — tested in QEMU](#exeditor-and-exide-write-code-the-list-of-names-line-numbers-the-colours-of-seven-languages-suggestions-while-you-type-exeditor-0011-exide-0033-excodiceso-0003-exwinso-0049-voce-185--tested-in-qemu)
 - [The screen's resolution changes without a reboot (kernel 0.393, wserver 0.034, exwin.so 0.047, pm 0.040, bga.drv 0.003, svga.drv 0.008, hwconfig 0.013, vmsvga.drv 0.003, nv50.drv 0.017, host 0.002, voce 184) — tested in QEMU](#the-screens-resolution-changes-without-a-reboot-kernel-0393-wserver-0034-exwinso-0047-pm-0040-bgadrv-0003-svgadrv-0008-hwconfig-0013-vmsvgadrv-0003-nv50drv-0017-host-0002-voce-184--tested-in-qemu)
 - [Programs speak Italian, printf with %1$s, fork with busy threads, the environment from several threads, iconv's code pages (kernel 0.391, ld-exos.so, voce 180) — tested in QEMU](#programs-speak-italian-printf-with-1s-fork-with-busy-threads-the-environment-from-several-threads-iconvs-code-pages-kernel-0391-ld-exosso-voce-180--tested-in-qemu)
@@ -318,6 +319,15 @@
 - [Compilation chain](#compilation-chain)
 
 ---
+
+## GIMP opens WebP pictures, and its formats are tested one by one (libwebp 1.6.0, voce 186) — tested in QEMU
+
+17 December 2026: the user reported that GIMP did not open JPEG and other formats (voce 186).
+
+- **WebP opens and saves**: libwebp 1.6.0 in its own package, `libwebp` (32 and 64 bit), which GIMP now wants, and GIMP's file-webp plug-in.
+- **JPEG, TIFF, GIF, BMP, ICO, TGA, PCX, PPM, JPEG 2000 and PNG open**: GIMP installed from the network package opens each of them and saves it again as PNG. If a JPEG still does not open on your machine, update with `netupdate -check -yes` and say how you opened it (File > Apri, a double click in the file manager, the command line).
+- Still missing, because their libraries are not ported yet: HEIF/AVIF, JPEG XL, XPM, MNG, OpenEXR, WMF, FITS, PostScript/EPS.
+- Tested: tools/gimp-exos/prova-netinst.sh in QEMU at 64 bit, 23 of 23 (`netupdate -install:gimp` from the test repository with 57 packages, then the same 40x30 picture made on the host as .jpg .tif .gif .bmp .webp .ico .tga .pcx .ppm .jp2 .png, each loaded by GIMP and written back as PNG with the right size and colour; GIMP's window, Ctrl+Q, no fault). tools/gimp-exos/prova.sh at 64 bit, the same formats from the disk. GIMP is 64-bit only for now.
 
 ## ExEditor and ExIDE write code: the list of names, line numbers, the colours of seven languages, suggestions while you type (exeditor 0.011, exide 0.033, excodice.so 0.003, exwin.so 0.049, voce 185) — tested in QEMU
 
