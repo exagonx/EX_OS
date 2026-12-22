@@ -4,7 +4,7 @@
 #
 #     python3 tools/giochi-icone.py
 #
-# Draws EXKlondike, EXSpider, EXMajong and EXGO at 512 pixels, scales them to
+# Draws EXKlondike, EXSpider, EXCell, EXMajong, EXGO, EXLander and EXSnake at 512 pixels, scales them to
 # 128 and 64 and writes exwin/icon/baseapp/<name>_64.ico and _128.ico.
 #
 # ! THE ICO IS WRITTEN BY HAND, 32-bit BMP inside, as the other icons of the
@@ -220,11 +220,123 @@ def go():
     return ombra(img)
 
 
+# --- the two that move (voce 191, 22 December 2026) ---------------------------
+def quadro(alto, basso):
+    """a rounded tile with a vertical gradient, a glass edge"""
+    img = Image.new("RGBA", (L, L), (0, 0, 0, 0))
+    d = ImageDraw.Draw(img)
+    for y in range(28, L - 28):
+        t = (y - 28) / (L - 56)
+        d.line([(28, y), (L - 28, y)], fill=tuple(int(a + (b - a) * t) for a, b in zip(alto, basso)) + (255,))
+    m = Image.new("L", img.size, 0)
+    ImageDraw.Draw(m).rounded_rectangle([28, 28, L - 28, L - 28], radius=80, fill=255)
+    return img, m
+
+
+def chiudi(img, m):
+    img.putalpha(m)
+    d = ImageDraw.Draw(img)
+    d.rounded_rectangle([31, 31, L - 31, L - 31], radius=78, outline=(120, 205, 255, 255), width=8)
+    return ombra(img)
+
+
+def alone(img, cx, cy, r, c, forza):
+    a = Image.new("L", img.size, 0)
+    ImageDraw.Draw(a).ellipse([cx - r, cy - r, cx + r, cy + r], fill=forza)
+    a = a.filter(ImageFilter.GaussianBlur(r * 0.45))
+    img.paste(Image.new("RGBA", img.size, c + (255,)), (0, 0), a)
+
+
+def mescola(a, b, k):
+    return tuple(int(x + (y - x) * k) for x, y in zip(a, b)) + (255,)
+
+
+def gemma(img, cx, cy, punti, c):
+    """as forma_gemma of lib/exgioco/forme.c: facets lit from the top left"""
+    d = ImageDraw.Draw(img)
+    n = len(punti)
+    for i in range(n):
+        a, b = punti[i], punti[(i + 1) % n]
+        mx, my = a[0] + b[0], a[1] + b[1]
+        q = (mx * mx + my * my) ** 0.5 or 1
+        luce = -(mx * 0.55 + my * 0.83) / q
+        f = mescola(c, (255, 255, 255), luce * 0.6) if luce > 0 else mescola(c, (0, 0, 24), -luce * 0.5)
+        d.polygon([(cx, cy), (cx + a[0], cy + a[1]), (cx + b[0], cy + b[1])], fill=f)
+    d.polygon([(cx + x * 0.5, cy + y * 0.5) for x, y in punti], fill=mescola(c, (255, 255, 255), 0.35))
+    d.line([(cx + x, cy + y) for x, y in punti + punti[:1]], fill=mescola(c, (255, 255, 255), 0.55), width=4)
+
+
+def lander():
+    import random
+    img, m = quadro((8, 12, 44), (44, 50, 108))
+    d = ImageDraw.Draw(img)
+    r = random.Random(7)
+    for _ in range(40):
+        x, y, s = r.randint(40, 470), r.randint(40, 330), r.randint(2, 4)
+        d.ellipse([x - s, y - s, x + s, y + s], fill=(255, 255, 255, 255))
+    alone(img, 395, 125, 80, (60, 150, 255), 170)
+    d = ImageDraw.Draw(img)
+    d.ellipse([347, 77, 443, 173], fill=(74, 150, 226, 255))
+    d.ellipse([355, 82, 415, 142], fill=(130, 192, 246, 255))
+    d.polygon([(20, 400), (110, 380), (180, 415), (340, 415), (420, 370), (500, 395), (500, 500), (20, 500)],
+              fill=(150, 160, 190, 255))
+    d.polygon([(20, 440), (180, 432), (340, 432), (500, 430), (500, 500), (20, 500)], fill=(88, 96, 130, 255))
+    alone(img, 256, 398, 60, (255, 150, 40), 220)
+    d = ImageDraw.Draw(img)
+    d.rounded_rectangle([172, 408, 348, 424], radius=8, fill=(70, 230, 160, 255))
+    d.polygon([(228, 318), (284, 318), (256, 404)], fill=(255, 176, 60, 255))
+    d.polygon([(241, 318), (271, 318), (256, 372)], fill=(255, 255, 255, 255))
+    for s in (-1, 1):
+        d.line([(256 + s * 66, 270), (256 + s * 112, 372)], fill=(206, 216, 240, 255), width=14)
+        d.line([(256 + s * 42, 304), (256 + s * 112, 372)], fill=(150, 162, 198, 255), width=9)
+        d.line([(256 + s * 88, 375), (256 + s * 136, 375)], fill=(240, 246, 255, 255), width=13)
+    d.polygon([(231, 302), (281, 302), (293, 326), (219, 326)], fill=(110, 120, 156, 255))
+    d.polygon([(176, 226), (208, 206), (304, 206), (336, 226), (336, 280), (314, 306), (198, 306), (176, 280)],
+              fill=(226, 232, 250, 255))
+    d.polygon([(176, 258), (336, 258), (336, 280), (314, 306), (198, 306), (176, 280)], fill=(240, 184, 62, 255))
+    d.polygon([(210, 118), (302, 118), (328, 162), (310, 208), (202, 208), (184, 162)], fill=(246, 249, 255, 255))
+    d.polygon([(224, 134), (288, 134), (304, 162), (288, 190), (224, 190), (208, 162)], fill=(40, 140, 222, 255))
+    d.polygon([(224, 134), (262, 134), (232, 190), (224, 190), (208, 162)], fill=(150, 236, 255, 255))
+    d.line([(256, 118), (256, 82)], fill=(206, 216, 240, 255), width=7)
+    d.ellipse([245, 66, 267, 88], fill=(255, 80, 80, 255))
+    return chiudi(img, m)
+
+
+def snake():
+    import math
+    img, m = quadro((14, 26, 84), (26, 74, 134))
+    d = ImageDraw.Draw(img)
+    for x in range(28, L, 76):
+        for y in range(28, L, 76):
+            if (x + y) // 76 % 2:
+                d.rectangle([x, y, x + 75, y + 75], fill=(20, 42, 104, 255))
+    esa = [(-34, -14), (-20, -30), (16, -30), (34, 0), (16, 30), (-20, 30), (-34, 14)]
+    corpo = [(112, 398, 0.62), (170, 408, 0.82), (236, 408, 1), (302, 408, 1), (368, 394, 1), (392, 334, 1),
+             (366, 276, 1), (302, 262, 1), (236, 258, 1), (174, 236, 1), (156, 176, 1)]
+    colori = [(72, 224, 140), (72, 224, 140), (56, 200, 255), (255, 184, 56), (255, 184, 56), (255, 96, 208),
+              (124, 128, 255), (124, 128, 255), (255, 74, 80), (72, 224, 140), (56, 200, 255)]
+    for (x, y, k), c in zip(corpo, colori):
+        gemma(img, x, y, [(a * k * 1.08, b * k * 1.08) for a, b in esa], c)
+    alone(img, 216, 128, 60, (64, 192, 255), 150)
+    gemma(img, 218, 128, [(-46, -20), (-22, -42), (22, -38), (56, -14), (56, 14), (22, 38), (-22, 42), (-46, 20)],
+          (134, 244, 255))
+    d = ImageDraw.Draw(img)
+    d.line([(272, 128), (304, 128)], fill=(255, 80, 128, 255), width=7)
+    for s in (-1, 1):
+        d.ellipse([222, 128 + s * 20 - 13, 248, 128 + s * 20 + 13], fill=(255, 255, 255, 255))
+        d.ellipse([233, 128 + s * 20 - 6, 245, 128 + s * 20 + 6], fill=(16, 24, 56, 255))
+    alone(img, 392, 138, 58, (255, 96, 208), 170)
+    stella = [((62 if k % 2 == 0 else 29) * math.cos(-math.pi / 2 + k * math.pi / 5),
+               (62 if k % 2 == 0 else 29) * math.sin(-math.pi / 2 + k * math.pi / 5)) for k in range(10)]
+    gemma(img, 392, 138, stella, (255, 96, 208))
+    return chiudi(img, m)
+
+
 def main():
     os.makedirs(USCITA, exist_ok=True)
     import sys
     giochi = (("exklondike", klondike), ("exspider", spider), ("excell", excell),
-              ("exmajong", majong), ("exgo", go))
+              ("exmajong", majong), ("exgo", go), ("exlander", lander), ("exsnake", snake))
     # a name on the command line draws only that one
     for nome, fn in giochi:
         if len(sys.argv) > 1 and nome not in sys.argv[1:]:

@@ -69,8 +69,8 @@ typedef int (*UsbBulk)(unsigned int dev, unsigned int ep, void *dati,
  * sfasati e ogni pacchetto successivo viene scartato in silenzio — non un
  * errore: un trasferimento che non finisce mai.
  *
- * L'xHCI non ne ha bisogno (il toggle sta nel contesto dell'endpoint, e lo
- * rimette lui), e infatti la lascia nulla. */
+ * (0.010 of xhci.drv) The xHCI needs it too: its toggle is in the endpoint's
+ * context, and nobody but the driver has it cleared. */
 typedef void (*UsbToggleAzzera)(unsigned int dev, unsigned int ep, int in);
 
 typedef struct {
@@ -116,5 +116,11 @@ int usb_massa_scrivi(UsbMassa *m, unsigned int lba, unsigned int n,
  * e la seconda copia si sarebbe accorta dei casi limite con un anno di
  * ritardo. */
 int usb_massa_servi(UsbMassa *m, const char *nome);
+
+/* The same loop in pieces, for a driver with more than one disk, or with a
+ * keyboard to listen to as well (xhci.drv, voce 192). */
+int  usb_massa_c_e(const char *nome);
+int  usb_massa_offri(UsbMassa *m, const char *nome, char *preso, unsigned int max);
+void usb_massa_richiesta(UsbMassa *m, BlkRichiesta *r);
 
 #endif /* USB_MASSA_H */

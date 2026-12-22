@@ -1465,6 +1465,7 @@ static int pf_gia_a_posto(Process *p, vaddr_t addr, uint32_t err)
     if (!(pte & PG_PRESENT)) return 0;
     if ((err & 0x4) && (!(pte & PG_USER) || !(voce & PG_USER))) return 0;
     if ((err & 0x2) && (!(pte & PG_WRITABLE) || !(voce & PG_WRITABLE))) return 0;
+    if ((err & 0x10) && (pte & PTE_NX)) return 0;   /* a jump into data: never "fine" */
 
     if (pagina == g_gia_addr && p->pid == g_gia_pid) {
         if (++g_gia_volte >= GIA_VOLTE) { g_gia_volte = 0; return 0; }
@@ -1613,8 +1614,8 @@ static int pf_cresci_pagine(Process *p, vaddr_t fault_addr, int from_user)
          * Attraverso la finestra, perche' la pagina puo' stare ovunque. */
         paging_azzera_fisica(phys);
 
-        if (paging_map_page(p->page_directory, ind, phys,
-                            PG_PRESENT | PG_WRITABLE | PG_USER) != 0) {
+        if (paging_map_page(p->page_directory, ind, phys, PG_PRESENT | PG_WRITABLE |
+                            PG_USER | (proc_spazio_capo(p)->pila_esegue ? 0u : PG_NOEXEC)) != 0) {
             pmm_free_page(phys);
             klog(LOG_ERROR, "PF: mapping fallito crescendo lo stack di PID %u a 0x%08x",
                  p->pid, ind);
@@ -1942,7 +1943,8 @@ int paging_scarta(Process *p, vaddr_t virt, uint32_t pagine)
             }
             /* bit 10 is PG_COW here: copy-on-write was writable */
             nuovo = dal_file ? 0 : (PG_PIGRA | (pte & PG_USER) |
-                                   ((pte & (PG_WRITABLE | PG_COW)) ? PG_WRITABLE : 0));
+                                   ((pte & (PG_WRITABLE | PG_COW)) ? PG_WRITABLE : 0) |
+                                   (pte & PTE_NX));
             paging_pte_scrivi(pd, va, nuovo);
             interrupts_enable();
             paging_lotto_libera(fr);
@@ -1951,7 +1953,7 @@ int paging_scarta(Process *p, vaddr_t virt, uint32_t pagine)
         if (SWAP_PTE_E_SWAP(pte)) {
             uint32_t slot = (uint32_t)SWAP_PTE_SLOT(pte);
 
-            nuovo = dal_file ? 0 : (PG_PIGRA | (pte & (PG_USER | PG_WRITABLE)));
+            nuovo = dal_file ? 0 : (PG_PIGRA | (pte & (PG_USER | PG_WRITABLE | PTE_NX)));
             paging_pte_scrivi(pd, va, nuovo);
             interrupts_enable();
             swap_slot_molla(slot);
@@ -2027,7 +2029,7 @@ int paging_pigra_tocca(Process *p, vaddr_t virt)
         return (pt[pti] & PG_PRESENT) ? 1 : 0;
     }
 
-    pt[pti] = PG_ADDR(fisico) | (pte & (PG_USER | PG_WRITABLE)) | PG_PRESENT;
+    pt[pti] = PG_ADDR(fisico) | (pte & (PG_USER | PG_WRITABLE | PTE_NX)) | PG_PRESENT;
     __asm__ volatile ("invlpg (%0)" : : "r"(pagina) : "memory");
     return 1;
 }
@@ -2524,7 +2526,7 @@ void page_fault_handler(InterruptFrame *frame)
      *   Bit 3: R — reserved bit violation
      *   Bit 4: I — instruction fetch */
     const char *reason    = (err & 0x1) ? "protezione" : "pagina assente";
-    const char *access    = (err & 0x2) ? "scrittura"  : "lettura";
+    const char *access    = (err & 0x10) ? "esecuzione" : (err & 0x2) ? "scrittura" : "lettura";
     int         from_user = (err & 0x4) != 0;
     const char *ring      = from_user ? "user" : "kernel";
 
@@ -2907,6 +2909,7 @@ int paging_proteggi(Process *p, uint32_t virt, uint32_t pagine, uint32_t prot)
 {
     PDE     *pd;
     uint32_t i, nuovi;
+    PTE      nx;
     vaddr_t  va;
     paddr_t  ram = (paddr_t)pmm_get_total_pages() * PAGE_SIZE;
 
@@ -2946,6 +2949,7 @@ int paging_proteggi(Process *p, uint32_t virt, uint32_t pagine, uint32_t prot)
     nuovi = 0;
     if (prot & (PROT_READ | PROT_WRITE | PROT_EXEC)) nuovi |= PG_USER;
     if (prot & PROT_WRITE)                           nuovi |= PG_WRITABLE;
+    nx = (prot & PROT_EXEC) ? 0 : NX_DI(PG_NOEXEC);
 
     interrupts_disable();
 
@@ -2978,7 +2982,7 @@ int paging_proteggi(Process *p, uint32_t virt, uint32_t pagine, uint32_t prot)
         if (!(pt[NELLA_TAB(va)] & PG_PRESENT)) {
             /* Senza pagina: PROT_NONE e' una riserva, il resto una promessa
              * coi permessi nuovi. */
-            pt[NELLA_TAB(va)] = (nuovi & PG_USER) ? (PG_PIGRA | nuovi) : PG_RISERVA;
+            pt[NELLA_TAB(va)] = (nuovi & PG_USER) ? (PG_PIGRA | nuovi | nx) : PG_RISERVA;
         } else {
             /* ! A FRAME SOMEBODY ELSE HAS TOO IS NOT MADE WRITABLE: IT BECOMES
              * COPY-ON-WRITE (0.313, fork). Until fork this was EACCES - a
@@ -2996,8 +3000,8 @@ int paging_proteggi(Process *p, uint32_t virt, uint32_t pagine, uint32_t prot)
                 ((pte & PG_COW) || pmm_ref_count(frame) > 1))
                 n = (n & ~(uint32_t)PG_WRITABLE) | PG_COW;
             /* bit 10 is PG_CONDIVISA_RO on a shared page: it stays */
-            pt[NELLA_TAB(va)] = (pte & ~(PTE)(PG_USER | PG_WRITABLE |
-                                 (PTE_E_CONDIVISA(pte) ? 0u : PG_COW))) | n;
+            pt[NELLA_TAB(va)] = (pte & ~((PTE)(PG_USER | PG_WRITABLE |
+                                 (PTE_E_CONDIVISA(pte) ? 0u : PG_COW)) | PTE_NX)) | n | nx;
         }
         if (proc_get_current() != NULL &&
             proc_get_current()->page_directory == pd)

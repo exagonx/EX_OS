@@ -653,7 +653,8 @@ static inline void win_nome_appunti(char *out, unsigned int max, unsigned int pi
 
 /* A POP-UP (30 September 2026): a right-button menu, a drop-down. A mouse
  * button pressed anywhere outside it sends it WIN_EV_CHIUDI, as menus do on
- * every system: the user closes one by clicking elsewhere. */
+ * every system: the user closes one by clicking elsewhere. Not when the press
+ * lands in another pop-up of the same program (0.036): a menu and its submenu. */
 #define WIN_ST_COMPARSA     0x0100
 
 /* NEVER THE KEYS (wserver 0.028, 5 December 2026): a tooltip, a hint, a list

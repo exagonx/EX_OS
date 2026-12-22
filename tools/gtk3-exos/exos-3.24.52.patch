@@ -5290,7 +5290,7 @@ new file mode 100644
 index 0000000..14c6d57
 --- /dev/null
 +++ b/gdk/exwin/gdkscreen-exwin.c
-@@ -0,0 +1,274 @@
+@@ -0,0 +1,278 @@
 + /*
 + * gdkscreen-exwin.c
 + * 
@@ -5469,6 +5469,10 @@ index 0000000..14c6d57
 +  exwin_screen->display = display;
 +  _gdk_exwin_screen_init_visuals (screen);
 +  _gdk_exwin_screen_init_root_window (screen);
++  /* ! THE RESOLUTION, 96 AS THE mm ABOVE SAY: left at -1, wxWidgets scaled
++   * its fonts by -1/96 (graphicc.cpp) and FileZilla filled the log with
++   * "pango_font_description_set_size: assertion 'size >= 0' failed" */
++  _gdk_screen_set_resolution (screen, 96.0);
 +
 +  return screen;
 +}

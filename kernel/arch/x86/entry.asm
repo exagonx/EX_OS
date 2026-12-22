@@ -392,6 +392,7 @@ cpuid:
     push esi
 
     mov  eax, [esp+12]
+    xor  ecx, ecx           ; leaf 7 has subleaves: junk in ECX, junk back
     cpuid
 
     mov  esi, [esp+16]

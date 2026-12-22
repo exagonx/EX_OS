@@ -243,6 +243,12 @@ Le **politiche** stanno in `fdisk` (allineamento a 1 MiB, primo settore utile
 niente sovrapposizioni, niente partizioni oltre la fine del disco, niente
 scrittura su un disco GPT o su una partizione montata.
 
+**I dischi GPT si leggono** (voce 179): le loro partizioni hanno lo stesso
+nome delle altre, `hd0p1`, `usb0p2`, si montano e ci si scrive, anche oltre i
+2 TiB. Se la tabella all'inizio del disco è rovinata vale la copia in fondo, e
+`disk` lo dice. EX-OS non crea né cambia una tabella GPT, e non si installa su
+un disco GPT: l'avvio dal BIOS cerca una partizione attiva, che lì non c'è.
+
 Non gestisce le partizioni **logiche** e non scrive EBR: le mostra, ma la voce
 estesa che le contiene è bloccata — spostarla lascerebbe la loro catena viva
 sul disco e irraggiungibile.

@@ -160,25 +160,7 @@ int prctl(int opzione, ...)
     return 0;
 }
 
-/* --------------------------------------------------------------------------
- * the ids. EX-OS changes the real and the effective id together (setuid),
- * there is no third: the saved one is the effective one.
- * -------------------------------------------------------------------------- */
-int getresuid(uid_t *r, uid_t *e, uid_t *s)
-{
-    if (r) *r = getuid();
-    if (e) *e = geteuid();
-    if (s) *s = geteuid();
-    return 0;
-}
-
-int getresgid(gid_t *r, gid_t *e, gid_t *s)
-{
-    if (r) *r = getgid();
-    if (e) *e = getegid();
-    if (s) *s = getegid();
-    return 0;
-}
+/* getresuid/getresgid: in lib/libc.c since kernel 0.397 (the three ids) */
 
 pid_t gettid(void) { return (pid_t)filo_id(); }
 

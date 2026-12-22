@@ -4,7 +4,7 @@
 
 **Download the ISOs:** <http://exagonx.altervista.org/exos>
 
-**Version:** 0.395
+**Version:** 0.400
 **Author:** Graziano Falcone <exagonx@hotmail.com>
 **License:** GNU General Public License v2 (GPL-2.0)
 **Architecture:** x86 32-bit (Pentium MMX and up) and x86-64, from the same sources
@@ -87,9 +87,10 @@ command.
 
 On Debian:
 
-    bash tools/ambiente.sh      # what the build is missing, and the command that installs it
+    sudo apt install git make   # the first make asks for the rest and installs it
     make iso-exos               # dist/exos.iso, the 32-bit CD
-    make iso64                  # dist/exos64.iso, the 64-bit CD
+    make iso64                  # dist/exos64.iso, the 64-bit CD (BIOS and UEFI)
+    make usb64uefi              # dist/usb64uefi.img, the 64-bit UEFI stick
     qemu-system-i386 -cdrom dist/exos.iso -boot d -m 512M
 
 The prerequisites, the other images (floppy, USB, repository) and the tests
@@ -120,14 +121,14 @@ Inside EX-OS the same manuals are in `/doc/manuali` (from the CD:
 
 ## Latest changes
 
+- [Code put into data no longer runs (NX, SMEP, UMIP); a read() that stopped the machine is fixed](manuali/novita.md#code-put-into-data-no-longer-runs-any-program-could-stop-the-machine-with-one-read-kernel-0399-and-0400-voce-193--tested-in-qemu) — *tested in QEMU*
+- [GPT disks and sticks are read; install on a USB stick no longer writes to the first disk](manuali/novita.md#gpt-disks-are-read-install-on-a-usb-stick-no-longer-writes-to-the-first-disk-kernel-0400-voce-179--tested-in-qemu) — *tested in QEMU*
+- [64-bit UEFI boot, from CD and stick; keyboard, mouse, sticks and hubs together on USB 3](manuali/novita.md#64-bit-uefi-boot-the-cd-starts-from-bios-and-from-uefi-usb64uefiimg-for-the-sticks-keyboard-mouse-sticks-and-hubs-together-on-usb-3-kernel-0398-xhcidrv-0010-kbddrv-0016-pcidrv-0003-item-192--tested-in-qemu) — *tested in QEMU*
+- [Two games: EXLander, the Moon landing, and EXSnake, the crystal snake](manuali/novita.md#two-new-games-exlander-the-moon-landing-and-exsnake-the-crystal-snake-voce-191--tested-in-qemu) — *tested in QEMU*
+- [vsftpd and FileZilla; the random panic of the 32-bit boot fixed; chroot, effective and saved uids](manuali/novita.md#vsftpd-the-ftp-server-and-filezilla-the-32-bit-boot-that-now-and-then-ended-in-a-panic-fixed-in-the-loader-chroot-effective-and-saved-uids-sockets-sent-to-another-process-kernel-0397-ipdrv-0032-voce-189--tested-in-qemu) — *tested in QEMU*
 - [SIGIO and O_ASYNC; stat, readdir and statfs in Linux's shape; big allocations given back at once; MULTIKEY in the Terminale](manuali/novita.md#sigio-for-the-programs-that-ask-for-it-stat-and-readdir-in-linuxs-shape-the-holes-left-by-munmap-reused-multikey-in-the-terminale-kernel-0395-wserver-0035-libexwinso-0001-d67-d57-d64-d54--tested-in-qemu) — *tested in QEMU*
 - [ExPdfViewer: PDF documents in a window, from the Office group](manuali/novita.md#expdfviewer-reads-pdf-documents-in-a-window-expdfviewer-0001-voce-188--tested-in-qemu) — *tested in QEMU*
 - [GIMP opens HEIC, AVIF, JPEG XL, OpenEXR, FITS, WMF, QOI and PostScript, and writes MNG](manuali/novita.md#gimp-opens-heic-avif-jpeg-xl-openexr-fits-wmf-qoi-and-postscript-pictures-and-writes-mng-ghostscript-10081-voce-186--tested-in-qemu) — *tested in QEMU*
-- [GIMP opens WebP; JPEG, TIFF, GIF, BMP and six more formats tested one by one](manuali/novita.md#gimp-opens-webp-pictures-and-its-formats-are-tested-one-by-one-libwebp-160-voce-186--tested-in-qemu) — *tested in QEMU*
-- [ExEditor and ExIDE write code: the list of names, line numbers, the colours of C, C++, FreeBASIC, Java, Rust, PHP and HTML, suggestions while you type](manuali/novita.md#exeditor-and-exide-write-code-the-list-of-names-line-numbers-the-colours-of-seven-languages-suggestions-while-you-type-exeditor-0011-exide-0033-excodiceso-0003-exwinso-0049-voce-185--tested-in-qemu) — *tested in QEMU*
-- [The screen's resolution changes without a reboot: Impostazioni > Video asks the card's driver or the card's BIOS, the windows and GTK and Qt programs follow; GTK 4 no longer keeps the processor busy; mlock keeps pages in RAM](manuali/novita.md#the-screens-resolution-changes-without-a-reboot-kernel-0393-wserver-0034-exwinso-0047-pm-0040-bgadrv-0003-svgadrv-0008-hwconfig-0013-vmsvgadrv-0003-nv50drv-0017-host-0002-voce-184--tested-in-qemu)
-- [Translated programs speak Italian, printf with %1$s, fork with busy threads, the environment from several threads](manuali/novita.md#programs-speak-italian-printf-with-1s-fork-with-busy-threads-the-environment-from-several-threads-iconvs-code-pages-kernel-0391-ld-exosso-voce-180--tested-in-qemu) — *tested in QEMU*
-- [GIMP 3.2.8 from the network; every GTK program finds its fonts; fopen("rb+") writes](manuali/novita.md#gimp-328-installs-from-the-network-every-gtk-program-finds-its-fonts-fopen-with-rb-writes-fontconfig-2184-voci-178-181--tested-in-qemu-and-on-the-253) — *tested in QEMU and on the .253*
 
 All the others, newest first: [What's new](manuali/novita.md).
 

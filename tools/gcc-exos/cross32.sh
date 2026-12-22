@@ -51,6 +51,7 @@ TARGET=i386-exos
 BINUTILS_SRC="${BINUTILS_SRC:-${EXOS_FUORI}/cross_build/exos-native/binutils-2.44}"
 GCC_SRC="${GCC_SRC:-$ROOT/gcc}"
 JOBS="${JOBS:-3}"            # 4 cores here: one is left to the machine
+# RIPRENDI=1 (voce 195): the steps already finished are skipped (.passi)
 STEPS="${*:-binutils sysroot gcc libm cxx specs}"
 SRC="${EXOS_FUORI}/cross_build/exos-native"      # third-party sources
 B="${EXOS_FUORI}/cross_build/gcc-build-32"
@@ -69,6 +70,10 @@ GCC_OPZ="--target=$TARGET --prefix=$TC32 --without-headers --with-newlib \
     --enable-checking=release"
 
 for step in $STEPS; do
+if [ "${RIPRENDI:-}" = 1 ] && [ -f "$TC32/.passi/$step" ]; then echo "= $step: already done"; continue; fi
+# the third-party sources the step needs, fetched if they are not here
+case "$step" in binutils) need=binutils ;; gcc|cxx) need=gcc ;; libm) need=openlibm ;; *) need="" ;; esac
+[ -z "$need" ] || bash tools/gcc-exos/sorgenti.sh $need > /dev/null || fail "sources of $need (tools/gcc-exos/sorgenti.sh)"
 case "$step" in
 binutils)
     say "binutils for $TARGET"
@@ -144,6 +149,7 @@ specs)
 
 *) fail "unknown step '$step' (binutils sysroot gcc libm cxx specs)" ;;
 esac
+mkdir -p "$TC32/.passi"; : > "$TC32/.passi/$step"
 done
 
 echo

@@ -271,7 +271,7 @@ typedef struct {
  * cioe' sopra qualunque cosa il compilatore avesse messo dopo. Il sintomo era
  * «video_info non risponde», che non somiglia per niente a una scrittura fuori
  * limite. Chi aggiunge una syscall aggiorna anche questo. */
-#define SYSCALL_COUNT   319     /* the highest is SYS_GETDENTS64 = 318 */
+#define SYSCALL_COUNT   327     /* the highest is SYS_MMIO_MAP64 = 326 */
 
 /* =============================================================================
  * Codici errno
@@ -448,6 +448,8 @@ typedef struct {
 #define UNIX_CLOEXEC       0x2      /* MSG_CMSG_CLOEXEC: what arrives has it */
 #define UNIX_TRONCATI      0x100    /* RICEVI: more arrived than fds had room
                                      * for, the rest closed (MSG_CTRUNC) */
+#define UNIX_PRESE         0x200    /* RICEVI: among fds there are sockets of
+                                     * ip.drv, for the libc to make (0.397) */
 #define UNIX_FDS_MAX       253      /* SCM_MAX_FD of Linux */
 
 /* (0.358, voce 115) a descriptor of memory, empty (FD_SHM, shmfd.h): ebx =
@@ -1266,6 +1268,43 @@ extern uint8_t g_bios_bassa[BIOS_BASSA_BYTE];
  * edx = its bytes -> bytes of struct linux_dirent64 written, 0 at the end
  * (EINVAL if not even one fits). The position is in the open description. */
 #define SYS_GETDENTS64    318
+
+/* SYS_CHROOT (319, 0.397, vsftpd): ebx = path -> 0, or EPERM (not root),
+ * ENOENT, ENOTDIR, EACCES. That directory becomes "/" for this process and
+ * its children; the current directory does not move (chdir first, as
+ * vsftpd does). */
+#define SYS_CHROOT        319
+
+/* SYS_ACCESS (320, 0.397, vsftpd): ebx = path, ecx = mode (R_OK 4, W_OK 2,
+ * X_OK 1, F_OK 0) -> 0, or ENOENT, EACCES, EROFS, EINVAL. Checked as the
+ * effective user, as EX-OS checks everything (no AT_EACCESS distinction). */
+#define SYS_ACCESS        320
+
+/* POSIX's real, effective and saved ids (0.397, vsftpd's seteuid):
+ * SYS_SETRESUID ebx = real, ecx = effective, edx = saved, 0xFFFFFFFF leaves
+ * one as it is; root (effective 0) sets anything, anyone else only to one
+ * of the three it holds, or EPERM. The whole program, as setuid.
+ * SYS_GETRESUID ebx, ecx, edx = three uint32_t to fill. The GID pair the
+ * same for the groups (the effective uid 0 is the privilege, as on Linux). */
+#define SYS_SETRESUID     321
+#define SYS_GETRESUID     322
+#define SYS_SETRESGID     323
+#define SYS_GETRESGID     324
+
+/* SYS_BIGLIETTO (0.397, vsftpd): a TCP or UDP socket that travels with
+ * SCM_RIGHTS. ebx = BIGLIETTO_*: see kernel/include/biglietto.h. */
+#define SYS_BIGLIETTO     325
+
+/* SYS_MMIO_MAP64 (0.398, voce 192): SYS_MMIO_MAP for a window above 4 GB. A
+ * UEFI firmware puts the 64-bit BARs up there - the xHCI of a modern board,
+ * so its keyboard. ebx = MmioZona64, the same rules; EINVAL at 32 bit when the
+ * address does not fit. */
+#define SYS_MMIO_MAP64    326
+typedef struct {
+    uint64_t fisico;    /* in  */
+    uint32_t byte;      /* in: may carry MMIO_CONDIVISA */
+    uint32_t virt;      /* out */
+} MmioZona64;
 #define BLOCCA_PAGINE     0
 #define BLOCCA_SBLOCCA    1
 #define BLOCCA_TUTTO      2
@@ -1836,6 +1875,16 @@ typedef struct {
 #define F_GETSIG    11
 #define F_SETOWN_EX 15  /* {type, pid}: F_GETOWN of a group is negative, */
 #define F_GETOWN_EX 16  /* which looks like an errno (0.394) */
+/* memfd seals (0.396, kernel/mm/shmfd.c): Linux's numbers */
+#define F_ADD_SEALS  1033
+#define F_GET_SEALS  1034
+#define F_SEAL_SEAL          0x0001u  /* no more seals */
+#define F_SEAL_SHRINK        0x0002u  /* ftruncate cannot make it smaller */
+#define F_SEAL_GROW          0x0004u  /* nor bigger, nor write past the end */
+#define F_SEAL_WRITE         0x0008u  /* no write, no writable mapping */
+#define F_SEAL_FUTURE_WRITE  0x0010u  /* no NEW writing; mappings stay */
+#define F_SEAL_TUTTI         0x001Fu
+#define SHMFD_SIGILLABILE    0x0001u  /* SYS_SHMFD_CREA: memfd's MFD_ALLOW_SEALING */
 
 #define FD_CLOEXEC  1
 #define F_DUPFD_CLOEXEC 1030    /* F_DUPFD, and the copy closes at exec */
@@ -2452,6 +2501,13 @@ int32_t sys_tcb(InterruptFrame *f);
 int32_t sys_blocca(InterruptFrame *f);
 int32_t sys_statat(InterruptFrame *f);       /* 0.395, D57 */
 int32_t sys_getdents64(InterruptFrame *f);   /* 0.395, D57 */
+int32_t sys_chroot(InterruptFrame *f);       /* 0.397, vsftpd */
+int32_t sys_access(InterruptFrame *f);       /* 0.397, vsftpd */
+int32_t sys_setresuid(InterruptFrame *f);    /* 0.397, POSIX's three ids */
+int32_t sys_getresuid(InterruptFrame *f);
+int32_t sys_setresgid(InterruptFrame *f);
+int32_t sys_getresgid(InterruptFrame *f);
+int32_t sys_biglietto(InterruptFrame *f);    /* 0.397, sockets over SCM_RIGHTS */
 int32_t sys_modulo(InterruptFrame *f);
 int32_t sys_log(InterruptFrame *f);
 int32_t sys_interrompi(InterruptFrame *f);
@@ -2488,6 +2544,7 @@ int32_t sys_shm_chiudi_gruppo(InterruptFrame *f);
 int32_t sys_dma_alloc_gruppo(InterruptFrame *f);
 int32_t sys_fb_map_gruppo(InterruptFrame *f);
 int32_t sys_mmio_map_gruppo(InterruptFrame *f);
+int32_t sys_mmio_map64_gruppo(InterruptFrame *f);
 int32_t sys_ioport_bind(InterruptFrame *f);
 int32_t sys_ioport_in(InterruptFrame *f);
 int32_t sys_ioport_out(InterruptFrame *f);

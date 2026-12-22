@@ -33,6 +33,7 @@
  * The tables are read without a lock, as sys_procinfo does: PROC_POSTO is valid
  * for every slot (sched.h), and one number may be a moment old.
  * ============================================================================= */
+#include "fpu.h"
 #include "kernel.h"
 #include "vfs.h"
 #include "procfs.h"
@@ -102,7 +103,7 @@ static void voce(Usc *u, const char *a, uint64_t v, const char *b)
 /* --- the path ------------------------------------------------------------ */
 enum {
     Q_RADICE, Q_MEMINFO, Q_CPUINFO, Q_STAT, Q_UPTIME, Q_MOUNTS, Q_VERSION, Q_DISCO,
-    Q_INTERRUPTS, Q_PILE, Q_LOADAVG,
+    Q_INTERRUPTS, Q_PILE, Q_LOADAVG, Q_UEFI,
     Q_PID, Q_P_STAT, Q_P_STATUS, Q_P_CMDLINE, Q_P_EXE, Q_P_CWD, Q_P_LIMITS, Q_P_MAPS,
     Q_P_FD, Q_P_FD_N, Q_P_TASK, Q_T, Q_T_STAT, Q_T_STATUS, Q_T_SYSCALL, Q_T_WCHAN
 };
@@ -121,8 +122,10 @@ static const struct { const char *nome; int cosa; } g_cima[] = {
     { "interrupts", Q_INTERRUPTS },
     { "pile", Q_PILE },
     { "loadavg", Q_LOADAVG },
+    { "uefi", Q_UEFI },      /* there only on a machine UEFI started: g_cima_n() */
 };
-#define N_CIMA  (sizeof(g_cima) / sizeof(g_cima[0]))
+/* "uefi" is the last, and only there if UEFI started us: programs test for the file */
+#define N_CIMA  (sizeof(g_cima) / sizeof(g_cima[0]) - (g_uefi ? 0 : 1))
 
 static const struct { const char *nome; int cosa; } g_pid[] = {
     { "stat", Q_P_STAT }, { "status", Q_P_STATUS }, { "cmdline", Q_P_CMDLINE },
@@ -319,6 +322,8 @@ static void f_cpuinfo(Usc *u)
             if (edx1 >> fd[k].bit & 1u) { metti(u, ' '); testo(u, fd[k].n); }
         for (k = 0; k < sizeof(fc) / sizeof(fc[0]); k++)
             if (ecx1 >> fc[k].bit & 1u) { metti(u, ' '); testo(u, fc[k].n); }
+        if (cpu_capacita()->smep) testo(u, " smep");
+        if (cpu_capacita()->umip) testo(u, " umip");
         testo(u, "\n\n");
     }
 }
@@ -609,10 +614,11 @@ static void f_p_status(Usc *u, const Process *p)
     voce(u, "Tgid:\t", p->tgid, "\n");
     voce(u, "Pid:\t", p->pid, "\n");
     voce(u, "PPid:\t", p->ppid, "\n");
-    voce(u, "Uid:\t", p->uid, "\t"); voce(u, "", p->uid, "\t");
-    voce(u, "", p->uid, "\t"); voce(u, "", p->uid, "\n");
-    voce(u, "Gid:\t", p->gid, "\t"); voce(u, "", p->gid, "\t");
-    voce(u, "", p->gid, "\t"); voce(u, "", p->gid, "\n");
+    /* real, effective, saved, filesystem (= effective), as Linux (0.397) */
+    voce(u, "Uid:\t", p->ruid, "\t"); voce(u, "", p->uid, "\t");
+    voce(u, "", p->suid, "\t"); voce(u, "", p->uid, "\n");
+    voce(u, "Gid:\t", p->rgid, "\t"); voce(u, "", p->gid, "\t");
+    voce(u, "", p->sgid, "\t"); voce(u, "", p->gid, "\n");
     voce(u, "FDSize:\t", p->fdt ? (uint32_t)FD_N(p) : 0u, "\n");
     voce(u, "Threads:\t", n_fili(p->tgid), "\n");
     {   /* 0.385 (voce 143): as Linux, in kB */
@@ -887,7 +893,7 @@ int procfs_stat(const char *interno, VfsStat *st)
     case Q_P_TASK:
     case Q_T:       st->is_dir = 1; st->modo = 0500; break;
     case Q_MEMINFO: case Q_CPUINFO: case Q_STAT: case Q_UPTIME:
-    case Q_INTERRUPTS: case Q_PILE: case Q_LOADAVG:
+    case Q_INTERRUPTS: case Q_PILE: case Q_LOADAVG: case Q_UEFI:
     case Q_MOUNTS:  case Q_VERSION: case Q_DISCO: st->is_dir = 0; st->modo = 0444; break;
     default:        st->is_dir = 0; st->modo = 0400; break;
     }
@@ -913,6 +919,7 @@ int procfs_read(const char *interno, void *buf, uint32_t size, uint32_t offset)
     case Q_INTERRUPTS: f_interrupts(&u); break;
     case Q_PILE:      f_pile(&u); break;
     case Q_LOADAVG:   f_loadavg(&u); break;
+    case Q_UEFI:      testo(&u, "1\n"); break;
     case Q_VERSION:   testo(&u, "EX-OS version " EXOS_VERSION "\n"); break;
     case Q_P_STAT:    f_p_stat(&u, d.p, 1); break;
     case Q_P_STATUS:  f_p_status(&u, d.p); break;

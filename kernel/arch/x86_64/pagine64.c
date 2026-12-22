@@ -111,7 +111,7 @@ void paging_marca_swap(PDE *pd, vaddr_t virt, uint32_t slot)
 
     if (pte == NULL) return;
     /* a copy-on-write page goes out writable: see paging.c (0.313) */
-    *pte = SWAP_PTE(slot, (*pte & PG_COW) ? (*pte | PG_WRITABLE) : *pte);
+    *pte = SWAP_PTE(slot, (*pte & PG_COW) ? (*pte | PG_WRITABLE) : *pte) | (*pte & PTE_NX);
 
     if (proc_get_current() != NULL && proc_get_current()->page_directory == pd) tlb_via(virt);
     paging_tlb_altrove(pd);     /* and on every other processor (0.321) */

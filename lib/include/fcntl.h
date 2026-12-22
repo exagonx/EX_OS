@@ -27,6 +27,9 @@
 #define EXOS_VUOLE_FCNTL    /* open, creat: see the end of libc.h */
 #include "libc.h"
 
+/* fcntl F_SETOWN_EX, F_GETOWN_EX */
+struct f_owner_ex { int type; int pid; };
+
 #define O_BINARY    0
 #define O_TEXT      0
 

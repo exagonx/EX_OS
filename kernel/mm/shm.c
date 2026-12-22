@@ -216,7 +216,7 @@ static int32_t aggancia(Process *proc, uint32_t idx, uint32_t *out_virt)
                             z->fisico[i],
                             /* PG_CONDIVISA (0.313): fork keeps it the
                              * same memory, mprotect never makes it COW */
-                            PG_PRESENT | PG_USER | PG_WRITABLE | PG_CONDIVISA) != 0) {
+                            PG_PRESENT | PG_USER | PG_WRITABLE | PG_CONDIVISA | PG_NOEXEC) != 0) {
             uint32_t j;
             for (j = 0; j < i; j++) {
                 paging_unmap_page(proc->page_directory, vaddr + j * PAGE_SIZE);

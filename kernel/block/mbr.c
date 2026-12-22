@@ -13,6 +13,7 @@
 
 #include "kernel.h"
 #include "mbr.h"
+#include "gpt.h"
 #include "ata.h"
 #include "syscall.h"    /* ERR() e i codici errno, per mbr_scrivi */
 #include "kmalloc.h"    /* the table grows (voce 35) */
@@ -112,9 +113,8 @@ void mbr_libera(TabellaPartizioni *t)
 
 /* Aggiunge una partizione al risultato; the array doubles. TRONCATA now
  * only when the heap is out. */
-static void aggiungi(TabellaPartizioni *t, uint8_t attiva, uint8_t tipo,
-                     uint64_t inizio, uint64_t settori, int logica,
-                     int numero)
+void mbr_aggiungi(TabellaPartizioni *t, uint8_t attiva, uint8_t tipo,
+                  uint64_t inizio, uint64_t settori, int logica, int numero)
 {
     Partizione *p;
 
@@ -199,7 +199,7 @@ static void percorri_estesa(MbrLettore leggi, void *ctx, TabellaPartizioni *t,
         }
         visti[n_visti++] = ebr;
 
-        if (leggi(ctx, ebr, sett) != 0) {
+        if (leggi(ctx, ebr, 1, sett) != 0) {
             t->problemi |= PT_PROB_CATENA;
             goto fine;
         }
@@ -224,7 +224,7 @@ static void percorri_estesa(MbrLettore leggi, void *ctx, TabellaPartizioni *t,
 
         if (t0 != 0x00 && r0_n > 0) {
             /* RELATIVO ALL'EBR CORRENTE */
-            aggiungi(t, a0, t0, ebr + (uint64_t)r0_lba, (uint64_t)r0_n, 1,
+            mbr_aggiungi(t, a0, t0, ebr + (uint64_t)r0_lba, (uint64_t)r0_n, 1,
                      5 + giri);   /* le logiche partono da 5 */
         } else if (t0 != 0x00) {
             t->problemi |= PT_PROB_VUOTA;
@@ -291,22 +291,6 @@ uint32_t mbr_valida(const Partizione *p, int n, uint64_t disco_settori)
             pb |= PT_PROB_OLTRE_FINE;
         }
 
-        /* L'MBR esprime inizio e lunghezza in 32 bit: oltre i 2 TiB una
-         * voce non e' rappresentabile. In LETTURA non puo' succedere —
-         * i campi sul disco SONO larghi 32 bit — quindi questo controllo
-         * esiste per la scrittura, dove l'alternativa e' troncare il
-         * numero in silenzio e produrre una partizione che comincia da
-         * tutt'altra parte.
-         *
-         * Il confronto e' sull'ULTIMO SETTORE (inizio + settori - 1 deve
-         * stare in 32 bit), non sulla somma: una partizione che arriva
-         * esattamente all'ultimo settore esprimibile e' legittima. */
-        if (a->inizio + a->settori > 0x100000000ull) {
-            klog(LOG_ERROR, "MBR: partizione oltre i 2 TiB: non esprimibile "
-                            "in una tabella MBR");
-            pb |= PT_PROB_OLTRE_FINE;
-        }
-
         if (!a->logica && tipo_esteso(a->tipo)) {
             n_estese++;
             /* Piu' di una estesa fra le primarie e' fuori specifica:
@@ -338,9 +322,9 @@ uint32_t mbr_valida(const Partizione *p, int n, uint64_t disco_settori)
 }
 
 /* Il lettore per un disco ATA: `ctx` e' l'indice del disco. */
-static int leggi_ata(void *ctx, uint64_t lba, uint8_t *sett)
+static int leggi_ata(void *ctx, uint64_t lba, uint32_t n, uint8_t *sett)
 {
-    return ata_read(*(const int *)ctx, lba, 1, sett);
+    return ata_read(*(const int *)ctx, lba, n, sett);
 }
 
 /* =============================================================================
@@ -375,7 +359,7 @@ int mbr_leggi_da(MbrLettore leggi, void *ctx, uint64_t disco,
     out->p        = NULL;
 
     if (leggi == NULL || disco == 0) return -1;
-    if (leggi(ctx, 0, sett) != 0) return -1;
+    if (leggi(ctx, 0, 1, sett) != 0) return -1;
 
     if (sett[MBR_OFF_FIRMA] != 0x55 || sett[MBR_OFF_FIRMA + 1] != 0xAA) {
         out->problemi |= PT_PROB_FIRMA;
@@ -427,6 +411,7 @@ int mbr_leggi_da(MbrLettore leggi, void *ctx, uint64_t disco,
         if (sett[MBR_OFF_TABELLA + i * 16 + 4] == 0xEE) {
             out->schema    = PT_SCHEMA_GPT;
             out->problemi |= PT_PROB_GPT;
+            gpt_leggi_da(leggi, ctx, disco, out);
             return 0;
         }
     }
@@ -465,7 +450,7 @@ int mbr_leggi_da(MbrLettore leggi, void *ctx, uint64_t disco,
              * nasconderla renderebbe incomprensibile la mappa del disco. */
         }
 
-        aggiungi(out, attiva, tipo, (uint64_t)lba, (uint64_t)n, 0, i + 1);
+        mbr_aggiungi(out, attiva, tipo, (uint64_t)lba, (uint64_t)n, 0, i + 1);
     }
 
     if (n_estese == 1 && ext_settori > 0) {
@@ -523,6 +508,17 @@ int mbr_scrivi(int indice, const Partizione *voci, int n, uint32_t *problemi)
      * di qualunque I/O: una tabella rifiutata non deve aver toccato il
      * disco nemmeno per sbaglio. */
     pb = mbr_valida(voci, n, d->settori);
+    /* The MBR has 32 bits for start and length: past 2 TiB the number would
+     * be cut, and the partition would begin elsewhere. The LAST SECTOR counts,
+     * not the sum. A GPT has 64 bits: that is why this is not in mbr_valida. */
+    for (i = 0; i < n; i++) {
+        if (voci[i].tipo == 0x00 || voci[i].settori == 0) continue;
+        if (voci[i].inizio + voci[i].settori > 0x100000000ull) {
+            klog(LOG_ERROR, "MBR: partizione oltre i 2 TiB: non esprimibile "
+                            "in una tabella MBR");
+            pb |= PT_PROB_OLTRE_FINE;
+        }
+    }
     if (pb != 0) {
         if (problemi) *problemi = pb;
         klog(LOG_ERROR, "MBR: hd%d: tabella proposta rifiutata (problemi 0x%x)",

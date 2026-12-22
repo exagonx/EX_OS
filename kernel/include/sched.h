@@ -578,6 +578,8 @@ typedef struct Process {
     uint32_t        user_stack_base;        /* Indirizzo base stack utente */
     uint32_t        user_stack_top;         /* Top stack utente */
     uint32_t        user_stack_limit;       /* Confine della riserva (0 = nessuno) */
+    uint8_t         pila_esegue;            /* PT_GNU_STACK asks for code on the stack, or
+                                             * is missing (0.400); of the space's leader */
 
     /* --- Memoria --- */
     PDE            *page_directory;         /* Page Directory processo */
@@ -820,6 +822,13 @@ typedef struct Process {
      * ========================================================================= */
     uint32_t        uid;
     uint32_t        gid;
+    /* POSIX's other two (0.397): uid/gid above are the EFFECTIVE ids, the
+     * ones every check reads; ruid/rgid the real, suid/sgid the saved. Back
+     * to root only while the real or the saved one is 0: vsftpd goes in the
+     * user's folder as the user and comes back (seteuid). When all three are
+     * the user's there is no way up, as before. */
+    uint32_t        ruid, suid;
+    uint32_t        rgid, sgid;
     /* umask (0.388): the permission bits taken away from what the program
      * creates - open(O_CREAT), mkdir, mknod. The program's, so read and
      * written on the group leader (as the signal actions); inherited by
@@ -924,6 +933,13 @@ typedef struct Process {
  * fatti loro: e' il puntatore a decidere, non il campo. */
     char            cwd[VFS_PATH_MAX];
     char           *cwdt;           /* la directory VERA: propria o del capogruppo */
+
+    /* chroot (kernel 0.397, vsftpd): the real path that is "/" for this
+     * program, "" = the real root. Inherited by fork and spawn, kept by exec;
+     * `radicet` shared by the threads as `cwdt`. resolve_path, percorso_at,
+     * the symbolic links (vfs.c) and PT_INTERP (elf.c) read it. */
+    char            radice[VFS_PATH_MAX];
+    char           *radicet;
 
     /* --- Timing --- */
     uint32_t        ticks_total;            /* Tick CPU totali consumati */
@@ -1289,6 +1305,9 @@ PDE     *spazio_tieni(PDE *pd);                 /* NULL: not registered */
 PDE     *spazio_tieni_di(const Process *p);     /* p's, read and held at once */
 void     spazio_lascia(PDE *pd);
 void     spazio_uccidi(PDE *pd);                /* the existence reference, once */
+/* every live space in turn, held (0.396, memfd seals): start *i at 0, each
+ * call gives the next one held - spazio_lascia it - or NULL at the end */
+PDE     *spazio_tieni_da(uint32_t *i);
 /* CHIEDE a un filo del proprio gruppo di fermarsi: 0, oppure -ESRCH.
  * Va chiamata a interruzioni spente, come proc_attesa_sveglia. */
 int      proc_filo_ferma(uint32_t tid);

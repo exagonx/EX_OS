@@ -766,6 +766,15 @@ static int segui_nl(const char *abs, char *out, int ultimo)
 
         n = 0;
         if (dest[0] != '/') for (k = 0; k < base; k++) interno[n++] = out[k];
+        else {                                  /* chroot (0.397): "/" is the root */
+            const char *rad = radice_corrente();
+
+            if (rad[0] == '/' && rad[1] != '\0')
+                for (k = 0; rad[k]; k++) {
+                    if (n >= VFS_PATH_MAX - 1) return ERR(ENAMETOOLONG);
+                    interno[n++] = rad[k];
+                }
+        }
         for (k = 0; dest[k]; k++) {
             if (n >= VFS_PATH_MAX - 1) return ERR(ENAMETOOLONG);
             interno[n++] = dest[k];
@@ -775,7 +784,7 @@ static int segui_nl(const char *abs, char *out, int ultimo)
             interno[n++] = out[k];
         }
         interno[n] = '\0';
-        path_normalizza(interno);
+        path_normalizza_in(interno, radice_corrente());     /* ".." stops at a chroot */
         v_copia(out, interno, VFS_PATH_MAX);
     }
 }
@@ -885,23 +894,33 @@ void vfs_init(uint8_t boot_drive)
         int ird = blk_trova("rd0");
 
         if (ird >= 0) {
-            int mnt = fat_mount(ird);
+            /* (0.398, voce 192) ext2 too: the UEFI stick's root. FAT has no
+             * owners and we cannot make a long name on it - "Documents" is
+             * nine letters, and the desktop failed on the ninth. */
+            VolumeInfo vi;
+            int ext = vol_identifica(ird, &vi) == 0 && vi.tipo == VOL_FS_EXT2;
+            int mnt = ext ? ext2_mount(ird) : fat_mount(ird);
 
             if (mnt >= 0) {
                 blk_acquisisci(ird);
-                g_posto[0]->m.tipo   = VFS_FS_FAT;
+                g_posto[0]->m.tipo   = ext ? VFS_FS_EXT2 : VFS_FS_FAT;
                 g_posto[0]->m.mnt    = mnt;
                 g_posto[0]->m.blkdev = ird;
                 v_copia(g_posto[0]->m.dev, "rd0", BLK_NOME_MAX);
-                klog(LOG_INFO, "VFS: root '/' sul volume in RAM (FAT%d)",
-                     fat_tipo(mnt));
+                if (ext) {      /* read-only until ext4.mod: see below */
+                    g_posto[0]->ro_chiesto = 0;
+                    if (ext2_sola_lettura(mnt)) g_posto[0]->m.sola_lettura = 1;
+                    klog(LOG_INFO, "VFS: root '/' sul volume in RAM (ext2)");
+                } else
+                    klog(LOG_INFO, "VFS: root '/' sul volume in RAM (FAT%d)",
+                         fat_tipo(mnt));
                 return;
             }
 
             /* Non si prosegue in silenzio: il volume in RAM c'e' perche'
              * qualcuno ha deciso che serviva, e se non si monta il sistema
              * finira' comunque senza radice — meglio dirlo qui. */
-            klog(LOG_ERROR, "VFS: il volume in RAM non contiene un FAT "
+            klog(LOG_ERROR, "VFS: il volume in RAM non contiene un filesystem "
                             "montabile: provo le altre strade");
             /* ! E SI DICE CHE COSA SI E' LETTO (7 ottobre 2026). Questo
              * rifiuto e' comparso una volta in QEMU con 64 MB — due avvii
@@ -3525,6 +3544,14 @@ int vfs_radice_ext2(void)
     return g_posto[0]->m.usato && g_posto[0]->m.tipo == VFS_FS_EXT2;
 }
 
+/* the root is the volume the loader left in RAM (rd0) */
+int vfs_radice_ram(void)
+{
+    const BlkDev *d = blk_get(g_posto[0]->m.blkdev);
+
+    return d != NULL && d->usato && d->nome[0] == 'r' && d->nome[1] == 'd' && d->nome[2] == '0';
+}
+
 /* =============================================================================
  * inotify (0.373): what changed, told after it worked (kernel/include/inotify.h)
  * Nothing is built while nobody watches: inotify_attivo() first.
@@ -3695,6 +3722,25 @@ int vfs_write(int h, const void *buf, uint32_t size, uint32_t offset)
     return r;
 }
 
+/* ! THE END AND THE WRITE UNDER ONE LOCK. sys_write asked for the size and
+ * then wrote, two trips: two processes appending to one log found the same
+ * end and shat on each other's lines (up to 128 lost of 400). */
+int vfs_accoda(int h, const void *buf, uint32_t size, uint32_t *dove)
+{
+    VfsStat st;
+    char   *p = NULL;
+    int     r;
+
+    fs_prendi_n("write"); g_fs_byte = size;
+    if (vfs_fstat_nl(h, &st) == 0) *dove = st.dimensione;
+    r = vfs_write_nl(h, buf, size, *dove);
+    if (r > 0) p = percorso_h_nl(h);
+    fs_rilascia();
+    avvisa_h(p, IN_MODIFY);
+    if (r > 0) fm_dopo_scrittura(h, buf, (uint32_t)r, *dove);
+    return r;
+}
+
 int vfs_close(int h)
 {
     uint32_t ev = 0;
@@ -3811,6 +3857,41 @@ int vfs_puo(const char *abs0, uint32_t voluto)
     fs_prendi_n("puo");
     r = segui_nl(abs0, abs, 1);
     if (r == 0) r = permesso_su(abs, voluto) ? 0 : ERR(EACCES);
+    fs_rilascia();
+    return r;
+}
+
+/* =============================================================================
+ * vfs_accesso — access(2) (kernel 0.397, vsftpd)
+ *
+ * ! THE LIBC'S access() SAID YES TO EVERY FILE THAT EXISTED, from the days
+ * without permissions: vsftpd's pre-login process, user ftp chrooted into
+ * its 0555 root-owned empty folder, asked access("/", W_OK), got 0 and died
+ * with "refusing to run with writable root inside chroot()". Linux's rules:
+ * F_OK is the path's search permission and existence; W_OK on a read-only
+ * mount or a CD is EROFS; root passes R and W, X only where some x bit is
+ * set (or a folder, or a volume without owners).
+ * ============================================================================= */
+int vfs_accesso(const char *abs0, uint32_t voluto)
+{
+    char    abs[VFS_PATH_MAX], interno[VFS_PATH_MAX];
+    VfsStat st;
+    int     r, im;
+
+    fs_prendi_n("accesso");
+    r = segui_nl(abs0, abs, 1);
+    if (r == 0 && !cammino_ok(abs))              r = ERR(EACCES);
+    if (r == 0 && vfs_stat_nl(abs, &st) != 0)    r = ERR(ENOENT);
+    if (r == 0 && (voluto & P_SCRIVI)) {
+        im = instrada(abs, interno, sizeof(interno));
+        if (im >= 0 && (g_posto[im]->m.sola_lettura || g_posto[im]->m.tipo == VFS_FS_ISO ||
+                        g_posto[im]->m.tipo == VFS_FS_PROC))
+            r = ERR(EROFS);
+    }
+    if (r == 0 && (voluto & P_ESEGUI) && vfs_uid_corrente() == 0 &&
+        !st.is_dir && st.modo != 0 && !(st.modo & 0111u))
+        r = ERR(EACCES);
+    if (r == 0 && voluto != 0 && !vfs_permesso(&st, voluto)) r = ERR(EACCES);
     fs_rilascia();
     return r;
 }

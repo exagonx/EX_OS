@@ -1,0 +1,191 @@
+===============================================================================
+ TEST DEL KERNEL DI EX-OS - kernel 0.397, 22 dicembre 2026
+===============================================================================
+
+COSA E' STATO PROVATO
+  I due CD di stasera, a 32 bit (dist/exos.iso, 21.30) e a 64 bit
+  (dist/exos64.iso, 21.39), kernel 0.397, in QEMU con KVM. Niente ferro vero.
+  Sei aree: puntatori utente nelle syscall, memoria, protezioni, SMP e lock,
+  filesystem (ext4), caricatore ELF. Ogni prova gira in un processo figlio
+  suo, con 4 processori; lo stesso programma gira anche su Linux, come
+  riferimento. Nessun sorgente del kernel e' stato toccato.
+
+  OK = si comporta come Linux.   NO = no.
+
+IL RISULTATO
+                        32 bit          64 bit
+                       OK    NO        OK    NO
+  Puntatori utente     29    18        29    19
+  Memoria              15     0        15     0
+  Protezioni           15     5        15     5
+  SMP e lock           11     2        11     2
+  Filesystem            7     5         7     5
+  Caricatore ELF       22     2        22     2
+  -------------------------------------------------
+  Totale               99    32        99    33
+
+  Nessun panic. I volumi ext4 delle prove, riletti con e2fsck: puliti.
+  Molti NO hanno la stessa causa: i 18 dei puntatori sono quasi tutti la 179 A.
+
+
+===============================================================================
+ 1. DA CORREGGERE SUBITO (non sono in coda, o la coda non lo dice)
+===============================================================================
+
+  Durante il test i sorgenti sono passati alla 0.398 (avvio UEFI). La 0.398
+  non e' stata provata, ma il codice di 1.1, 1.2 e 1.3 e' ancora lo stesso.
+
+1.1  UN PROGRAMMA QUALUNQUE FERMA TUTTA LA MACCHINA          dal kernel 0.313
+     COME: una read() dentro una pagina messa in sola lettura con mprotect().
+     Basta un utente normale (provato con uid 1000), a 32 e a 64 bit, con 1 e
+     con 4 processori: ferma ogni volta che e' stato provato. La console non
+     risponde piu', bisogna spegnere.
+     PERCHE': kernel/mm/paging.c, pf_copia_su_scrittura(), spegne CR0.WP e fa
+     ripetere l'istruzione. Ma kernel/arch/x86/smp.c, bkl_esci(), chiama
+     paging_wp_rimetti() PRIMA di guardare se si torna in ring 3: WP si
+     riaccende gia' all'uscita dal fault, l'istruzione fallisce di nuovo, e
+     cosi' per sempre, col lucchetto del kernel in mano.
+     RIMEDIO CORTO (non provato): in bkl_esci() spostare paging_wp_rimetti()
+     sotto "if ((f->cs & 3) != 3) return;". La read() pero' scriverebbe ancora
+     nella pagina vietata. RIMEDIO VERO: voce 179 punti A e B (-EFAULT).
+     NOTA: la 179 B descrive solo la scrittura che passa, non il blocco.
+
+1.2  access() NON VEDE I DISPOSITIVI                         nuovo nella 0.397
+     access("/dev/urandom") risponde ENOENT; open() e stat() lo trovano.
+     tools/prova_devcaso.sh fallisce a 32 e a 64 bit (controllo 8).
+     PERCHE': sys_access (SYS_ACCESS 320) va dritta a vfs_accesso() e salta
+     dev_speciale(), che open usa. Dal codice vale anche per /dev/null,
+     /dev/zero, /dev/ptmx e /dev/pts/N. Prima della 0.397 rispondeva si'.
+     DA FARE PRIMA DI PUBBLICARE.
+
+1.3  O_APPEND PERDE RIGHE
+     Quattro processi che accodano 100 righe ciascuno allo stesso file: ne
+     restano da 272 a 390 su 400, in tutti i 14 giri fatti. Su Linux 400.
+     Riguarda ogni file di registro scritto da piu' programmi.
+     PERCHE': sys_write legge la fine con vfs_fstat() e poi chiama
+     vfs_write(): due passi. Il lucchetto e' quello della posizione del
+     descrittore, e due processi che aprono il file da soli ne hanno due.
+     RIMEDIO: leggere la fine dentro vfs_write, sotto il lucchetto del VFS.
+
+1.4  MINORI
+     - open("file/x"), dove "file" e' un file: ENOENT invece di ENOTDIR.
+     - file con un buco (un byte a 5 MB): occupa 4883 KB, il buco viene
+       scritto a zeri. Su Linux pochi KB.
+     - root esegue anche un file senza nessun bit x; Linux dice EACCES. Nel
+       codice e' una scelta scritta (elf.c, "ROOT PASSA"): decidere se resta.
+     - getcwd() con un puntatore non valido: ENOSYS invece di EFAULT.
+
+
+===============================================================================
+ 2. COSA RISOLVERA' QUELLO CHE E' IN CODA
+===============================================================================
+
+  VOCE    OGGI (MISURATO)                         DOPO
+  ------  --------------------------------------  -----------------------------
+  179 A   un puntatore a una pagina mancante      la chiamata torna -EFAULT,
+          uccide il programma dentro il kernel    il programma continua
+          (SIGSEGV): write, read, open, stat,
+          execve, pipe, getcwd, readlink, poll,
+          unlink. Gli indirizzi del kernel sono
+          gia' respinti bene, tranne in poll
+          e getcwd
+  179 B   read() in una pagina di sola lettura:   -EFAULT, dati intatti
+          la macchina si ferma (vedi 1.1)
+  179 C   a 64 bit write(fd, b, 0x100000001)      lunghezze intere a 64 bit
+          scrive 1 byte: lunghezza troncata
+  179 F   un disco GPT non si monta (errore -2);  dischi e chiavette moderne
+          lo stesso disco in MBR si'              visibili
+  179 G   /proc aspetta fino a 52 ms (32 bit) e   un lucchetto per volume:
+  e 194   70 ms (64 bit) mentre un altro          chi non usa il disco non
+          programma scrive sul disco              aspetta il disco
+  179 J   nanosleep(1 ms) dura 20 ms              timer fine dove c'e' l'APIC
+  189     un programma PIE non parte (ENOEXEC)    le tre righe lasciate in
+          setgroups() non fa niente               coda dalla voce 189
+  193.1   SMEP, UMIP spenti (CR4 = 0x620 a 64     accesi dove la CPU li ha
+          bit, 0x610 a 32)
+  193.2   si esegue codice da dati, pila e mmap   a 64 bit il programma muore
+          senza PROT_EXEC; EFER.NXE spento        con SIGSEGV. A 32 bit resta
+                                                  cosi': NX vuole il PAE
+  193.4   SMAP spento                             dopo la 179 A
+  194     le chiamate di sistema non girano in    piu' processori nel kernel
+          parallelo (tabella sotto)               insieme
+
+  Voce 194, 60000 write() su /dev/null per processo, 64 bit, tempo totale:
+      processi             1       2       3        4
+      4 processori      37 ms   71 ms  201 ms  5350 ms
+      1 processore      29 ms   44 ms   66 ms    88 ms
+  Con piu' processori va PEGGIO che con uno. Il salto a 5350 ms e' gonfiato
+  dalla macchina di prova (4 core, occupati anche da una compilazione): il
+  numero preciso va ripreso a macchina ferma, la direzione no. Il calcolo
+  puro invece va in parallelo: 4 processi in 258 ms, contro 543 con uno solo.
+
+  IN CODA, MA NON PROVATE DA QUESTO TEST (lette nel codice o negli appunti)
+  - 179 D: pagina di guardia sotto le pile del kernel a 32 bit, ancora assente.
+  - 179 E: se un processore non risponde alla richiesta TLB si prosegue con un
+    avviso. Nel test le due prove TLB sono passate.
+  - 193.3: W^X del kernel e dei moduli.       - 192: avvio UEFI a 64 bit.
+  - 181: driver dei dischi fuori dal kernel.  - 123 B: cache in scrittura.
+  - 177: panic raro all'avvio. Nessuno in questi avvii, ma sono pochi per
+    dirla chiusa.
+
+  LIMITE SENZA UNA VOCE DI LAVORO: file oltre i 4 GB (EFBIG). Sta solo in
+  analisi_kernel.txt, voce 59.
+
+
+===============================================================================
+ 3. COSA FUNZIONA
+===============================================================================
+
+  PUNTATORI   indirizzi bassi, del kernel e in cima alla memoria respinti con
+              EFAULT; percorso cambiato da un altro filo durante la open.
+  MEMORIA     tutto: pagine azzerate, munmap, mprotect, PROT_NONE, copia su
+              scrittura, MAP_SHARED, file mappati, buchi riusati, pila che
+              cresce, ricorsione infinita uccisa, 20000 malloc/free,
+              200 fork senza perdite, kernel non mappabile ne' smappabile.
+  PROTEZIONI  codice e costanti non scrivibili; memoria del kernel, cli, hlt,
+              outb e CR0 vietati; da utente vietati setuid(0), kill di
+              init, file e cartelle di root, chroot, chown.
+  SMP E LOCK  4 processori accesi; mutex e atomici; fork, 300 fili; mprotect
+              e munmap visti dagli altri processori; fcntl con 4 processi;
+              40 programmi a piu' fili uccisi dentro open senza lasciare
+              lucchetti presi; due poll() sulla stessa pipe in 24 us.
+  FILESYSTEM  8 MB scritti e riletti; O_EXCL; file cancellato ma aperto;
+              ftruncate; collegamenti ed ELOOP; 400 file in una cartella;
+              rename() sopra un file senza che il nome manchi mai.
+  ELF         18 file rovinati (intestazioni tronche, segmenti sul kernel,
+              misure che traboccano, 65535 segmenti...): tutti rifiutati o
+              chiusi con SIGSEGV, e il programma sano parte ancora dopo.
+
+  Le voci 48 (permessi delle cartelle nel percorso) e 49 (rename) di
+  analisi_kernel.txt risultano gia' a posto: si possono segnare.
+
+
+===============================================================================
+ 4. LE PROVE DEL PROGETTO, RIFATTE SULLA 0.397 (32 e 64 bit)
+===============================================================================
+
+  A POSTO   syscall, seccomp, uid, chroot, sigilli, scmpresa, buchi, getdents,
+            eventfd, sigio, ppoll, semafori, sysv, mapcondivisa, timer, fifo,
+            dirfd, umask, xattr, tcb, unixnome, sigwait
+  NO        devcaso (vedi 1.2)
+  SWAP      prova_swapmem a posto a 32 e 64 bit: 76800 pagine uscite e tornate
+            identiche, pagine bloccate con mlock mai sul disco, due programmi
+            insieme.
+  EXT4      prova_ext4 a posto a 32 e 64 bit: scritture su tre volumi,
+            giornale ripristinato, spegnimento brusco a meta' scrittura.
+
+  Prove fallite al primo giro per colpa della prova, non del kernel:
+  - timer a 64 bit: a macchina carica; rifatta da sola, passa;
+  - due swaptest insieme a 64 bit: il primo era piu' lento dell'attesa fissa
+    dello script; rifatti con l'attesa giusta, passano;
+  - ext4, 4 controlli su /bin/ls: nella copia di prova mancava il file di
+    confronto; le impronte sono quelle del /bin/ls del CD.
+
+
+===============================================================================
+ 5. L'ORDINE CONSIGLIATO
+===============================================================================
+
+  Prima di pubblicare:   1.2 access(), 1.1 il blocco, 1.3 O_APPEND.
+  Poi:   179 A, B e C insieme (coprono quasi tutti i NO dei puntatori e
+         servono alla 193.4 e alla 194), 193.1 e 193.2, 179 F, 179 J, 194.

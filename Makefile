@@ -102,7 +102,7 @@ ifeq ($(filter $(ARCH),i386 x86_64),)
 $(error ARCH=$(ARCH) non la conosco: i386 oppure x86_64)
 endif
 ifeq ($(ARCH),x86_64)
-ifneq ($(filter-out arch-dice kernel64-prova kernel64-sondaggio kernel64 utente64 iso64 usb64 chiave64 tools64 netinst64 netinst-src pulisci64 ambiente-stato psl-tabella acpi-mod64,$(or $(MAKECMDGOALS),all)),)
+ifneq ($(filter-out arch-dice kernel64-prova kernel64-sondaggio kernel64 utente64 iso64 usb64 usb64uefi chiave64 tools64 netinst64 netinst-src pulisci64 ambiente-stato psl-tabella acpi-mod64,$(or $(MAKECMDGOALS),all)),)
 $(error ARCH=x86_64: questo bersaglio non e' ancora portato a 64 bit. Quelli che ci sono: iso64 netinst64 tools64 kernel64 kernel64-prova kernel64-sondaggio arch-dice psl-tabella)
 endif
 endif
@@ -124,7 +124,7 @@ endif
 # instead of an hour later; an optional one is a warning, and the target goes
 # on as before. Once per command: the sub-makes inherit AMBIENTE_VISTO.
 # `make ambiente-stato` lists every part, present or not.
-AMBIENTE_BERSAGLI := all iso iso-exos iso64 utente64 kernel64 tools64 netinst netinst64 usb usb64
+AMBIENTE_BERSAGLI := all iso iso-exos iso64 utente64 kernel64 tools64 netinst netinst64 usb usb64 usb64uefi
 # ! QUICKJS SI SCARICA DA SOLO, MA CHIEDENDO (19 December 2026, the user: «who
 # downloads the repository from scratch must be able to rebuild everything»).
 # Its sources are not in the repository (.gitignore): when the tree is missing
@@ -133,8 +133,22 @@ AMBIENTE_BERSAGLI := all iso iso-exos iso64 utente64 kernel64 tools64 netinst ne
 # of ambiente.sh, so that a "yes" lets that check pass. Same targets as the
 # QuickJS entries of tools/ambiente.sh. `make quickjs-prendi` does it alone.
 QUICKJS_DIR       ?= quickjs
-QUICKJS_BERSAGLI  := all iso iso-exos iso64 utente64 netinst netinst64
+QUICKJS_BERSAGLI  := all iso iso-exos iso64 utente64 usb64uefi netinst netinst64
 ifndef AMBIENTE_VISTO
+# ! THE FIRST make OF A FRESH CLONE ASKS ONCE AND DOES IT ALL (voce 195, 22
+# December 2026): tools/ambiente.sh -risolvi says what is missing, asks, then
+# installs packages and builds the compilers, before the single questions
+# below, which then find nothing to ask. Not for `make -n`. AMBIENTE_SI=1
+# says yes in advance, AMBIENTE_NO=1 does not ask.
+ifeq ($(findstring n,$(firstword -$(MAKEFLAGS))),)
+ifneq ($(filter $(AMBIENTE_BERSAGLI),$(or $(MAKECMDGOALS),all)),)
+# it prints "fatto" or "niente" when it has asked: the clones' question is not
+# asked on top of it (they are in its list, for who changes those programs)
+ifneq ($(shell bash tools/ambiente.sh -risolvi $(filter $(AMBIENTE_BERSAGLI),$(or $(MAKECMDGOALS),all))),)
+CLONI_NO := 1
+endif
+endif
+endif
 ifneq ($(filter $(QUICKJS_BERSAGLI),$(or $(MAKECMDGOALS),all)),)
 ifneq ($(shell grep -qs __EXOS__ $(QUICKJS_DIR)/cutils.h && [ -f $(QUICKJS_DIR)/quickjs.c ] && echo pronto),pronto)
 $(if $(filter 0,$(shell bash tools/quickjs-exos/prendi.sh $(QUICKJS_DIR) >&2; echo $$?)),,\
@@ -154,7 +168,7 @@ endif
 # remedy): the same targets as the clones' entry of tools/ambiente.sh.
 CLONI_BERSAGLI    := iso iso64 tools64
 ifneq ($(filter $(CLONI_BERSAGLI),$(MAKECMDGOALS)),)
-$(shell bash tools/ripara-cloni.sh -chiedi >&2)
+$(shell CLONI_NO=$(CLONI_NO) bash tools/ripara-cloni.sh -chiedi >&2)
 endif
 # ! OPENSSL SI COSTRUISCE DAL SUO CLONE (19 December 2026, the user: «da make
 # manca OpenSSL anche questo deve clonarlo metterlo in git ignore e
@@ -223,7 +237,11 @@ arch-dice:
 # ==============================================================================
 .PHONY: iso64 tools64 netinst64
 iso64:
-	@[ -d $(EXOS_FUORI)/build/iso-exos ] || echo "! manca $(EXOS_FUORI)/build/iso-exos: senza 'make iso-exos' il CD a 64 bit non avra' kernel.cfg, manuali e caratteri"
+	@# the boot sectors, kernel.cfg, the manuals and the fonts come from the
+	@# 32-bit build: missing (a fresh clone), it is made now
+	@[ -f dist/exos.iso ] && [ -d $(EXOS_FUORI)/build/iso-exos ] && [ -f $(EXOS_FUORI)/build/boot/mbr_bin.c ] || { \
+	    echo "=== i pezzi comuni vengono dalla costruzione a 32 bit: la faccio prima ==="; \
+	    $(MAKE) --no-print-directory ARCH=i386 kernel && $(MAKE) --no-print-directory ARCH=i386 iso-exos; }
 	@$(MAKE) --no-print-directory ARCH=x86_64 utente64
 	@$(MAKE) --no-print-directory ARCH=x86_64 kernel64
 	@ls -la dist/exos64.iso
@@ -287,6 +305,15 @@ usb64:
 	else \
 	    echo "Per scriverla:  sudo make usb64 DISPOSITIVO=/dev/sdX"; \
 	fi
+
+# UEFI (voce 192, the user, 22 December 2026: "a me interessa un'immagine UEFI
+# che parte per i cdrom e usb a 64bit scrivi usb64uefi.img"). dist/exos64.iso
+# starts from BIOS and from UEFI; this is the image for the sticks: GPT, an EFI
+# partition, the whole CD as the root in RAM.
+.PHONY: usb64uefi
+usb64uefi: iso64
+	@bash $(TOOLS_DIR)/mkuefi.sh usb
+	@echo "Per scriverla:  sudo dd if=dist/usb64uefi.img of=/dev/sdX bs=4M conv=fsync   (sdX: la chiavetta, si cancella tutta)"
 
 .PHONY: utente64
 utente64:
@@ -494,7 +521,7 @@ PROGRAMMI_FLOPPY := shell id date_prog chmod shutdown ls mem stack ps_prog kill_
 # =============================================================================
 PROGRAMMI_CD := sync_prog guardia polltest modulo wifid extaskbar prova64 sha256sum cattura grep readlink aggiungi dmesg smpprova cpu ahci cdinstall swaptest libctest filiprova hello netdetect nettest ping ipcfg dhcp host tcptest tcpserv crypttest ftp ftpswap soccorso scarica telnet telnetd sshd senderror netspeed xcp winprova exwincmd audio netupdate wifi blkscan automount eject gpm fbprova memprova gfedit zip_prog tar_prog runbas_prog shmtest help_prog kbprova nice_prog renice_prog traccia_prog ln_prog
 # Le applicazioni grafiche non stanno in PROGRAMMI_CD: hanno un albero loro.
-PROGRAMMI_EXWIN := exwin_so exdlg_so excodice_so exsuono_so libexwin_so exzip_so exdb_so eximg_so exfont_so exhttp_so exhtml_so excss_so exjs_so exdom_so wserver pm filemgr exeditor term fontprova finestreprova orologio accesso exbrowser exide archivi calctor pennello immagini exklondike exspider excell exmajong exgo explayer exvolume exwifi risorse exirc expackage exilla exbird exoffice vlcapri expdfviewer scegli salvaschermo
+PROGRAMMI_EXWIN := exwin_so exdlg_so excodice_so exsuono_so libexwin_so exzip_so exdb_so eximg_so exfont_so exhttp_so exhtml_so excss_so exjs_so exdom_so wserver pm filemgr exeditor term fontprova finestreprova orologio accesso exbrowser exide archivi calctor pennello immagini exklondike exspider excell exmajong exgo exlander exsnake explayer exvolume exwifi risorse exirc expackage exilla exbird exoffice vlcapri expdfviewer scegli salvaschermo
 
 # I driver, con la stessa regola dei programmi. Quelli di base stanno gia'
 # dentro PROGRAMMI_FLOPPY (floppy_drv, kbd_drv): sul floppy servono a
@@ -816,6 +843,14 @@ KERNEL_STA = if [ "$$KSIZE" -gt 9437184 ]; then \
 	    exit 1; fi
 LIBC_HDR   := $(wildcard lib/include/*.h) $(wildcard lib/include/sys/*.h)
 LIBC_START := lib/start.S
+# ONE object of the libc for every program and driver that carries it inside
+# (voce 197): the same file with the same flags was compiled 47 times, fifteen
+# damn minutes of a build from nothing.
+LIBC_UNA   := $(BUILD_OBJ)/libc_una.o
+$(LIBC_UNA): $(wildcard lib/*.c) $(LIBC_HDR) $(SEGNO_FLAG)
+	@echo "=== libc statica dei programmi e dei driver (una sola, per tutti) ==="
+	@mkdir -p $(BUILD_OBJ)
+	$(CC) $(CFLAGS_USER) -c $(LIBC_SRC) -o $@
 
 # =============================================================================
 # I NOMI DELLA LIBC CONDIVISA — dichiarati QUI, prima di ogni regola che li usa
@@ -1406,7 +1441,7 @@ $(NETUPDATE_BIN): $(NETUPDATE_SRC) $(NETUPDATE_LD) $(EXHTTP_SRC) $(EXHTTP_HTTP) 
                   $(DNS_SRC) $(RETE_SRC) $(IP_PROTO) $(EXTLS_CLIENT) lib/programma.ld \
                   $(AUDIO_SRC) $(AUDIO_HDR) lib/schede_video.c lib/include/schede_video.h \
                   $(EXIMG_INFLATE) $(LIBC_HDR) $(LIBC_SRC) $(LIBC_START) $(SEGNO_FLAG) \
-                  $(NETUPDATE_FIRMA) $(NETUPDATE_CHIAVE) lib/exwin/appmenu.c lib/exwin/appmenu.h
+                  $(NETUPDATE_FIRMA) $(NETUPDATE_CHIAVE) lib/exwin/appmenu.c lib/exwin/appmenu.h $(LIBC_UNA)
 	@echo "=== Compilazione /bin/netupdate ==="
 	@mkdir -p $(BUILD_BIN_CD) $(BUILD_OBJ)
 	$(CC) $(CFLAGS_USER) -I lib/include -I lib/exhttp -I lib/eximg -I lib/excrypt -I drivers/pci -I drivers/net -c $(NETUPDATE_SRC) -o $(BUILD_OBJ)/netupdate_main.o
@@ -1422,7 +1457,7 @@ $(NETUPDATE_BIN): $(NETUPDATE_SRC) $(NETUPDATE_LD) $(EXHTTP_SRC) $(EXHTTP_HTTP) 
 	    $(CC) $(CFLAGS_USER) -I lib/include $(EXTLS_INC) -c $$f \
 	        -o $(BUILD_OBJ)/netupdate_tls_$$(basename $$f .c).o || exit 1; \
 	done
-	$(CC) $(CFLAGS_USER) -c $(LIBC_SRC)  -o $(BUILD_OBJ)/netupdate_libc.o
+	@cp -f $(LIBC_UNA) $(BUILD_OBJ)/netupdate_libc.o
 	$(CC) -m32 -c $(LIBC_START)          -o $(BUILD_OBJ)/netupdate_start.o
 	$(LD) -m $(CROSS_LD_EMU) -nostdlib --gc-sections -T lib/programma.ld \
 	    $(BUILD_OBJ)/netupdate_start.o $(BUILD_OBJ)/netupdate_main.o \
@@ -1469,12 +1504,12 @@ LOGIN_BIN := $(BUILD_BIN)/login
 LOGIN_LD  := bin/login/login.ld
 
 $(LOGIN_BIN): $(LOGIN_SRC) $(EXUSER_SRC) $(EXUSER_HDR) $(KBD_DRV_PROTO) \
-              $(LOGIN_LD) $(LIBC_HDR) $(LIBC_DIN) $(LIBC_START) $(SEGNO_FLAG)
+              $(LOGIN_LD) $(LIBC_HDR) $(LIBC_DIN) $(LIBC_START) $(SEGNO_FLAG) $(LIBC_UNA)
 	@echo "=== Compilazione /bin/login ==="
 	@mkdir -p $(BUILD_BIN) $(BUILD_OBJ)
 	$(CC) $(CFLAGS_USER) -I lib/include -I lib/exuser -I drivers/kbd -c $(LOGIN_SRC) -o $(BUILD_OBJ)/login_main.o
 	$(CC) $(CFLAGS_USER) -I lib/include -I lib/exuser -I drivers/kbd -c $(EXUSER_SRC) -o $(BUILD_OBJ)/login_user.o
-	$(CC) $(CFLAGS_USER) -c $(LIBC_SRC)  -o $(BUILD_OBJ)/login_libc.o
+	@cp -f $(LIBC_UNA) $(BUILD_OBJ)/login_libc.o
 	$(CC) -m32 -c $(LIBC_START)          -o $(BUILD_OBJ)/login_start.o
 	$(LD) -m $(CROSS_LD_EMU) -nostdlib --gc-sections -T $(LOGIN_LD) \
 	    $(BUILD_OBJ)/login_start.o $(BUILD_OBJ)/login_main.o \
@@ -1524,13 +1559,13 @@ SVGA_DRV_LD  := drivers/svga/svga.ld
 # (drivers/x86emu, kept as X.Org has it: GNU C, its own warnings off)
 X86EMU_SRC := $(addprefix drivers/x86emu/,debug.c decode.c fpu.c ops.c ops2.c prim_ops.c sys.c)
 
-$(SVGA_DRV_OUT): $(SVGA_DRV_SRC) drivers/svga/bios.c drivers/svga/bios.h $(X86EMU_SRC) drivers/accel/video_proto.h drivers/accel/video_ferma.h drivers/wserver/win_proto.h $(SVGA_DRV_LD) $(LIBC_HDR) $(LIBC_DIN) $(LIBC_START) $(SEGNO_FLAG)
+$(SVGA_DRV_OUT): $(SVGA_DRV_SRC) drivers/svga/bios.c drivers/svga/bios.h $(X86EMU_SRC) drivers/accel/video_proto.h drivers/accel/video_ferma.h drivers/wserver/win_proto.h $(SVGA_DRV_LD) $(LIBC_HDR) $(LIBC_DIN) $(LIBC_START) $(SEGNO_FLAG) $(LIBC_UNA)
 	@echo "=== Compilazione driver ring3 svga.drv ==="
 	@mkdir -p $(BUILD_DRIVERS)/x86emu
 	$(CC) $(CFLAGS_USER) -I lib/include -I drivers/accel -I drivers/pci -I drivers/x86emu -c $(SVGA_DRV_SRC) -o $(BUILD_DRIVERS)/svga_main.o
 	$(CC) $(CFLAGS_USER) -I lib/include -I drivers/pci -I drivers/x86emu -c drivers/svga/bios.c -o $(BUILD_DRIVERS)/svga_bios.o
 	for f in $(X86EMU_SRC); do $(CC) $(subst -std=c11,-std=gnu11,$(CFLAGS_USER)) -w -I lib/include -I drivers/x86emu -c $$f -o $(BUILD_DRIVERS)/x86emu/$$(basename $$f .c).o || exit 1; done
-	$(CC) $(CFLAGS_USER) -c $(LIBC_SRC)   -o $(BUILD_DRIVERS)/svga_libc.o
+	@cp -f $(LIBC_UNA) $(BUILD_DRIVERS)/svga_libc.o
 	$(CC) -m32 -c $(LIBC_START)            -o $(BUILD_DRIVERS)/svga_start.o
 	$(LD) -m $(CROSS_LD_EMU) -nostdlib --gc-sections -T $(SVGA_DRV_LD) \
 	    $(BUILD_DRIVERS)/svga_start.o \
@@ -1556,11 +1591,11 @@ VGAPROVA_SRC := drivers/vgaprova/vgaprova.c
 VGAPROVA_OUT := $(BUILD_DRIVERS)/vgaprova.drv
 VGAPROVA_LD  := drivers/vgaprova/vgaprova.ld
 
-$(VGAPROVA_OUT): $(VGAPROVA_SRC) $(VGAPROVA_LD) $(LIBC_HDR) $(LIBC_DIN) $(LIBC_START) $(SEGNO_FLAG)
+$(VGAPROVA_OUT): $(VGAPROVA_SRC) $(VGAPROVA_LD) $(LIBC_HDR) $(LIBC_DIN) $(LIBC_START) $(SEGNO_FLAG) $(LIBC_UNA)
 	@echo "=== Compilazione strumento di prova vgaprova.drv ==="
 	@mkdir -p $(BUILD_DRIVERS)
 	$(CC) $(CFLAGS_USER) -I lib/include -c $(VGAPROVA_SRC) -o $(BUILD_DRIVERS)/vgaprova_main.o
-	$(CC) $(CFLAGS_USER) -c $(LIBC_SRC)   -o $(BUILD_DRIVERS)/vgaprova_libc.o
+	@cp -f $(LIBC_UNA) $(BUILD_DRIVERS)/vgaprova_libc.o
 	$(CC) -m32 -c $(LIBC_START)            -o $(BUILD_DRIVERS)/vgaprova_start.o
 	$(LD) -m $(CROSS_LD_EMU) -nostdlib --gc-sections -T $(VGAPROVA_LD) \
 	    $(BUILD_DRIVERS)/vgaprova_start.o \
@@ -1590,11 +1625,11 @@ SONDA_SRC := drivers/sonda/sonda.c
 SONDA_OUT := $(BUILD_DRIVERS_CD)/sonda.drv
 SONDA_LD  := drivers/sonda/sonda.ld
 
-$(SONDA_OUT): $(SONDA_SRC) $(SONDA_LD) $(LIBC_HDR) $(LIBC_DIN) $(LIBC_START) $(SEGNO_FLAG)
+$(SONDA_OUT): $(SONDA_SRC) $(SONDA_LD) $(LIBC_HDR) $(LIBC_DIN) $(LIBC_START) $(SEGNO_FLAG) $(LIBC_UNA)
 	@echo "=== Compilazione strumento di diagnosi sonda.drv ==="
 	@mkdir -p $(BUILD_DRIVERS_CD)
 	$(CC) $(CFLAGS_USER) -I lib/include -c $(SONDA_SRC) -o $(BUILD_DRIVERS_CD)/sonda_main.o
-	$(CC) $(CFLAGS_USER) -c $(LIBC_SRC)   -o $(BUILD_DRIVERS_CD)/sonda_libc.o
+	@cp -f $(LIBC_UNA) $(BUILD_DRIVERS_CD)/sonda_libc.o
 	$(CC) -m32 -c $(LIBC_START)            -o $(BUILD_DRIVERS_CD)/sonda_start.o
 	$(LD) -m $(CROSS_LD_EMU) -nostdlib --gc-sections -T $(SONDA_LD) \
 	    $(BUILD_DRIVERS_CD)/sonda_start.o \
@@ -1615,11 +1650,11 @@ MAPPA_SRC := drivers/mappa/mappa.c
 MAPPA_LD  := drivers/mappa/mappa.ld
 MAPPA_OUT := $(BUILD_DRIVERS_CD)/mappa.drv
 
-$(MAPPA_OUT): $(MAPPA_SRC) $(MAPPA_LD) $(LIBC_HDR) $(LIBC_DIN) $(LIBC_START) $(SEGNO_FLAG)
+$(MAPPA_OUT): $(MAPPA_SRC) $(MAPPA_LD) $(LIBC_HDR) $(LIBC_DIN) $(LIBC_START) $(SEGNO_FLAG) $(LIBC_UNA)
 	@echo "=== Compilazione mappa.drv ==="
 	@mkdir -p $(BUILD_DRIVERS_CD)
 	$(CC) $(CFLAGS_USER) -I lib/include -c $(MAPPA_SRC) -o $(BUILD_DRIVERS_CD)/mappa_main.o
-	$(CC) $(CFLAGS_USER) -c $(LIBC_SRC) -o $(BUILD_DRIVERS_CD)/mappa_libc.o
+	@cp -f $(LIBC_UNA) $(BUILD_DRIVERS_CD)/mappa_libc.o
 	$(CC) -m32 -c $(LIBC_START)          -o $(BUILD_DRIVERS_CD)/mappa_start.o
 	$(LD) -m $(CROSS_LD_EMU) -nostdlib --gc-sections -T $(MAPPA_LD) \
 	    $(BUILD_DRIVERS_CD)/mappa_start.o \
@@ -1651,12 +1686,12 @@ FETTA_OUT     := $(BUILD_DRIVERS_CD)/fetta.drv
 # signals live only in the static libc (see the signals section of
 # lib/libc.c) and that is half of what it tests.
 define PROGRAMMA_GENERICO_32
-$(1): $(2) lib/programma.ld $$(LIBC_HDR) $$(LIBC_SRC) $$(LIBC_DIN) $$(LIBC_START) $$(SEGNO_FLAG)
+$(1): $(2) lib/programma.ld $$(LIBC_HDR) $$(LIBC_SRC) $$(LIBC_DIN) $$(LIBC_START) $$(SEGNO_FLAG) $(if $(4),$$(LIBC_UNA))
 	@echo "=== Compilazione $$@ ==="
 	@mkdir -p $$(dir $(1)) $$(BUILD_OBJ)
 	$$(CC) $$(CFLAGS_USER) -I lib/include -I $$(dir $(2)) -c $(2) -o $$(BUILD_OBJ)/$(3)_main.o
 	$$(CC) -m32 -c $$(LIBC_START) -o $$(BUILD_OBJ)/$(3)_start.o
-	$(if $(4),$$(CC) $$(CFLAGS_USER) -c $$(LIBC_SRC) -o $$(BUILD_OBJ)/$(3)_libc.o)
+	$(if $(4),@cp -f $$(LIBC_UNA) $$(BUILD_OBJ)/$(3)_libc.o)
 	$$(LD) -m $$(CROSS_LD_EMU) -nostdlib --gc-sections $$(LD_DIN) \
 	    $$(BUILD_OBJ)/$(3)_start.o $$(BUILD_OBJ)/$(3)_main.o \
 	    $(if $(4),$$(BUILD_OBJ)/$(3)_libc.o,$$(LIBC_DIN)) -o $$@
@@ -1701,11 +1736,11 @@ RAMDISK_SRC := drivers/ramdisk/ramdisk.c
 RAMDISK_OUT := $(BUILD_DRIVERS_CD)/ramdisk.drv
 RAMDISK_LD  := drivers/ramdisk/ramdisk.ld
 
-$(RAMDISK_OUT): $(RAMDISK_SRC) $(RAMDISK_LD) $(LIBC_HDR) $(LIBC_DIN) $(LIBC_START) $(SEGNO_FLAG)
+$(RAMDISK_OUT): $(RAMDISK_SRC) $(RAMDISK_LD) $(LIBC_HDR) $(LIBC_DIN) $(LIBC_START) $(SEGNO_FLAG) $(LIBC_UNA)
 	@echo "=== Compilazione ramdisk.drv ==="
 	@mkdir -p $(BUILD_DRIVERS_CD)
 	$(CC) $(CFLAGS_USER) -I lib/include -c $(RAMDISK_SRC) -o $(BUILD_DRIVERS_CD)/ramdisk_main.o
-	$(CC) $(CFLAGS_USER) -c $(LIBC_SRC)   -o $(BUILD_DRIVERS_CD)/ramdisk_libc.o
+	@cp -f $(LIBC_UNA) $(BUILD_DRIVERS_CD)/ramdisk_libc.o
 	$(CC) -m32 -c $(LIBC_START)            -o $(BUILD_DRIVERS_CD)/ramdisk_start.o
 	$(LD) -m $(CROSS_LD_EMU) -nostdlib --gc-sections -T $(RAMDISK_LD) \
 	    $(BUILD_DRIVERS_CD)/ramdisk_start.o \
@@ -1728,11 +1763,11 @@ MOUSESER_SRC := drivers/mouseser/mouseser.c
 MOUSESER_OUT := $(BUILD_DRIVERS)/mouseser.drv
 MOUSESER_LD  := drivers/mouseser/mouseser.ld
 
-$(MOUSESER_OUT): $(MOUSESER_SRC) $(KBD_DRV_PROTO) $(MOUSESER_LD) $(LIBC_HDR) $(LIBC_DIN) $(LIBC_START) $(SEGNO_FLAG)
+$(MOUSESER_OUT): $(MOUSESER_SRC) $(KBD_DRV_PROTO) $(MOUSESER_LD) $(LIBC_HDR) $(LIBC_DIN) $(LIBC_START) $(SEGNO_FLAG) $(LIBC_UNA)
 	@echo "=== Compilazione driver ring3 mouseser.drv ==="
 	@mkdir -p $(BUILD_DRIVERS)
 	$(CC) $(CFLAGS_USER) -I lib/include -I drivers/kbd -c $(MOUSESER_SRC) -o $(BUILD_DRIVERS)/mouseser_main.o
-	$(CC) $(CFLAGS_USER) -c $(LIBC_SRC)   -o $(BUILD_DRIVERS)/mouseser_libc.o
+	@cp -f $(LIBC_UNA) $(BUILD_DRIVERS)/mouseser_libc.o
 	$(CC) -m32 -c $(LIBC_START)            -o $(BUILD_DRIVERS)/mouseser_start.o
 	$(LD) -m $(CROSS_LD_EMU) -nostdlib --gc-sections -T $(MOUSESER_LD) \
 	    $(BUILD_DRIVERS)/mouseser_start.o \
@@ -1763,13 +1798,13 @@ UHCI_SRC := drivers/uhci/uhci.c
 UHCI_OUT := $(BUILD_DRIVERS)/uhci.drv
 UHCI_LD  := drivers/uhci/uhci.ld
 
-$(UHCI_OUT): $(UHCI_SRC) $(USB_COMUNE_SRC) $(USB_COMUNE_HDR) $(USB_MASSA_SRC) $(USB_MASSA_HDR) $(PCI_DRV_PROTO) $(KBD_DRV_PROTO) $(UHCI_LD) $(LIBC_HDR) $(LIBC_DIN) $(LIBC_START) $(SEGNO_FLAG)
+$(UHCI_OUT): $(UHCI_SRC) $(USB_COMUNE_SRC) $(USB_COMUNE_HDR) $(USB_MASSA_SRC) $(USB_MASSA_HDR) $(PCI_DRV_PROTO) $(KBD_DRV_PROTO) $(UHCI_LD) $(LIBC_HDR) $(LIBC_DIN) $(LIBC_START) $(SEGNO_FLAG) $(LIBC_UNA)
 	@echo "=== Compilazione driver ring3 uhci.drv ==="
 	@mkdir -p $(BUILD_DRIVERS)
 	$(CC) $(CFLAGS_USER) -I lib/include -I drivers/pci -I drivers/kbd -I drivers/usb -c $(UHCI_SRC) -o $(BUILD_DRIVERS)/uhci_main.o
 	$(CC) $(CFLAGS_USER) -I lib/include -I drivers/kbd -I drivers/usb -c $(USB_COMUNE_SRC) -o $(BUILD_DRIVERS)/uhci_usb.o
 	$(CC) $(CFLAGS_USER) -I lib/include -I drivers/usb -c $(USB_MASSA_SRC) -o $(BUILD_DRIVERS)/uhci_massa.o
-	$(CC) $(CFLAGS_USER) -c $(LIBC_SRC)   -o $(BUILD_DRIVERS)/uhci_libc.o
+	@cp -f $(LIBC_UNA) $(BUILD_DRIVERS)/uhci_libc.o
 	$(CC) -m32 -c $(LIBC_START)            -o $(BUILD_DRIVERS)/uhci_start.o
 	$(LD) -m $(CROSS_LD_EMU) -nostdlib --gc-sections -T $(UHCI_LD) \
 	    $(BUILD_DRIVERS)/uhci_start.o \
@@ -1792,13 +1827,13 @@ XHCI_SRC := drivers/xhci/xhci.c
 XHCI_OUT := $(BUILD_DRIVERS)/xhci.drv
 XHCI_LD  := drivers/xhci/xhci.ld
 
-$(XHCI_OUT): $(XHCI_SRC) $(USB_COMUNE_SRC) $(USB_COMUNE_HDR) $(USB_MASSA_SRC) $(USB_MASSA_HDR) $(PCI_DRV_PROTO) $(KBD_DRV_PROTO) $(XHCI_LD) $(LIBC_HDR) $(LIBC_DIN) $(LIBC_START) $(SEGNO_FLAG)
+$(XHCI_OUT): $(XHCI_SRC) $(USB_COMUNE_SRC) $(USB_COMUNE_HDR) $(USB_MASSA_SRC) $(USB_MASSA_HDR) $(PCI_DRV_PROTO) $(KBD_DRV_PROTO) $(XHCI_LD) $(LIBC_HDR) $(LIBC_DIN) $(LIBC_START) $(SEGNO_FLAG) $(LIBC_UNA)
 	@echo "=== Compilazione driver ring3 xhci.drv ==="
 	@mkdir -p $(BUILD_DRIVERS)
 	$(CC) $(CFLAGS_USER) -I lib/include -I drivers/pci -I drivers/kbd -I drivers/usb -c $(XHCI_SRC) -o $(BUILD_DRIVERS)/xhci_main.o
 	$(CC) $(CFLAGS_USER) -I lib/include -I drivers/kbd -I drivers/usb -c $(USB_COMUNE_SRC) -o $(BUILD_DRIVERS)/xhci_usb.o
 	$(CC) $(CFLAGS_USER) -I lib/include -I drivers/usb -c $(USB_MASSA_SRC) -o $(BUILD_DRIVERS)/xhci_massa.o
-	$(CC) $(CFLAGS_USER) -c $(LIBC_SRC)   -o $(BUILD_DRIVERS)/xhci_libc.o
+	@cp -f $(LIBC_UNA) $(BUILD_DRIVERS)/xhci_libc.o
 	$(CC) -m32 -c $(LIBC_START)            -o $(BUILD_DRIVERS)/xhci_start.o
 	$(LD) -m $(CROSS_LD_EMU) -nostdlib --gc-sections -T $(XHCI_LD) \
 	    $(BUILD_DRIVERS)/xhci_start.o \
@@ -1821,13 +1856,13 @@ EHCI_SRC := drivers/ehci/ehci.c
 EHCI_OUT := $(BUILD_DRIVERS_CD)/ehci.drv
 EHCI_LD  := drivers/ehci/ehci.ld
 
-$(EHCI_OUT): $(EHCI_SRC) $(USB_COMUNE_SRC) $(USB_COMUNE_HDR) $(USB_MASSA_SRC) $(USB_MASSA_HDR) $(PCI_DRV_PROTO) $(EHCI_LD) $(LIBC_HDR) $(LIBC_DIN) $(LIBC_START) $(SEGNO_FLAG)
+$(EHCI_OUT): $(EHCI_SRC) $(USB_COMUNE_SRC) $(USB_COMUNE_HDR) $(USB_MASSA_SRC) $(USB_MASSA_HDR) $(PCI_DRV_PROTO) $(EHCI_LD) $(LIBC_HDR) $(LIBC_DIN) $(LIBC_START) $(SEGNO_FLAG) $(LIBC_UNA)
 	@echo "=== Compilazione driver ring3 ehci.drv ==="
 	@mkdir -p $(BUILD_DRIVERS_CD)
 	$(CC) $(CFLAGS_USER) -I lib/include -I drivers/pci -I drivers/usb -c $(EHCI_SRC) -o $(BUILD_DRIVERS_CD)/ehci_main.o
 	$(CC) $(CFLAGS_USER) -I lib/include -I drivers/kbd -I drivers/usb -c $(USB_COMUNE_SRC) -o $(BUILD_DRIVERS_CD)/ehci_usb.o
 	$(CC) $(CFLAGS_USER) -I lib/include -I drivers/usb -c $(USB_MASSA_SRC) -o $(BUILD_DRIVERS_CD)/ehci_massa.o
-	$(CC) $(CFLAGS_USER) -c $(LIBC_SRC)   -o $(BUILD_DRIVERS_CD)/ehci_libc.o
+	@cp -f $(LIBC_UNA) $(BUILD_DRIVERS_CD)/ehci_libc.o
 	$(CC) -m32 -c $(LIBC_START)            -o $(BUILD_DRIVERS_CD)/ehci_start.o
 	$(LD) -m $(CROSS_LD_EMU) -nostdlib --gc-sections -T $(EHCI_LD) \
 	    $(BUILD_DRIVERS_CD)/ehci_start.o \
@@ -1851,13 +1886,13 @@ OHCI_SRC := drivers/ohci/ohci.c
 OHCI_OUT := $(BUILD_DRIVERS_CD)/ohci.drv
 OHCI_LD  := drivers/ohci/ohci.ld
 
-$(OHCI_OUT): $(OHCI_SRC) $(USB_COMUNE_SRC) $(USB_COMUNE_HDR) $(USB_MASSA_SRC) $(USB_MASSA_HDR) $(PCI_DRV_PROTO) $(KBD_DRV_PROTO) $(OHCI_LD) $(LIBC_HDR) $(LIBC_DIN) $(LIBC_START) $(SEGNO_FLAG)
+$(OHCI_OUT): $(OHCI_SRC) $(USB_COMUNE_SRC) $(USB_COMUNE_HDR) $(USB_MASSA_SRC) $(USB_MASSA_HDR) $(PCI_DRV_PROTO) $(KBD_DRV_PROTO) $(OHCI_LD) $(LIBC_HDR) $(LIBC_DIN) $(LIBC_START) $(SEGNO_FLAG) $(LIBC_UNA)
 	@echo "=== Compilazione driver ring3 ohci.drv ==="
 	@mkdir -p $(BUILD_DRIVERS_CD)
 	$(CC) $(CFLAGS_USER) -I lib/include -I drivers/pci -I drivers/usb -I drivers/kbd -c $(OHCI_SRC) -o $(BUILD_DRIVERS_CD)/ohci_main.o
 	$(CC) $(CFLAGS_USER) -I lib/include -I drivers/kbd -I drivers/usb -c $(USB_COMUNE_SRC) -o $(BUILD_DRIVERS_CD)/ohci_usb.o
 	$(CC) $(CFLAGS_USER) -I lib/include -I drivers/usb -c $(USB_MASSA_SRC) -o $(BUILD_DRIVERS_CD)/ohci_massa.o
-	$(CC) $(CFLAGS_USER) -c $(LIBC_SRC)   -o $(BUILD_DRIVERS_CD)/ohci_libc.o
+	@cp -f $(LIBC_UNA) $(BUILD_DRIVERS_CD)/ohci_libc.o
 	$(CC) -m32 -c $(LIBC_START)            -o $(BUILD_DRIVERS_CD)/ohci_start.o
 	$(LD) -m $(CROSS_LD_EMU) -nostdlib --gc-sections -T $(OHCI_LD) \
 	    $(BUILD_DRIVERS_CD)/ohci_start.o \
@@ -1897,12 +1932,12 @@ SIS_LD  := drivers/sis/sis.ld
 # chiede). Sta in una directory sua, come win_proto.h e audio_proto.h, perche'
 # un protocollo che vive dentro una delle due parti e' un protocollo che quella
 # parte cambia senza accorgersi dell'altra.
-$(SIS_OUT): $(SIS_SRC) $(SIS_2D_SRC) $(SIS_HDR) drivers/sis/ponte_tab.h drivers/accel/accel_proto.h $(SIS_LD) $(LIBC_HDR) $(LIBC_DIN) $(LIBC_START) $(SEGNO_FLAG)
+$(SIS_OUT): $(SIS_SRC) $(SIS_2D_SRC) $(SIS_HDR) drivers/sis/ponte_tab.h drivers/accel/accel_proto.h $(SIS_LD) $(LIBC_HDR) $(LIBC_DIN) $(LIBC_START) $(SEGNO_FLAG) $(LIBC_UNA)
 	@echo "=== Compilazione sis.drv ==="
 	@mkdir -p $(BUILD_DRIVERS_CD)
 	$(CC) $(CFLAGS_USER) -I lib/include -I drivers/sis -I drivers/accel -c $(SIS_SRC) -o $(BUILD_DRIVERS_CD)/sis_main.o
 	$(CC) $(CFLAGS_USER) -I lib/include -I drivers/sis -I drivers/accel -c $(SIS_2D_SRC) -o $(BUILD_DRIVERS_CD)/sis_2d.o
-	$(CC) $(CFLAGS_USER) -c $(LIBC_SRC)   -o $(BUILD_DRIVERS_CD)/sis_libc.o
+	@cp -f $(LIBC_UNA) $(BUILD_DRIVERS_CD)/sis_libc.o
 	$(CC) -m32 -c $(LIBC_START)            -o $(BUILD_DRIVERS_CD)/sis_start.o
 	$(LD) -m $(CROSS_LD_EMU) -nostdlib --gc-sections -T $(SIS_LD) \
 	    $(BUILD_DRIVERS_CD)/sis_start.o \
@@ -1977,7 +2012,7 @@ WSERVER_CURSORI := drivers/wserver/cursori/ex_cursor.c drivers/wserver/cursori/e
 $(WSERVER_OUT): $(WSERVER_SRC) $(WIN_PROTO) $(KBD_DRV_PROTO) $(WSERVER_LD) \
                 drivers/accel/accel_proto.h drivers/accel/video_proto.h \
                 $(FONT_SRC) $(LIBC_HDR) $(LIBC_DIN) $(LIBC_START) $(SEGNO_FLAG) \
-                $(WSERVER_CURSORI) drivers/wserver/cursori/ex_cursor.h
+                $(WSERVER_CURSORI) drivers/wserver/cursori/ex_cursor.h $(LIBC_UNA)
 	@echo "=== Compilazione /exwin/bin/wserver ==="
 	@mkdir -p $(BUILD_EXWIN_BIN) $(BUILD_OBJ)
 	@# ! -I drivers/accel: il protocollo dell'acceleratore 2D. wserver lo
@@ -1991,7 +2026,7 @@ $(WSERVER_OUT): $(WSERVER_SRC) $(WIN_PROTO) $(KBD_DRV_PROTO) $(WSERVER_LD) \
 	$(CC) $(CFLAGS_USER) -I lib/include -I kernel/include -c $(FONT_SRC) -o $(BUILD_OBJ)/wserver_font.o
 	$(CC) $(CFLAGS_USER) -I drivers/wserver/cursori -c drivers/wserver/cursori/ex_cursor.c -o $(BUILD_OBJ)/wserver_cursore.o
 	$(CC) $(CFLAGS_USER) -I drivers/wserver/cursori -c drivers/wserver/cursori/ex_cursor_data.c -o $(BUILD_OBJ)/wserver_cursori.o
-	$(CC) $(CFLAGS_USER) -c $(LIBC_SRC)   -o $(BUILD_OBJ)/wserver_libc.o
+	@cp -f $(LIBC_UNA) $(BUILD_OBJ)/wserver_libc.o
 	$(CC) -m32 -c $(LIBC_START)            -o $(BUILD_OBJ)/wserver_start.o
 	$(LD) -m $(CROSS_LD_EMU) -nostdlib --gc-sections -T $(WSERVER_LD) \
 	    $(BUILD_OBJ)/wserver_start.o \
@@ -3370,14 +3405,17 @@ salvaschermo: dirs $(SALVASCH_BIN)
 # Quattro programmi con la stessa forma, e quindi una regola sola. Dentro
 # ciascuno: lib/exgioco (la tela, le carte, il caso, il profilo), exinfo e i
 # due stub. Il linker script e' uno per tutti: sono programmi normali.
-GIOCHI      := exklondike exspider excell exmajong exgo
+# exlander and exsnake (voce 191) move: forme.c draws them, libexwin.so tells
+# the keys held. The still ones do not carry them.
+GIOCHI_MOSSI := exlander exsnake
+GIOCHI      := exklondike exspider excell exmajong exgo exlander exsnake
 GIOCHI_BIN  := $(addprefix $(BUILD_EXWIN_BIN)/,$(GIOCHI))
-GIOCO_LIB   := lib/exgioco/tela.c lib/exgioco/carte.c lib/exgioco/festa.c lib/exgioco/exgioco.h
+GIOCO_LIB   := lib/exgioco/tela.c lib/exgioco/carte.c lib/exgioco/festa.c lib/exgioco/forme.c lib/exgioco/exgioco.h lib/exgioco/forme.h
 GIOCO_LD    := lib/exgioco/gioco.ld
 
 define GIOCO_REGOLA
 $(BUILD_EXWIN_BIN)/$(1): exwin/bin/$(1)/$(1).c $(GIOCO_LIB) $(GIOCO_LD) $(EXINFO_SRC) $(EXINFO_HDR) \
-             $(EXWIN_SO) $(EXLIB_HDR) $(EXWIN_HDR) $(EXDLG_SO) $(EXDLG_HDR) \
+             $(EXWIN_SO) $(LIBEXWIN_SO) $(EXLIB_HDR) $(EXWIN_HDR) $(EXDLG_SO) $(EXDLG_HDR) \
              $(WIN_PROTO) $(LIBC_HDR) $(LIBC_DIN) $(LIBC_START) $(SEGNO_FLAG)
 	@echo "=== Compilazione /exwin/bin/$(1) ==="
 	@mkdir -p $(BUILD_EXWIN_BIN) $(BUILD_OBJ)
@@ -3385,11 +3423,13 @@ $(BUILD_EXWIN_BIN)/$(1): exwin/bin/$(1)/$(1).c $(GIOCO_LIB) $(GIOCO_LD) $(EXINFO
 	$(CC) $(CFLAGS_USER) -I lib/include -I lib/exwin -I lib/exgioco -I drivers/wserver -I drivers/kbd -c lib/exgioco/tela.c -o $(BUILD_OBJ)/$(1)_tela.o
 	$(CC) $(CFLAGS_USER) -I lib/include -I lib/exwin -I lib/exgioco -I drivers/wserver -I drivers/kbd -c lib/exgioco/carte.c -o $(BUILD_OBJ)/$(1)_carte.o
 	$(CC) $(CFLAGS_USER) -I lib/include -I lib/exwin -I lib/exgioco -I drivers/wserver -I drivers/kbd -c lib/exgioco/festa.c -o $(BUILD_OBJ)/$(1)_festa.o
+	$(CC) $(CFLAGS_USER) -I lib/include -I lib/exwin -I lib/exgioco -I drivers/wserver -I drivers/kbd -c lib/exgioco/forme.c -o $(BUILD_OBJ)/$(1)_forme.o
 	$(CC) $(CFLAGS_USER) -I lib/include -I lib/exinfo -c $(EXINFO_SRC) -o $(BUILD_OBJ)/$(1)_info.o
 	$(CC) -m32 -c $(LIBC_START) -o $(BUILD_OBJ)/$(1)_start.o
 	$(LD) -m $(CROSS_LD_EMU) -nostdlib --gc-sections $(LD_DIN) \
 	    $(BUILD_OBJ)/$(1)_start.o $(BUILD_OBJ)/$(1)_main.o \
 	    $(BUILD_OBJ)/$(1)_tela.o $(BUILD_OBJ)/$(1)_carte.o $(BUILD_OBJ)/$(1)_festa.o \
+	    $(if $(filter $(1),$(GIOCHI_MOSSI)),$(BUILD_OBJ)/$(1)_forme.o $(LIBEXWIN_SO)) \
 	    $(EXWIN_SO) $(EXDLG_SO) $(BUILD_OBJ)/$(1)_info.o \
 	    $(LIBC_DIN) -o $$@
 	@echo "[OK] $(1) compilato: $$@"
@@ -4684,14 +4724,14 @@ WIFI_CRYPT := lib/excrypt/aes.c lib/excrypt/gcm.c lib/excrypt/sha1.c
 # The libc is compiled in (static), not reached through libc.so: wifid stops
 # a stale `dhcp &` with kill(), and signals live only in the static libc.
 $(WIFID_BIN): $(WIFID_SRC) $(WIFI_PROTO) $(WIFI_LIB) $(WIFI_CRYPT) lib/programma.ld \
-              $(LIBC_HDR) $(LIBC_SRC) $(LIBC_DIN) $(LIBC_START) $(SEGNO_FLAG)
+              $(LIBC_HDR) $(LIBC_SRC) $(LIBC_DIN) $(LIBC_START) $(SEGNO_FLAG) $(LIBC_UNA)
 	@echo "=== Compilazione /bin/wifid ==="
 	@mkdir -p $(BUILD_BIN_CD) $(BUILD_OBJ)
 	$(CC) $(CFLAGS_USER) -I lib/include -I drivers/net -I lib/excrypt -c $(WIFID_SRC) -o $(BUILD_OBJ)/wifid_main.o
 	$(CC) $(CFLAGS_USER) -I lib/include -I drivers/net -c $(WIFI_LIB) -o $(BUILD_OBJ)/wifid_nomi.o
 	for f in $(WIFI_CRYPT); do $(CC) $(CFLAGS_USER) -I lib/include -I lib/excrypt -c $$f -o $(BUILD_OBJ)/wifid_$$(basename $$f .c).o || exit 1; done
 	$(CC) -m32 -c $(LIBC_START) -o $(BUILD_OBJ)/wifid_start.o
-	$(CC) $(CFLAGS_USER) -c $(LIBC_SRC) -o $(BUILD_OBJ)/wifid_libc.o
+	@cp -f $(LIBC_UNA) $(BUILD_OBJ)/wifid_libc.o
 	$(LD) -m $(CROSS_LD_EMU) -nostdlib --gc-sections -T lib/programma.ld \
 	    $(BUILD_OBJ)/wifid_start.o $(BUILD_OBJ)/wifid_main.o $(BUILD_OBJ)/wifid_nomi.o \
 	    $(BUILD_OBJ)/wifid_aes.o $(BUILD_OBJ)/wifid_gcm.o $(BUILD_OBJ)/wifid_sha1.o \
@@ -4706,12 +4746,12 @@ EXTASKBAR_SRC := bin/extaskbar/extaskbar.c
 EXTASKBAR_BIN := $(BUILD_BIN_CD)/extaskbar
 
 $(EXTASKBAR_BIN): $(EXTASKBAR_SRC) lib/include/extaskbar_abi.h lib/programma.ld \
-              $(LIBC_HDR) $(LIBC_SRC) $(LIBC_DIN) $(LIBC_START) $(SEGNO_FLAG)
+              $(LIBC_HDR) $(LIBC_SRC) $(LIBC_DIN) $(LIBC_START) $(SEGNO_FLAG) $(LIBC_UNA)
 	@echo "=== Compilazione /bin/extaskbar ==="
 	@mkdir -p $(BUILD_BIN_CD) $(BUILD_OBJ)
 	$(CC) $(CFLAGS_USER) -I lib/include -I drivers/kbd -c $(EXTASKBAR_SRC) -o $(BUILD_OBJ)/extaskbar_main.o
 	$(CC) -m32 -c $(LIBC_START) -o $(BUILD_OBJ)/extaskbar_start.o
-	$(CC) $(CFLAGS_USER) -c $(LIBC_SRC) -o $(BUILD_OBJ)/extaskbar_libc.o
+	@cp -f $(LIBC_UNA) $(BUILD_OBJ)/extaskbar_libc.o
 	$(LD) -m $(CROSS_LD_EMU) -nostdlib --gc-sections -T lib/programma.ld \
 	    $(BUILD_OBJ)/extaskbar_start.o $(BUILD_OBJ)/extaskbar_main.o $(BUILD_OBJ)/extaskbar_libc.o -o $@
 	@echo "[OK] extaskbar compilato: $@"
@@ -4724,7 +4764,7 @@ WIFISIM_SRC := drivers/wifisim/wifisim.c
 WIFISIM_OUT := $(BUILD_DRIVERS_CD)/wifisim.drv
 
 $(WIFISIM_OUT): $(WIFISIM_SRC) $(WIFI_PROTO) $(WIFI_LIB) lib/excrypt/sha1.c lib/programma.ld \
-                $(LIBC_HDR) $(LIBC_SRC) $(LIBC_START) $(SEGNO_FLAG)
+                $(LIBC_HDR) $(LIBC_SRC) $(LIBC_START) $(SEGNO_FLAG) $(LIBC_UNA)
 	@echo "=== Compilazione wifisim.drv ==="
 	@mkdir -p $(BUILD_DRIVERS_CD) $(BUILD_OBJ)
 	$(CC) $(CFLAGS_USER) -I lib/include -I drivers/net -I lib/excrypt -c $(WIFISIM_SRC) -o $(BUILD_OBJ)/wifisim_main.o
@@ -4732,7 +4772,7 @@ $(WIFISIM_OUT): $(WIFISIM_SRC) $(WIFI_PROTO) $(WIFI_LIB) lib/excrypt/sha1.c lib/
 	$(CC) $(CFLAGS_USER) -I lib/include -I lib/excrypt -c lib/excrypt/sha1.c -o $(BUILD_OBJ)/wifisim_sha1.o
 	$(CC) -m32 -c $(LIBC_START) -o $(BUILD_OBJ)/wifisim_start.o
 	@# ! STATICO come ogni .drv (verifica-statici): la libc compilata dentro.
-	$(CC) $(CFLAGS_USER) -c $(LIBC_SRC) -o $(BUILD_OBJ)/wifisim_libc.o
+	@cp -f $(LIBC_UNA) $(BUILD_OBJ)/wifisim_libc.o
 	$(LD) -m $(CROSS_LD_EMU) -nostdlib --gc-sections -T lib/programma.ld \
 	    $(BUILD_OBJ)/wifisim_start.o $(BUILD_OBJ)/wifisim_main.o $(BUILD_OBJ)/wifisim_nomi.o \
 	    $(BUILD_OBJ)/wifisim_sha1.o $(BUILD_OBJ)/wifisim_libc.o -o $@
@@ -4879,12 +4919,12 @@ TELNETD_LD  := bin/telnetd/telnetd.ld
 # ! STATICO (20 novembre 2026): per ogni connessione si rilancia /bin/telnetd,
 # e fra un aggiornamento e il riavvio ld-exos.so e' gia' nuovo col kernel
 # vecchio: telnetd dinamico cadeva a EIP 0 e nessuno entrava piu' da fuori.
-$(TELNETD_BIN): $(TELNETD_SRC) $(TELNETD_LD) $(IP_PROTO) $(RETE_SRC) $(RETE_HDR) lib/programma.ld $(LIBC_HDR) $(LIBC_SRC) $(LIBC_START) $(SEGNO_FLAG)
+$(TELNETD_BIN): $(TELNETD_SRC) $(TELNETD_LD) $(IP_PROTO) $(RETE_SRC) $(RETE_HDR) lib/programma.ld $(LIBC_HDR) $(LIBC_SRC) $(LIBC_START) $(SEGNO_FLAG) $(LIBC_UNA)
 	@echo "=== Compilazione /bin/telnetd ==="
 	@mkdir -p $(BUILD_BIN_CD) $(BUILD_OBJ)
 	$(CC) $(CFLAGS_USER) -I lib/include -I drivers/net -I drivers/pci -c $(TELNETD_SRC) -o $(BUILD_OBJ)/telnetd_main.o
 	$(CC) $(CFLAGS_USER) -I lib/include -I drivers/net -I drivers/pci -c $(RETE_SRC) -o $(BUILD_OBJ)/telnetd_rete.o
-	$(CC) $(CFLAGS_USER) -c $(LIBC_SRC)                -o $(BUILD_OBJ)/telnetd_libc.o
+	@cp -f $(LIBC_UNA) $(BUILD_OBJ)/telnetd_libc.o
 	$(CC) -m32 -c $(LIBC_START)                        -o $(BUILD_OBJ)/telnetd_start.o
 	$(LD) -m $(CROSS_LD_EMU) -nostdlib --gc-sections -T lib/programma.ld \
 	    $(BUILD_OBJ)/telnetd_start.o $(BUILD_OBJ)/telnetd_main.o \
@@ -4980,7 +5020,7 @@ SSHD_LD  := bin/sshd/sshd.ld
 
 $(SSHD_BIN): $(SSHD_SRC) $(SSHD_LD) $(IP_PROTO) $(RETE_SRC) $(RETE_HDR) \
              $(EXCRYPT_SRC) $(EXCRYPT_HDR) \
-             lib/programma.ld $(LIBC_HDR) $(LIBC_SRC) $(LIBC_START) $(SEGNO_FLAG)
+             lib/programma.ld $(LIBC_HDR) $(LIBC_SRC) $(LIBC_START) $(SEGNO_FLAG) $(LIBC_UNA)
 	@echo "=== Compilazione /bin/sshd ==="
 	@mkdir -p $(BUILD_BIN_CD) $(BUILD_OBJ)
 	$(CC) $(CFLAGS_USER) -I lib/include -I lib/excrypt -I drivers/net -I drivers/pci -c $(SSHD_SRC) -o $(BUILD_OBJ)/sshd_main.o
@@ -4989,7 +5029,7 @@ $(SSHD_BIN): $(SSHD_SRC) $(SSHD_LD) $(IP_PROTO) $(RETE_SRC) $(RETE_HDR) \
 	    n=$$((n+1)); \
 	    $(CC) $(CFLAGS_USER) -I lib/include -I lib/excrypt -c $$f -o $(BUILD_OBJ)/sshd_c$$n.o || exit 1; \
 	 done
-	$(CC) $(CFLAGS_USER) -c $(LIBC_SRC) -o $(BUILD_OBJ)/sshd_libc.o
+	@cp -f $(LIBC_UNA) $(BUILD_OBJ)/sshd_libc.o
 	$(CC) -m32 -c $(LIBC_START) -o $(BUILD_OBJ)/sshd_start.o
 	$(LD) -m $(CROSS_LD_EMU) -nostdlib --gc-sections -T lib/programma.ld \
 	    $(BUILD_OBJ)/sshd_start.o $(BUILD_OBJ)/sshd_main.o $(BUILD_OBJ)/sshd_rete.o \
@@ -5073,13 +5113,13 @@ SOCCORSO_BIN := $(BUILD_BIN_CD)/soccorso
 SOCCORSO_LD  := bin/soccorso/soccorso.ld
 
 $(SOCCORSO_BIN): $(SOCCORSO_SRC) $(SOCCORSO_LD) $(LIBC_SRC) $(LIBC_HDR) $(IP_PROTO) \
-                 $(DNS_SRC) $(DNS_HDR) $(RETE_SRC) $(RETE_HDR) $(LIBC_START) $(SEGNO_FLAG)
+                 $(DNS_SRC) $(DNS_HDR) $(RETE_SRC) $(RETE_HDR) $(LIBC_START) $(SEGNO_FLAG) $(LIBC_UNA)
 	@echo "=== Compilazione /bin/soccorso (statico) ==="
 	@mkdir -p $(BUILD_BIN_CD) $(BUILD_OBJ)
 	$(CC) $(CFLAGS_USER) -I lib/include -I drivers/net -I drivers/pci -c $(SOCCORSO_SRC) -o $(BUILD_OBJ)/soccorso_main.o
 	$(CC) $(CFLAGS_USER) -I lib/include -I drivers/net -I drivers/pci -c $(DNS_SRC)  -o $(BUILD_OBJ)/soccorso_dns.o
 	$(CC) $(CFLAGS_USER) -I lib/include -I drivers/net -I drivers/pci -c $(RETE_SRC) -o $(BUILD_OBJ)/soccorso_rete.o
-	$(CC) $(CFLAGS_USER) -c $(LIBC_SRC)                -o $(BUILD_OBJ)/soccorso_libc.o
+	@cp -f $(LIBC_UNA) $(BUILD_OBJ)/soccorso_libc.o
 	$(CC) -m32 -c $(LIBC_START)                        -o $(BUILD_OBJ)/soccorso_start.o
 	$(LD) -m $(CROSS_LD_EMU) -nostdlib --gc-sections -T $(SOCCORSO_LD) \
 	    $(BUILD_OBJ)/soccorso_start.o $(BUILD_OBJ)/soccorso_main.o \
@@ -5312,12 +5352,12 @@ INSTALL_BIN := $(BUILD_BIN)/install
 INSTALL_LD  := bin/install/install.ld
 
 $(INSTALL_BIN): $(INSTALL_SRC) $(EXUSER_SRC) $(EXUSER_HDR) $(INSTALL_LD) \
-                $(LIBC_HDR) $(LIBC_DIN) $(LIBC_START) $(SEGNO_FLAG)
+                $(LIBC_HDR) $(LIBC_DIN) $(LIBC_START) $(SEGNO_FLAG) $(LIBC_UNA)
 	@echo "=== Compilazione /bin/install ==="
 	@mkdir -p $(BUILD_BIN) $(BUILD_OBJ)
 	$(CC) $(CFLAGS_USER) -I lib/include -I lib/exuser -I drivers/kbd -c $(INSTALL_SRC) -o $(BUILD_OBJ)/install_main.o
 	$(CC) $(CFLAGS_USER) -I lib/include -I lib/exuser -I drivers/kbd -c $(EXUSER_SRC) -o $(BUILD_OBJ)/install_user.o
-	$(CC) $(CFLAGS_USER) -c $(LIBC_SRC)                   -o $(BUILD_OBJ)/install_libc.o
+	@cp -f $(LIBC_UNA) $(BUILD_OBJ)/install_libc.o
 	$(CC) -m32 -c $(LIBC_START)                           -o $(BUILD_OBJ)/install_start.o
 	$(LD) -m $(CROSS_LD_EMU) -nostdlib --gc-sections -T $(INSTALL_LD) \
 	    $(BUILD_OBJ)/install_start.o \
@@ -5574,11 +5614,11 @@ KBD_DRV_PROTO := drivers/kbd/kbd_proto.h drivers/kbd/mouse_lettori.h
 KBD_DRV_OUT   := $(BUILD_DRIVERS)/kbd.drv
 KBD_DRV_LD    := drivers/kbd/kbd.ld
 
-$(KBD_DRV_OUT): $(KBD_DRV_SRC) $(KBD_DRV_PROTO) $(KBD_DRV_LD) $(LIBC_HDR) $(LIBC_DIN) $(LIBC_START) $(SEGNO_FLAG)
+$(KBD_DRV_OUT): $(KBD_DRV_SRC) $(KBD_DRV_PROTO) $(KBD_DRV_LD) $(LIBC_HDR) $(LIBC_DIN) $(LIBC_START) $(SEGNO_FLAG) $(LIBC_UNA)
 	@echo "=== Compilazione driver ring3 kbd.drv ==="
 	@mkdir -p $(BUILD_DRIVERS)
 	$(CC) $(CFLAGS_USER) -I lib/include -I drivers/kbd -c $(KBD_DRV_SRC) -o $(BUILD_DRIVERS)/kbd_main.o
-	$(CC) $(CFLAGS_USER) -c $(LIBC_SRC)   -o $(BUILD_DRIVERS)/kbd_libc.o
+	@cp -f $(LIBC_UNA) $(BUILD_DRIVERS)/kbd_libc.o
 	$(CC) -m32 -c $(LIBC_START)            -o $(BUILD_DRIVERS)/kbd_start.o
 	$(LD) -m $(CROSS_LD_EMU) -nostdlib --gc-sections -T $(KBD_DRV_LD) \
 	    $(BUILD_DRIVERS)/kbd_start.o \
@@ -5601,11 +5641,11 @@ PCI_DRV_SRC   := drivers/pci/pci.c
 PCI_DRV_OUT   := $(BUILD_DRIVERS)/pci.drv
 PCI_DRV_LD    := drivers/pci/pci.ld
 
-$(PCI_DRV_OUT): $(PCI_DRV_SRC) $(PCI_DRV_PROTO) $(PCI_DRV_LD) $(LIBC_HDR) $(LIBC_DIN) $(LIBC_START) $(SEGNO_FLAG)
+$(PCI_DRV_OUT): $(PCI_DRV_SRC) $(PCI_DRV_PROTO) $(PCI_DRV_LD) $(LIBC_HDR) $(LIBC_DIN) $(LIBC_START) $(SEGNO_FLAG) $(LIBC_UNA)
 	@echo "=== Compilazione server ring3 pci.drv ==="
 	@mkdir -p $(BUILD_DRIVERS_CD)
 	$(CC) $(CFLAGS_USER) -I lib/include -I drivers/pci -c $(PCI_DRV_SRC) -o $(BUILD_DRIVERS)/pci_main.o
-	$(CC) $(CFLAGS_USER) -c $(LIBC_SRC)   -o $(BUILD_DRIVERS)/pci_libc.o
+	@cp -f $(LIBC_UNA) $(BUILD_DRIVERS)/pci_libc.o
 	$(CC) -m32 -c $(LIBC_START)            -o $(BUILD_DRIVERS)/pci_start.o
 	$(LD) -m $(CROSS_LD_EMU) -nostdlib --gc-sections -T $(PCI_DRV_LD) \
 	    $(BUILD_DRIVERS)/pci_start.o \
@@ -5626,11 +5666,11 @@ NE2K_DRV_SRC   := drivers/ne2k/ne2k.c
 NE2K_DRV_OUT   := $(BUILD_DRIVERS_CD)/ne2k.drv
 NE2K_DRV_LD    := drivers/ne2k/ne2k.ld
 
-$(NE2K_DRV_OUT): $(NE2K_DRV_SRC) $(NET_PROTO) $(PCI_DRV_PROTO) $(NE2K_DRV_LD) $(LIBC_HDR) $(LIBC_DIN) $(LIBC_START) $(SEGNO_FLAG)
+$(NE2K_DRV_OUT): $(NE2K_DRV_SRC) $(NET_PROTO) $(PCI_DRV_PROTO) $(NE2K_DRV_LD) $(LIBC_HDR) $(LIBC_DIN) $(LIBC_START) $(SEGNO_FLAG) $(LIBC_UNA)
 	@echo "=== Compilazione driver ring3 ne2k.drv ==="
 	@mkdir -p $(BUILD_DRIVERS_CD)
 	$(CC) $(CFLAGS_USER) -I lib/include -I drivers/pci -I drivers/net -c $(NE2K_DRV_SRC) -o $(BUILD_DRIVERS_CD)/ne2k_main.o
-	$(CC) $(CFLAGS_USER) -c $(LIBC_SRC)   -o $(BUILD_DRIVERS_CD)/ne2k_libc.o
+	@cp -f $(LIBC_UNA) $(BUILD_DRIVERS_CD)/ne2k_libc.o
 	$(CC) -m32 -c $(LIBC_START)            -o $(BUILD_DRIVERS_CD)/ne2k_start.o
 	$(LD) -m $(CROSS_LD_EMU) -nostdlib --gc-sections -T $(NE2K_DRV_LD) \
 	    $(BUILD_DRIVERS_CD)/ne2k_start.o \
@@ -5656,12 +5696,12 @@ SB_DRV_SRC   := drivers/sb/sb.c
 SB_DRV_OUT   := $(BUILD_DRIVERS_CD)/sb.drv
 SB_DRV_LD    := drivers/sb/sb.ld
 
-$(SB_DRV_OUT): $(SB_DRV_SRC) $(AUDIO_COMUNE) $(AUDIO_PROTO) $(AUDIO_DORSO) $(SB_DRV_LD) $(LIBC_HDR) $(LIBC_DIN) $(LIBC_START) $(SEGNO_FLAG)
+$(SB_DRV_OUT): $(SB_DRV_SRC) $(AUDIO_COMUNE) $(AUDIO_PROTO) $(AUDIO_DORSO) $(SB_DRV_LD) $(LIBC_HDR) $(LIBC_DIN) $(LIBC_START) $(SEGNO_FLAG) $(LIBC_UNA)
 	@echo "=== Compilazione driver ring3 sb.drv ==="
 	@mkdir -p $(BUILD_DRIVERS_CD)
 	$(CC) $(CFLAGS_USER) -I lib/include -I drivers/audio -c $(SB_DRV_SRC) -o $(BUILD_DRIVERS_CD)/sb_main.o
 	$(CC) $(CFLAGS_USER) -I lib/include -I drivers/audio -c $(AUDIO_COMUNE) -o $(BUILD_DRIVERS_CD)/sb_comune.o
-	$(CC) $(CFLAGS_USER) -c $(LIBC_SRC)   -o $(BUILD_DRIVERS_CD)/sb_libc.o
+	@cp -f $(LIBC_UNA) $(BUILD_DRIVERS_CD)/sb_libc.o
 	$(CC) -m32 -c $(LIBC_START)            -o $(BUILD_DRIVERS_CD)/sb_start.o
 	$(LD) -m $(CROSS_LD_EMU) -nostdlib --gc-sections -T $(SB_DRV_LD) \
 	    $(BUILD_DRIVERS_CD)/sb_start.o  \
@@ -5687,12 +5727,12 @@ ES1371_DRV_SRC := drivers/es1371/es1371.c
 ES1371_DRV_OUT := $(BUILD_DRIVERS_CD)/es1371.drv
 ES1371_DRV_LD  := drivers/es1371/es1371.ld
 
-$(ES1371_DRV_OUT): $(ES1371_DRV_SRC) $(AUDIO_COMUNE) $(AUDIO_PROTO) $(AUDIO_DORSO) $(PCI_DRV_PROTO) $(ES1371_DRV_LD) $(LIBC_HDR) $(LIBC_DIN) $(LIBC_START) $(SEGNO_FLAG)
+$(ES1371_DRV_OUT): $(ES1371_DRV_SRC) $(AUDIO_COMUNE) $(AUDIO_PROTO) $(AUDIO_DORSO) $(PCI_DRV_PROTO) $(ES1371_DRV_LD) $(LIBC_HDR) $(LIBC_DIN) $(LIBC_START) $(SEGNO_FLAG) $(LIBC_UNA)
 	@echo "=== Compilazione driver ring3 es1371.drv ==="
 	@mkdir -p $(BUILD_DRIVERS_CD)
 	$(CC) $(CFLAGS_USER) -I lib/include -I drivers/audio -I drivers/pci -c $(ES1371_DRV_SRC) -o $(BUILD_DRIVERS_CD)/es1371_main.o
 	$(CC) $(CFLAGS_USER) -I lib/include -I drivers/audio -c $(AUDIO_COMUNE) -o $(BUILD_DRIVERS_CD)/es1371_comune.o
-	$(CC) $(CFLAGS_USER) -c $(LIBC_SRC)   -o $(BUILD_DRIVERS_CD)/es1371_libc.o
+	@cp -f $(LIBC_UNA) $(BUILD_DRIVERS_CD)/es1371_libc.o
 	$(CC) -m32 -c $(LIBC_START)            -o $(BUILD_DRIVERS_CD)/es1371_start.o
 	$(LD) -m $(CROSS_LD_EMU) -nostdlib --gc-sections -T $(ES1371_DRV_LD) \
 	    $(BUILD_DRIVERS_CD)/es1371_start.o  \
@@ -5713,12 +5753,12 @@ AC97_DRV_SRC := drivers/ac97/ac97.c
 AC97_DRV_OUT := $(BUILD_DRIVERS_CD)/ac97.drv
 AC97_DRV_LD  := drivers/ac97/ac97.ld
 
-$(AC97_DRV_OUT): $(AC97_DRV_SRC) $(AUDIO_COMUNE) $(AUDIO_PROTO) $(AUDIO_DORSO) $(PCI_DRV_PROTO) $(AC97_DRV_LD) $(LIBC_HDR) $(LIBC_DIN) $(LIBC_START) $(SEGNO_FLAG)
+$(AC97_DRV_OUT): $(AC97_DRV_SRC) $(AUDIO_COMUNE) $(AUDIO_PROTO) $(AUDIO_DORSO) $(PCI_DRV_PROTO) $(AC97_DRV_LD) $(LIBC_HDR) $(LIBC_DIN) $(LIBC_START) $(SEGNO_FLAG) $(LIBC_UNA)
 	@echo "=== Compilazione driver ring3 ac97.drv ==="
 	@mkdir -p $(BUILD_DRIVERS_CD)
 	$(CC) $(CFLAGS_USER) -I lib/include -I drivers/audio -I drivers/pci -c $(AC97_DRV_SRC) -o $(BUILD_DRIVERS_CD)/ac97_main.o
 	$(CC) $(CFLAGS_USER) -I lib/include -I drivers/audio -c $(AUDIO_COMUNE) -o $(BUILD_DRIVERS_CD)/ac97_comune.o
-	$(CC) $(CFLAGS_USER) -c $(LIBC_SRC)   -o $(BUILD_DRIVERS_CD)/ac97_libc.o
+	@cp -f $(LIBC_UNA) $(BUILD_DRIVERS_CD)/ac97_libc.o
 	$(CC) -m32 -c $(LIBC_START)            -o $(BUILD_DRIVERS_CD)/ac97_start.o
 	$(LD) -m $(CROSS_LD_EMU) -nostdlib --gc-sections -T $(AC97_DRV_LD) \
 	    $(BUILD_DRIVERS_CD)/ac97_start.o  \
@@ -5743,12 +5783,12 @@ HDAUDIO_DRV_SRC := drivers/hdaudio/hdaudio.c
 HDAUDIO_DRV_OUT := $(BUILD_DRIVERS_CD)/hdaudio.drv
 HDAUDIO_DRV_LD  := drivers/hdaudio/hdaudio.ld
 
-$(HDAUDIO_DRV_OUT): $(HDAUDIO_DRV_SRC) $(AUDIO_COMUNE) $(AUDIO_PROTO) $(AUDIO_DORSO) $(PCI_DRV_PROTO) $(HDAUDIO_DRV_LD) $(LIBC_HDR) $(LIBC_DIN) $(LIBC_START) $(SEGNO_FLAG)
+$(HDAUDIO_DRV_OUT): $(HDAUDIO_DRV_SRC) $(AUDIO_COMUNE) $(AUDIO_PROTO) $(AUDIO_DORSO) $(PCI_DRV_PROTO) $(HDAUDIO_DRV_LD) $(LIBC_HDR) $(LIBC_DIN) $(LIBC_START) $(SEGNO_FLAG) $(LIBC_UNA)
 	@echo "=== Compilazione driver ring3 hdaudio.drv ==="
 	@mkdir -p $(BUILD_DRIVERS_CD)
 	$(CC) $(CFLAGS_USER) -I lib/include -I drivers/audio -I drivers/pci -c $(HDAUDIO_DRV_SRC) -o $(BUILD_DRIVERS_CD)/hdaudio_main.o
 	$(CC) $(CFLAGS_USER) -I lib/include -I drivers/audio -c $(AUDIO_COMUNE) -o $(BUILD_DRIVERS_CD)/hdaudio_comune.o
-	$(CC) $(CFLAGS_USER) -c $(LIBC_SRC)   -o $(BUILD_DRIVERS_CD)/hdaudio_libc.o
+	@cp -f $(LIBC_UNA) $(BUILD_DRIVERS_CD)/hdaudio_libc.o
 	$(CC) -m32 -c $(LIBC_START)            -o $(BUILD_DRIVERS_CD)/hdaudio_start.o
 	$(LD) -m $(CROSS_LD_EMU) -nostdlib --gc-sections -T $(HDAUDIO_DRV_LD) \
 	    $(BUILD_DRIVERS_CD)/hdaudio_start.o  \
@@ -5772,11 +5812,11 @@ PCNET_DRV_SRC  := drivers/pcnet/pcnet.c
 PCNET_DRV_OUT  := $(BUILD_DRIVERS_CD)/pcnet.drv
 PCNET_DRV_LD   := drivers/pcnet/pcnet.ld
 
-$(PCNET_DRV_OUT): $(PCNET_DRV_SRC) $(NET_PROTO) $(PCI_DRV_PROTO) $(PCNET_DRV_LD) $(LIBC_HDR) $(LIBC_DIN) $(LIBC_START) $(SEGNO_FLAG)
+$(PCNET_DRV_OUT): $(PCNET_DRV_SRC) $(NET_PROTO) $(PCI_DRV_PROTO) $(PCNET_DRV_LD) $(LIBC_HDR) $(LIBC_DIN) $(LIBC_START) $(SEGNO_FLAG) $(LIBC_UNA)
 	@echo "=== Compilazione driver ring3 pcnet.drv ==="
 	@mkdir -p $(BUILD_DRIVERS_CD)
 	$(CC) $(CFLAGS_USER) -I lib/include -I drivers/pci -I drivers/net -c $(PCNET_DRV_SRC) -o $(BUILD_DRIVERS_CD)/pcnet_main.o
-	$(CC) $(CFLAGS_USER) -c $(LIBC_SRC)   -o $(BUILD_DRIVERS_CD)/pcnet_libc.o
+	@cp -f $(LIBC_UNA) $(BUILD_DRIVERS_CD)/pcnet_libc.o
 	$(CC) -m32 -c $(LIBC_START)            -o $(BUILD_DRIVERS_CD)/pcnet_start.o
 	$(LD) -m $(CROSS_LD_EMU) -nostdlib --gc-sections -T $(PCNET_DRV_LD) \
 	    $(BUILD_DRIVERS_CD)/pcnet_start.o \
@@ -5802,11 +5842,11 @@ SIS900_DRV_SRC := drivers/sis900/sis900.c
 SIS900_DRV_OUT := $(BUILD_DRIVERS_CD)/sis900.drv
 SIS900_DRV_LD  := drivers/sis900/sis900.ld
 
-$(SIS900_DRV_OUT): $(SIS900_DRV_SRC) $(NET_PROTO) $(PCI_DRV_PROTO) $(SIS900_DRV_LD) $(LIBC_HDR) $(LIBC_DIN) $(LIBC_START) $(SEGNO_FLAG)
+$(SIS900_DRV_OUT): $(SIS900_DRV_SRC) $(NET_PROTO) $(PCI_DRV_PROTO) $(SIS900_DRV_LD) $(LIBC_HDR) $(LIBC_DIN) $(LIBC_START) $(SEGNO_FLAG) $(LIBC_UNA)
 	@echo "=== Compilazione driver ring3 sis900.drv ==="
 	@mkdir -p $(BUILD_DRIVERS_CD)
 	$(CC) $(CFLAGS_USER) -I lib/include -I drivers/pci -I drivers/net -c $(SIS900_DRV_SRC) -o $(BUILD_DRIVERS_CD)/sis900_main.o
-	$(CC) $(CFLAGS_USER) -c $(LIBC_SRC)   -o $(BUILD_DRIVERS_CD)/sis900_libc.o
+	@cp -f $(LIBC_UNA) $(BUILD_DRIVERS_CD)/sis900_libc.o
 	$(CC) -m32 -c $(LIBC_START)            -o $(BUILD_DRIVERS_CD)/sis900_start.o
 	$(LD) -m $(CROSS_LD_EMU) -nostdlib --gc-sections -T $(SIS900_DRV_LD) \
 	    $(BUILD_DRIVERS_CD)/sis900_start.o \
@@ -5830,11 +5870,11 @@ CARDBUS_DRV_SRC := drivers/cardbus/cardbus.c
 CARDBUS_DRV_OUT := $(BUILD_DRIVERS_CD)/cardbus.drv
 CARDBUS_DRV_LD  := drivers/cardbus/cardbus.ld
 
-$(CARDBUS_DRV_OUT): $(CARDBUS_DRV_SRC) $(PCI_DRV_PROTO) $(CARDBUS_DRV_LD) $(LIBC_HDR) $(LIBC_DIN) $(LIBC_START) $(SEGNO_FLAG)
+$(CARDBUS_DRV_OUT): $(CARDBUS_DRV_SRC) $(PCI_DRV_PROTO) $(CARDBUS_DRV_LD) $(LIBC_HDR) $(LIBC_DIN) $(LIBC_START) $(SEGNO_FLAG) $(LIBC_UNA)
 	@echo "=== Compilazione driver ring3 cardbus.drv ==="
 	@mkdir -p $(BUILD_DRIVERS_CD)
 	$(CC) $(CFLAGS_USER) -I lib/include -I drivers/pci -c $(CARDBUS_DRV_SRC) -o $(BUILD_DRIVERS_CD)/cardbus_main.o
-	$(CC) $(CFLAGS_USER) -c $(LIBC_SRC)   -o $(BUILD_DRIVERS_CD)/cardbus_libc.o
+	@cp -f $(LIBC_UNA) $(BUILD_DRIVERS_CD)/cardbus_libc.o
 	$(CC) -m32 -c $(LIBC_START)            -o $(BUILD_DRIVERS_CD)/cardbus_start.o
 	$(LD) -m $(CROSS_LD_EMU) -nostdlib --gc-sections -T $(CARDBUS_DRV_LD) \
 	    $(BUILD_DRIVERS_CD)/cardbus_start.o \
@@ -5860,11 +5900,11 @@ E1000_DRV_SRC  := drivers/e1000/e1000.c
 E1000_DRV_OUT  := $(BUILD_DRIVERS_CD)/e1000.drv
 E1000_DRV_LD   := drivers/e1000/e1000.ld
 
-$(E1000_DRV_OUT): $(E1000_DRV_SRC) $(NET_PROTO) $(PCI_DRV_PROTO) $(E1000_DRV_LD) $(LIBC_HDR) $(LIBC_DIN) $(LIBC_START) $(SEGNO_FLAG)
+$(E1000_DRV_OUT): $(E1000_DRV_SRC) $(NET_PROTO) $(PCI_DRV_PROTO) $(E1000_DRV_LD) $(LIBC_HDR) $(LIBC_DIN) $(LIBC_START) $(SEGNO_FLAG) $(LIBC_UNA)
 	@echo "=== Compilazione driver ring3 e1000.drv ==="
 	@mkdir -p $(BUILD_DRIVERS_CD)
 	$(CC) $(CFLAGS_USER) -I lib/include -I drivers/pci -I drivers/net -c $(E1000_DRV_SRC) -o $(BUILD_DRIVERS_CD)/e1000_main.o
-	$(CC) $(CFLAGS_USER) -c $(LIBC_SRC)   -o $(BUILD_DRIVERS_CD)/e1000_libc.o
+	@cp -f $(LIBC_UNA) $(BUILD_DRIVERS_CD)/e1000_libc.o
 	$(CC) -m32 -c $(LIBC_START)            -o $(BUILD_DRIVERS_CD)/e1000_start.o
 	$(LD) -m $(CROSS_LD_EMU) -nostdlib --gc-sections -T $(E1000_DRV_LD) \
 	    $(BUILD_DRIVERS_CD)/e1000_start.o \
@@ -5884,11 +5924,11 @@ NFORCE_DRV_SRC  := drivers/nforce/nforce.c
 NFORCE_DRV_OUT  := $(BUILD_DRIVERS_CD)/nforce.drv
 NFORCE_DRV_LD   := drivers/nforce/nforce.ld
 
-$(NFORCE_DRV_OUT): $(NFORCE_DRV_SRC) $(NET_PROTO) $(PCI_DRV_PROTO) $(NFORCE_DRV_LD) $(LIBC_HDR) $(LIBC_DIN) $(LIBC_START) $(SEGNO_FLAG)
+$(NFORCE_DRV_OUT): $(NFORCE_DRV_SRC) $(NET_PROTO) $(PCI_DRV_PROTO) $(NFORCE_DRV_LD) $(LIBC_HDR) $(LIBC_DIN) $(LIBC_START) $(SEGNO_FLAG) $(LIBC_UNA)
 	@echo "=== Compilazione driver ring3 nforce.drv ==="
 	@mkdir -p $(BUILD_DRIVERS_CD)
 	$(CC) $(CFLAGS_USER) -I lib/include -I drivers/pci -I drivers/net -c $(NFORCE_DRV_SRC) -o $(BUILD_DRIVERS_CD)/nforce_main.o
-	$(CC) $(CFLAGS_USER) -c $(LIBC_SRC)   -o $(BUILD_DRIVERS_CD)/nforce_libc.o
+	@cp -f $(LIBC_UNA) $(BUILD_DRIVERS_CD)/nforce_libc.o
 	$(CC) -m32 -c $(LIBC_START)            -o $(BUILD_DRIVERS_CD)/nforce_start.o
 	$(LD) -m $(CROSS_LD_EMU) -nostdlib --gc-sections -T $(NFORCE_DRV_LD) \
 	    $(BUILD_DRIVERS_CD)/nforce_start.o \
@@ -5907,11 +5947,11 @@ NV50_DRV_SRC  := drivers/nv50/nv50.c
 NV50_DRV_OUT  := $(BUILD_DRIVERS_CD)/nv50.drv
 NV50_DRV_LD   := drivers/nv50/nv50.ld
 
-$(NV50_DRV_OUT): $(NV50_DRV_SRC) drivers/accel/video_proto.h $(PCI_DRV_PROTO) drivers/accel/accel_proto.h $(NV50_DRV_LD) $(LIBC_HDR) $(LIBC_DIN) $(LIBC_START) $(SEGNO_FLAG)
+$(NV50_DRV_OUT): $(NV50_DRV_SRC) drivers/accel/video_proto.h $(PCI_DRV_PROTO) drivers/accel/accel_proto.h $(NV50_DRV_LD) $(LIBC_HDR) $(LIBC_DIN) $(LIBC_START) $(SEGNO_FLAG) $(LIBC_UNA)
 	@echo "=== Compilazione driver ring3 nv50.drv ==="
 	@mkdir -p $(BUILD_DRIVERS_CD)
 	$(CC) $(CFLAGS_USER) -I lib/include -I drivers/pci -I drivers/accel -c $(NV50_DRV_SRC) -o $(BUILD_DRIVERS_CD)/nv50_main.o
-	$(CC) $(CFLAGS_USER) -c $(LIBC_SRC)   -o $(BUILD_DRIVERS_CD)/nv50_libc.o
+	@cp -f $(LIBC_UNA) $(BUILD_DRIVERS_CD)/nv50_libc.o
 	$(CC) -m32 -c $(LIBC_START)            -o $(BUILD_DRIVERS_CD)/nv50_start.o
 	$(LD) -m $(CROSS_LD_EMU) -nostdlib --gc-sections -T $(NV50_DRV_LD) \
 	    $(BUILD_DRIVERS_CD)/nv50_start.o \
@@ -5928,11 +5968,11 @@ BGA_DRV_SRC   := drivers/bga/bga.c
 BGA_DRV_OUT   := $(BUILD_DRIVERS_CD)/bga.drv
 BGA_DRV_LD    := drivers/bga/bga.ld
 
-$(BGA_DRV_OUT): $(BGA_DRV_SRC) $(PCI_DRV_PROTO) drivers/accel/video_proto.h drivers/accel/video_ferma.h drivers/wserver/win_proto.h $(BGA_DRV_LD) $(LIBC_HDR) $(LIBC_DIN) $(LIBC_START) $(SEGNO_FLAG)
+$(BGA_DRV_OUT): $(BGA_DRV_SRC) $(PCI_DRV_PROTO) drivers/accel/video_proto.h drivers/accel/video_ferma.h drivers/wserver/win_proto.h $(BGA_DRV_LD) $(LIBC_HDR) $(LIBC_DIN) $(LIBC_START) $(SEGNO_FLAG) $(LIBC_UNA)
 	@echo "=== Compilazione driver ring3 bga.drv ==="
 	@mkdir -p $(BUILD_DRIVERS_CD)
 	$(CC) $(CFLAGS_USER) -I lib/include -I drivers/pci -I drivers/accel -c $(BGA_DRV_SRC) -o $(BUILD_DRIVERS_CD)/bga_main.o
-	$(CC) $(CFLAGS_USER) -c $(LIBC_SRC)   -o $(BUILD_DRIVERS_CD)/bga_libc.o
+	@cp -f $(LIBC_UNA) $(BUILD_DRIVERS_CD)/bga_libc.o
 	$(CC) -m32 -c $(LIBC_START)            -o $(BUILD_DRIVERS_CD)/bga_start.o
 	$(LD) -m $(CROSS_LD_EMU) -nostdlib --gc-sections -T $(BGA_DRV_LD) \
 	    $(BUILD_DRIVERS_CD)/bga_start.o \
@@ -5949,11 +5989,11 @@ VMSVGA_DRV_SRC := drivers/vmsvga/vmsvga.c
 VMSVGA_DRV_OUT := $(BUILD_DRIVERS_CD)/vmsvga.drv
 VMSVGA_DRV_LD  := drivers/vmsvga/vmsvga.ld
 
-$(VMSVGA_DRV_OUT): $(VMSVGA_DRV_SRC) $(PCI_DRV_PROTO) drivers/accel/accel_proto.h drivers/accel/video_proto.h drivers/accel/video_ferma.h drivers/wserver/win_proto.h $(VMSVGA_DRV_LD) $(LIBC_HDR) $(LIBC_DIN) $(LIBC_START) $(SEGNO_FLAG)
+$(VMSVGA_DRV_OUT): $(VMSVGA_DRV_SRC) $(PCI_DRV_PROTO) drivers/accel/accel_proto.h drivers/accel/video_proto.h drivers/accel/video_ferma.h drivers/wserver/win_proto.h $(VMSVGA_DRV_LD) $(LIBC_HDR) $(LIBC_DIN) $(LIBC_START) $(SEGNO_FLAG) $(LIBC_UNA)
 	@echo "=== Compilazione driver ring3 vmsvga.drv ==="
 	@mkdir -p $(BUILD_DRIVERS_CD)
 	$(CC) $(CFLAGS_USER) -I lib/include -I drivers/pci -I drivers/accel -c $(VMSVGA_DRV_SRC) -o $(BUILD_DRIVERS_CD)/vmsvga_main.o
-	$(CC) $(CFLAGS_USER) -c $(LIBC_SRC)   -o $(BUILD_DRIVERS_CD)/vmsvga_libc.o
+	@cp -f $(LIBC_UNA) $(BUILD_DRIVERS_CD)/vmsvga_libc.o
 	$(CC) -m32 -c $(LIBC_START)            -o $(BUILD_DRIVERS_CD)/vmsvga_start.o
 	$(LD) -m $(CROSS_LD_EMU) -nostdlib --gc-sections -T $(VMSVGA_DRV_LD) \
 	    $(BUILD_DRIVERS_CD)/vmsvga_start.o \
@@ -5972,11 +6012,11 @@ NV40_DRV_SRC  := drivers/nv40/nv40.c
 NV40_DRV_OUT  := $(BUILD_DRIVERS_CD)/nv40.drv
 NV40_DRV_LD   := drivers/nv40/nv40.ld
 
-$(NV40_DRV_OUT): $(NV40_DRV_SRC) $(PCI_DRV_PROTO) drivers/accel/accel_proto.h $(NV40_DRV_LD) $(LIBC_HDR) $(LIBC_DIN) $(LIBC_START) $(SEGNO_FLAG)
+$(NV40_DRV_OUT): $(NV40_DRV_SRC) $(PCI_DRV_PROTO) drivers/accel/accel_proto.h $(NV40_DRV_LD) $(LIBC_HDR) $(LIBC_DIN) $(LIBC_START) $(SEGNO_FLAG) $(LIBC_UNA)
 	@echo "=== Compilazione driver ring3 nv40.drv ==="
 	@mkdir -p $(BUILD_DRIVERS_CD)
 	$(CC) $(CFLAGS_USER) -I lib/include -I drivers/pci -I drivers/accel -c $(NV40_DRV_SRC) -o $(BUILD_DRIVERS_CD)/nv40_main.o
-	$(CC) $(CFLAGS_USER) -c $(LIBC_SRC)   -o $(BUILD_DRIVERS_CD)/nv40_libc.o
+	@cp -f $(LIBC_UNA) $(BUILD_DRIVERS_CD)/nv40_libc.o
 	$(CC) -m32 -c $(LIBC_START)            -o $(BUILD_DRIVERS_CD)/nv40_start.o
 	$(LD) -m $(CROSS_LD_EMU) -nostdlib --gc-sections -T $(NV40_DRV_LD) \
 	    $(BUILD_DRIVERS_CD)/nv40_start.o \
@@ -5995,11 +6035,11 @@ CPUFREQ_DRV_SRC := drivers/cpufreq/cpufreq.c
 CPUFREQ_DRV_OUT := $(BUILD_DRIVERS_CD)/cpufreq.drv
 CPUFREQ_DRV_LD  := drivers/cpufreq/cpufreq.ld
 
-$(CPUFREQ_DRV_OUT): $(CPUFREQ_DRV_SRC) $(CPUFREQ_DRV_LD) $(LIBC_HDR) $(LIBC_DIN) $(LIBC_START) $(SEGNO_FLAG)
+$(CPUFREQ_DRV_OUT): $(CPUFREQ_DRV_SRC) $(CPUFREQ_DRV_LD) $(LIBC_HDR) $(LIBC_DIN) $(LIBC_START) $(SEGNO_FLAG) $(LIBC_UNA)
 	@echo "=== Compilazione driver ring3 cpufreq.drv ==="
 	@mkdir -p $(BUILD_DRIVERS_CD)
 	$(CC) $(CFLAGS_USER) -I lib/include -c $(CPUFREQ_DRV_SRC) -o $(BUILD_DRIVERS_CD)/cpufreq_main.o
-	$(CC) $(CFLAGS_USER) -c $(LIBC_SRC)   -o $(BUILD_DRIVERS_CD)/cpufreq_libc.o
+	@cp -f $(LIBC_UNA) $(BUILD_DRIVERS_CD)/cpufreq_libc.o
 	$(CC) -m32 -c $(LIBC_START)            -o $(BUILD_DRIVERS_CD)/cpufreq_start.o
 	$(LD) -m $(CROSS_LD_EMU) -nostdlib --gc-sections -T $(CPUFREQ_DRV_LD) \
 	    $(BUILD_DRIVERS_CD)/cpufreq_start.o \
@@ -6019,11 +6059,11 @@ DPMS_DRV_SRC := drivers/dpms/dpms.c
 DPMS_DRV_OUT := $(BUILD_DRIVERS_CD)/dpms.drv
 DPMS_DRV_LD  := drivers/dpms/dpms.ld
 
-$(DPMS_DRV_OUT): $(DPMS_DRV_SRC) $(PCI_DRV_PROTO) $(DPMS_DRV_LD) $(LIBC_HDR) $(LIBC_DIN) $(LIBC_START) $(SEGNO_FLAG)
+$(DPMS_DRV_OUT): $(DPMS_DRV_SRC) $(PCI_DRV_PROTO) $(DPMS_DRV_LD) $(LIBC_HDR) $(LIBC_DIN) $(LIBC_START) $(SEGNO_FLAG) $(LIBC_UNA)
 	@echo "=== Compilazione driver ring3 dpms.drv ==="
 	@mkdir -p $(BUILD_DRIVERS_CD)
 	$(CC) $(CFLAGS_USER) -I lib/include -I drivers/pci -c $(DPMS_DRV_SRC) -o $(BUILD_DRIVERS_CD)/dpms_main.o
-	$(CC) $(CFLAGS_USER) -c $(LIBC_SRC)   -o $(BUILD_DRIVERS_CD)/dpms_libc.o
+	@cp -f $(LIBC_UNA) $(BUILD_DRIVERS_CD)/dpms_libc.o
 	$(CC) -m32 -c $(LIBC_START)            -o $(BUILD_DRIVERS_CD)/dpms_start.o
 	$(LD) -m $(CROSS_LD_EMU) -nostdlib --gc-sections -T $(DPMS_DRV_LD) \
 	    $(BUILD_DRIVERS_CD)/dpms_start.o \
@@ -6042,11 +6082,11 @@ LPT_DRV_SRC := drivers/lpt/lpt.c
 LPT_DRV_OUT := $(BUILD_DRIVERS_CD)/lpt.drv
 LPT_DRV_LD  := drivers/lpt/lpt.ld
 
-$(LPT_DRV_OUT): $(LPT_DRV_SRC) drivers/lpt/lpt_proto.h $(PCI_DRV_PROTO) $(LPT_DRV_LD) $(LIBC_HDR) $(LIBC_DIN) $(LIBC_START) $(SEGNO_FLAG)
+$(LPT_DRV_OUT): $(LPT_DRV_SRC) drivers/lpt/lpt_proto.h $(PCI_DRV_PROTO) $(LPT_DRV_LD) $(LIBC_HDR) $(LIBC_DIN) $(LIBC_START) $(SEGNO_FLAG) $(LIBC_UNA)
 	@echo "=== Compilazione driver ring3 lpt.drv ==="
 	@mkdir -p $(BUILD_DRIVERS_CD)
 	$(CC) $(CFLAGS_USER) -I lib/include -I drivers/pci -c $(LPT_DRV_SRC) -o $(BUILD_DRIVERS_CD)/lpt_main.o
-	$(CC) $(CFLAGS_USER) -c $(LIBC_SRC)   -o $(BUILD_DRIVERS_CD)/lpt_libc.o
+	@cp -f $(LIBC_UNA) $(BUILD_DRIVERS_CD)/lpt_libc.o
 	$(CC) -m32 -c $(LIBC_START)            -o $(BUILD_DRIVERS_CD)/lpt_start.o
 	$(LD) -m $(CROSS_LD_EMU) -nostdlib --gc-sections -T $(LPT_DRV_LD) \
 	    $(BUILD_DRIVERS_CD)/lpt_start.o \
@@ -6077,7 +6117,7 @@ AR5K_PIU_HDR  := lib/exwifi/exwifi.h lib/excrypt/excrypt.h $(wildcard drivers/ar
 AR5K_DRV_OUT  := $(BUILD_DRIVERS_CD)/ar5k.drv
 AR5K_DRV_LD   := drivers/ar5k/ar5k.ld
 
-$(AR5K_DRV_OUT): $(AR5K_DRV_SRC) $(AR5K_PIU_SRC) $(AR5K_PIU_HDR) $(PCI_DRV_PROTO) $(AR5K_DRV_LD) $(LIBC_HDR) $(LIBC_DIN) $(LIBC_START) $(SEGNO_FLAG)
+$(AR5K_DRV_OUT): $(AR5K_DRV_SRC) $(AR5K_PIU_SRC) $(AR5K_PIU_HDR) $(PCI_DRV_PROTO) $(AR5K_DRV_LD) $(LIBC_HDR) $(LIBC_DIN) $(LIBC_START) $(SEGNO_FLAG) $(LIBC_UNA)
 	@echo "=== Compilazione driver ring3 ar5k.drv ==="
 	@mkdir -p $(BUILD_DRIVERS_CD)/ar5k
 	$(CC) $(CFLAGS_USER) -I lib/include -I drivers/pci -I drivers/net -c $(AR5K_DRV_SRC) -o $(BUILD_DRIVERS_CD)/ar5k_main.o
@@ -6086,7 +6126,7 @@ $(AR5K_DRV_OUT): $(AR5K_DRV_SRC) $(AR5K_PIU_SRC) $(AR5K_PIU_HDR) $(PCI_DRV_PROTO
 	        -I drivers/ar5k/ath5k -I lib/include -I drivers/net -I lib/exwifi -I lib/excrypt \
 	        -c $$f -o $(BUILD_DRIVERS_CD)/ar5k/$$(basename $$f .c).o || exit 1; \
 	done
-	$(CC) $(CFLAGS_USER) -c $(LIBC_SRC)   -o $(BUILD_DRIVERS_CD)/ar5k_libc.o
+	@cp -f $(LIBC_UNA) $(BUILD_DRIVERS_CD)/ar5k_libc.o
 	$(CC) -m32 -c $(LIBC_START)            -o $(BUILD_DRIVERS_CD)/ar5k_start.o
 	$(LD) -m $(CROSS_LD_EMU) -nostdlib --gc-sections -T $(AR5K_DRV_LD) \
 	    $(BUILD_DRIVERS_CD)/ar5k_start.o \
@@ -6107,11 +6147,11 @@ RTL8169_DRV_SRC  := drivers/rtl8169/rtl8169.c
 RTL8169_DRV_OUT  := $(BUILD_DRIVERS_CD)/rtl8169.drv
 RTL8169_DRV_LD   := drivers/rtl8169/rtl8169.ld
 
-$(RTL8169_DRV_OUT): $(RTL8169_DRV_SRC) $(NET_PROTO) $(PCI_DRV_PROTO) $(RTL8169_DRV_LD) $(LIBC_HDR) $(LIBC_DIN) $(LIBC_START) $(SEGNO_FLAG)
+$(RTL8169_DRV_OUT): $(RTL8169_DRV_SRC) $(NET_PROTO) $(PCI_DRV_PROTO) $(RTL8169_DRV_LD) $(LIBC_HDR) $(LIBC_DIN) $(LIBC_START) $(SEGNO_FLAG) $(LIBC_UNA)
 	@echo "=== Compilazione driver ring3 rtl8169.drv ==="
 	@mkdir -p $(BUILD_DRIVERS_CD)
 	$(CC) $(CFLAGS_USER) -I lib/include -I drivers/pci -I drivers/net -c $(RTL8169_DRV_SRC) -o $(BUILD_DRIVERS_CD)/rtl8169_main.o
-	$(CC) $(CFLAGS_USER) -c $(LIBC_SRC)   -o $(BUILD_DRIVERS_CD)/rtl8169_libc.o
+	@cp -f $(LIBC_UNA) $(BUILD_DRIVERS_CD)/rtl8169_libc.o
 	$(CC) -m32 -c $(LIBC_START)            -o $(BUILD_DRIVERS_CD)/rtl8169_start.o
 	$(LD) -m $(CROSS_LD_EMU) -nostdlib --gc-sections -T $(RTL8169_DRV_LD) \
 	    $(BUILD_DRIVERS_CD)/rtl8169_start.o \
@@ -6133,11 +6173,11 @@ IP_DRV_SRC := drivers/ip/ip.c
 IP_DRV_OUT := $(BUILD_DRIVERS_CD)/ip.drv
 IP_DRV_LD  := drivers/ip/ip.ld
 
-$(IP_DRV_OUT): $(IP_DRV_SRC) drivers/ip/tcp_rx.inc $(NET_PROTO) $(IP_PROTO) $(IP_DRV_LD) $(LIBC_HDR) $(LIBC_DIN) $(LIBC_START) $(SEGNO_FLAG)
+$(IP_DRV_OUT): $(IP_DRV_SRC) drivers/ip/tcp_rx.inc $(NET_PROTO) $(IP_PROTO) $(IP_DRV_LD) $(LIBC_HDR) $(LIBC_DIN) $(LIBC_START) $(SEGNO_FLAG) $(LIBC_UNA)
 	@echo "=== Compilazione stack ring3 ip.drv ==="
 	@mkdir -p $(BUILD_DRIVERS_CD)
 	$(CC) $(CFLAGS_USER) -I lib/include -I drivers/net -c $(IP_DRV_SRC) -o $(BUILD_DRIVERS_CD)/ip_main.o
-	$(CC) $(CFLAGS_USER) -c $(LIBC_SRC)   -o $(BUILD_DRIVERS_CD)/ip_libc.o
+	@cp -f $(LIBC_UNA) $(BUILD_DRIVERS_CD)/ip_libc.o
 	$(CC) -m32 -c $(LIBC_START)            -o $(BUILD_DRIVERS_CD)/ip_start.o
 	$(LD) -m $(CROSS_LD_EMU) -nostdlib --gc-sections -T $(IP_DRV_LD) \
 	    $(BUILD_DRIVERS_CD)/ip_start.o \
@@ -6439,6 +6479,7 @@ KERNEL_C_SRC   := $(KERNEL_DIR)/arch/x86/gdt.c \
                   $(KERNEL_DIR)/ipc/unixnome.c \
                   $(KERNEL_DIR)/ipc/eventfd.c \
                   $(KERNEL_DIR)/ipc/asincrono.c \
+                  $(KERNEL_DIR)/ipc/biglietto.c \
                   $(KERNEL_DIR)/ipc/pty.c \
                   $(KERNEL_DIR)/syscall/syscall.c \
                   $(KERNEL_DIR)/syscall/syscall_impl.c \
@@ -6457,6 +6498,7 @@ KERNEL_C_SRC   := $(KERNEL_DIR)/arch/x86/gdt.c \
                   $(KERNEL_DIR)/block/ahci.c \
                   $(KERNEL_DIR)/block/atapi.c \
                   $(KERNEL_DIR)/block/mbr.c \
+                  $(KERNEL_DIR)/block/gpt.c \
                   $(KERNEL_DIR)/block/vol.c \
                   $(KERNEL_DIR)/block/blk.c \
                   $(KERNEL_DIR)/block/blkr3.c \

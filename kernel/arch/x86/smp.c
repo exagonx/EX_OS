@@ -51,6 +51,7 @@
  * ============================================================================= */
 
 #include "kernel.h"
+#include "acpi.h"
 #include "smp.h"
 #include "idt.h"
 #include "paging.h"
@@ -143,12 +144,12 @@ uint32_t smp_al_lavoro(void) { return g_smp_lavora ? 1u + g_lavorano : 1u; }
 /* Copia `n` byte dall'indirizzo FISICO `fis`. Sotto il megabyte (BIOS, EBDA)
  * la memoria e' mappata per identita' e si legge; sopra si passa dalla
  * finestra, una pagina alla volta. */
-static void fis_copia(uint32_t fis, void *dove, uint32_t n)
+static void fis_copia(paddr_t fis, void *dove, uint32_t n)
 {
     uint8_t *d = (uint8_t *)dove;
 
     while (n > 0) {
-        uint32_t in_pagina = PAGE_SIZE - (fis & (PAGE_SIZE - 1));
+        uint32_t in_pagina = PAGE_SIZE - (uint32_t)(fis & (PAGE_SIZE - 1));
         uint32_t quanti    = n < in_pagina ? n : in_pagina, i;
 
         if (fis + quanti <= 0x100000u) {
@@ -163,7 +164,7 @@ static void fis_copia(uint32_t fis, void *dove, uint32_t n)
     }
 }
 
-static uint8_t fis_somma(uint32_t fis, uint32_t n)
+static uint8_t fis_somma(paddr_t fis, uint32_t n)
 {
     uint8_t buf[64], somma = 0;
 
@@ -296,10 +297,11 @@ static int rsdp_valido(uint32_t p)
     return fis_somma(p, 20) == 0;
 }
 
-static int da_acpi(void)
+/* the MADT the BIOS way: RSDP in low memory, RSDT */
+static paddr_t madt_dal_bios(uint32_t *madt_lung)
 {
-    uint8_t  t[44];
-    uint32_t rsdp, rsdt, lung, n, i, madt = 0, madt_lung = 0, p;
+    uint8_t  t[36];
+    uint32_t rsdp, rsdt, lung, n, i;
 
     rsdp = cerca_nel_bios("RSD PTR ", 8, 0xE0000u, rsdp_valido);
     if (rsdp == 0) return 0;
@@ -315,7 +317,7 @@ static int da_acpi(void)
     }
 
     n = (lung - 36) / 4;
-    for (i = 0; i < n && madt == 0; i++) {
+    for (i = 0; i < n; i++) {
         uint8_t  v[4];
         uint32_t tab;
 
@@ -323,8 +325,22 @@ static int da_acpi(void)
         tab = le32(v);
         if (tab == 0) continue;
         fis_copia(tab, t, 8);
-        if (uguali(t, "APIC", 4)) { madt = tab; madt_lung = le32(t + 4); }
+        if (uguali(t, "APIC", 4)) { *madt_lung = le32(t + 4); return tab; }
     }
+    return 0;
+}
+
+static int da_acpi(void)
+{
+    uint8_t  t[44];
+    uint32_t madt_lung = 0, p;
+    paddr_t  madt;
+
+    if (g_uefi) {
+        /* voce 192: the RSDT may be missing there, the XSDT is the law */
+        madt = (paddr_t)acpi_tabella("APIC");
+        if (madt) { fis_copia(madt, t, 8); madt_lung = le32(t + 4); }
+    } else madt = madt_dal_bios(&madt_lung);
     if (madt == 0 || madt_lung < 44 || madt_lung > 0x10000u) return 0;
 
     elenco_vuoto();
@@ -370,6 +386,7 @@ static int da_mp(void)
     uint8_t  t[44];
     uint32_t fp, tab, lung, voci, p, i;
 
+    if (g_uefi) return 0;                   /* no BIOS, no _MP_ */
     fp = cerca_nel_bios("_MP_", 4, 0xF0000u, mp_valido);
     if (fp == 0) return 0;
     f = (const uint8_t *)(uintptr_t)fp;
@@ -715,8 +732,12 @@ void bkl_esci(const void *frame)
 {
     const InterruptFrame *f = (const InterruptFrame *)frame;
 
-    paging_wp_rimetti();            /* CR0.WP back, if a fault turned it off (0.313) */
+    /* ! ONLY ON THE WAY TO RING 3: put back on the way out of the very fault
+     * that had turned WP off, the same write faulted again for ever, with the
+     * kernel's lock held. One read() into a PROT_READ page and the whole
+     * machine was fucked, from any user, since 0.313. */
     if ((f->cs & 3) != 3) return;
+    paging_wp_rimetti();            /* CR0.WP back, if a fault turned it off (0.313) */
     sched_uscita_ring3();           /* da_finire, a kill, a better one ready (0.386) */
     if (!g_smp_lavora) return;
     bkl_lascia();

@@ -147,6 +147,7 @@ typedef struct {
     unsigned int interfaccia;
     unsigned int ep;
     unsigned int ep_maxp;
+    unsigned int ep_intervallo; /* bInterval, as the descriptor has it */
 } UsbHid;
 
 /* Come usb_configura_hid, ma le prende TUTTE (fino a `max`): un ricevitore
@@ -220,6 +221,9 @@ int usb_mouse_wheel(const unsigned char *r, unsigned int n);
  * funzione si tiene. Chi se lo dimentica ottiene una tastiera che ripete
  * all'infinito l'ultimo tasto. */
 void usb_tastiera_rapporto(const unsigned char *r, int kbd_pid);
+/* The same with the previous report (8 bytes) kept by the caller, one for each
+ * keyboard: for who serves more than one. */
+void usb_tastiera_di(const unsigned char *r, unsigned char *prima_di, int kbd_pid);
 
 /* -----------------------------------------------------------------------------
  * Lo sportello: cosa c'e' sulle porte, per /bin/usb (vedi usb_sportello.h)

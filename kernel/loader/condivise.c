@@ -252,8 +252,13 @@ static int32_t so_leggi(int h, SoVoce *v)
         for (p = a; p < z; p += PAGE_SIZE) {
             SoPagina *P = &v->pag[(p - lo) / PAGE_SIZE];
 
+            int prima_volta = (P->pg == 0);
+
             P->pg |= PG_USER;
             if (ph[i].p_flags & PF_W) P->pg |= PG_WRITABLE;
+            /* a page two segments share runs if either one does */
+            if (ph[i].p_flags & PF_X) P->pg &= ~PG_NOEXEC;
+            else if (prima_volta)     P->pg |= PG_NOEXEC;
             if (ph[i].p_filesz && p < f && P->fisico == 0 && !P->pigra) {
                 /* ! ZEROED BEFORE THE BYTES GO IN: the tail of the last
                  * page is .bss, and it would hold somebody else's memory */

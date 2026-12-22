@@ -117,6 +117,28 @@ typedef uint32_t PTE;
  * ========================================================================== */
 #define PG_COW          (1u << 10)
 #define PG_CONDIVISA    (1u << 11)
+
+/* =============================================================================
+ * PG_NOEXEC - no code runs in this page (0.400, voce 193, at 64 bit)
+ *
+ * In the FLAGS of paging_map_page, paging_pigra, a VMA or a zone it is bit
+ * 31; in the page entry it is the CPU's bit 63, PTE_NX, and only when the
+ * CPU has it (g_nx, EFER.NXE): on the others bit 63 is reserved and every
+ * touch of the page would blow up. A promise and a page out on the swap
+ * carry PTE_NX too, or the page would come back executable.
+ *
+ * At 32 bit PTE_NX is 0 and PG_NOEXEC is thrown away: NX there wants PAE.
+ * ========================================================================== */
+#define PG_NOEXEC       (1u << 31)
+#if defined(__x86_64__)
+extern int g_nx;
+void nx_accendi(void);          /* EFER.NXE, before any entry with PTE_NX */
+#define PTE_NX          (1ull << 63)
+#define NX_DI(flags)    ((g_nx && ((flags) & PG_NOEXEC)) ? PTE_NX : 0ull)
+#else
+#define PTE_NX          0u
+#define NX_DI(flags)    0u
+#endif
 /* CR0.WP on (kernel_main, after sched_init), and back on where a kernel write
  * into a read-only page turned it off (bkl_esci, sched_switch_to): see
  * paging.c. paging_copia_spazio: fork's copy of the user half (0 or -ENOMEM). */

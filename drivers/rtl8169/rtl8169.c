@@ -44,7 +44,8 @@
 #include "net_anelli.h"
 
 /* +0.001 a ogni modifica: `rtl8169.drv -version` la stampa. */
-EX_VERSIONE("rtl8169.drv", "0.008");   /* 0.008: every RTL8169 of the bus, rete0..N (voce 101) */
+EX_VERSIONE("rtl8169.drv", "0.009");   /* 0.009: registers above 4 GB (voce 192) */
+/* 0.008: every RTL8169 of the bus, rete0..N (voce 101) */
 
 #define RTL_MMIO_BYTE     0x100u
 
@@ -164,7 +165,8 @@ static const struct { unsigned short ven, dev; const char *nome; } g_modelli[] =
 /* -----------------------------------------------------------------------------
  * Stato
  * --------------------------------------------------------------------------- */
-static unsigned int   g_base = 0, g_mmio_fis = 0, g_irq = 0;
+static unsigned int   g_base = 0, g_irq = 0;
+static unsigned long long g_mmio_fis = 0;
 static unsigned int   g_bus = 0xFFFFFFFF, g_slot = 0, g_funzione = 0;
 /* voce 101: this process's card of the model, how many there are */
 static int g_scheda = 0, g_quante = 0;
@@ -564,9 +566,9 @@ static int cerca_su_pci(void)
         g_mmio_fis = 0;
         g_base     = 0;
         for (b = 0; b < 6; b++) {
-            if (d.bar[b] == 0) continue;
+            if (d.bar_io[b] == PCI_BAR_ALTO) continue;
             if (d.bar_io[b]) { if (g_base == 0)     g_base     = d.bar[b]; }
-            else             { if (g_mmio_fis == 0) g_mmio_fis = d.bar[b]; }
+            else             { if (g_mmio_fis == 0) g_mmio_fis = pci_bar_mem(&d, b); }
         }
         if (g_mmio_fis == 0) {
             printf("rtl8169: trovata %04x:%04x ma senza BAR di memoria.\n",
@@ -783,9 +785,8 @@ int main(int argc, char **argv)
     }
 
 
-    m.fisico = g_mmio_fis;
     m.byte   = RTL_MMIO_BYTE;
-    rc = mmio_map(&m);
+    rc = mmio_map_a(&m, g_mmio_fis);
     if (rc == -EBUSY) {
         /* kernel 0.374: the card belongs to the driver that is running */
         printf("rtl8169: la scheda e' gia' guidata da un altro processo (il driver\n"

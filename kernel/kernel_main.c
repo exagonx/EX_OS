@@ -525,8 +525,10 @@ static void avvia_shell(KernelConfig *cfg)
              * password — che e' anche l'unico modo di poter INSTALLARE.
              *
              * Su un sistema installato la radice e' ext2, e da li' in poi
-             * senza autenticazione non si entra. */
-            const char *avviare = (cfg->login_path[0] && vfs_radice_ext2())
+             * senza autenticazione non si entra. A root in RAM (the UEFI stick,
+             * voce 192) is ext2 too, but it is the CD over again: an account
+             * made there would die with the power. */
+            const char *avviare = (cfg->login_path[0] && vfs_radice_ext2() && !vfs_radice_ram())
                                   ? cfg->login_path
                                   : cfg->shell_path;
             /* ! THE BASE SYSTEM'S COPY FIRST (@RDBOOT step 5, 23 October 2026):
@@ -781,6 +783,8 @@ static void compito_sistema(void)
  * kernel_main — Entry point C del kernel
  * Riceve BootInfo* passata da Stage 2 tramite stack/entry.asm
  * ============================================================================= */
+int g_uefi = 0;         /* kernel.h */
+
 void kernel_main(BootInfo *info)
 {
     /* (0.393, voce 184 D) the real-mode vectors and the BIOS data area as
@@ -790,7 +794,7 @@ void kernel_main(BootInfo *info)
         const volatile uint8_t *bassa = (const volatile uint8_t *)DA_FISICO(0);
         uint32_t k;
 
-        for (k = 0; k < BIOS_BASSA_BYTE; k++) g_bios_bassa[k] = bassa[k];
+        for (k = 0; k < BIOS_BASSA_BYTE; k++) g_bios_bassa[k] = info->ue_firma == UE_FIRMA ? 0 : bassa[k];
     }
     /* Checkpoint 3: kernel_main raggiunta */
 /* =========================================================================
@@ -874,6 +878,13 @@ klog(LOG_INFO, "[PASSO 7b] FPU %s", fpu_present() ? "OK" : "ASSENTE (x87 disabil
      * (@RDBOOT 1b): pmm_init protegge la memoria che BootInfo nomina, e
      * dopo questa riga BootInfo nomina il volume espanso. */
     rd_decomprimi(info);
+#if defined(__x86_64__)
+    if (info->ue_firma == UE_FIRMA) {
+        g_uefi = 1;
+        acpi_rsdp_uefi(info->ue_rsdp);
+        klog(LOG_INFO, "UEFI: avviato dal firmware UEFI, RSDP a 0x%08x", (uint32_t)info->ue_rsdp);
+    }
+#endif
 
     klog(LOG_INFO, "[PASSO 8] Inizializzazione Physical Memory Manager...");
     pmm_init(info);
@@ -924,6 +935,7 @@ kmalloc_stats();
      * process), before smp_init: the other processors copy this CR0. See
      * paging_wp_accendi in kernel/mm/paging.c. */
     paging_wp_accendi();
+    cpu_protezioni();       /* same rule: before smp_init */
 
 klog(LOG_INFO, "[PASSO 10] Scheduler OK (100Hz, round-robin, %d livelli priorita')",
          PRIO_MAX + 1);
@@ -962,7 +974,9 @@ klog(LOG_INFO, "[PASSO 11] Syscall OK");
      * Conseguenza da sapere: avviando da disco il floppy NON e'
      * raggiungibile. Montarlo richiedera' di separare "inizializza l'FDC"
      * da "monta la root", che oggi fat12_init fa insieme. */
-    if (info->boot_drive < 0x80) {
+    if (g_uefi) {
+        klog(LOG_INFO, "[PASSO 13] Avvio UEFI: nessun floppy da sondare");
+    } else if (info->boot_drive < 0x80) {
         /* ! SI SONDA, NON SI INIZIALIZZA A FORZA. Il fallimento qui NON e'
          * un guasto: e' il segnale che vfs_init() usa per montare il CD
          * come radice (dietro l'emulazione floppy di El Torito non c'e'

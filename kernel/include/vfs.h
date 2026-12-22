@@ -63,6 +63,7 @@ int vfs_fchown(int h, uint32_t uid, uint32_t gid);            /* 0.388 */
 int vfs_eseguibile(const char *abs);
 
 int vfs_radice_ext2(void);
+int vfs_radice_ram(void);
 
 /* L'identita' del processo che sta chiedendo. Senza processo corrente — cioe'
  * durante l'avvio — sono 0: il kernel che monta la radice non e' un utente. */
@@ -185,6 +186,8 @@ int vfs_stat_utente(const char *abs, VfsStat *st);
 /* 0 if the current process may do voluto (4 r, 2 w, 1 x) on abs, path
  * included; -EACCES if not */
 int vfs_puo(const char *abs, uint32_t voluto);
+/* access(2): 0, ENOENT, EACCES, EROFS (0.397); voluto R 4, W 2, X 1, F 0 */
+int vfs_accesso(const char *abs, uint32_t voluto);
 
 /* SYMBOLIC AND HARD LINKS (kernel 0.382): every vfs_* above that takes a
  * path follows the links in it (see segui_nl in vfs.c); these do not
@@ -276,6 +279,8 @@ int  vfs_open   (const char *abs, uint32_t flags);
 int  vfs_open_autorita(const char *abs, uint32_t flags);
 int  vfs_read   (int h, void *buf, uint32_t size, uint32_t offset);
 int  vfs_write  (int h, const void *buf, uint32_t size, uint32_t offset);
+/* O_APPEND: writes at the end, found under the same lock; *dove = where */
+int  vfs_accoda (int h, const void *buf, uint32_t size, uint32_t *dove);
 /* the same without the shared mappings' pages (mm/filemap.c reads and
  * writes the file with these) */
 int  vfs_read_grezza (int h, void *buf, uint32_t size, uint32_t offset);
@@ -343,5 +348,12 @@ void vfs_ogni_secondo(void);
 /* fsync (0.284): the volume of an open file writes out what it keeps and the
  * disk empties its write cache. 0, -EBADF, -EIO. */
 int  vfs_fsync  (int h);
+
+/* chroot (0.397), in kernel/syscall/syscall_impl.c: the current program's
+ * root ("" = the real one), a real path normalized with ".." stopping at a
+ * root, and an absolute path of the program joined to its root. */
+const char *radice_corrente(void);
+void        path_normalizza_in(char *p, const char *rad);
+int32_t     percorso_in_radice(const char *rad, const char *in, char *out, uint32_t max);
 
 #endif /* VFS_H */

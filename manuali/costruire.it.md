@@ -6,9 +6,36 @@
 
 **Indice**
 
+- [Dal clone al sistema, con un solo make](#dal-clone-al-sistema-con-un-solo-make)
 - [Struttura floppy](#struttura-floppy)
 - [Prerequisiti (Debian 12)](#prerequisiti-debian-12)
 - [Build e test](#build-e-test)
+
+---
+
+## Dal clone al sistema, con un solo make
+
+    sudo apt install git make
+    git clone https://github.com/exagonx/EX_OS.git && cd EX_OS
+    make iso64          # oppure make iso-exos, make usb64uefi...
+
+La prima volta mancano i compilatori: `make` elenca ciò che serve, dice quanto
+si scarica e chiede **una volta sola** se pensarci lui. Con `t` fa tutto, con
+`i` solo l'indispensabile, con `u` chiede pezzo per pezzo, con `N` niente.
+Poi installa i pacchetti della macchina (apt, dnf, pacman o zypper, e il
+comando si vede prima che `sudo` chieda la password), scarica i sorgenti di
+GCC e binutils dai siti ufficiali controllandone l'impronta, costruisce i
+compilatori per EX-OS e finisce il lavoro chiesto.
+
+- I compilatori vogliono circa @DISCO@ di disco e @TEMPO@ di lavoro.
+- Se si interrompe, lo stesso `make` riprende dai pezzi già finiti.
+- I registri, uno per pezzo, sono in `~/ex_os/registri/ambiente`.
+- Senza terminale non chiede e non tocca niente: `AMBIENTE_SI=1 make iso64`
+  risponde sì in anticipo, `AMBIENTE_NO=1` non fa la domanda.
+- `make ambiente-stato` dice in ogni momento che cosa c'è e che cosa manca.
+- **Il CD degli strumenti completo (`make iso`, `make tools64`) no**: le
+  librerie di terzi (VLC, GTK, FFmpeg...) vogliono ancora passi a mano, e
+  l'elenco le segna `a mano`.
 
 ---
 

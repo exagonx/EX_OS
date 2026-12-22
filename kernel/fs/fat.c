@@ -1088,9 +1088,15 @@ static int dir_prossima(DirIter *it, uint8_t *dst)
 /* Converte il nome 8.3 grezzo in stringa leggibile. */
 static void nome_da_83(const uint8_t *v, char *out)
 {
+    /* (0.398) Byte 12: bit 3 = "the name was in small letters", bit 4 = the
+     * extension. NT, and everybody after it, writes media.lnk like that, with no
+     * long name at all. We shouted MEDIA.LNK back, and the desktop did not know
+     * its own links any more. */
+    uint8_t minuscole = v[12];
     int i, j = 0;
 
-    for (i = 0; i < 8 && v[i] != ' '; i++) out[j++] = (char)v[i];
+    for (i = 0; i < 8 && v[i] != ' '; i++)
+        out[j++] = (char)(v[i] + ((minuscole & 0x08u) && v[i] >= 'A' && v[i] <= 'Z' ? 32 : 0));
 
     /* 0x05 al primo byte significa che il primo carattere vero e' 0xE5:
      * la sostituzione esiste perche' 0xE5 marca le voci libere. Senza
@@ -1099,7 +1105,8 @@ static void nome_da_83(const uint8_t *v, char *out)
 
     if (v[8] != ' ') {
         out[j++] = '.';
-        for (i = 8; i < 11 && v[i] != ' '; i++) out[j++] = (char)v[i];
+        for (i = 8; i < 11 && v[i] != ' '; i++)
+            out[j++] = (char)(v[i] + ((minuscole & 0x10u) && v[i] >= 'A' && v[i] <= 'Z' ? 32 : 0));
     }
     out[j] = '\0';
 }

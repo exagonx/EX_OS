@@ -361,6 +361,24 @@ deve dire image/png. Rimedio: netupdate -check -yes (porta la GLib
 nuova). Nel frattempo, prima di lanciarli da una console:
   export XDG_DATA_DIRS=/exos/share
 
+[uefi avvio efi secure boot csm gpt usb64uefi chiavetta]
+L'avvio da UEFI (solo a 64 bit, dal kernel 0.398)
+
+  dist/exos64.iso      il CD: parte da BIOS e da UEFI
+  dist/usb64uefi.img   la chiavetta: make usb64uefi, poi
+                       sudo dd if=dist/usb64uefi.img of=/dev/sdX bs=4M
+La chiavetta porta il sistema del CD e lo tiene in memoria: 512 MB di RAM
+almeno, e cio' che si scrive sparisce allo spegnimento.
+SE LA MACCHINA NON LA PRENDE: spegni Secure Boot nelle impostazioni della
+  scheda madre (il caricatore non e' firmato); scegli la voce UEFI della
+  chiavetta nel menu di avvio.
+SENZA TASTIERA NE' MOUSE: xhci.drv parte da solo se l'avvio e' UEFI; serve
+  tastiere, mouse e chiavette anche dietro un hub. `usb -status` dice cosa
+  vede. Una chiavetta USB 3 va sulla macchina, non su un hub USB 3.
+L'INSTALLAZIONE SU UN DISCO CHE PARTE DA UEFI NON C'E' ANCORA: un disco
+  installato si avvia dal BIOS o con il CSM acceso.
+/proc/uefi c'e' solo se la macchina e' partita da UEFI.
+
 [xhci tastiera usb 3 driver mancante installazione wserver hwconfig]
 Dopo l'installazione manca un driver che sul CD c'e' (xhci.drv)
 
@@ -897,6 +915,30 @@ in /tmp e' rimasto OSL_PIPE_... come file normale. rm /tmp/OSL_PIPE_*
 lo toglie lui).
 !! NIENTE CURSORE, Calc fermo su "=s", File > Nuovo che non apre niente:
 wserver di prima della 0.028. netupdate -check -yes, poi esci e rientra.
+!! COL MOUSE, UNA VOCE DI UN SOTTOMENU NON FA NIENTE (File > Nuovo >
+Documento di testo; anche in GIMP, FileZilla, Exilla), da tastiera si':
+wserver di prima della 0.036. netupdate -check -yes, poi riavvia. Quale
+c'e': /exwin/bin/wserver -version
+
+[exlander exsnake giochi moon lander serpente]
+EXLander ed EXSnake: i due giochi che si muovono (Avvio > Giochi)
+
+EXLander: posare il modulo su una delle quattro piazzole. Piu' la piazzola
+e' stretta, piu' vale (x1, x2, x3, x5).
+  Sinistra, Destra (A, D)     inclina il modulo
+  Su, Spazio (W)              il motore, finche' si tiene premuto
+Ci si posa diritti e piano: le velocita' in alto sono verdi quando vanno
+bene, rosse quando si finisce in pezzi.
+
+EXSnake: il serpente di cristallo. Sei cristalli, ognuno con la sua forma,
+i suoi punti e quanto allunga; stella e goccia valgono di piu' ma si
+sciolgono. Uno dopo l'altro entro tre secondi: punti doppi, tripli, x4.
+  frecce (W A S D)            la direzione
+  Partita > Bordi aperti      si esce da una parte e si rientra dall'altra
+
+In tutti e due: P pausa, F2 nuova partita, F4 dimostrazione (gioca da solo),
+Ctrl+Q esce. Se un'altra finestra prende la tastiera, il gioco va in pausa.
+Il record sta nella propria cartella. I giochi non hanno suoni.
 
 [expdfviewer pdf documenti]
 ExPdfViewer: legge i documenti PDF in una finestra (pacchetto poppler)
@@ -1530,6 +1572,21 @@ sistema: `system -unload`, `chkdsk -r`, `system -load` - oppure
 l'avvio, prima di montarla.
 
 [problemi guasti]
+xhci.drv SERVE UN SOLO DISPOSITIVO (fino alla 0.009): con una chiavetta
+  infilata la tastiera o il mouse USB 3 non rispondevano, e un dispositivo
+  che rifiutava un comando restava muto per sempre. Corretto con la 0.010
+  (kernel 0.398). Rimedio: netupdate -check -yes.
+LA MACCHINA SENZA PS/2 SI FERMA ALL'AVVIO dopo "TTY": il kernel fino alla
+  0.397 aspettava per sempre un controller di tastiera che non c'e'.
+  Corretto con la 0.398.
+L'AVVIO DA DISCO A 32 BIT OGNI TANTO FINISCE IN UN PANIC, ogni volta in un
+  punto diverso, e riaccendendo parte: dal kernel 0.382 (4/12/2026) il
+  caricatore (/boot/stage2.bin) poteva copiare in memoria un pezzo di
+  kernel spostato di 128 byte se un interrupt arrivava durante la copia
+  (in QEMU un avvio su sette, quasi sempre senza conseguenze visibili).
+  Il disco e il kernel sul disco sono sani. Corretto con il kernel 0.397.
+  Rimedio: netupdate -check -yes e riavvio (porta anche stage2.bin). Se il
+  panic arriva prima di poter aggiornare, riaccendi e riprova.
 IL DISCHETTO D'INSTALLAZIONE E LA CHIAVETTA A 32 BIT NON ARRIVANO ALLA
   SHELL: nel registro "interprete '/lib/ld-exos.so' non trovato". Dal 19
   novembre 2026 i programmi usano la libc condivisa e quelle immagini
@@ -2871,6 +2928,70 @@ Solo TCP, su 127.0.0.1:3306: EX-OS non ha i socket AF_UNIX. 1024
 connessioni servite da un gruppo di fili (pool-of-threads, epoll). I
 commit sono sul disco dal kernel 0.284 (fsync vero). Un file arriva a 2 GB.
 Configurazione in /etc/my.cnf, registro in /var/log/mariadb. Manuale 4.10.
+
+[vsftpd vsftpd-svc ftpd]
+il server FTP e FTPS vsftpd 3.0.5
+
+  netupdate -install:vsftpd        il server e il servizio
+  vsftpd-svc -install              una volta, da root: utente ftp,
+                                   /etc/vsftpd.conf, certificato TLS,
+                                   e parte a ogni avvio
+  vsftpd-svc -stato                gira? risponde sulla porta 21?
+  vsftpd-svc -ferma / -avvia       lo ferma / lo riaccende
+  vsftpd-svc -remove               lo toglie dall'avvio (la configurazione resta)
+
+Entrano gli utenti di /boot/utenti con la password di login (la libc la
+controlla su /boot/ombra con getspnam e crypt), ognuno chiuso nella sua
+cartella (/home/nome, /root per root); anonimo no. FTPS esplicito (AUTH
+TLS) offerto e non obbligato: senza TLS la password viaggia in chiaro, e
+su una rete non tua conviene obbligarlo in /etc/vsftpd.conf con
+force_local_logins_ssl=YES e force_local_data_ssl=YES. Modo passivo sulle
+porte 40000-40999: dietro un router vanno aperte con la 21. Registro in
+/var/log/vsftpd.log; cio' che vsftpd stampa in /var/log/vsftpd.out.
+Dopo una modifica di /etc/vsftpd.conf: vsftpd-svc -ferma e -avvia.
+
+[setuid seteuid setresuid uid effettivo salvato]
+uid reale, effettivo e salvato (kernel 0.397)
+
+Ogni processo ha tre uid, e tre gid. L'EFFETTIVO e' quello dei permessi:
+file, porte sotto 1024, segnali. Il reale dice chi ha lanciato il
+programma, il salvato e' quello a cui si puo' tornare. Un servizio di root
+fa seteuid(utente), lavora come l'utente, e torna con seteuid(0).
+setuid(utente) da root li cambia tutti e tre: da li' non si torna piu'.
+Si leggono in /proc/PID/status, righe Uid e Gid.
+
+[sendmsg SCM_RIGHTS socket TCP a un altro processo]
+Mandare un socket TCP o UDP a un altro processo (kernel 0.397, ip.drv 0.032)
+
+sendmsg con SCM_RIGHTS su un socket unix accetta anche i socket di rete:
+connessi, in ascolto, UDP. I byte arrivati e non ancora letti viaggiano
+con loro. "500 OOPS: sendmsg" di vsftpd, o EOPNOTSUPP: kernel o ip.drv di
+prima, netupdate -check -yes e riavvio. Un insieme epoll o un socket
+netlink non si mandano (EOPNOTSUPP).
+
+[chroot radice gabbia]
+chroot: un processo chiuso in una cartella (kernel 0.397)
+
+chroot(cartella), da root, fa di quella cartella la "/" del processo: i
+percorsi assoluti, "..", i collegamenti simbolici assoluti e l'interprete
+dei programmi dinamici (/lib/ld-exos.so) si cercano dentro. getcwd dice il
+percorso visto da dentro (ENOENT se la cartella corrente e' rimasta fuori:
+dopo chroot si fa chdir("/")). fork, exec e i fili ereditano la radice.
+Un utente non root riceve EPERM. Lo usa vsftpd per chiudere ogni utente
+nella sua cartella. Un programma dinamico dentro la gabbia vuole i suoi
+/lib/ld-exos.so e /lib/*.so dentro la gabbia, come su Linux.
+
+[filezilla]
+FileZilla 3.72.1: il cliente FTP, FTPS e SFTP con le finestre
+
+  netupdate -install:filezilla     con wxWidgets, GnuTLS, libfilezilla, fzssh
+  Avvio > Internet > FileZilla
+
+Sopra: server, utente, password, porta (21 FTP, 22 SFTP), Connessione
+rapida. A sinistra i file del disco, a destra quelli del server: si
+trascinano. Gestore siti: File > Gestore siti.
+Contiene parti di fzssh, copyright (c) 2025-2026 Tim Kosse e Business
+Follows Srl (AGPL): i sorgenti sono in /exos/src/fzssh.
 
 [httpd apache apache2]
 il server web Apache 2.4

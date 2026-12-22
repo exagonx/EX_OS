@@ -4,7 +4,7 @@
 
 **Scarica le ISO:** <http://exagonx.altervista.org/exos>
 
-**Versione:** 0.395
+**Versione:** 0.400
 **Autore:** Graziano Falcone <exagonx@hotmail.com>
 **Licenza:** GNU General Public License v2 (GPL-2.0)
 **Architettura:** x86 a 32 bit (dal Pentium MMX in su) e x86-64, dagli stessi sorgenti
@@ -87,9 +87,10 @@ comando.
 
 Su Debian:
 
-    bash tools/ambiente.sh      # che cosa manca per costruire, e il comando che lo installa
+    sudo apt install git make   # il resto lo chiede e lo installa il primo make
     make iso-exos               # dist/exos.iso, il CD a 32 bit
-    make iso64                  # dist/exos64.iso, il CD a 64 bit
+    make iso64                  # dist/exos64.iso, il CD a 64 bit (BIOS e UEFI)
+    make usb64uefi              # dist/usb64uefi.img, la chiavetta UEFI a 64 bit
     qemu-system-i386 -cdrom dist/exos.iso -boot d -m 512M
 
 I prerequisiti, le altre immagini (floppy, USB, repository) e le prove stanno
@@ -120,14 +121,14 @@ Dentro EX-OS gli stessi manuali sono in `/doc/manuali` (dal CD:
 
 ## Ultime novità
 
+- [Il codice messo nei dati non si esegue più (NX, SMEP, UMIP); corretta una read() che fermava la macchina](manuali/novita.it.md#il-codice-messo-nei-dati-non-si-esegue-più-un-programma-qualunque-poteva-fermare-la-macchina-con-una-read-kernel-0399-e-0400-voce-193--testato-in-qemu) — *testato in QEMU*
+- [I dischi e le chiavette GPT si leggono; install su una chiavetta non scrive più sul primo disco](manuali/novita.it.md#i-dischi-gpt-si-leggono-install-su-una-chiavetta-non-scrive-più-sul-primo-disco-kernel-0400-voce-179--testato-in-qemu) — *testato in QEMU*
+- [L'avvio UEFI a 64 bit, da CD e da chiavetta; tastiera, mouse, chiavette e hub insieme sull'USB 3](manuali/novita.it.md#lavvio-uefi-a-64-bit-il-cd-parte-da-bios-e-da-uefi-usb64uefiimg-per-le-chiavette-tastiera-mouse-chiavette-e-hub-insieme-sullusb-3-kernel-0398-xhcidrv-0010-kbddrv-0016-pcidrv-0003-voce-192--testato-in-qemu) — *testato in QEMU*
+- [Due giochi: EXLander, l'allunaggio, ed EXSnake, il serpente di cristallo](manuali/novita.it.md#due-giochi-nuovi-exlander-lallunaggio-ed-exsnake-il-serpente-di-cristallo-voce-191--testato-in-qemu) — *testato in QEMU*
+- [vsftpd e FileZilla; corretto il panic casuale all'avvio a 32 bit; chroot, uid effettivi e salvati](manuali/novita.it.md#vsftpd-il-server-ftp-e-filezilla-lavvio-a-32-bit-che-ogni-tanto-finiva-in-panic-corretto-nel-caricatore-chroot-uid-effettivi-e-salvati-socket-mandati-a-un-altro-processo-kernel-0397-ipdrv-0032-voce-189--testato-in-qemu) — *testato in QEMU*
 - [SIGIO e O_ASYNC; stat, readdir e statfs nella forma di Linux; le allocazioni grandi rese subito; MULTIKEY nel Terminale](manuali/novita.it.md#sigio-per-i-programmi-che-lo-chiedono-stat-e-readdir-nella-forma-di-linux-i-buchi-lasciati-da-munmap-riusati-multikey-nel-terminale-kernel-0395-wserver-0035-libexwinso-0001-d67-d57-d64-d54--testato-in-qemu) — *testato in QEMU*
 - [ExPdfViewer: i documenti PDF in una finestra, dal gruppo Ufficio](manuali/novita.it.md#expdfviewer-legge-i-documenti-pdf-in-una-finestra-expdfviewer-0001-voce-188--testato-in-qemu) — *testato in QEMU*
 - [GIMP apre HEIC, AVIF, JPEG XL, OpenEXR, FITS, WMF, QOI e PostScript, e scrive MNG](manuali/novita.it.md#gimp-apre-le-immagini-heic-avif-jpeg-xl-openexr-fits-wmf-qoi-e-postscript-e-scrive-mng-ghostscript-10081-voce-186--testato-in-qemu) — *testato in QEMU*
-- [GIMP apre i WebP; JPEG, TIFF, GIF, BMP e altri sei formati provati uno per uno](manuali/novita.it.md#gimp-apre-le-immagini-webp-e-i-suoi-formati-sono-provati-uno-per-uno-libwebp-160-voce-186--testato-in-qemu) — *testato in QEMU*
-- [ExEditor ed ExIDE scrivono codice: l'elenco dei nomi, i numeri di riga, i colori di C, C++, FreeBASIC, Java, Rust, PHP e HTML, i suggerimenti mentre scrivi](manuali/novita.it.md#exeditor-ed-exide-scrivono-codice-lelenco-dei-nomi-i-numeri-di-riga-i-colori-di-sette-linguaggi-i-suggerimenti-mentre-scrivi-exeditor-0011-exide-0033-excodiceso-0003-exwinso-0049-voce-185--testato-in-qemu) — *testato in QEMU*
-- [La risoluzione cambia senza riavviare: Impostazioni > Video la chiede al driver della scheda o al suo BIOS, le finestre e i programmi GTK e Qt seguono; GTK 4 non tiene più occupato il processore; mlock tiene le pagine in RAM](manuali/novita.it.md#la-risoluzione-dello-schermo-cambia-senza-riavviare-kernel-0393-wserver-0034-exwinso-0047-pm-0040-bgadrv-0003-svgadrv-0008-hwconfig-0013-vmsvgadrv-0003-nv50drv-0017-host-0002-voce-184--testato-in-qemu)
-- [I programmi tradotti parlano italiano, printf con %1$s, fork con fili al lavoro, l'ambiente da più fili](manuali/novita.it.md#i-programmi-parlano-italiano-printf-con-1s-fork-con-fili-al-lavoro-lambiente-da-più-fili-le-code-page-di-iconv-kernel-0391-ld-exosso-voce-180--testato-in-qemu) — *testato in QEMU*
-- [GIMP 3.2.8 dalla rete; ogni programma GTK trova i suoi caratteri; fopen("rb+") scrive](manuali/novita.it.md#gimp-328-si-installa-dalla-rete-ogni-programma-gtk-trova-i-suoi-caratteri-fopen-con-rb-scrive-fontconfig-2184-voci-178-181--testato-in-qemu-e-sul-253) — *testato in QEMU e sul .253*
 
 Tutte le altre, dalla più recente: [Novità](manuali/novita.it.md).
 

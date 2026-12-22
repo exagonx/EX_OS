@@ -265,11 +265,15 @@ lib_config_sub() {
         # three layouts: one system per line (config.sub of 2023 and later),
         # several on one line ending with "| mint* \" (older ones), or with a
         # dash and the list ending "| -tirtos*)" (2015: libmypaint 1.6), or
-        # older still, with no tirtos: "| -aos* | -aros* \" (2012: libmng)
+        # older still, with no tirtos: "| -aos* | -aros* \" (2012: libmng),
+        # or 2018's "| -midnightbsd*)"
         grep -q '| exos\* \|| -exos\*' "$f" || sed -i -e 's/^\t| mint\* \\$/\t| mint* \\\n\t| exos* \\/' \
             -e 's/^\(\t *| .*\)| mint\* \\$/\1| mint* | exos* \\/' \
             -e 's/| -tirtos\*)$/| -tirtos* | -exos*)/' "$f"
         grep -q '| exos\* \|| -exos\*' "$f" || sed -i -e 's/^\(\t *| -aos\* | -aros\*\) \\$/\1 | -exos* \\/' "$f"
+        # 2018's, the list ending "| -midnightbsd*)" (libfilezilla, and the
+        # png, tiff, expat and pcre copies inside wxWidgets, December 2026)
+        grep -q '| exos\* \|| -exos\*' "$f" || sed -i -e 's/| -midnightbsd\*)$/| -midnightbsd* | -exos*)/' "$f"
         [ "$("$f" $T)" = "${T%-exos}-pc-exos" ] || { echo "$f non riconosce exos"; exit 1; }
     done
 }

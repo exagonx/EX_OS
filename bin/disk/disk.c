@@ -43,6 +43,7 @@ static const char *nome_tipo(unsigned int t)
         case 0x82: return "swap Linux";
         case 0x83: return "Linux";
         case 0x85: return "estesa Linux";
+        case 0xDA: return "altro";
         case 0xEE: return "GPT protett.";
         case 0xEF: return "EFI (FAT)";
         default:   return "sconosciuto";
@@ -77,6 +78,7 @@ static const char *nome_fs(unsigned int t)
 
 static void stampa_problemi(unsigned int pb)
 {
+    pb &= ~(unsigned int)PT_PROB_GPT;       /* a GPT is no fault */
     if (pb == 0) {
         printf("  Anomalie      : nessuna\n");
         return;
@@ -85,8 +87,10 @@ static void stampa_problemi(unsigned int pb)
     printf("  Anomalie      :\n");
     if (pb & PT_PROB_FIRMA)
         printf("    - firma 0x55AA assente: il settore 0 NON e' un MBR\n");
-    if (pb & PT_PROB_GPT)
-        printf("    - MBR protettivo: il disco e' GPT, non toccare la tabella MBR\n");
+    if (pb & PT_PROB_GPT_COPIA)
+        printf("    - la tabella GPT principale e' rovinata: vale la copia in fondo\n");
+    if (pb & PT_PROB_GPT_ROTTA)
+        printf("    - rovinate la tabella GPT e la sua copia: nessuna partizione letta\n");
     if (pb & PT_PROB_OLTRE_FINE)
         printf("    - una partizione finisce OLTRE l'ultimo settore del disco\n");
     if (pb & PT_PROB_SOVRAPP)
@@ -167,7 +171,7 @@ static void mostra(unsigned int idx, unsigned int n_cd, const DiskInfo *d)
 
     switch (d->schema) {
         case PT_SCHEMA_MBR: printf("  Schema        : MBR\n");            break;
-        case PT_SCHEMA_GPT: printf("  Schema        : GPT (MBR protettivo)\n"); break;
+        case PT_SCHEMA_GPT: printf("  Schema        : GPT\n"); break;
         default:            printf("  Schema        : nessuno riconosciuto\n"); break;
     }
 
@@ -180,7 +184,7 @@ static void mostra(unsigned int idx, unsigned int n_cd, const DiskInfo *d)
 
     printf("\n");
     printf("  %-4s%-14s%-4s%11s%9s  %-10s%-12s\n",
-           "n.", "tipo MBR", "avv", "inizio", "MB", "filesys.", "etichetta");
+           "n.", d->schema == PT_SCHEMA_GPT ? "tipo" : "tipo MBR", "avv", "inizio", "MB", "filesys.", "etichetta");
     printf("  --------------------------------------------------------------------\n");
 
     for (i = 0; i < d->n_part; i++) {
@@ -210,6 +214,10 @@ static void mostra(unsigned int idx, unsigned int n_cd, const DiskInfo *d)
                    p->fs_n_cluster, p->fs_sett_per_clu,
                    p->fs_incoerente ? "  << dimensione di blocco non gestita >>" : "");
         }
+    }
+    if (d->schema == PT_SCHEMA_GPT) {
+        printf("  Il dispositivo a blocchi si chiama hd<disco>p<numero>.\n");
+        return;
     }
     printf("  'L' = partizione logica. Il numero e' quello di fdisk: 1-4 sono\n");
     printf("  gli SLOT delle primarie, le logiche partono da 5. Il dispositivo\n");

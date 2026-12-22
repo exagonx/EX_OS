@@ -92,10 +92,16 @@ typedef struct {
     uint8_t sse2;
     uint8_t sse3;
     uint8_t cmov;       /* utile al compilatore, non al kernel */
+    uint8_t smep;       /* on in CR4 since cpu_protezioni() */
+    uint8_t umip;
 } CpuCapacita;
 
 /* Sempre valida dopo fpu_init(). Prima, tutti zeri. */
 const CpuCapacita *cpu_capacita(void);
+
+/* SMEP and UMIP, where the CPU has them (0.399): after sched_init, before
+ * smp_init, once */
+void cpu_protezioni(void);
 
 /* Stato iniziale da mettere nel PCB di un processo appena creato.
  *

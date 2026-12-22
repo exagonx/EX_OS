@@ -52,6 +52,7 @@
 #define PT_NOTE         4
 #define PT_SHLIB        5
 #define PT_PHDR         6
+#define PT_GNU_STACK    0x6474E551u     /* p_flags: is the stack executable? */
 #define PT_TLS          7   /* Immagine di partenza delle variabili __thread */
 
 /* Flag Program Header (p_flags) */

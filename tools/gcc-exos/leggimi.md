@@ -20,6 +20,16 @@ prepara-cross.sh     binutils e ambiente del bersaglio (crt0, libc.a, header)
 
 ## Uso
 
+Tutto con un comando (scarica i sorgenti, li adatta, costruisce):
+
+```bash
+tools/gcc-exos/sorgenti.sh                                   # GCC, binutils, GMP... dai siti ufficiali
+TC32=~/ex_os/cross_build/exos-cross tools/gcc-exos/cross32.sh  # il compilatore a 32 bit
+tools/gcc-exos/cross64.sh                                    # quello a 64 bit
+```
+
+Oppure a mano, passo per passo (i386-exos):
+
 ```bash
 # 1. i prerequisiti (una volta sola)
 sudo apt install flex bison gperf texinfo m4 \

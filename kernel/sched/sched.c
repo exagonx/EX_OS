@@ -1091,6 +1091,8 @@ Process *proc_create(const char *name, vaddr_t entry_point,
     proc->tgid       = proc->pid;
     proc->fdt        = &proc->fdt_mia;
     proc->cwdt       = proc->cwd;
+    proc->radice[0]  = '\0';
+    proc->radicet    = proc->radice;
     proc->filo_posto = 0;
     proc->umask = 022u;                 /* the first process's; fork and spawn copy */
 
@@ -2629,6 +2631,19 @@ static void spazio_giu(PDE *pd, int esistenza)
 }
 
 void spazio_lascia(PDE *pd)  { spazio_giu(pd, 0); }
+
+PDE *spazio_tieni_da(uint32_t *i)
+{
+    uintptr_t fl = read_eflags();
+    PDE      *q = NULL;
+
+    interrupts_disable();
+    for (; *i < g_spazi_posti && q == NULL; (*i)++)
+        if (g_spazi[*i].pd != NULL && g_spazi[*i].n > 0 && !g_spazi[*i].morto)
+            q = spazio_tieni_qui(g_spazi[*i].pd);
+    if (fl & (1u << 9)) interrupts_enable();
+    return q;
+}
 void spazio_uccidi(PDE *pd)  { spazio_giu(pd, 1); }
 
 int proc_gruppo_vivi(uint32_t tgid)
@@ -2830,7 +2845,8 @@ int proc_thread_crea(uint32_t entry, uint32_t arg)
         }
         paging_azzera_fisica(fis);
         if (paging_map_page(capo->page_directory, prima + pg * PAGE_SIZE, fis,
-                            PG_PRESENT | PG_WRITABLE | PG_USER) != 0) {
+                            PG_PRESENT | PG_WRITABLE | PG_USER |
+                            (capo->pila_esegue ? 0u : PG_NOEXEC)) != 0) {
             pmm_free_page(fis);
             err = ERR(ENOMEM);
             goto via;
@@ -2951,6 +2967,8 @@ int proc_thread_crea(uint32_t entry, uint32_t arg)
     seccomp_eredita(filo, g_current);              /* D42: the creating thread's filters */
     ioport_eredita(filo, g_current);               /* ioperm's ports (0.389) */
     filo->gid            = capo->gid;
+    filo->ruid = capo->ruid; filo->suid = capo->suid;   /* POSIX ids (0.397) */
+    filo->rgid = capo->rgid; filo->sgid = capo->sgid;
     filo->heap_start     = capo->heap_start;
     filo->heap_end       = capo->heap_end;
     filo->heap_max       = capo->heap_max;
@@ -3033,6 +3051,7 @@ int proc_thread_crea(uint32_t entry, uint32_t arg)
      * sorpresa che si paga dentro una funzione qualunque. Come per `fdt`, e' il
      * PUNTATORE a dire dov'e' quella vera. */
     filo->cwdt = capo->cwdt;
+    filo->radicet = capo->radicet;      /* chroot: the program's, as cwdt */
 
     /* Le tre coordinate della piazzola, che sono anche quel che il gestore
      * dei fault legge per farla crescere:

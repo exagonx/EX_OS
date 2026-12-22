@@ -66,6 +66,7 @@ TARGET=x86_64-exos
 BINUTILS_SRC="${BINUTILS_SRC:-${EXOS_FUORI}/cross_build/exos-native/binutils-2.44}"
 GCC_SRC="${GCC_SRC:-$ROOT/gcc}"
 JOBS="${JOBS:-3}"            # 4 cores here: one is left to the machine
+# RIPRENDI=1 (voce 195): the steps already finished are skipped (.passi)
 
 STEPS="${*:-binutils sysroot gcc libm cxx specs gcclibs nbinutils ngcc nmake nnasm}"
 NATIVE="${EXOS_FUORI}/cross_build/exos-native64"
@@ -78,6 +79,15 @@ say() { echo; echo "=== $(date +%H:%M:%S) $* ==="; }
 fail() { echo "FAILED: $*"; exit 1; }
 
 for step in $STEPS; do
+if [ "${RIPRENDI:-}" = 1 ] && [ -f "$TC64/.passi/$step" ]; then echo "= $step: already done"; continue; fi
+# the third-party sources the step needs, fetched if they are not here
+case "$step" in
+    binutils|nbinutils) need="binutils" ;;
+    gcc|cxx|ngcc) need="gcc" ;;
+    libm) need="openlibm" ;; gcclibs) need="gmp mpfr mpc" ;;
+    nmake) need="make" ;; nnasm) need="nasm" ;; *) need="" ;;
+esac
+[ -z "$need" ] || bash tools/gcc-exos/sorgenti.sh $need > /dev/null || fail "sources of $need (tools/gcc-exos/sorgenti.sh)"
 case "$step" in
 
 binutils)
@@ -116,7 +126,8 @@ sysroot)
     # the shared libc next to it (voce 105): /lib/ld-exos.so, the program
     # start and the libc.so script. Without -static a program now uses it.
     bash tools/costruisci-ld.sh 64 "$S/lib" || fail "ld-exos.so"
-    for l in pthread dl rt; do rm -f "$S/lib/lib$l.a"; ar rcs "$S/lib/lib$l.a"; done
+    # crypt too: crypt() is in the libc, Linux programs ask for -lcrypt
+    for l in pthread dl rt crypt; do rm -f "$S/lib/lib$l.a"; ar rcs "$S/lib/lib$l.a"; done
     cp -rp lib/include/. "$S/include/"
     ln -sfn include "$S/sys-include"
     cp -p drivers/wserver/win_proto.h drivers/wserver/egl_exwin.h drivers/kbd/kbd_proto.h "$S/include/exos/"
@@ -276,6 +287,7 @@ nnasm)
 
 *) fail "unknown step '$step' (binutils sysroot gcc libm cxx specs gcclibs nbinutils ngcc nmake nnasm)" ;;
 esac
+mkdir -p "$TC64/.passi"; : > "$TC64/.passi/$step"
 done
 
 echo

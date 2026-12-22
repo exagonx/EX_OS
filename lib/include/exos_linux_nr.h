@@ -153,6 +153,10 @@
 #define SYS_getresuid                   __NR_getresuid
 #define __NR_getresgid                  120
 #define SYS_getresgid                   __NR_getresgid
+#define __NR_setresuid                  117
+#define SYS_setresuid                   __NR_setresuid
+#define __NR_setresgid                  119
+#define SYS_setresgid                   __NR_setresgid
 #define __NR_sched_getaffinity          204
 #define SYS_sched_getaffinity           __NR_sched_getaffinity
 #define __NR_sched_setaffinity          203
@@ -456,6 +460,10 @@
 #define SYS_getresuid                   __NR_getresuid
 #define __NR_getresgid                  171
 #define SYS_getresgid                   __NR_getresgid
+#define __NR_setresuid                  164
+#define SYS_setresuid                   __NR_setresuid
+#define __NR_setresgid                  170
+#define SYS_setresgid                   __NR_setresgid
 #define __NR_sched_getaffinity          242
 #define SYS_sched_getaffinity           __NR_sched_getaffinity
 #define __NR_sched_setaffinity          241

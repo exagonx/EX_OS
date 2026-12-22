@@ -657,6 +657,7 @@ _start:
     mov  dword [es:di+66], 0      ; rb_byte
     mov  dword [es:di+70], 0x4F474F4C ; lg_firma 'LOGO': this Stage 2 knows the logo
     mov  dword [es:di+74], 0      ; lg_stato: filled below with the video mode
+    mov  dword [es:di+78], 0      ; ue_firma: not UEFI (a warm reboot may leave the mark in RAM)
     xor  ax, ax
     mov  es, ax
 
@@ -1197,6 +1198,9 @@ ramdisco:
     mov  ecx, (RDSPT * 512) / 4
     a32 rep movsd
     pop  ds
+    xor  ax, ax
+    mov  es, ax
+    sti                           ; not before: see unreal_es
 
     add  dword [rddst], RDSPT * 512
     inc  word [rdtrk]
@@ -2303,6 +2307,13 @@ gdt_prepara:
 ; ! NON C'E' NESSUN SALTO LONTANO, ed e' voluto: CS non cambia, quindi il
 ; codice continua a girare esattamente dov'era. L'unica cosa che cambia e' cio'
 ; che la CPU si ricorda del segmento ES.
+;
+; ! IT COMES BACK WITH INTERRUPTS OFF, AND THE CALLER SAYS sti AFTER ITS COPY
+; (22 December 2026). It said sti itself, and ES was a fucking booby trap: it
+; holds selector 8 with base 0, and a BIOS interrupt handler that does push
+; es / pop es reloads it in real mode, base 8 * 16 = 0x80. The rest of the
+; copy landed 128 bytes too far: one sector of the kernel starting with 128
+; stale bytes, about one boot in ten, a panic somewhere else each time.
 unreal_es:
     push ax
     cli
@@ -2315,7 +2326,6 @@ unreal_es:
     mov  eax, cr0
     and  al, 0xFE
     mov  cr0, eax
-    sti
     pop  ax
     ret
 
@@ -2338,7 +2348,8 @@ kcopia:
     cld
     a32 rep movsd
     pop  ds
-    pop  es
+    pop  es                     ; an ES the BIOS may save and reload...
+    sti                         ; ...and only now (see unreal_es)
     popad
     ret
 

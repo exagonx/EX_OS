@@ -1350,7 +1350,38 @@
  * struct statfs (statfs64 at 32 bit). munmap's holes below heap_end go into
  * a list of the space and mmap uses them before heap_end grows (mm/zone.c,
  * buchi_*); the libc puts blocks of 256 KB or more on mmap. */
-#define EXOS_VERSION    "0.395"
+/* 0.396 (22 December 2026, voce 178, libfilezilla): memfd seals. fcntl
+ * F_ADD_SEALS and F_GET_SEALS on an FD_SHM: F_SEAL_SEAL, SHRINK, GROW, WRITE,
+ * FUTURE_WRITE as Linux; memfd_create(MFD_ALLOW_SEALING) makes one that can
+ * be sealed, everything else is born with F_SEAL_SEAL. F_SEAL_WRITE says
+ * EBUSY while a space maps the object writable (kernel/mm/shmfd.c, looked
+ * up in the live page tables: fork's copies are mappings too). */
+/* 0.397 (22 December 2026, voce 189, vsftpd): chroot. SYS_CHROOT (319), root
+ * only, on a directory: the process's root (Process.radice, inherited by
+ * fork and spawn, shared by threads) is where "/" starts for resolve_path,
+ * percorso_at, the symbolic links and PT_INTERP; ".." stops there; getcwd
+ * answers from inside, ENOENT outside it. SYS_ACCESS (320): access() looks at
+ * the permissions. Real, effective and saved ids (SYS_SETRESUID 321 ..
+ * SYS_GETRESGID 324): every check uses the effective ones, root comes back
+ * only while the real or the saved one is 0. SYS_BIGLIETTO (325): TCP and UDP
+ * sockets travel with SCM_RIGHTS (kernel/ipc/biglietto.c, ip.drv 0.032). */
+/* 0.398 (22 December 2026, voce 192): started by UEFI too, at 64 bit
+ * (bootloader/uefi/bootx64.c). BootInfo carries ue_firma, the RSDP and the
+ * high half of the framebuffer's address; then the kernel does not search the
+ * BIOS's low memory (ACPI, _MP_), finds the processors through the XSDT, does
+ * not probe a floppy controller, and maps a framebuffer above 4 GB. Leaving
+ * graphics stays in the GOP's mode: there is no VGA text mode behind it. */
+/* 0.399 (22 December 2026, testkernel.txt): bkl_esci() puts CR0.WP back only
+ * on the way to ring 3 (a read() into a PROT_READ page stopped the machine,
+ * from any user, since 0.313); sys_access() knows the devices open() knows
+ * (/dev/null, zero, random, urandom, tty, ptmx, pts/N), lost in 0.397;
+ * vfs_accoda(): O_APPEND finds the end and writes under one lock. */
+/* 0.400 (22 December 2026, voce 193 points 1 and 2): SMEP and UMIP where the
+ * CPU has them, on every processor (cpu_protezioni in fpu.c); at 64 bit NX -
+ * EFER.NXE, PTE_NX - so stack, heap, data, TLS, shared and device memory run
+ * no code, mmap and mprotect obey PROT_EXEC, the ELF loader obeys PF_X and
+ * PT_GNU_STACK (missing: an executable stack, as Linux). */
+#define EXOS_VERSION    "0.400"
 
 /* Autore e contatto */
 #define EXOS_AUTHOR     "Graziano Falcone"

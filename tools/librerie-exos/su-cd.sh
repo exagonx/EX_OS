@@ -61,10 +61,11 @@ fatte=""
 # them from the sysroot by hand (tools/libreoffice-exos/prova.sh), the same
 # trap as Qt's libpng above. libharfbuzz-icu went to [base] meanwhile.
 for NOME in zlib bzip2 xz lz4 zstd pcre2 fmt libpng freetype graphite harfbuzz openssl mariadb-connector-c mariadb-connector-cpp mariadb \
-        expat apr apr-util httpd php valkey nano ogg vorbis opus flac libvpx dav1d ffmpeg vlc mesa \
+        expat apr apr-util httpd php valkey nano vsftpd ogg vorbis opus flac libvpx dav1d ffmpeg vlc mesa \
         icu nspr nss sqlite fontconfig libintl libffi gdbm mpdecimal readline libuuid python \
         shared-mime-info glib pixman fribidi libjpeg-turbo libxml2 libepoxy libtiff libwebp libde265 libheif highway libjxl libdeflate imath openexr cfitsio libmng libwmf qoi ghostscript graphene cairo pango gdk-pixbuf atk hicolor-icon-theme adwaita-icon-theme gtk3 \
-        brotli nghttp2 lcms2 json-c json-glib babl gegl exiv2 gexiv2 libmypaint mypaint-brushes libarchive curl glib-networking libfyaml libxmlb appstream gobject-introspection openjpeg poppler librsvg gtk4 glade gimp; do
+        brotli nghttp2 lcms2 json-c json-glib babl gegl exiv2 gexiv2 libmypaint mypaint-brushes libarchive curl glib-networking libfyaml libxmlb appstream gobject-introspection openjpeg poppler librsvg gtk4 glade gimp \
+        gmp nettle libtasn1 libunistring libidn2 libidn gnutls argon2 wxwidgets libfilezilla fzssh filezilla; do
     # librsvg is Rust: 64 bit only until Rust builds for 32 (voce 159), and
     # GIMP wants it (domande D37)
     [ "$NOME$BIT" = librsvg32 ] && continue
@@ -104,8 +105,8 @@ for NOME in zlib bzip2 xz lz4 zstd pcre2 fmt libpng freetype graphite harfbuzz o
         done
     fi
     # a program with its own tree: exos/mariadb, exos/apache2, exos/php,
-    # exos/valkey, exos/nano
-    for d in mariadb apache2 php valkey nano; do
+    # exos/valkey, exos/nano, exos/vsftpd
+    for d in mariadb apache2 php valkey nano vsftpd; do
         if [ -d "$N/$d" ]; then
             rm -rf "$E/$d"
             cp -rp "$N/$d" "$E/"
@@ -128,8 +129,9 @@ for NOME in zlib bzip2 xz lz4 zstd pcre2 fmt libpng freetype graphite harfbuzz o
     # .gir, Glade's catalogs, MyPaint's brushes, poppler-data (Chinese,
     # Japanese, Korean PDFs), AppStream's data, libwmf's fonts (a WMF is
     # drawn with them: without, "failed to load *any* font" and no picture),
-    # Ghostscript's PostScript utilities (ps2epsi and co. run them)
-    for d in glib-2.0 gtk-3.0 gtk-4.0 icons themes locale mime gir-1.0 glade mypaint-data poppler appstream gimp libwmf ghostscript; do
+    # Ghostscript's PostScript utilities (ps2epsi and co. run them), FileZilla's
+    # resources (its icons and the default site manager, voce 178)
+    for d in glib-2.0 gtk-3.0 gtk-4.0 icons themes locale mime gir-1.0 glade mypaint-data poppler appstream gimp libwmf ghostscript filezilla; do
         if [ -d "$N/share/$d" ]; then
             mkdir -p "$E/share"; cp -rp --remove-destination "$N/share/$d" "$E/share/"
         fi
@@ -146,6 +148,7 @@ for NOME in zlib bzip2 xz lz4 zstd pcre2 fmt libpng freetype graphite harfbuzz o
     case $NOME in
         glade) I=tools/glade-exos/icone/glade;     S=glade ;;
         gimp)  I=tools/gimp-exos/icone/gimp;       S=gimp ;;
+        filezilla) I=tools/filezilla-exos/icone/filezilla; S=filezilla ;;
         gtk3)  I=tools/gtk3-exos/icone/gtk3-demo;  S=gtk-3.0 ;;
         gtk4)  I=tools/gtk4-exos/icone/gtk4-demo;  S=gtk-4.0 ;;
         *)     I= ;;

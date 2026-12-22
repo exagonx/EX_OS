@@ -411,6 +411,13 @@ seg_buf = (uint8_t *)kmalloc(PAGE_SIZE);
      * RAM invece di mappare i primi e dimenticare gli altri. Un binario
      * mappato a meta' non da' errore — da' un salto nel vuoto quando il
      * programma arriva nel pezzo che manca. */
+    /* No PT_GNU_STACK: a program from before anybody asked, its stack runs
+     * code as it always did (Linux says the same). */
+    proc->pila_esegue = 1;
+    for (i = 0; i < hdr.e_phnum; i++)
+        if (phdrs[i].p_type == PT_GNU_STACK)
+            proc->pila_esegue = (phdrs[i].p_flags & PF_X) ? 1 : 0;
+
     if (!residente) {
         uint32_t n_load = 0;
         for (i = 0; i < hdr.e_phnum; i++)
@@ -458,6 +465,7 @@ for (i = 0; i < hdr.e_phnum; i++) {
         uint32_t pages   = (vend - vstart) / PAGE_SIZE;
         uint32_t pg_flags = PG_PRESENT | PG_USER;
         if (ph->p_flags & PF_W) pg_flags |= PG_WRITABLE;
+        if (!(ph->p_flags & PF_X)) pg_flags |= PG_NOEXEC;
 
         /* --- SU RICHIESTA: si annota e basta ------------------------------
          *
@@ -633,8 +641,8 @@ if (n <= 0) {
             paging_azzera_fisica(phys);
 
             uint32_t vpage = stack_base + pg * PAGE_SIZE;
-            if (paging_map_page(proc->page_directory, vpage, phys,
-                                 PG_PRESENT | PG_WRITABLE | PG_USER) != 0) {
+            if (paging_map_page(proc->page_directory, vpage, phys, PG_PRESENT | PG_WRITABLE |
+                                 PG_USER | (proc->pila_esegue ? 0u : PG_NOEXEC)) != 0) {
                 pmm_free_page(phys);
                 goto cleanup;
             }
@@ -730,7 +738,7 @@ if (n <= 0) {
                  * byte fra p_filesz e p_memsz. */
                 paging_azzera_fisica(phys);
                 if (paging_map_page(proc->page_directory, base + pg * PAGE_SIZE,
-                                    phys, PG_PRESENT | PG_WRITABLE | PG_USER) != 0) {
+                                    phys, PG_PRESENT | PG_WRITABLE | PG_USER | PG_NOEXEC) != 0) {
                     pmm_free_page(phys);
                     goto cleanup;
                 }
@@ -833,7 +841,13 @@ if (n <= 0) {
         if (interp_path[0] != '\0') {
             uint32_t ientry, ifine, ibase = heap_start + PAGE_SIZE;
 
-            if (elf_interprete(interp_path, proc, ibase, &ientry, &ifine) != 0) goto cleanup;
+            /* chroot (0.397): /lib/ld-exos.so inside the program's root */
+            char interp_vero[VFS_PATH_MAX];
+
+            if (percorso_in_radice(proc->radicet ? proc->radicet : "", interp_path,
+                                   interp_vero, sizeof(interp_vero)) != 0) goto cleanup;
+            path_normalizza_in(interp_vero, proc->radicet ? proc->radicet : "");
+            if (elf_interprete(interp_vero, proc, ibase, &ientry, &ifine) != 0) goto cleanup;
             heap_start = ifine;
             interp_base  = ibase;
             interp_entry = ientry;

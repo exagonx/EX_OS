@@ -92,6 +92,26 @@ static uint64_t k_pt_bassa[2][VOCI] ALIGNED(4096);  /* i primi 4 MB, a 4 KB */
 
 static PDE *g_corrente = NULL;
 
+/* EFER.NXE (0.400): the other processors copy this EFER in the trampoline */
+int g_nx = 0;
+
+void nx_accendi(void)
+{
+    uint32_t a, d, basso, alto;
+
+    cpuid(0x80000000u, &a, NULL, NULL, NULL);
+    if (a < 0x80000001u) return;
+    cpuid(0x80000001u, &a, NULL, NULL, &d);
+    if (!(d & (1u << 20))) {
+        klog(LOG_WARN, "PAGING: la CPU non ha NX (o e' spento nel BIOS)");
+        return;
+    }
+    __asm__ volatile ("rdmsr" : "=a"(basso), "=d"(alto) : "c"(0xC0000080u));
+    __asm__ volatile ("wrmsr" : : "a"(basso | (1u << 11)), "d"(alto), "c"(0xC0000080u));
+    g_nx = 1;
+    klog(LOG_INFO, "PAGING: NX acceso, pila e dati non si eseguono");
+}
+
 /* @EXOS64-SPAZIO: the kernel sees the framebuffer from FB_ALIAS + its
  * physical address - the second PML4 entry (512 GB up), kernel-only, whose
  * tables every process space shares by pointer, as it shares the fascia.
@@ -385,7 +405,7 @@ int paging_map_page(PDE *pd, vaddr_t virt, paddr_t phys, uint32_t flags)
     {
         uint64_t prima = TAB(*v2)[I1(virt)];
 
-        TAB(*v2)[I1(virt)] = PG_ADDR(phys) | (flags & 0xFFF) | PG_PRESENT;
+        TAB(*v2)[I1(virt)] = PG_ADDR(phys) | (flags & 0xFFF) | PG_PRESENT | NX_DI(flags);
         tlb_via(virt & ~(vaddr_t)0xFFF);
         /* over a page that was there: the other processors too (0.321) */
         if (prima & PG_PRESENT) paging_tlb_altrove(pd);
@@ -446,7 +466,7 @@ int paging_riserva(PDE *pd, vaddr_t virt)
 
 int paging_pigra(PDE *pd, vaddr_t virt, uint32_t flags)
 {
-    return segna(pd, virt, PG_PIGRA | (flags & (PG_USER | PG_WRITABLE)));
+    return segna(pd, virt, PG_PIGRA | (flags & (PG_USER | PG_WRITABLE)) | NX_DI(flags));
 }
 
 /* -----------------------------------------------------------------------------
@@ -577,6 +597,7 @@ void paging_init(void)
     uint32_t i, blocchi = 0;
 
     klog(LOG_INFO, "PAGING: inizializzazione (quattro livelli)...");
+    nx_accendi();
 
     for (i = 0; i < VOCI; i++) { k_pml4[i] = 0; k_pdpt[i] = 0; }
     for (i = 0; i < 4 * VOCI; i++) K_PD(i) = 0;
@@ -621,16 +642,18 @@ int paging_mappa_framebuffer(paddr_t phys, uint32_t byte)
     uint64_t a;
 
     if (phys == 0 || byte == 0) return -1;
-    if (phys + byte > GB4) {
-        /* EXOS64-DAFARE: un framebuffer oltre i 4 GB vuole un posto suo nello
-         * spazio del kernel; finche' il sistema nasce sotto i 4 GB lo si dice */
-        klog(LOG_ERROR, "PAGING: framebuffer oltre i 4 GB, non mappato");
+    if (phys + byte > FB_ALIAS) {
+        /* the alias window is one PML4 entry: 512 GB of physical space */
+        klog(LOG_ERROR, "PAGING: framebuffer oltre i 512 GB, non mappato");
         return -1;
     }
     /* identity in the kernel's own space (as before), and the alias that
      * every space shares */
     for (a = 0; a < byte; a += PAGE_SIZE) {
-        if (paging_map_page(k_pml4, (vaddr_t)(phys + a), phys + a,
+        /* above 4 GB (UEFI, a 64-bit BAR) the alias alone: nobody has an
+         * identity up there to lean on */
+        if (phys + byte <= GB4 &&
+            paging_map_page(k_pml4, (vaddr_t)(phys + a), phys + a,
                             PG_PRESENT | PG_WRITABLE | pat_flag_wc()) != 0) return -1;
         if (paging_map_page(k_pml4, (vaddr_t)(FB_ALIAS + phys + a), phys + a,
                             PG_PRESENT | PG_WRITABLE | pat_flag_wc()) != 0) return -1;

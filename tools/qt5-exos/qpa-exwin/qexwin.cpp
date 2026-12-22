@@ -615,9 +615,16 @@ void QExwinWindow::setVisible(bool visible)
     QPlatformWindow::setVisible(visible);
 }
 
-void QExwinWindow::setGeometry(const QRect &rect)
+void QExwinWindow::setGeometry(const QRect &chiesta)
 {
     const QRect prima = geometry();
+    QRect rect = chiesta;
+    /* ! WHERE IT REALLY GOES IS WHAT QT MUST KNOW (voce 190): asked for 0,0,
+     * a window with a title bar lands at 2,22, and Qt went on believing 0,0.
+     * Everything placed by the pointer was off by a title bar: tooltips came
+     * up right under the mouse and ate the clicks. Shitty to find. */
+    if (m_id && !window()->parent() && rect.topLeft() != prima.topLeft())
+        rect.moveTopLeft(dentro(rect));
     if (g_racconta)
         fprintf(stderr, "exwin: geometria %u %p %dx%d a %d,%d (era %dx%d a %d,%d)\n", m_id, (void *)window(),
                 rect.width(), rect.height(), rect.x(), rect.y(), prima.width(), prima.height(), prima.x(), prima.y());
@@ -630,7 +637,7 @@ void QExwinWindow::setGeometry(const QRect &rect)
     if (rect.topLeft() != prima.topLeft()) {
         /* a child: where Qt says inside the parent, no title bar to keep */
         const QPoint qui = window()->parent() ? QPoint(qMax(0, rect.x()), qMax(0, rect.y()))
-                                              : dentro(rect);
+                                              : rect.topLeft();
         WinRegione p = { m_id, unsigned(qui.x()), unsigned(qui.y()), 0, 0 };
         manda(i->server(), WIN_MSG_SPOSTA, &p, sizeof(p));
     }
@@ -818,9 +825,12 @@ void QExwinWindow::evento(const void *p)
          * movement while a button is held (drivers/wserver/wserver.c,
          * passaggio) and says USCITO to the window, with the pointer still
          * on it. Qt's menu took it as a leave, dropped the item under the
-         * pointer, and the release triggered nothing. A real leave is
-         * somewhere off the client area. */
-        if (!QRect(QPoint(), geometry().size()).contains(qui))
+         * pointer, and the release triggered nothing.
+         * ! NO BUTTON, NO EXCUSE (voce 190): the pointer went over a pop-up
+         * of ours, still inside this window's rectangle. Without the leave
+         * the damn tooltip never went away and swallowed the click meant for
+         * the button under it. */
+        if ((!e->bottoni && !m_bottoni) || !QRect(QPoint(), geometry().size()).contains(qui))
             QWindowSystemInterface::handleLeaveEvent(w);
         break;
     case WIN_EV_CHIUDI:

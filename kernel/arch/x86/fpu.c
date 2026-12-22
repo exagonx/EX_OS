@@ -73,6 +73,8 @@ static uint8_t  g_stato_pulito[FPU_STATE_SIZE] ALIGNED(16);
 
 #define CR4_OSFXSR      (1u << 9)
 #define CR4_OSXMMEXCPT  (1u << 10)
+#define CR4_UMIP        (1u << 11)
+#define CR4_SMEP        (1u << 20)
 
 static CpuCapacita g_cpu;
 static int         g_sse_attivo = 0;
@@ -190,6 +192,39 @@ int fpu_init(void)
         klog(LOG_WARN, "CPU: SSE presente ma NON acceso (manca FXSAVE)");
 
     return 1;
+}
+
+/* =============================================================================
+ * THE CPU'S OWN GUARDS (0.399, voce 193, the user, 22 December 2026: "attivare
+ * SMEP e SMAP, UMIP, W^X e altre protezioni CPU sulle cpu che le supportano")
+ *
+ *   SMEP  ring 0 running code out of a program's page is a #PF. The classic
+ *         kernel hole is a wild function pointer aimed at a user page: it
+ *         used to run whatever crap the program had put there, as ring 0.
+ *   UMIP  sgdt, sidt, sldt, str, smsw from ring 3 are a #GP (SIGSEGV): they
+ *         told any program where the kernel keeps its tables.
+ *
+ * ! ONLY IF CPUID SAYS SO: a reserved bit in CR4 is a #GP at boot, and leaf 7
+ * asked to a CPU that ends before answers with another leaf's garbage. The
+ * other processors take this CR4 from the trampoline (smp.c), so it is
+ * called before smp_init. /proc/cpuinfo shows them among the flags.
+ * ============================================================================= */
+void cpu_protezioni(void)
+{
+    uint32_t a, b, c, d, cr4;
+
+    if (!cpuid_disponibile() || cpuid_max() < 7u) return;
+    cpuid(7, &a, &b, &c, &d);
+    if (b & (1u << 7)) g_cpu.smep = 1;
+    if (c & (1u << 2)) g_cpu.umip = 1;
+    if (!g_cpu.smep && !g_cpu.umip) return;
+
+    cr4 = read_cr4();
+    if (g_cpu.smep) cr4 |= CR4_SMEP;
+    if (g_cpu.umip) cr4 |= CR4_UMIP;
+    write_cr4(cr4);
+    klog(LOG_INFO, "CPU: protezioni accese:%s%s",
+         g_cpu.smep ? " SMEP" : "", g_cpu.umip ? " UMIP" : "");
 }
 
 int fpu_present(void)

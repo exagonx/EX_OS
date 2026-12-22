@@ -134,6 +134,23 @@ typedef struct {
     unsigned char  bar_io[6];    /* 1 = spazio I/O, 0 = spazio di memoria */
 } PciDispositivo;
 
+/* A 64-BIT MEMORY BAR takes two entries: bar[i] is the low half, and since
+ * pci.drv of voce 192 bar[i+1] is the high half with bar_io[i+1] =
+ * PCI_BAR_ALTO, when it is not zero (it was silently lost before: a card above
+ * 4 GB looked like a card without registers). */
+#define PCI_BAR_ALTO        2
+
+/* the whole address of memory BAR i, 0 = not a memory BAR or not there */
+static __inline__ unsigned long long pci_bar_mem(const PciDispositivo *d, int i)
+{
+    unsigned long long a;
+
+    if (d->bar_io[i]) return 0;
+    a = d->bar[i];
+    if (i < 5 && d->bar_io[i + 1] == PCI_BAR_ALTO) a |= (unsigned long long)d->bar[i + 1] << 32;
+    return a;
+}
+
 /* Richiesta di elenco o ricerca.
  *
  * ordinale = quale corrispondenza si vuole, partendo da 0. Un client che

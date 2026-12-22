@@ -121,6 +121,9 @@ netupdate -auto
 # macchina e POI si infila. I driver restano a guardare le porte.
 ehci.drv -avvio &
 ohci.drv -avvio &
+# Avviati da UEFI: la tastiera e il mouse sono quasi sempre su un xHCI, e il
+# firmware li ha gia' lasciati. Con un BIOS questa riga non fa niente.
+xhci.drv -uefi &
 
 # ! E L'UHCI? Non sta qui, e la ragione e' che quel driver ha due mestieri: su
 # una macchina Intel serve il MOUSE, ed e' quello che fa se lo si lancia senza

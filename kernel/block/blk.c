@@ -123,11 +123,9 @@ static int registra_partizioni(int d, const AtaDevice *a)
         return 0;
     }
 
-    /* Un disco GPT non ha partizioni MBR utilizzabili: registrare
-     * finestre ricavate dall'MBR protettivo significherebbe offrire
-     * un dispositivo che copre l'intero disco spacciandolo per una
-     * partizione. */
-    if (tab.schema != PT_SCHEMA_MBR) { mbr_libera(&tab); return 0; }
+    /* GPT too since 0.401 (voce 179 F): tab.p has its entries, never the
+     * protective one, that would be a window on the whole disk. */
+    if (tab.schema != PT_SCHEMA_MBR && tab.schema != PT_SCHEMA_GPT) { mbr_libera(&tab); return 0; }
 
     for (p = 0; p < tab.n; p++) {
         /* Le ESTESE sono contenitori, non spazio utilizzabile:
@@ -141,7 +139,7 @@ static int registra_partizioni(int d, const AtaDevice *a)
          * dispositivo: sarebbe una finestra che promette settori
          * inesistenti. Meglio non offrirla affatto. */
         if (tab.p[p].inizio >= a->settori ||
-            tab.p[p].inizio + tab.p[p].settori > a->settori) {
+            tab.p[p].settori > a->settori - tab.p[p].inizio) {
             klog(LOG_WARN, "BLK: partizione %u di hd%d fuori dal disco, ignorata",
                  tab.p[p].numero, d);
             continue;
@@ -1482,9 +1480,9 @@ int blk_registra_ring3(const char *nome, uint64_t settori, int sola_lettura)
 
 /* Il lettore che mbr_leggi_da() usa per un dispositivo servito da un
  * processo: `ctx` e' l'indice del dispositivo. */
-static int leggi_blk(void *ctx, uint64_t lba, uint8_t *sett)
+static int leggi_blk(void *ctx, uint64_t lba, uint32_t n, uint8_t *sett)
 {
-    return blk_read(*(const int *)ctx, lba, 1, sett);
+    return blk_read(*(const int *)ctx, lba, n, sett);
 }
 
 int blk_scansiona(int i)
@@ -1528,7 +1526,10 @@ int blk_scansiona(int i)
      * USB lo sono sempre: li' non c'e' niente da registrare e il dispositivo
      * si monta com'e'. Rendere un errore qui vorrebbe dire che il
      * sorvegliante scarta proprio i supporti piu' comuni. */
-    if (tab.schema != PT_SCHEMA_MBR) { mbr_libera(&tab); return 0; }
+    if (tab.schema != PT_SCHEMA_MBR && tab.schema != PT_SCHEMA_GPT) {
+        mbr_libera(&tab);
+        return 0;
+    }
 
     for (p = 0; p < tab.n; p++) {
         BlkDev *b;
@@ -1544,7 +1545,7 @@ int blk_scansiona(int i)
          * una chiavetta vera il messaggio nudo ha mandato a cercare il guasto
          * nella tabella, mentre era la capacita' a essere venuta 1. */
         if (tab.p[p].inizio >= padre->settori ||
-            tab.p[p].inizio + tab.p[p].settori > padre->settori) {
+            tab.p[p].settori > padre->settori - tab.p[p].inizio) {
             klog(LOG_WARN, "BLK: partizione %u di %s: comincia a %u e dura %u, "
                  "ma %s dice di avere %u settori - ignorata",
                  tab.p[p].numero, nome_padre, (uint32_t)tab.p[p].inizio,

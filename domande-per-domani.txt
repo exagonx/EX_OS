@@ -24,7 +24,8 @@ D66. VOCE 184 TAPPA E (D61 = 1, "minimo 256 colori"): QUALE MODO A 256 COLORI?
     VESA, piu' "svga = vga" in kernel.cfg per sceglierlo a mano.
     CONSIGLIO: 2, con la 1 come ripiego se il monitor non aggancia (il
     kernel non puo' saperlo da solo: la scelta resta in kernel.cfg).
-    Risposta:
+    Risposta:scelta 2  se non è possibile la 640x480 a 16colori
+    
 
 ---------------------------------------------------------------------------
 QUELLO CHE FACCIO DA SOLO (niente domande)

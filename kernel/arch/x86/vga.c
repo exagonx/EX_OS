@@ -1540,11 +1540,21 @@ void vga_init(void)
  * Quello che era stato stampato prima non si perde: ogni console tiene le
  * proprie celle, e riversa_tutto() le ridisegna tutte sul framebuffer.
  * ============================================================================= */
+/* 1 = the screen comes from UEFI's GOP: there is no VGA behind it, mode 3 by
+ * registers would show nothing (voce 192) */
+static int g_fb_uefi = 0;
+
 void vga_init_grafica(const BootInfo *info)
 {
     uint32_t righe, colonne, byte_tot, a;
+    paddr_t  fis;
 
-    if (info == NULL || info->fb_addr == 0) return;      /* modo testo */
+    if (info == NULL) return;
+    fis = (paddr_t)info->fb_addr;
+#if defined(__x86_64__)
+    if (info->ue_firma == UE_FIRMA) fis |= (paddr_t)info->ue_fb_alto << 32;
+#endif
+    if (fis == 0 || info->fb_width == 0) return;         /* modo testo */
     if (info->fb_bpp != 16 && info->fb_bpp != 24 && info->fb_bpp != 32) return;
 
     colonne = info->fb_width  / CELLA_W;
@@ -1557,7 +1567,7 @@ void vga_init_grafica(const BootInfo *info)
      * ring3 non deve essere raggiungibile, come non lo e' 0xB8000. */
     byte_tot = info->fb_pitch * info->fb_height;
     pat_imposta();      /* prima della mappa: la PTE prende pat_flag_wc() */
-    if (paging_mappa_framebuffer(info->fb_addr, byte_tot) != 0) {
+    if (paging_mappa_framebuffer(fis, byte_tot) != 0) {
         klog(LOG_ERROR, "VGA: framebuffer 0x%08x non mappabile - "
                         "resto in modo testo", info->fb_addr);
         return;
@@ -1565,10 +1575,11 @@ void vga_init_grafica(const BootInfo *info)
     /* Scrivere a raffica nella memoria video, dove il BIOS non l'ha gia'
      * disposto: rinuncia da solo, e lo dice nel log, se qualcosa non torna.
      * Vedi mtrr.c; si legge con `dmesg MTRR`. */
-    (void)mtrr_framebuffer_wc(info->fb_addr, byte_tot);
+    if (fis == (paddr_t)(uint32_t)fis) (void)mtrr_framebuffer_wc((uint32_t)fis, byte_tot);
     (void)a;
 
-    g_fb       = (uint8_t *)paging_framebuffer_virt(info->fb_addr);
+    g_fb       = (uint8_t *)paging_framebuffer_virt(fis);
+    if (info->ue_firma == UE_FIRMA) g_fb_uefi = 1;
     g_fb_pitch = info->fb_pitch;
     g_fb_bpp   = info->fb_bpp;
     g_fb_w     = info->fb_width;
@@ -1618,7 +1629,7 @@ void vga_init_grafica(const BootInfo *info)
  * driver's, and the legacy VGA registers don't reach the screen any more. */
 static int g_fb_del_driver = 0;
 
-int vga_cambia_fb(uint32_t fisico, uint32_t w, uint32_t h, uint32_t pitch,
+int vga_cambia_fb(paddr_t fisico, uint32_t w, uint32_t h, uint32_t pitch,
                   uint32_t bpp)
 {
     BootInfo  b;
@@ -1627,7 +1638,11 @@ int vga_cambia_fb(uint32_t fisico, uint32_t w, uint32_t h, uint32_t pitch,
     uintptr_t eflags;
 
     for (i = 0; i < sizeof(b); i++) p[i] = 0;
-    b.fb_addr   = fisico;
+    b.fb_addr   = (uint32_t)fisico;
+#if defined(__x86_64__)
+    b.ue_fb_alto = (uint32_t)(fisico >> 32);    /* read only with the mark */
+    if (b.ue_fb_alto) b.ue_firma = UE_FIRMA;
+#endif
     b.fb_pitch  = pitch;
     b.fb_width  = (uint16_t)w;
     b.fb_height = (uint16_t)h;
@@ -1720,7 +1735,7 @@ void vga_ripristina_testo(void)
      * monitor kept the desktop's last frame, the console went on in 0xB8000
      * where nobody looks, and leaving ExWin looked like a frozen machine.
      * Here the framebuffer IS the known state: wipe it, redraw the consoles. */
-    if (g_fb_del_driver && g_fb) {
+    if ((g_fb_del_driver || g_fb_uefi) && g_fb) {
         uint32_t y;
 
         for (y = 0; y < g_fb_h; y++) {
@@ -2026,11 +2041,13 @@ void vga_modi_copia(void *dst, uint32_t n)
  * gives the screen back with video_cambia(fisico 0).
  * ============================================================================= */
 static uint32_t g_av_fb, g_av_pitch, g_av_w, g_av_h, g_av_bpp;
+static paddr_t  g_av_fis;       /* the whole address: g_av_fb is what programs see */
 
 void vga_avvio_ricorda(void)
 {
     if (g_fb_w == 0) return;                /* text: all zero */
     vga_info_fb(&g_av_fb, &g_av_pitch, &g_av_w, &g_av_h, &g_av_bpp);
+    g_av_fis = vga_fb_fisico();
 }
 
 void vga_info_avvio(uint32_t *addr, uint32_t *pitch, uint32_t *w, uint32_t *h,
@@ -2054,15 +2071,28 @@ int vga_rendi_avvio(void)
         vga_ripristina_testo();
         return 0;
     }
-    r = vga_cambia_fb(g_av_fb, g_av_w, g_av_h, g_av_pitch, g_av_bpp);
+    r = vga_cambia_fb(g_av_fis, g_av_w, g_av_h, g_av_pitch, g_av_bpp);
     g_fb_del_driver = 0;                    /* the boot's own mode again */
     return r;
 }
 
+/* the framebuffer's physical address, 0 = text */
+paddr_t vga_fb_fisico(void)
+{
+    if (g_fb == NULL) return 0;
+    return (paddr_t)((uintptr_t)g_fb - (uintptr_t)paging_framebuffer_virt(0));
+}
+
+/* ! THE ADDRESS IS 32 BITS IN THE STRUCT PROGRAMS KNOW. A screen at
+ * 0x4000000000 would read 0, "text mode", and the desktop would refuse to
+ * start on a perfectly good one: above 4 GB it says VGA_FB_ALTO. Whoever
+ * maps the screen uses fb_map, the kernel knows where it is. */
 void vga_info_fb(uint32_t *addr, uint32_t *pitch, uint32_t *w, uint32_t *h,
                  uint32_t *bpp)
 {
-    if (addr)  *addr  = (uint32_t)(uintptr_t)g_fb;
+    paddr_t f = vga_fb_fisico();
+
+    if (addr)  *addr  = f == (paddr_t)(uint32_t)f ? (uint32_t)f : VGA_FB_ALTO;
     if (pitch) *pitch = g_fb_pitch;
     if (w)     *w     = g_fb_w;
     if (h)     *h     = g_fb_h;

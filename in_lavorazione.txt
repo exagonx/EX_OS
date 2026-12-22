@@ -11173,6 +11173,17 @@ tools/netinst/velocita tolto da netinst.
          MBR). Dischi e chiavette moderne sono GPT: oggi invisibili. Lettura
          dell'intestazione (CRC32, copia di riserva), voci a 64 bit: codice
          piccolo e isolato.
+         FATTO (22/12/2026, kernel 0.400): kernel/block/gpt.c e gpt.h (nuovi),
+         mbr.c, blk.c. CRC dell'intestazione e delle voci, la copia in fondo se
+         la prima e' rovinata, oltre i 2 TiB; EX-OS la GPT la legge e non la
+         scrive. TROVATO: `install` su una partizione di una chiavetta USB
+         (disco = 0 nel kernel) scriveva l'avvio sull'MBR di hd0: bootinst.c
+         ora rifiuta (EINVAL) prima di scrivere, e rifiuta i dischi GPT
+         (EOPNOTSUPP). Provato: tools/prova_gpt.sh 15 su 15 a 32 e 64 in QEMU
+         (FAT32, ext4, tabella rovinata, 3 TiB, chiavetta); il lettore
+         sull'host con ASan e UBSan e 20000 tabelle a caso; il lettore MBR
+         uguale al vecchio su 147 mila tabelle; prova_rdboot 32 e
+         prova_sistema 64. Su un disco vero ancora no.
       G. LUCCHETTO DEL VFS PER VOLUME (5.1, vero): un CD lento ferma anche
          /proc e il ramdisk. Prima i 5 buffer statici di ext2.c per
          operazione, poi un lucchetto per volume.
@@ -11204,6 +11215,321 @@ tools/netinst/velocita tolto da netinst.
         puo' tutto comunque; complessita' senza guadagno, IOMMU assente sul
         ferro di EX-OS.
       - 4.1 code per processore: utile solo dopo il BKL; prima no.
+
+  194. DIVIDERE IL LUCCHETTO DEL KERNEL, PARTENDO DA DISCO E VFS (l'utente,
+      22/12/2026: "sarà necessario dividere il lock del kernel partendo dalle
+      letture da disco e dal VFS"). DA FARE, dopo 192 e 193.
+      OGGI: un lucchetto unico (BKL, smp.c, "tappa 3") e sotto un lucchetto
+      unico del VFS (vfs.c): i programmi girano in parallelo, le chiamate di
+      sistema no. L'attesa AHCI cede gia' (0.333), IDE in DMA anche.
+      Riprende le voci 30, 36 e 63 di analisi_kernel.txt e la proposta "un
+      lucchetto per driver" lasciata in coda il 24/11.
+      A PASSI, ognuno con la sua misura prima e dopo e provabile da solo:
+      1. chi aspetta il disco DORME: interrupt AHCI e IDE al posto del
+         ciclo, col giro a tempo come ripiego (voce 63, punto 2);
+      2. VFS: un lucchetto per driver (ext2, fat, iso, proc), uno corto per
+         le tabelle del VFS, uno per la cache di blk. ext2, fat, iso e blk
+         hanno buffer globali: finche' ci sono, niente due letture insieme
+         nello stesso driver;
+      3. stato di ext2 per volume, letture dalla cache senza lucchetto lungo;
+      4. le letture gia' in cache FUORI dal BKL: serve prima un lucchetto
+         vero (non "cedo e riprovo") e proteggere tabella dei processi,
+         descrittori, pmm, kmalloc. g_cow_buf e la finestra di
+         paging_finestra_apri diventano per processore;
+      5. poi le altre strutture (IPC, socket, scheduler), una alla volta.
+      I passi 1-3 stanno ancora sotto il BKL: rischio piccolo, sono quelli
+      che si sentono sul disco. Il 4 e' il salto delicato. Ordine dei
+      lucchetti scritto, e un controllo che grida quando non e' rispettato.
+
+  195. IL PRIMO MAKE DOPO UN CLONE CHE SI ARRANGIA (l'utente, 22/12/2026:
+      "serve un make che alla prima esecuzione dopo un clone spiega cosa
+      manca e chiede di procedere autonomamente risolvendo ogni mancanza,
+      come costruire gli strumenti, installare software come compilatori e
+      compilare o costruire strumenti necessari alla creazione del sistema
+      funzionante, attualmente la prima esecuzione da errori dicendo cosa
+      manca"). Da fare DOPO la 192, prima di 193 e 194.
+      - Com'e' oggi: tools/ambiente.sh ha l'elenco unico delle parti, con la
+        prova, chi le usa, se sono indispensabili (obbl) e il comando che le
+        ripara; il Makefile lo chiama e si ferma. QuickJS, i cloni, OpenSSL
+        e FreeBASIC chiedono gia', ognuno per conto suo, con quattro domande
+        diverse in quattro momenti.
+      - Come deve essere: una domanda sola, all'inizio. L'elenco di cio' che
+        manca, spiegato (cos'e', a cosa serve, quanto si scarica, quanto
+        disco), poi: tutto / solo l'indispensabile / uno per uno / niente.
+        Al si' ambiente.sh -risolvi esegue i rimedi nell'ordine giusto
+        (macchina, sorgenti, compilatori 32 e 64, librerie), riprova ogni
+        parte dopo il suo rimedio, e il make chiesto riparte da solo.
+      - I pacchetti della macchina con il gestore che c'e' (apt, dnf,
+        pacman, zypper), mostrando il comando PRIMA di chiedere la password
+        di sudo; mai root per il resto.
+      - Un rimedio interrotto riprende da dove era; un registro per parte;
+        alla fine cosa e' fatto e cosa no.
+      - Senza terminale (o con -n): si comporta come oggi, stampa e si
+        ferma. AMBIENTE_SI=1 risponde si' a tutto.
+      - Dove il rimedio e' ancora "a mano" (il compilatore incrociato di
+        base i386-exos) serve prima lo script.
+      - Prova: un clone vero in una cartella vuota, con EXOS_FUORI nuovo e
+        una macchina senza i pacchetti (chroot Debian), fino a exos.iso ed
+        exos64.iso che si avviano in QEMU.
+      STATO (22/12 notte): scritto (ambiente.sh -risolvi). Sulla Debian
+      pulita: pacchetti, QuickJS e GCC a 32 bit fatti (31 minuti). Trovati
+      li' e corretti: openlibm (struct f_owner_ex) e iso64 che voleva prima
+      i 32 bit. RESTA: finire quel make, avviare in QEMU le immagini fatte
+      li', mettere disco e tempo misurati al posto di @DISCO@ @TEMPO@
+      @TEMPOEN@ in manuali/costruire*.md e in tools/ambiente.sh.
+  193. PROTEZIONI DELLA CPU (l'utente, 22/12/2026: "attivare SMEP e SMAP,
+      UMIP, W^X e altre protezioni CPU sulle cpu che le supportano").
+      DA FARE, dopo la 192. Ognuna si accende solo se CPUID la dichiara, su
+      tutti i processori (anche quelli accesi da smp.c), e lo dice nel log.
+      PUNTI 1 E 2 FATTI (kernel 0.400): SMEP, UMIP, NX a 64 bit; prova
+      tools/prova_nx.sh. Il JIT di Exilla (JavaScript, WebAssembly,
+      espressioni regolari) va con NX acceso, misurato in QEMU.
+      PUNTO 3: scritto in una copia (pezza ripetibile), nelle tabelle vere
+      nessuna pagina del kernel scrivibile ed eseguibile. Entra dopo la 0.400.
+      PRIMA: solo CR0.WP. NX/EFER.NXE mai acceso, PROT_EXEC non cambiava niente.
+      IN ORDINE:
+      1. SMEP e UMIP: due bit di CR4, a 32 e 64 bit. Con UMIP guardare chi
+         usa sgdt/sidt/smsw in ring 3 (emulatori): da provare;
+      2. NX a 64 bit: EFER.NXE, bit 63 delle PTE (oggi i flag passano a 32
+         bit), pila, heap e dati non eseguibili, PROT_EXEC rispettato da
+         mmap, mprotect e dal caricatore ELF (PT_GNU_STACK). I JIT (Exilla,
+         exjs, Qt) scrivono e poi eseguono: da provare uno per uno. A 32 bit
+         NX vuole le tabelle PAE: fuori da questa voce;
+      3. W^X del kernel: codice in sola lettura, dati non eseguibili (oggi
+         "LOAD segment with RWX permissions"), anche per i moduli .mod e la
+         mappa diretta;
+      4. SMAP: prima copia_da_utente/copia_a_utente (voce 36 di
+         analisi_kernel.txt): oggi 196 controlli syscall_verify_* e poi il
+         puntatore del programma usato direttamente. Tutti da convertire,
+         poi stac/clac solo dentro le due funzioni;
+      5. da valutare misurando il costo: CET (IBT per il kernel), IBRS e
+         separazione delle tabelle contro Meltdown sulle CPU colpite.
+      Una prova per ciascuna: il programma che ci prova deve morire col
+      segnale giusto, e il kernel restare in piedi. Per la 194 il punto 4
+      serve comunque: con piu' processori nel kernel il programma puo'
+      cambiare o togliere la pagina fra il controllo e l'uso.
+
+  197. IL MAKE RICOMPILA LA LIBC PER OGNI DRIVER (misurato il 22/12/2026: il
+      CD a 32 bit da capo, con la macchina carica, oltre un quarto d'ora).
+      lib/libc.c con le stesse opzioni diventa DRIVER_libc.o per ognuno dei
+      driver del CD: basta un oggetto solo per ogni gruppo di opzioni. E
+      make -j non funziona (l'indice del kernel parte prima degli oggetti
+      assembler): vanno dichiarate le dipendenze.
+      FATTO il primo punto (LIBC_UNA nel Makefile, uscite uguali byte per
+      byte). RESTA make -j.
+
+  196. LE CHIAVETTE USB LEGGONO PIANO (misurato il 22/12/2026 in QEMU, il CD
+      a 32 bit 0.398, ehci e ohci): 64 KB in 960-1020 ms, circa 65 KB/s, e
+      per tutto quel tempo il lucchetto del VFS e' tenuto. Non e' nuovo: i
+      cicli d'attesa sono quelli pubblicati. DA FARE, con la 194 (che
+      divide quel lucchetto) o prima. Le cause nel codice:
+      - ogni trasferimento aspetta con usleep(), che dorme almeno un
+        battito da 10 ms, e una lettura ne fa tre (comando, dati, esito);
+      - drivers/usb/usb_massa.c chiede 8 settori per volta
+        (MASSA_SETT_MAX), e il kernel dalla 0.393 sa dare un'area piu'
+        grande (BLKR3_AREA), come fa ramdisk.drv.
+
+  192. AVVIO UEFI, SOLO A 64 BIT (l'utente, 22/12/2026: "sì metti in coda
+      l'avvio UEFI a 64 bit inutile a 32bit"). DA FARE, dopo le voci aperte.
+      OGGI: solo BIOS. MBR, stage1 e stage2 usano gli int del BIOS, i due CD
+      hanno solo l'immagine El Torito BIOS: serve il CSM. L'avvio BIOS resta
+      com'e', a 32 e a 64 bit.
+      IL PRODOTTO (l'utente, 22/12/2026: "a me interessa un immagine UEFI
+      che parte per i cdrom e usb a 64bit ... non un floppy reale da 2,88"):
+      - dist/usb64uefi.img: l'immagine per la chiavetta, GPT con una
+        partizione EFI (FAT) grande quanto serve, \EFI\BOOT\BOOTX64.EFI,
+        kernel e rdboot. NON un dischetto da 2,88 MB;
+      - dist/exos64.iso: lo stesso CD parte da UEFI e da BIOS.
+      A PASSI, ognuno provato in QEMU con OVMF prima del ferro:
+      1. BOOTX64.EFI: legge kernel e rdboot dalla partizione EFI (FAT), lo
+         schermo dal GOP, la mappa della memoria e la RSDP dal firmware,
+         riempie BootInfo come fa stage2, ExitBootServices, salta al kernel;
+      2. il kernel a 64 bit senza cio' che lascia il BIOS: RSDP passata e
+         non cercata in memoria bassa, niente VBE e BDA, mappa UEFI, zone
+         runtime non toccate; tastiera e mouse solo USB (niente 8042);
+      3. dist/usb64uefi.img, e il CD con la seconda immagine El Torito,
+         piattaforma EFI, con la stessa partizione FAT, accanto al BIOS;
+      4. Installa EX-OS: disco GPT con partizione EFI, accanto all'MBR;
+      5. netupdate porta anche BOOTX64.EFI.
+      Secure Boot va spento: il caricatore non e' firmato.
+      FATTO il 22/12/2026, i passi 1, 2 e 3 (kernel 0.398):
+      - bootloader/uefi/ (bootx64.c, salto.asm, uefi.ld), tools/elf2efi.py,
+        tools/mkgpt.py, tools/mkuefi.sh cd|usb, make usb64uefi; mkiso.py
+        --uefi (seconda voce El Torito), mkiso64.sh la mette sempre.
+      - kernel: BootInfo ue_*, g_uefi, RSDP e MADT dal firmware, schermo
+        oltre i 4 GB, SYS_MMIO_MAP64 (326), radice in RAM ext2 e senza
+        login, nomi corti minuscoli su FAT, /proc/uefi, tty senza 8042.
+      - xhci.drv 0.010 riscritto: tutti i dispositivi insieme, hub in
+        catena, attacca e stacca, endpoint bloccati, buffer di appoggio
+        senza tetto, un processo per controller. kbd.drv 0.016.
+      RESTANO: il passo 4 (installazione GPT: il kernel non legge ancora la
+        GPT, e automount si lamenta della chiavetta di avvio) e il 5; la meta' USB 3 degli hub; i LED della tastiera USB;
+        la prova su una macchina UEFI vera.
+
+  191. DUE GIOCHI, EXLANDER ED EXSNAKE (l'utente, 22/12/2026: "creami due
+      giochini per exwin, uno è moon lander classico vecchio gioco per c64
+      ma con stile piu moderno, e il secondo è snake il designe stile ex-os
+      serpente di cristallo e cristalli di vari colori che ne allungano e
+      danno punti con forme varie").
+      FATTO il codice: exwin/bin/exlander ed exwin/bin/exsnake 0.001;
+      lib/exgioco/forme.c (poligoni con i bordi sfumati, aloni, gemme
+      sfaccettate, fotogrammi che ridisegnano solo cio' che cambia, tasti
+      tenuti premuti da libexwin.so); icone in tools/giochi-icone.py; menu
+      Giochi; help; verifica in sistema.sh. -dimostra: giocano da soli.
+      Provati sull'host con ASan e UBSan (dieci minuti di gioco finto).
+      In EX-OS: tools/prova_giochi_nuovi.sh 32|64. Senza suoni: exsuono
+      suona solo file interi, un mixer per i giochi non c'e'.
+      Trovato dalla prova: con Alt+F1 il gioco continuava da solo, perche'
+      wserver diceva "hai la tastiera" anche con la console di testo a
+      video. Corretto nella 0.036 (g_visibile in tasti_giu_rispondi).
+
+  190. EXOFFICE: FILE > NUOVO NON APRE L'ALTRO PROGRAMMA (l'utente,
+      22/12/2026: "quando da calc o writer faccio nuovo questo non mi apre il
+      programma per un nuovo documento cioe se da calc faccio nuovo documento
+      testo non funziona e viceversa").
+      Dato per corretto il 5/12 (wserver 0.028), ma la prova
+      (libreoffice-exos/prova-cursore.sh) guarda solo Writer -> Calc, dal
+      menu con la tastiera, da root: mai Calc -> Writer, mai col mouse, mai
+      dal pulsante Nuovo della barra.
+      RIPRODOTTO il 22/12 (libreoffice-exos/prova-nuovo.sh mouse): da
+      tastiera si apre nei due versi, col mouse no. CAUSA: comparse_chiudi()
+      di wserver, da quando ci sono le comparse: premere in un sottomenu
+      mandava WIN_EV_CHIUDI al menu che lo ha aperto, Qt annullava tutti i
+      menu e il clic non sceglieva niente. Uguale in GTK (GIMP, FileZilla) e
+      in Exilla/Exbird, che chiudono tutto allo stesso evento.
+      CORRETTO: wserver 0.036, le comparse dello stesso programma non si
+      chiudono fra loro.
+      SECONDO DIFETTO, trovato provando la freccia accanto a Nuovo nella
+      barra: il suggerimento ("Nuovo (Ctrl+N)") finiva sotto il puntatore e
+      si prendeva il clic, perche' libqexwin.so non diceva mai a Qt l'uscita
+      del mouse se il punto restava nel rettangolo della finestra (difesa
+      per i pulsanti premuti). Ora la dice, salvo un pulsante premuto.
+      E nasceva li' perche' setGeometry() annotava la posizione chiesta
+      (0,0) e non quella del server (2,22, bordo e titolo): ogni cosa messa
+      "sotto il mouse" era spostata. Ora annota quella vera.
+
+  189. vsftpd E FILEZILLA (l'utente, 22/12/2026: "riesci a fare il porting di
+      ftpd e filezilla ?", poi "vai procedi").
+      vsftpd 3.0.5 (tools/vsftpd-exos, pacchetto [vsftpd], servizio
+      vsftpd-svc). Fermate trovate e corrette nel sistema, non in vsftpd:
+      - libc: crypt() e crypt_r() (MD5, SHA-256, SHA-512 come glibc),
+        <crypt.h>, <shadow.h> (lib/libc_crypt.c); libcrypt.a vuota nelle
+        quattro toolchain (crypt e' nella libc, -lcrypt deve funzionare).
+      - libc: dup2 di una presa (socket) o di una zona shm rispondeva
+        EOPNOTSUPP: il figlio che riceve la connessione su 0/1 aveva
+        write(0) = EBADF e il cliente restava appeso. Ora fdl_dup2 copia
+        la voce della tabella della libc e il numero nel kernel.
+      - kernel 0.396: sigilli dei memfd (F_ADD_SEALS, F_GET_SEALS,
+        F_SEAL_SEAL/SHRINK/GROW/WRITE/FUTURE_WRITE, MFD_ALLOW_SEALING),
+        tools/prove/sigilliprova.c e tools/prova_sigilli.sh: 41 controlli,
+        uguali a Linux, 32 e 64 bit.
+      - kernel 0.397: chroot() vero (SYS_CHROOT 319, Linux chroot nel
+        seccomp): la radice nel processo, i percorsi assoluti, "..", i
+        collegamenti simbolici assoluti, l'interprete PT_INTERP e getcwd
+        visti da dentro; fork e i fili la ereditano; solo root (EPERM),
+        ENOTDIR, ENOENT. vsftpd rispondeva "500 OOPS: chroot".
+        tools/prove/chrootprova.c e tools/prova_chroot.sh: tutti i controlli
+        a 32 e 64 bit (exec dentro la gabbia, chroot nel chroot, getcwd
+        ENOENT se la cartella resta fuori). Su Linux (unshare -r) uguale.
+      FILEZILLA 3.72.1 (voce 178): si costruisce a 32 e 64 bit. Portati,
+      condivisi, firma o somma controllata: GMP 6.3.0, Nettle 4.0, libtasn1
+      4.21.0, libunistring 1.5, libidn2 2.3.8, libidn 1.44, GnuTLS 3.8.14,
+      Argon2, wxWidgets 3.2.12 (GTK 3), libfilezilla 0.59.0, fzssh 1.5.2
+      (AGPL: va citato "This software incorporates components from fzssh,
+      copyright (c) 2025-2026 Tim Kosse and Business Follows Srl"), Boost
+      1.93.0 solo intestazioni (Regex standalone, serve solo a costruire).
+      Aggiunto alla libc: wordexp/wordfree (lib/libc_wordexp.c, POSIX per
+      intero; l'aritmetica come bash, glibc ne fa meno), wcscasecmp,
+      wcsncasecmp, mbsnrtowcs, wcsnrtombs, NGROUPS_MAX.
+      Corretti negli script: libgmp.la senza libgmp.a (libtool linkava la
+      statica), wx-config in cross chiede -lwx_*-3.2-i386-exos (script ld
+      con quel nome), filezilla.pot copiato nella cartella di costruzione.
+      Catalogo: [gmp] [nettle] [libtasn1] [libunistring] [libidn2] [libidn]
+      [gnutls] [argon2] [wxwidgets] [libfilezilla] [fzssh] [filezilla],
+      menu Internet/FileZilla con l'icona di FileZilla.
+      PROVA: tools/filezilla-exos/prova.sh 32|64 (nuova) con
+      tools/prove/ftpservitore.py (nuovo, un servitore FTP passivo
+      sull'host che scrive i comandi ricevuti): finestra, login, elenco
+      della cartella del server, Ctrl+Q codice 0, nessun CRITICAL. 32 bit
+      8 su 8. Trovato: GTK su ExWin lasciava la risoluzione dello schermo a
+      -1 e wxWidgets scalava i caratteri per -1/96 ("pango_font_description
+      _set_size: assertion 'size >= 0' failed" a centinaia): ora
+      gdkscreen-exwin.c dice 96 dpi come i suoi mm (exos-3.24.52.patch,
+      GTK 3 ricostruito a 32 e 64 bit).
+      access(2) VERO (kernel 0.397, SYS_ACCESS 320, vfs_accesso): la libc
+      diceva si' a ogni file esistente; vsftpd moriva con "refusing to run
+      with writable root inside chroot()". tools/prove/chrootprova.c lo
+      prova (anche il caso di vsftpd), 32 e 64 bit tutto a posto.
+      vsftpd ORA (22/12 sera, 32 e 64): saluto, password sbagliata
+      rifiutata, AUTH TLS; il login si ferma con "500 OOPS: seteuid":
+      vsftpd entra nella cartella dell'utente con seteuid(utente) e torna
+      root con seteuid(0) (real/effective/saved uid di POSIX). EX-OS ha un
+      uid solo e setuid "si spende, non si presta".
+      RISPOSTE DELL'UTENTE (22/12 sera), IN QUESTO ORDINE:
+      1. il panic all'avvio: BISEZIONE PRIMA DI TUTTO (un kernel con solo i
+         sigilli, uno con solo chroot/access, 30-40 avvii ciascuno, poi
+         stringere); la 0.397 si pubblica solo pulita.
+      2. seteuid: uid REALE/EFFETTIVO/SALVATO di POSIX nel kernel (i
+         permessi guardano l'effettivo; a root si torna solo se il reale o
+         il salvato e' 0; quando tutti e tre sono dell'utente non si torna
+         piu' su), setresuid, seteuid, setreuid, getresuid nella libc.
+      FATTO 2 (22/12 sera, da provare): kernel 0.397 ruid/suid/rgid/sgid nel
+      Process (uid/gid restano gli effettivi, quelli di ogni controllo);
+      SYS_SETRESUID 321, SYS_GETRESUID 322, SYS_SETRESGID 323, SYS_GETRESGID
+      324 (tutto il programma, come setuid); fork, spawn, filo li copiano,
+      exec e spawn: salvato = effettivo (POSIX); su e SYS_SETUID mettono i
+      tre; kill con la regola di Linux (reale o effettivo di chi manda =
+      reale o salvato del bersaglio); /proc/PID/status Uid/Gid r e s fs;
+      seccomp setresuid(32)...; libc: getuid il reale, getgid/getegid del
+      kernel (prima l'uid), seteuid, setegid, setresuid, setresgid,
+      getresuid/getresgid veri (via da libc_glib.c), setreuid/setregid come
+      Linux, setuid da non root solo l'effettivo; su un kernel vecchio
+      (ENOSYS) un numero solo come prima; libc_linux.c setresuid/setresgid,
+      tools/linux-syscall-nr.py. tools/prove/uidprova.c e
+      tools/prova_uid.sh (nuovi).
+      PANIC ALL'AVVIO A 32 BIT: TROVATO E CORRETTO (22/12 sera). Non era il
+        chroot, ne' i sigilli, ne' gli uid: e' il CARICATORE
+        (bootloader/stage2/loader.asm, kcopia, dal 0.382), ogni kernel
+        dopo il 4 dicembre lo ha, anche la 0.395 pubblicata.
+        CAUSA: unreal_es riaccendeva gli interrupt (sti) prima della copia
+        sopra 1 MB. ES teneva il selettore 8 con base 0: un interrupt in
+        quel momento, col push es / pop es del BIOS, lo ricarica in modo
+        reale con base 0x80, e il resto del settore finisce 128 byte piu'
+        avanti. Il kernel in RAM ha 128 byte vecchi e i dati spostati: il
+        guasto si vede solo se quel codice viene eseguito, sempre in un
+        punto diverso.
+        CORREZIONE: sti lo fa chi copia, dopo la copia (stessa misura).
+        MISURE (kernel in RAM confrontato col file a ogni avvio): vecchio
+        32 avvii guasti su 236 (13,6%), tutti con la stessa firma;
+        alternati sullo stesso disco vecchio 17 su 107, nuovo 0 su 109.
+        Dal CD lo stesso guasto e' piu' raro (3 su 354, una traccia intera
+        spostata di 128 byte).
+        Arriva ai sistemi installati con netupdate (boot/stage2.bin).
+        Dal CD, alternati: vecchio 1 su 402, nuovo 0 su 403.
+        PROVA che resta: tools/prova_caricatore.py (nuova), avvii a
+        ripetizione con il kernel in RAM confrontato col file.
+      SOCKET IN SCM_RIGHTS (kernel 0.397, ip.drv 0.032): vsftpd manda la
+        connessione dati dal processo privilegiato a quello dell'utente:
+        "500 OOPS: sendmsg / recvmsg" col modo attivo. Ora un socket TCP o
+        UDP viaggia con un BIGLIETTO del kernel (SYS_BIGLIETTO 325,
+        kernel/ipc/biglietto.c, kernel/include/biglietto.h): la libc ci
+        mette lo stato, ip.drv lo tiene come proprietario
+        (IP_MSG_EREDITA col bit 31), chi riceve prende il suo posto
+        (IP_EREDITA_RITIRA) e ip.drv chiede al KERNEL chi l'ha ricevuto.
+        epoll e netlink restano EOPNOTSUPP. tools/prove/scmpresaprova.c
+        (passa anche su Linux) e tools/prova_scmpresa.sh (nuovi).
+      vsftpd: login di mario e TLS a posto a 32 e 64 bit. I trasferimenti
+        "Connection refused" erano della prova: partiva prima che
+        pasv_max_port valesse; ora aspetta il secondo "pronto".
+      DA FARE: FileZilla contro il vsftpd di EX-OS sulla stessa macchina.
+      IN CODA, trovati qui:
+      - PANIC ALLO SPEGNIMENTO, kernel 0.395 (22/12, 1 su 30): poweroff,
+        mentre smonta / (hd0p1), page fault a 0xfffffff0, EIP 0x109d9e. Forse
+        lo stesso guasto del caricatore (era un kernel caricato dal vecchio).
+      - il kernel carica solo programmi ET_EXEC (loader/elf.c): un
+        programma PIE non parte (fzssh a 64 bit: b_pie=false).
+      - setgroups() non fa niente: niente gruppi supplementari.
+      - towlower/towupper solo ASCII.
 
   188. EXPDFVIEWER, LEGGERE I PDF DA SOLI (l'utente, 21/12/2026: "serve il
       porting per la lettura dei documenti pdf e expdfviewer un app exwin che
@@ -11772,7 +12098,7 @@ tools/netinst/velocita tolto da netinst.
         pacchetti gia' fatti, da provare uno per uno; il secondo non serve.
 
   178. PORTING DI FILEZILLA (l'utente, 15/12/2026: "metti in coda anche il
-      porting di filezilla"). IN CODA, non iniziato. Da vedere prima:
+      porting di filezilla"). IN CORSO: vedi la 189 (22/12/2026). Da vedere prima:
       FileZilla 3 vuole wxWidgets 3.2 (con GTK 3: c'e' gia'), libfilezilla
       (C++17, nettle, GnuTLS - EX-OS ha OpenSSL: GnuTLS e nettle da
       portare), sqlite (c'e'), libidn/pugixml; SFTP dal suo fzsftp (PuTTY).

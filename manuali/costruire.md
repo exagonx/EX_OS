@@ -6,9 +6,36 @@
 
 **Contents**
 
+- [From the clone to the system, with a single make](#from-the-clone-to-the-system-with-a-single-make)
 - [Floppy layout](#floppy-layout)
 - [Prerequisites (Debian 12)](#prerequisites-debian-12)
 - [Build and test](#build-and-test)
+
+---
+
+## From the clone to the system, with a single make
+
+    sudo apt install git make
+    git clone https://github.com/exagonx/EX_OS.git && cd EX_OS
+    make iso64          # or make iso-exos, make usb64uefi...
+
+The first time the compilers are missing: `make` lists what is needed, says how
+much is downloaded and asks **once** whether to take care of it. `t` does
+everything, `i` only the indispensable, `u` asks piece by piece, `N` nothing
+(the questions are in Italian). Then it installs the machine's packages (apt,
+dnf, pacman or zypper, and the command is shown before `sudo` asks for the
+password), downloads the sources of GCC and binutils from their official sites
+checking their fingerprint, builds the compilers for EX-OS and finishes the job.
+
+- The compilers want about @DISCO@ of disk and @TEMPOEN@ of work.
+- If it is interrupted, the same `make` goes on from the finished pieces.
+- The logs, one per piece, are in `~/ex_os/registri/ambiente`.
+- Without a terminal it does not ask and touches nothing: `AMBIENTE_SI=1 make
+  iso64` says yes in advance, `AMBIENTE_NO=1` does not ask.
+- `make ambiente-stato` says at any time what is there and what is missing.
+- **Not the full tools CD (`make iso`, `make tools64`)**: the third-party
+  libraries (VLC, GTK, FFmpeg...) still want steps by hand, and the list marks
+  them `a mano`.
 
 ---
 

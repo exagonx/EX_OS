@@ -239,11 +239,28 @@ int boot_installa_ex(const char *punto, const char *nome_s2, const char *nome_k,
     fsmnt = vm->mnt;
     part  = blk_get(vm->blkdev);
     if (part == NULL || part->tipo != BLK_TIPO_PART) return ERR(EINVAL);
+    /* ! A partition of a USB stick has disco = 0 as well: disco_di would say
+     * hd0, and the MBR written would be the one of the wrong disk. */
+    if (part->padre != BLK_PADRE_ATA) {
+        klog(LOG_ERROR, "INSTALL: '%s' non sta su un disco ATA", part->nome);
+        return ERR(EINVAL);
+    }
 
     idisco = disco_di(part);
     if (idisco < 0) {
         klog(LOG_ERROR, "INSTALL: disco intero non registrato: impossibile scrivere l'MBR");
         return ERR(ENODEV);
+    }
+
+    /* The MBR's code looks for an active primary, a GPT has none: said here,
+     * before a sector is written, and to who only asks for the check too. */
+    if (blk_read(idisco, 0, 1, sett) != 0) return ERR(EIO);
+    for (i = 0; i < 4; i++) {
+        if (sett[MBR_CODICE + i * 16 + 4] == 0xEE) {
+            klog(LOG_ERROR, "INSTALL: hd%u e' GPT: l'avvio dal BIOS vuole una "
+                            "tabella MBR", part->disco);
+            return ERR(EOPNOTSUPP);
+        }
     }
 
     /* --- 2. la mappa dei due file ------------------------------------

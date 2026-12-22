@@ -46,7 +46,15 @@ OFF="$IMG?offset=1048576"
 KVM=""; [ -w /dev/kvm ] && KVM="-enable-kvm"
 export EXOS_ISTANZA=codice$BIT EXOS_NO_FLOPPY=1 EXOS_CDROM="$CD" EXOS_RAM=128M
 export EXOS_QEMU_EXTRA="$KVM $CPU -drive file=$IMG,format=raw,if=ide"
-SER=/tmp/exos/serialcodice$BIT.txt
+# the three machines below run at the same time, each on its own snapshot of
+# the disk: $1 = the part's name, then qemu_drive's commands
+macchina() {
+    local n="$1"; shift
+    export EXOS_ISTANZA="codice$BIT$n" EXOS_QEMU_EXTRA="$KVM $CPU -drive file=$IMG,format=raw,if=ide,snapshot=on"
+    rm -f "/tmp/exos/serial$EXOS_ISTANZA.txt"
+    timeout 500 python3 tools/qemu_drive.py "$@" > "$D/$n.log" 2>&1
+    tr -d '\r' < "/tmp/exos/serial$EXOS_ISTANZA.txt" | sed 's/\x1b\[[0-9;]*m//g' > "$D/seriale-$n.txt"
+}
 
 qemu-img create -f raw "$IMG" 32M > /dev/null
 printf 'label: dos\nunit: sectors\n\nstart=2048, size=63488, type=83, bootable\n' \
@@ -91,8 +99,7 @@ if [ -n "${CODICE_NUOVI:-}" ]; then
     EDITORE=/disk/lib/exeditor; IDE=/disk/lib/exide; AMBIENTE="export LD_LIBRARY_PATH=/disk/lib"
 fi
 
-rm -f "$SER"
-timeout 500 python3 tools/qemu_drive.py "mount hd0p1 /disk@6" "exwin@14" "key:alt-f1@2" \
+macchina 1 "mount hd0p1 /disk@6" "exwin@14" "key:alt-f1@2" \
     "$AMBIENTE@1" "$EDITORE /disk/p/prova.c &@10" "key:alt-f5@4" \
     "foto:$D/1-aperto.ppm@1" \
     $(for i in $(seq 1 20); do echo "key:down@0"; done) "key:end@1" "key:ret@1" "so@n3" \
@@ -104,29 +111,26 @@ timeout 500 python3 tools/qemu_drive.py "mount hd0p1 /disk@6" "exwin@14" "key:al
     "key:esc@1" "key:end@1" "key:ret@1" "origine.@n3" \
     "foto:$D/5-campi.ppm@1" "key:esc@1" \
     "punta:conta|0,0,0,0,90,160,470@1" "mon:mouse_button 1@1" "mon:mouse_button 0@3" \
-    "foto:$D/6-albero.ppm@1" "key:alt-f1@2" > "$D/1.log" 2>&1
-tr -d '\r' < "$SER" | sed 's/\x1b\[[0-9;]*m//g' > "$D/seriale.txt"
+    "foto:$D/6-albero.ppm@1" "key:alt-f1@2" &
 # exide's file editor (as tools/prova_exide_righe.sh opens it)
-rm -f "$SER"
-timeout 500 python3 tools/qemu_drive.py "mount hd0p1 /disk@6" "exwin@14" "key:alt-f1@2" \
+macchina 2 "mount hd0p1 /disk@6" "exwin@14" "key:alt-f1@2" \
     "$AMBIENTE@1" "$IDE /disk/pr &@12" "key:alt-f5@4" "key:f10@2" "key:right@1" "key:right@1" \
     "key:down@1" "key:down@1" "key:down@1" "key:down@1" "key:ret@4" "key:ret@4" \
     "key:ctrl-o@4" $(for i in $(seq 1 40); do echo "key:backspace@0"; done) \
     "/disk/pr/src/uno.c@5" \
     "foto:$D/7-exide.ppm@1" \
     $(for i in $(seq 1 10); do echo "key:down@0"; done) "key:end@1" "key:ret@1" "ter@n3" \
-    "foto:$D/8-exide-box.ppm@1" "key:esc@1" "key:alt-f1@2" > "$D/2.log" 2>&1
-tr -d '\r' < "$SER" | sed 's/\x1b\[[0-9;]*m//g' >> "$D/seriale.txt"
+    "foto:$D/8-exide-box.ppm@1" "key:esc@1" "key:alt-f1@2" &
 # exeditor on an HTML page: the tags, style="" and the CSS
-rm -f "$SER"
-timeout 500 python3 tools/qemu_drive.py "mount hd0p1 /disk@6" "exwin@14" "key:alt-f1@2" \
+macchina 3 "mount hd0p1 /disk@6" "exwin@14" "key:alt-f1@2" \
     "$AMBIENTE@1" "$EDITORE /disk/p/pagina.html &@10" "key:alt-f5@4" \
     "key:down@1" "key:down@1" "key:end@1" "key:ret@1" "sty@n3" \
     "foto:$D/9-sty.ppm@1" "key:tab@2" \
     "foto:$D/9b-style.ppm@1" "key:end@1" "key:ret@1" "<p sty@n3" "key:tab@3" \
     "foto:$D/10-proprieta.ppm@1" "col@n3" "key:tab@3" \
-    "foto:$D/11-valori.ppm@1" "key:esc@1" "key:alt-f1@2" > "$D/3.log" 2>&1
-tr -d '\r' < "$SER" | sed 's/\x1b\[[0-9;]*m//g' >> "$D/seriale.txt"
+    "foto:$D/11-valori.ppm@1" "key:esc@1" "key:alt-f1@2" &
+wait
+cat "$D"/seriale-[123].txt > "$D/seriale.txt"
 echo "=== exeditor, il codice ($BIT bit) ==="
 python3 -I - "$D" "$PWD/tools" <<'PY'
 import sys

@@ -391,8 +391,12 @@ def descrittore_avvio(blocco_catalogo):
     return bytes(d)
 
 
-def catalogo_avvio(blocco_immagine, media):
-    """Le due voci da 32 byte: validazione e voce iniziale."""
+def catalogo_avvio(blocco_immagine, media, uefi=None):
+    """Le due voci da 32 byte: validazione e voce iniziale.
+
+    uefi = (blocco, settori da 512): the EFI image, in a section of its own
+    after them (voce 192). A BIOS never reads that far; UEFI looks for the
+    platform 0xEF and mounts the image as a FAT volume."""
     c = bytearray(BLOCCO)
 
     # --- voce di validazione ---
@@ -434,10 +438,23 @@ def catalogo_avvio(blocco_immagine, media):
     e[8:12] = struct.pack("<I", blocco_immagine)
     c[32:64] = e
 
+    if uefi is not None:
+        h = bytearray(32)
+        h[0] = 0x91                 # the last section header
+        h[1] = 0xEF                 # platform: EFI
+        h[2:4] = struct.pack("<H", 1)
+        c[64:96] = h
+        s = bytearray(32)
+        s[0] = 0x88
+        s[1] = 0x00                 # no emulation
+        s[6:8] = struct.pack("<H", min(uefi[1], 0xFFFF))
+        s[8:12] = struct.pack("<I", uefi[0])
+        c[96:128] = s
+
     return bytes(c)
 
 
-def costruisci(radice, etichetta, joliet, avvio=None):
+def costruisci(radice, etichetta, joliet, avvio=None, uefi=None):
     assegna_nomi(radice)
 
     dirs = tutte_le_directory(radice)
@@ -544,7 +561,9 @@ def costruisci(radice, etichetta, joliet, avvio=None):
 
     if avvio is not None:
         metti(b_boot, descrittore_avvio(b_catalogo))
-        metti(b_catalogo, catalogo_avvio(avvio.extent, BOOT_MEDIA[avvio.dim]))
+        metti(b_catalogo, catalogo_avvio(
+            avvio.extent, BOOT_MEDIA[avvio.dim],
+            (uefi.extent, uefi.dim // 512) if uefi is not None else None))
 
     def scrivi_dirs(voce, padre):
         metti(voce.extent_iso, contenuto_directory(voce, padre, joliet=False))
@@ -606,6 +625,7 @@ def main():
     joliet = True
     prova = False
     avvio_file = None
+    uefi_file = None
 
     argv = sys.argv[1:]
     i = 0
@@ -619,6 +639,8 @@ def main():
             joliet = False; i += 1
         elif a == "--avvio" and i + 1 < len(argv):
             avvio_file = argv[i + 1]; i += 2
+        elif a == "--uefi" and i + 1 < len(argv):
+            uefi_file = argv[i + 1]; i += 2
         elif a == "--prova":
             prova = True; i += 1
         elif a.startswith("--"):
@@ -667,7 +689,20 @@ def main():
         avvio.dim = len(dati)
         radice.figli.append(avvio)
 
-    img, totale = costruisci(radice, etichetta, joliet, avvio)
+    uefi = None
+    if uefi_file:
+        if avvio is None:
+            print("mkiso: --uefi vuole anche --avvio: il catalogo e' uno solo")
+            return 1
+        if not os.path.isfile(uefi_file):
+            print("mkiso: immagine UEFI '%s' non trovata" % uefi_file)
+            return 1
+        uefi = Voce("uefi.img", is_dir=False)
+        uefi.dati = open(uefi_file, "rb").read()
+        uefi.dim = len(uefi.dati)
+        radice.figli.append(uefi)
+
+    img, totale = costruisci(radice, etichetta, joliet, avvio, uefi)
 
     with open(uscita, "wb") as fh:
         fh.write(img)

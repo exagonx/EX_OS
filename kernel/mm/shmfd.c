@@ -28,6 +28,7 @@ typedef struct {
     uint32_t  byte;         /* what ftruncate said */
     uint32_t  pagine;       /* pages held (byte rounded up) */
     uint32_t  posti;        /* room in fisico */
+    uint32_t  sigilli;      /* F_SEAL_* (0.396) */
     paddr_t  *fisico;
 } ShmFd;
 
@@ -46,7 +47,7 @@ static ShmFd *da_handle(int h)
     return g_dir[h];
 }
 
-int shmfd_crea(void)
+int shmfd_crea(uint32_t sigilli)
 {
     for (;;) {
         ShmFd   *nuovo;
@@ -62,6 +63,7 @@ int shmfd_crea(void)
                 s->rif    = 1;
                 s->byte   = 0;
                 s->pagine = 0;
+                s->sigilli = sigilli & F_SEAL_TUTTI;
                 interrupts_enable();
                 return (int)h;
             }
@@ -162,6 +164,11 @@ int32_t shmfd_misura(int h, uint32_t byte)
         interrupts_disable();
         s = da_handle(h);
         if (s == NULL) { interrupts_enable(); return ERR(EBADF); }
+        if ((byte < s->byte && (s->sigilli & F_SEAL_SHRINK)) ||
+            (byte > s->byte && (s->sigilli & F_SEAL_GROW))) {
+            interrupts_enable();
+            return ERR(EPERM);
+        }
         ha = s->pagine;
         posti = s->posti;
         if (vuole <= ha) {              /* smaller, or the same */
@@ -244,6 +251,13 @@ int32_t shmfd_mappa(int h, Process *proc, uint32_t vaddr, uint32_t pagine,
         kfree(t);
         return s ? ERR(EINVAL) : ERR(EBADF);
     }
+    /* sealed against writing: a writable mapping is refused (0.396) */
+    if ((pg_flags & PG_WRITABLE) && !(pg_flags & PG_CONDIVISA_RO) &&
+        (s->sigilli & (F_SEAL_WRITE | F_SEAL_FUTURE_WRITE))) {
+        interrupts_enable();
+        kfree(t);
+        return ERR(EPERM);
+    }
     for (i = 0; i < pagine; i++) {
         t[i] = s->fisico[da + i];
         pmm_ref_inc(t[i]);
@@ -290,6 +304,8 @@ int32_t shmfd_copia(int h, uint32_t pos, void *buf, uint32_t n, int scrivi)
     if (scrivi) {
         uint32_t fine = pos + n;
 
+        if (shmfd_sigilli(h) & (F_SEAL_WRITE | F_SEAL_FUTURE_WRITE)) return ERR(EPERM);
+
         if (fine < pos) return ERR(EFBIG);
         if (fine > shmfd_byte(h)) {
             int32_t r = shmfd_misura(h, fine);
@@ -330,4 +346,138 @@ int32_t shmfd_copia(int h, uint32_t pos, void *buf, uint32_t n, int scrivi)
     }
     kfree(rimbalzo);
     return (int32_t)fatti;
+}
+
+/* =============================================================================
+ * SEALS (0.396, voce 178: libfilezilla seals its buffer pool with
+ * F_SEAL_SHRINK, so nobody can cut it under the mappings).
+ *
+ * ! F_SEAL_WRITE AND THE MAPPINGS ALREADY THERE. Linux refuses it (EBUSY)
+ * while the object is mapped writable. Here no list of mappings is kept -
+ * munmap and fork do not go through this file, and fork copies shared
+ * mappings without asking - so the live page tables are looked at instead:
+ * every space (spazio_tieni_da), its shared writable runs
+ * (paging_tratti_utente), and each page's frame against the object's own.
+ * The seal goes on FIRST, under the lock: from then on no writable mapping
+ * and no write gets through, so what the walk does not see cannot appear
+ * behind it; if it finds one, the seal comes off again.
+ * ============================================================================= */
+uint32_t shmfd_sigilli(int h)
+{
+    ShmFd   *s;
+    uint32_t v;
+
+    interrupts_disable();
+    s = da_handle(h);
+    v = s ? s->sigilli : 0;
+    interrupts_enable();
+    return v;
+}
+
+/* shell sort: no recursion, the list can be thousands of frames */
+static void ordina_fisici(paddr_t *v, uint32_t n)
+{
+    uint32_t passo, i, j;
+
+    for (passo = n / 2; passo > 0; passo /= 2)
+        for (i = passo; i < n; i++) {
+            paddr_t x = v[i];
+            for (j = i; j >= passo && v[j - passo] > x; j -= passo) v[j] = v[j - passo];
+            v[j] = x;
+        }
+}
+
+static int tra_i_fisici(const paddr_t *v, uint32_t n, paddr_t f)
+{
+    uint32_t a = 0, b = n;
+
+    while (a < b) {
+        uint32_t m = a + (b - a) / 2;
+        if (v[m] == f) return 1;
+        if (v[m] < f) a = m + 1; else b = m;
+    }
+    return 0;
+}
+
+/* 1 if some space maps one of v[0..n) writable, 0 if none, -ENOMEM */
+static int32_t mappato_scrivibile(const paddr_t *v, uint32_t n)
+{
+    PagTratto *tr = NULL;
+    uint32_t   posti = 0, i = 0;
+    PDE       *pd;
+    int32_t    trovato = 0;
+
+    while (!trovato && (pd = spazio_tieni_da(&i)) != NULL) {
+        uint32_t k, quanti;
+
+        for (;;) {
+            quanti = paging_tratti_utente(pd, tr, posti);
+            if (quanti <= posti) break;
+            if (tr) kfree(tr);
+            posti = quanti + 16u;
+            tr = (PagTratto *)kmalloc(posti * sizeof(PagTratto));
+            if (tr == NULL) { spazio_lascia(pd); return ERR(ENOMEM); }
+        }
+        for (k = 0; k < quanti && !trovato; k++) {
+            vaddr_t va;
+
+            if ((tr[k].tipo & (PAG_TRATTO_W | PAG_TRATTO_S)) != (PAG_TRATTO_W | PAG_TRATTO_S)) continue;
+            for (va = tr[k].da; va < tr[k].a && !trovato; va += PAGE_SIZE) {
+                uintptr_t pte = paging_pte_leggi(pd, va);
+
+                if (!(pte & PG_PRESENT) || !(pte & PG_WRITABLE) || (pte & PG_CONDIVISA_RO)) continue;
+                if (tra_i_fisici(v, n, paging_get_physical(pd, va) & ~(paddr_t)(PAGE_SIZE - 1)))
+                    trovato = 1;
+            }
+        }
+        spazio_lascia(pd);
+    }
+    if (tr) kfree(tr);
+    return trovato;
+}
+
+int32_t shmfd_sigilla(int h, uint32_t nuovi)
+{
+    ShmFd    *s;
+    paddr_t  *v = NULL;
+    uint32_t  n = 0, prima;
+    int32_t   r;
+
+    if (nuovi & ~F_SEAL_TUTTI) return ERR(EINVAL);
+    for (;;) {
+        interrupts_disable();
+        s = da_handle(h);
+        if (s == NULL) { interrupts_enable(); if (v) kfree(v); return ERR(EBADF); }
+        if (s->sigilli & F_SEAL_SEAL) { interrupts_enable(); if (v) kfree(v); return ERR(EPERM); }
+        if (!(nuovi & F_SEAL_WRITE) || (s->sigilli & F_SEAL_WRITE) || s->pagine == 0) {
+            s->sigilli |= nuovi;
+            interrupts_enable();
+            if (v) kfree(v);
+            return 0;
+        }
+        if (v && n == s->pagine) break;          /* room for the frames: copy them */
+        n = s->pagine;
+        interrupts_enable();
+        if (v) kfree(v);
+        v = (paddr_t *)kmalloc(n * sizeof(paddr_t));
+        if (v == NULL) return ERR(ENOMEM);
+    }
+    /* still under the lock, n == s->pagine: the seal on, the frames copied */
+    prima = s->sigilli;
+    s->sigilli |= nuovi;
+    {
+        uint32_t i;
+        for (i = 0; i < n; i++) v[i] = s->fisico[i];
+    }
+    interrupts_enable();
+
+    ordina_fisici(v, n);
+    r = mappato_scrivibile(v, n);
+    kfree(v);
+    if (r == 0) return 0;
+    interrupts_disable();
+    s = da_handle(h);
+    if (s) s->sigilli = prima | (s->sigilli & ~(prima | nuovi));
+    interrupts_enable();
+    return r < 0 ? r : ERR(EBUSY);
 }

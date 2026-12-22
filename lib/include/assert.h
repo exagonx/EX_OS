@@ -34,18 +34,6 @@
 
 #include "libc.h"
 
-/* Non c'e' guardia di inclusione singola sul CORPO, ed e' voluto: lo
- * standard vuole che includere di nuovo <assert.h> dopo aver cambiato
- * NDEBUG cambi il significato di assert(). Da qui l'#undef. */
-#undef assert
-
-#ifdef NDEBUG
-# define assert(cond)   ((void)0)
-#else
-# define assert(cond) \
-    ((cond) ? (void)0 : _assert_fallita(#cond, __FILE__, __LINE__))
-#endif
-
 /* Stampa su stderr e chiude il processo. Non ritorna: dichiararlo permette
  * al compilatore di sapere che dopo un assert fallita il codice non
  * prosegue, e di non lamentarsi di variabili "usate non inizializzate" nel
@@ -63,3 +51,17 @@ void _assert_fallita(const char *cond, const char *file, int riga)
 #endif
 
 #endif /* EXOS_ASSERT_H */
+
+/* ! LA MACRO STA FUORI DALLA GUARDIA, ed e' voluto: lo standard vuole che
+ * includere di nuovo <assert.h> dopo aver cambiato NDEBUG cambi il
+ * significato di assert(). Fino al 22/12/2026 la guardia copriva anche
+ * questa parte, e il config.h di gnulib - che include <assert.h> e poi fa
+ * #undef assert, contando sulla regola - lasciava il programma senza assert:
+ * "implicit declaration of function 'assert'" in libtasn1 (voce 178). */
+#undef assert
+#ifdef NDEBUG
+# define assert(cond)   ((void)0)
+#else
+# define assert(cond) \
+    ((cond) ? (void)0 : _assert_fallita(#cond, __FILE__, __LINE__))
+#endif

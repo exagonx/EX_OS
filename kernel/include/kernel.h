@@ -214,7 +214,21 @@ typedef struct PACKED {
      * the graphics was set only for it (no svga chosen). */
     uint32_t    lg_firma;
     uint32_t    lg_stato;
+
+    /* From UEFI (bootloader/uefi/bootx64.c, voce 192, 22 December 2026):
+     * valid only when ue_firma == UE_FIRMA. Then there was no BIOS: nothing
+     * of it in low memory, no VGA text mode, no floppy controller to probe.
+     * ue_rsdp is the ACPI RSDP the firmware names, ue_fb_alto the high half
+     * of the framebuffer's address. */
+    uint32_t    ue_firma;
+    uint32_t    ue_fb_alto;
+    uint64_t    ue_rsdp;
 } BootInfo;
+
+#define UE_FIRMA 0x49464555   /* "UEFI" */
+
+/* 1 = started by a UEFI firmware (kernel_main sets it once) */
+extern int g_uefi;
 
 #define RB_FIRMA 0x54424452   /* "RDBT" */
 #define LG_FIRMA 0x4F474F4C   /* "LOGO" */

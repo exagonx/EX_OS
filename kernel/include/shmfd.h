@@ -37,7 +37,16 @@
 #include "kernel.h"
 #include "sched.h"
 
-int      shmfd_crea(void);                 /* handle, rif = 1; or -errno */
+/* SEALS (0.396, memfd): `sigilli` holds F_SEAL_*. Born with F_SEAL_SEAL
+ * unless made sealable (memfd_create(MFD_ALLOW_SEALING)). shmfd_misura says
+ * EPERM to SHRINK and GROW, shmfd_copia to WRITE and FUTURE_WRITE (and GROW
+ * past the end), shmfd_mappa to a writable mapping under WRITE or
+ * FUTURE_WRITE. shmfd_sigilla: EPERM after F_SEAL_SEAL, EBUSY for
+ * F_SEAL_WRITE while some space maps one of its pages writable.
+ */
+int      shmfd_crea(uint32_t sigilli);     /* handle, rif = 1; or -errno */
+uint32_t shmfd_sigilli(int h);
+int32_t  shmfd_sigilla(int h, uint32_t nuovi);  /* 0 or -errno */
 void     shmfd_apri(int h);                /* one more descriptor */
 void     shmfd_chiudi(int h);              /* one less; the last frees */
 void     shmfd_chiudi_locked(int h);

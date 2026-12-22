@@ -19,6 +19,13 @@ void acpi_init(void);
 /* S5 ("soft off"). Returns only if the machine is still on. */
 void acpi_spegni(void);
 
+/* The RSDP a UEFI firmware handed over (BootInfo): low memory is not
+ * searched. Before smp_init. */
+void acpi_rsdp_uefi(uint64_t rsdp);
+/* An ACPI table by its signature, through the XSDT or the RSDT: its physical
+ * address, 0 = not there. */
+uint64_t acpi_tabella(const char *firma);
+
 /* The FADT reset register, when the firmware declares one. Returns only if
  * the machine did not reset. */
 int  acpi_ha_reset(void);     /* the FADT declares a reset register */

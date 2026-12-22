@@ -438,12 +438,22 @@ int usb_massa_scrivi(UsbMassa *m, unsigned int lba, unsigned int n,
 /* -----------------------------------------------------------------------------
  * Il ciclo di servizio: da richiesta a blocchi a comando SCSI
  * --------------------------------------------------------------------------- */
-int usb_massa_servi(UsbMassa *m, const char *nome)
+/* Is there a block device of this name? blkinfo gives at most eight at a time,
+ * however big the table: one by one, then. */
+int usb_massa_c_e(const char *nome)
 {
-    static unsigned char buf[BLKR3_SETTORI_RICHIESTA * 512];
-    BlkOfferta   o;
-    BlkRichiesta r;
-    int          rc;
+    BlkInfo b;
+    unsigned int i;
+
+    for (i = 0; blkinfo(&b, 1, i) > 0; i++) if (strcmp(b.nome, nome) == 0) return 1;
+    return 0;
+}
+
+/* Offers the disk; its index (BlkRichiesta.quale) or -1. `preso`: its name */
+int usb_massa_offri(UsbMassa *m, const char *nome, char *preso, unsigned int max)
+{
+    BlkOfferta o;
+    int        rc;
 
     memset(&o, 0, sizeof(o));
     strncpy(o.nome, nome, sizeof(o.nome) - 1);
@@ -459,19 +469,15 @@ int usb_massa_servi(UsbMassa *m, const char *nome)
      * It is looked up first: offering a taken name makes the kernel log an
      * error for what is a normal case. */
     if (strncmp(nome, "usb", 3) == 0) {
-        BlkInfo b[16];
-        int     n = blkinfo(b, 16, 0), k, i, preso = 1;
+        int k = 0;
 
-        for (k = 0; k < 8 && preso; k++) {
-            snprintf(o.nome, sizeof(o.nome), "usb%d", k);
-            for (preso = 0, i = 0; i < n; i++) if (strcmp(b[i].nome, o.nome) == 0) preso = 1;
-        }
+        do snprintf(o.nome, sizeof(o.nome), "usb%d", k++); while (usb_massa_c_e(o.nome));
         nome = o.nome;
     }
     rc = blk_offri(&o);
     if (rc < 0) {
         printf("massa: blk_offri('%s') ha risposto %d\n", nome, rc);
-        return 0;
+        return -1;
     }
 
     usb_porta_stato(USB_P_MASSA);
@@ -480,6 +486,46 @@ int usb_massa_servi(UsbMassa *m, const char *nome)
     printf("massa: %s offerto, %u settori (%u MB)\n",
            nome, m->settori, m->settori / 2048);
     printf("       blkscan %s   e poi   mount %s <punto>\n", nome, nome);
+    snprintf(preso, max, "%s", nome);
+    return rc;
+}
+
+/* One request, from blk_attendi to blk_risposta */
+void usb_massa_richiesta(UsbMassa *m, BlkRichiesta *r)
+{
+    switch (r->op) {
+    case BLKR3_LEGGI:
+        blk_risposta(r, usb_massa_leggi(m, r->lba_lo, r->settori, r->dati) == 0
+                         ? 0 : -EIO);
+        break;
+
+    case BLKR3_SCRIVI:
+        blk_risposta(r, usb_massa_scrivi(m, r->lba_lo, r->settori, r->dati) == 0
+                         ? 0 : -EIO);
+        break;
+
+    case BLKR3_SVUOTA:
+        /* Una chiavetta tiene i suoi dati per conto proprio: qui non c'e'
+         * niente in sospeso da riversare. Il giorno che si volesse essere
+         * sicuri fino in fondo, il comando e' SYNCHRONIZE CACHE (0x35). */
+        blk_risposta(r, 0);
+        break;
+
+    default:
+        blk_risposta(r, -EINVAL);
+        break;
+    }
+}
+
+int usb_massa_servi(UsbMassa *m, const char *nome)
+{
+    static unsigned char buf[BLKR3_SETTORI_RICHIESTA * 512];
+    char         preso[12];
+    BlkRichiesta r;
+    int          rc;
+
+    if (usb_massa_offri(m, nome, preso, sizeof(preso)) < 0) return 0;
+    nome = preso;
 
     r.dati     = buf;
     r.dati_max = sizeof(buf);
@@ -518,27 +564,6 @@ int usb_massa_servi(UsbMassa *m, const char *nome)
             return 0;
         }
 
-        switch (r.op) {
-        case BLKR3_LEGGI:
-            blk_risposta(&r, usb_massa_leggi(m, r.lba_lo, r.settori, buf) == 0
-                             ? 0 : -EIO);
-            break;
-
-        case BLKR3_SCRIVI:
-            blk_risposta(&r, usb_massa_scrivi(m, r.lba_lo, r.settori, buf) == 0
-                             ? 0 : -EIO);
-            break;
-
-        case BLKR3_SVUOTA:
-            /* Una chiavetta tiene i suoi dati per conto proprio: qui non c'e'
-             * niente in sospeso da riversare. Il giorno che si volesse essere
-             * sicuri fino in fondo, il comando e' SYNCHRONIZE CACHE (0x35). */
-            blk_risposta(&r, 0);
-            break;
-
-        default:
-            blk_risposta(&r, -EINVAL);
-            break;
-        }
+        usb_massa_richiesta(m, &r);
     }
 }

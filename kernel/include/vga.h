@@ -154,10 +154,12 @@ int      vga_scheda_copia(void *dst);
 /* Il framebuffer si e' spostato (SYS_VIDEO_CAMBIA): si mappa quello nuovo e
  * la console si rifa' sulla sua misura. 0, o -1 se non si e' potuto (e allora
  * resta quello di prima). */
-int  vga_cambia_fb(uint32_t fisico, uint32_t w, uint32_t h, uint32_t pitch,
+int  vga_cambia_fb(paddr_t fisico, uint32_t w, uint32_t h, uint32_t pitch,
                    uint32_t bpp);
 
 void vga_avvio_ricorda(void);          /* 0.393: right after vga_init_grafica */
+#define VGA_FB_ALTO 0xFFFFFFFFu    /* vga_info_fb: a screen above 4 GB */
+paddr_t vga_fb_fisico(void);
 void vga_info_avvio(uint32_t *addr, uint32_t *pitch, uint32_t *w, uint32_t *h,
                     uint32_t *bpp);
 int  vga_rendi_avvio(void);             /* 0.393: back to the boot mode */

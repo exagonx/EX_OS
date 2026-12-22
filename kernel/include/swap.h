@@ -108,8 +108,8 @@ typedef struct PACKED {
 #define SWAP_PTE(slot, flags) \
     ((((uint32_t)(slot)) << 12) | PG_SWAP | ((flags) & (PG_WRITABLE | PG_USER)))
 #define SWAP_PTE_E_SWAP(pte)  (((pte) & (PG_PRESENT | PG_SWAP)) == PG_SWAP)
-#define SWAP_PTE_SLOT(pte)    ((pte) >> 12)
-#define SWAP_PTE_FLAGS(pte)   (((pte) & (PG_WRITABLE | PG_USER)) | PG_PRESENT)
+#define SWAP_PTE_SLOT(pte)    (((pte) >> 12) & (SWAP_SLOT_MAX - 1u))  /* bit 63 is PTE_NX */
+#define SWAP_PTE_FLAGS(pte)   (((pte) & (PG_WRITABLE | PG_USER | PTE_NX)) | PG_PRESENT)
 
 /* Accende l'area di scambio sul dispositivo a blocchi `nome` ("hd0p2").
  * Rende 0 se e' pronta, <0 altrimenti — e in ogni caso il sistema continua a

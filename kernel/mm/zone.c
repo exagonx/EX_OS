@@ -225,7 +225,7 @@ static int spezza(Process *p, uint32_t i, uint32_t taglio)
     return 0;
 }
 
-int zona_permessi(Process *p, uint32_t va, uint32_t pagine, int leggibile, int scrivibile)
+int zona_permessi(Process *p, uint32_t va, uint32_t pagine, int leggibile, int scrivibile, int eseguibile)
 {
     uint64_t fine;
     uint32_t i;
@@ -244,7 +244,8 @@ int zona_permessi(Process *p, uint32_t va, uint32_t pagine, int leggibile, int s
             if (spezza(p, i, (uint32_t)fine) != 0) return -ENOMEM;
             z = &p->zone[i];
         }
-        f = z->pg_flags & ~(uint32_t)(PG_USER | PG_WRITABLE | (z->fm ? 0u : PG_COW));
+        f = z->pg_flags & ~(uint32_t)(PG_USER | PG_WRITABLE | PG_NOEXEC | (z->fm ? 0u : PG_COW));
+        if (!eseguibile) f |= PG_NOEXEC;
         if (leggibile || scrivibile) f |= PG_USER;
         if (scrivibile) f |= z->fm ? PG_WRITABLE : PG_COW;
         z->pg_flags = f;

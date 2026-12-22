@@ -77,7 +77,7 @@
 
 /* +0.001 a ogni modifica: `wserver -version` la stampa. Vedi
  * EX_VERSIONE in libc.h. */
-EX_VERSIONE("wserver", "0.035");   /* 0.035: WIN_MSG_TASTI_GIU, the keys held down to the program under the focused window (FreeBASIC's MULTIKEY in the Terminale, libexwin.so, D54); 0.034: WIN_MSG_SCHERMO_MODO 0x0 = the boot mode, for a driver that stops (voce 184 step A); 0.033: the 2D service looked for every 2 s: one started after the desktop is used, one that stops leaves the drawing to the server (voce 184 step C); 0.032: WIN_MSG_SCHERMO_MODO, the screen's mode changes while the desktop runs, the windows laid again, WIN_EV_SCHERMO to every window (voce 184); 0.031: WIN_MSG_ATTENZIONE, a window asks for attention and its taskbar entry blinks until it gets the keyboard (exirc, voce 166); WIN_MSG_MASSIMIZZA, a window that draws its own title bar maximizes and restores through the server (GTK, voce 168); 0.030: WIN_MSG_MUOVI, the server drags or resizes a window that draws its own title bar (GTK's headerbar, voce 168); a frameless window (WIN_TELAIO_NUDO) stays in the taskbar; 0.029: WIN_MSG_CHIUDI, the X button of one window or of every window of a process (Gestione risorse, voce 143 D7); 0.028: WIN_MSG_FUOCO, a window told when it gets and loses the focus (WIN_EV_FUOCO: Qt's caret); 0.027: the rectangles shown go to a card that shows only what it is told (ACC_MSG_MOSTRA, SCHERMO: vmsvga.drv, voce 155); 0.026: WIN_PUNT_NESSUNO, no pointer over a window that asks (the screensaver); 0.025: -resta, the screen stays in graphics when the server ends: the graphical login starts the next one (voce 150); 0.024: the pointer at 48 px on large screens or by choice (WIN_MSG_PUNTATORE_MISURA, voce 139 D14); 0.023: resize from the four sides and corners, a 4 px band outside the frame, the crystal arrow of that side (voce 142); */ /* 0.022: crystal pointers, the shape chosen by the window (WIN_MSG_PUNTATORE, voce 139) */
+EX_VERSIONE("wserver", "0.036");   /* 0.036: a press in a submenu no longer closes the menu it came from (voce 190), and the held keys are nobody's while a text console is shown (voce 191); 0.035: WIN_MSG_TASTI_GIU, the keys held down to the program under the focused window (FreeBASIC's MULTIKEY in the Terminale, libexwin.so, D54); 0.034: WIN_MSG_SCHERMO_MODO 0x0 = the boot mode, for a driver that stops (voce 184 step A); 0.033: the 2D service looked for every 2 s: one started after the desktop is used, one that stops leaves the drawing to the server (voce 184 step C); 0.032: WIN_MSG_SCHERMO_MODO, the screen's mode changes while the desktop runs, the windows laid again, WIN_EV_SCHERMO to every window (voce 184); 0.031: WIN_MSG_ATTENZIONE, a window asks for attention and its taskbar entry blinks until it gets the keyboard (exirc, voce 166); WIN_MSG_MASSIMIZZA, a window that draws its own title bar maximizes and restores through the server (GTK, voce 168); 0.030: WIN_MSG_MUOVI, the server drags or resizes a window that draws its own title bar (GTK's headerbar, voce 168); a frameless window (WIN_TELAIO_NUDO) stays in the taskbar; 0.029: WIN_MSG_CHIUDI, the X button of one window or of every window of a process (Gestione risorse, voce 143 D7); 0.028: WIN_MSG_FUOCO, a window told when it gets and loses the focus (WIN_EV_FUOCO: Qt's caret); 0.027: the rectangles shown go to a card that shows only what it is told (ACC_MSG_MOSTRA, SCHERMO: vmsvga.drv, voce 155); 0.026: WIN_PUNT_NESSUNO, no pointer over a window that asks (the screensaver); 0.025: -resta, the screen stays in graphics when the server ends: the graphical login starts the next one (voce 150); 0.024: the pointer at 48 px on large screens or by choice (WIN_MSG_PUNTATORE_MISURA, voce 139 D14); 0.023: resize from the four sides and corners, a 4 px band outside the frame, the crystal arrow of that side (voce 142); */ /* 0.022: crystal pointers, the shape chosen by the window (WIN_MSG_PUNTATORE, voce 139) */
 
 /* ! NO FIXED NUMBER OF WINDOWS (wserver 0.013, the user's rule: only the
  * configuration and the hardware set limits). Up to 0.012 there were 16
@@ -2348,6 +2348,7 @@ static unsigned int g_mio_pid = 0;
 static unsigned int g_raw = 0;          /* la nostra console e' in raw */
 static unsigned int g_forza_tastiera = 0;
 static unsigned int g_key_chiesta = 0;  /* c'e' una READKEY in volo */
+static unsigned char g_giu[2 * KBD_FISICO_E0 / 8];      /* the keys held, see giu_segna */
 static unsigned int g_visibile = 1;     /* la nostra console e' quella a video */
 
 static void kbd_modo(unsigned int raw)
@@ -2391,6 +2392,7 @@ static void kbd_giro(void)
          * qualcosa non cambia per conto suo. */
         if (ora && !g_visibile) sporca_tutto();
         if (ora != g_visibile) acc_schermo(ora);
+        if (!ora) memset(g_giu, 0, sizeof(g_giu));      /* the releases go to the console */
         g_visibile = ora;
     }
 
@@ -2603,7 +2605,6 @@ static void kbd_tasto(unsigned int k)
  * WIN_MSG_TASTI_GIU gives them only to the program whose window has the
  * keyboard or to one of its descendants (win_proto.h).
  * ============================================================================= */
-static unsigned char g_giu[2 * KBD_FISICO_E0 / 8];
 
 static void giu_segna(const KbdTasto *t)
 {
@@ -2657,7 +2658,9 @@ static void tasti_giu_rispondi(unsigned int chi)
     int         i = fuoco_per_tasti();
 
     memset(&r, 0, sizeof(r));
-    if (i >= 0 && discende(chi, g_fin[i].pid)) {
+    /* on a text console nobody here has the keys: EXSnake kept crawling into
+     * the damn wall behind the user's back (voce 191) */
+    if (i >= 0 && g_visibile && discende(chi, g_fin[i].pid)) {
         r.fuoco = 1;
         memcpy(r.giu, g_giu, sizeof(r.giu));
     }
@@ -2884,7 +2887,7 @@ static void passaggio(void)
     if (id != g_passa_id) {
         prima = g_passa_id ? trova_id(g_passa_id) : -1;
         if (prima >= 0 && g_fin[prima].passaggio)
-            manda_evento(&g_fin[prima], WIN_EV_USCITO, g_px, g_py, 0, 0);
+            manda_evento(&g_fin[prima], WIN_EV_USCITO, g_px, g_py, g_bottoni, 0);
         g_passa_id = id;
         g_passa_x = g_passa_y = -1;
     }
@@ -2898,16 +2901,23 @@ static void passaggio(void)
 /* A button pressed outside a pop-up closes it (WIN_ST_COMPARSA): the pop-up
  * gets WIN_EV_CHIUDI, once. The click itself goes on to wherever it was
  * going — a window of the same program is blocked by the pop-up, which is
- * modal, and is not reached anyway. */
+ * modal, and is not reached anyway.
+ *
+ * ! A MENU AND ITS SUBMENU ARE ONE FAMILY (0.036, voce 190): the press on
+ * "Documento di testo" told the File menu under it to close, Qt threw the
+ * whole lot away and the click chose fuck all. Same crap in GTK and Exilla.
+ * Pressed inside a pop-up, the others of that program are its own business. */
 static void comparse_chiudi(void)
 {
-    unsigned int dove = 0;
+    unsigned int dove = 0, famiglia = 0;
     int sopra, i;
 
     if (!(g_bottoni & ~g_bottoni_prec)) return;          /* no new press */
     sopra = sotto(g_px, g_py, &dove);
+    if (sopra >= 0 && (g_fin[sopra].stile & WIN_ST_COMPARSA)) famiglia = g_fin[sopra].pid;
     for (i = 0; i < (int)g_fin_posti; i++) {
         if (!g_fin[i].usata || !(g_fin[i].stile & WIN_ST_COMPARSA)) continue;
+        if (famiglia && g_fin[i].pid == famiglia) continue;
         if (i == sopra || g_fin[i].chiusa_chiesta) continue;
         g_fin[i].chiusa_chiesta = 1;
         manda_evento(&g_fin[i], WIN_EV_CHIUDI, g_px, g_py, 0, 0);

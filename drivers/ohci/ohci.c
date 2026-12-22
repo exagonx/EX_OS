@@ -57,7 +57,7 @@
 
 /* +0.001 a ogni modifica: `ohci.drv -version` la stampa. Vedi
  * EX_VERSIONE in libc.h. */
-EX_VERSIONE("ohci.drv", "0.013");   /* 0.013: one mouse sum and wait per reader (voce 173, gpm) */
+EX_VERSIONE("ohci.drv", "0.014");   /* 0.014: shared USB code of xhci 0.010 (voce 192); 0.013: one mouse sum and wait per reader (voce 173, gpm) */
 
 /* --- I registri, a spiazzamenti fissi (qui non si legge nessun CAPLENGTH) -- */
 #define R_REVISION      0x00

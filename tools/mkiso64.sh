@@ -180,5 +180,9 @@ if [ "$QUALE" = "intero" ]; then
     rm -f ${EXOS_FUORI}/build-64/NON-ANCORA-UN-SISTEMA.txt
 fi
 
-python3 tools/mkiso.py "$ISO" --da "$RADICE" --avvio "$AVVIO" --etichetta "$ETICHETTA" > /dev/null
+# UEFI (voce 192): the same CD starts there too, from a second image the BIOS
+# never looks at. With the kernel and rdboot of just now: a module wants the
+# kernel it was built with.
+bash tools/mkuefi.sh cd
+python3 tools/mkiso.py "$ISO" --da "$RADICE" --avvio "$AVVIO" --uefi "${EXOS_FUORI}/build-64/avvio/uefi-cd.img" --etichetta "$ETICHETTA" > /dev/null
 echo "mkiso64: $ISO ($(stat -c%s "$ISO") byte)"

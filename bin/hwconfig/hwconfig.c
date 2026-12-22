@@ -67,7 +67,7 @@
 #include "rete.h"
 
 /* +0.001 a ogni modifica: `hwconfig -version` la stampa. Vedi EX_VERSIONE in libc.h. */
-EX_VERSIONE("hwconfig", "0.013");   /* 0.013: svga.drv -servizio where no card driver is started (voce 184 D); 0.012: a driver for every model of network card (voce 101) */
+EX_VERSIONE("hwconfig", "0.014");   /* 0.014: xhci.drv -uefi in avvio.sh (voce 192); 0.013: svga.drv -servizio where no card driver is started (voce 184 D); 0.012: a driver for every model of network card (voce 101) */
 
 #define PERC_MAX    256
 #define RIGHE_MAX   64
@@ -1351,6 +1351,9 @@ static void componi_avvio(char *out, unsigned int max, const char *radice)
         "# quasi mai - si accende la macchina e POI si infila.\n"
         "ehci.drv -avvio &\n"
         "ohci.drv -avvio &\n"
+        "# Avviati da UEFI: la tastiera e il mouse sono quasi sempre su un xHCI, e il\n"
+        "# firmware li ha gia' lasciati. Con un BIOS questa riga non fa niente.\n"
+        "xhci.drv -uefi &\n"
         "\n"
         "# L'UHCI non sta qui: quel driver ha due mestieri, e senza argomenti\n"
         "# serve il MOUSE. Chi ha una macchina Intel con solo USB 1.1 e vuole\n"
@@ -1713,7 +1716,8 @@ static int sonda_tutti(void)
          * servono non dicono niente. */
         if (!g_drv_serve[i] &&
             (uguale_nome(g_drv[i], "ehci.drv") ||
-             uguale_nome(g_drv[i], "ohci.drv"))) {
+             uguale_nome(g_drv[i], "ohci.drv") ||
+             uguale_nome(g_drv[i], "xhci.drv"))) {
             g_drv_serve[i] = 1;
             printf("     -> non serve QUI, e si installa lo stesso: la\n"
                    "        chiavetta si infila dove il sistema si USA\n\n");

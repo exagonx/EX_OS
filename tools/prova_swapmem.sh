@@ -78,6 +78,7 @@ printf 'label: dos\nunit: sectors\n\nstart=2048, size=%d, type=83, bootable\nsta
     $P1_SETT $((2048 + P1_SETT)) $P2_SETT | $SBIN/sfdisk "$IMG" > /dev/null 2>&1
 dd if="$P" of="$IMG" bs=512 seek=2048 conv=notrunc status=none
 
+[ -w /dev/kvm ] && EXTRA="-enable-kvm $EXTRA"      # 18 minutes without it, on a busy machine
 export EXOS_QEMU_EXTRA="$EXTRA -drive file=$IMG,format=raw,if=ide"
 echo "=== $ARCH ==="
 esito=0
@@ -93,10 +94,10 @@ grep -aq "^AVVIO installa 0" "$D/qemu1.log" || { echo "  [NO] l'installazione de
 
 # --- 2. from the disk: mem, swaptest, mem ----------------------------------------
 EXOS_ISTANZA=sw2$ARCH EXOS_NO_FLOPPY=1 \
-    timeout 1200 python3 tools/qemu_drive.py "dmesg SWAP@3" "mem@3" \
-    "swaptest $CHIEDI@240" "mem@3" "mem -b@3" \
-    "swaptest $META &@2" "swaptest $META@300" "sleep 30@35" "mem@3" \
-    "/bloccaprova@30" "/bloccaprova -swap $CHIEDI@300" "/rendiprova@20" "shutdown@10" > "$D/qemu2.log" 2>&1
+    timeout 3000 python3 tools/qemu_drive.py "dmesg SWAP@3" "mem@3" \
+    "swaptest $CHIEDI@~900" "mem@3" "mem -b@3" \
+    "swaptest $META &@2" "swaptest $META@~900" "sleep 30@~120" "mem@3" \
+    "/bloccaprova@~120" "/bloccaprova -swap $CHIEDI@~900" "/rendiprova@~120" "shutdown@10" > "$D/qemu2.log" 2>&1
 S="$D/seriale2.txt"
 cp "/tmp/exos/serialsw2$ARCH.txt" "$S" 2>/dev/null
 cat "$D/qemu2.log" >> "$S"

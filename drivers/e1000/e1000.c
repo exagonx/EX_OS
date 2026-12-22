@@ -73,7 +73,8 @@
 
 /* +0.001 a ogni modifica: `e1000.drv -version` la stampa. Vedi
  * EX_VERSIONE in libc.h. */
-EX_VERSIONE("e1000.drv", "0.008");   /* 0.008: every e1000 of the bus, rete0..N (voce 101) */
+EX_VERSIONE("e1000.drv", "0.009");   /* 0.009: registers above 4 GB (voce 192) */
+/* 0.008: every e1000 of the bus, rete0..N (voce 101) */
 
 /* -----------------------------------------------------------------------------
  * La scheda
@@ -282,7 +283,7 @@ static unsigned int g_rx_n = 0, g_tx_n = 0;
  * Stato
  * --------------------------------------------------------------------------- */
 static unsigned int  g_base = 0;        /* BAR I/O: NON si usa, si riferisce */
-static unsigned int  g_mmio_fis = 0;    /* BAR di memoria: i registri */
+static unsigned long long g_mmio_fis = 0;    /* BAR di memoria: i registri */
 static unsigned int  g_irq  = 0;
 static unsigned int  g_bus = 0xFFFFFFFF, g_slot = 0, g_funzione = 0;
 /* voce 101: this process's card of the model, how many there are */
@@ -801,9 +802,9 @@ static int cerca_su_pci(void)
         {
             int b;
             for (b = 0; b < 6; b++) {
-                if (d.bar[b] == 0) continue;
+                if (d.bar_io[b] == PCI_BAR_ALTO) continue;
                 if (d.bar_io[b]) { if (g_base == 0)     g_base     = d.bar[b]; }
-                else             { if (g_mmio_fis == 0) g_mmio_fis = d.bar[b]; }
+                else             { if (g_mmio_fis == 0) g_mmio_fis = pci_bar_mem(&d, b); }
             }
         }
         if (g_mmio_fis == 0) {
@@ -1011,9 +1012,8 @@ int main(int argc, char **argv)
     {
         MmioZona m;
 
-        m.fisico = g_mmio_fis;
         m.byte   = E1000_MMIO_BYTE;
-        rc = mmio_map(&m);
+        rc = mmio_map_a(&m, g_mmio_fis);
         if (rc < 0) {
             printf("e1000: mmio_map(0x%08x, %u) fallita (%d)\n",
                    g_mmio_fis, E1000_MMIO_BYTE, rc);

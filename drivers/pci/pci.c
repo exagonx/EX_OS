@@ -66,7 +66,7 @@
 
 /* +0.001 a ogni modifica: `pci.drv -version` la stampa. Vedi
  * EX_VERSIONE in libc.h. */
-EX_VERSIONE("pci.drv", "0.002");
+EX_VERSIONE("pci.drv", "0.003");   /* 0.003: the high half of a 64-bit BAR (voce 192) */
 
 /* =============================================================================
  * Porte del meccanismo di configurazione #1
@@ -229,7 +229,10 @@ static PciDispositivo *registra(unsigned int bus, unsigned int slot,
              * contiene i 32 bit alti dell'indirizzo, non un altro BAR.
              * Saltarla evita di annunciare un dispositivo a un
              * indirizzo che è in realtà mezzo puntatore. */
-            if (((bar >> 1) & 3) == 2) i++;
+            if (((bar >> 1) & 3) == 2 && ++i < n_bar) {
+                d->bar[i] = cfg_leggi(bus, slot, fn, OFF_BAR0 + (unsigned)i * 4);
+                if (d->bar[i]) d->bar_io[i] = PCI_BAR_ALTO;
+            }
         }
     }
 
@@ -420,9 +423,11 @@ static void stampa_elenco(void)
         printf("\n");
 
         for (j = 0; j < 6; j++) {
-            if (d->bar[j] == 0) continue;
-            printf("           BAR%d %s 0x%x\n", j,
-                   d->bar_io[j] ? "I/O   " : "memoria", d->bar[j]);
+            unsigned long long a = pci_bar_mem(d, j);
+
+            if (d->bar_io[j] == PCI_BAR_ALTO) continue;     /* said with the one before */
+            if (d->bar_io[j]) printf("           BAR%d I/O    0x%x\n", j, d->bar[j]);
+            else if (a)       printf("           BAR%d memoria 0x%llx\n", j, a);
         }
     }
 

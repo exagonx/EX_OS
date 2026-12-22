@@ -96,6 +96,27 @@ if [ -f /exwin/bin/pm ]; then
         fi
     fi
 fi
+# STARTED BY UEFI (voce 192, 22 December 2026): the keyboard is on an xHCI
+# controller, and xhci.drv -uefi in avvio.sh is what brings it to life.
+if [ -f /proc/uefi ]; then
+    if [ ! -f /dev/xhci.drv ]; then
+        echo "  ! Manca /dev/xhci.drv: avviando da UEFI tastiera e mouse USB non vanno."
+        echo "    netupdate -check -yes."
+    elif [ -f /bin/grep ] && ! grep -q "^xhci.drv" /boot/avvio.sh; then
+        echo "  - /boot/avvio.sh non avvia xhci.drv: xhci.drv -install."
+    fi
+fi
+# EXLANDER AND EXSNAKE (voce 191, 22 December 2026): the two games that move.
+# They ask libexwin.so for the keys held down (0.395 brought it).
+if [ -f /exwin/bin/exklondike ]; then
+    for g in exlander exsnake; do
+        if [ ! -f /exwin/bin/$g ]; then
+            echo "  - Manca /exwin/bin/$g (gioco nuovo): netupdate -check -yes."
+        elif [ ! -f /exwin/lib/libexwin.so ]; then
+            echo "  ! $g non parte senza /exwin/lib/libexwin.so: netupdate -check -yes."
+        fi
+    done
+fi
 # ! EXCELL AND THE CELEBRATIONS (voce 147, 2 December 2026): FreeCell
 # joins the card games, and a won game ends with roses (EXKlondike), a
 # whirl (EXSpider), a blast (EXCell). exklondike and exspider 0.001 just
@@ -183,6 +204,22 @@ if [ -f /boot/netupdate.err ]; then
     echo "  ! Dall'ultimo netupdate mancano dei file (elencati in /boot/netupdate.err)."
     echo "    netupdate -check -yes li riprende."
     exit 1
+fi
+# ! SUBMENUS BY MOUSE (voce 190, wserver 0.036, 22 December 2026): an older
+# server closed the menu under a submenu at the press, and nothing was chosen
+# in ExOffice, GIMP, FileZilla, Exilla.
+if [ -f /exwin/bin/wserver ]; then
+    if [ -f /bin/grep ]; then
+        SOTTOMENU=si
+        /exwin/bin/wserver -version | grep "0\.0[012][0-9]" > /dev/null
+        if [ $? = 0 ]; then SOTTOMENU=no; fi
+        /exwin/bin/wserver -version | grep "0\.03[0-5]" > /dev/null
+        if [ $? = 0 ]; then SOTTOMENU=no; fi
+        if [ $SOTTOMENU = no ]; then
+            echo "  ! /exwin/bin/wserver e' di prima della 0.036: col mouse le voci dei"
+            echo "    sottomenu non fanno niente (File > Nuovo). netupdate -check -yes e riavvia."
+        fi
+    fi
 fi
 # ! THE DESKTOP'S CLIPBOARD (voce 135, wserver 0.021, exwin.so 0.030, 30
 # November 2026): the server keeps it for every program, Exilla and
@@ -1285,6 +1322,15 @@ if [ -f /bin/grep ] && [ -f /exwin/bin/wserver ]; then
             echo "  - svga.drv e' di prima della 0.008: senza driver della scheda il"
             echo "    modo si cambia solo riavviando. netupdate -check -yes"
         fi
+    fi
+fi
+# voce 193: NX at 64 bit (kernel 0.400). A CPU of the last fifteen years has it:
+# if the log says no, it is off in the BIOS
+if [ -f /bin/dmesg ]; then
+    /bin/dmesg | grep "la CPU non ha NX" > /dev/null
+    if [ $? = 0 ]; then
+        echo "  - NX e' spento: il codice messo nei dati puo' essere eseguito. Se la"
+        echo "    CPU e' recente accendilo nel BIOS (Execute Disable, XD o NX)."
     fi
 fi
 if [ "$NETUPDATE_SCHEDE" != 1 ]; then

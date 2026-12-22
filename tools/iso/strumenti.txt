@@ -888,6 +888,27 @@ nota  = /exos/nano/share/nano (C, sh, Python, HTML, Makefile...); il proprio
 nota  = in ~/.nanorc. Niente UTF-8: la console e' CP437 (voce 30).
 
 
+[vsftpd]
+nome  = vsftpd
+dice  = vsftpd 3.0.5: il server FTP e FTPS, con il servizio vsftpd-svc
+prova = bin/vsftpd
+vuole = ssl
+mbyte = 1
+solo  = vsftpd
+solo  = bin/vsftpd
+solo  = bin/vsftpd-svc
+solo  = src/vsftpd
+
+nota  = Il server parte a ogni avvio, prima del login:  vsftpd-svc -install
+nota  = (utente ftp, /etc/vsftpd.conf, il certificato in /etc/vsftpd, un blocco
+nota  = in /boot/avvio.sh). Entrano gli utenti di /boot/utenti con la loro
+nota  = password, ognuno chiuso nella sua cartella; anonimo no.
+nota  = FTPS (AUTH TLS) e' offerto e non obbligato: senza, la password viaggia in
+nota  = chiaro. Per obbligarlo: force_local_logins_ssl=YES e force_local_data_ssl=YES.
+nota  = Modo passivo sulle porte 40000-40999 (da aprire sul router).
+nota  = vsftpd-svc -ferma / -avvia / -stato; il registro e' /var/log/vsftpd.log.
+
+
 [apache]
 nome  = Apache httpd
 dice  = Apache HTTP Server 2.4.69: httpd con i moduli dentro (anche PHP), ab, htpasswd
@@ -2231,3 +2252,228 @@ file  = gimp30-std-plug-ins.mo
 file  = gimp.png
 file  = gimp.svg
 menu  = Grafica/GIMP | /exos/bin/gimp | /exos/share/gimp/gimp_64.ico
+
+[gmp]
+nome  = GMP
+dice  = GMP 6.3.0: i grandi numeri (nettle, GnuTLS)
+prova = lib/libgmp.so.10
+mbyte = 1
+solo  = lib/libgmp.so
+solo  = lib/libgmp.so.10
+solo  = include/gmp.h
+solo  = src/gmp
+
+[nettle]
+nome  = Nettle
+dice  = Nettle 4.0: la crittografia di base di GnuTLS
+prova = lib/libnettle.so.9
+vuole = gmp
+mbyte = 2
+solo  = lib/libhogweed.a
+solo  = lib/libhogweed.so
+solo  = lib/libhogweed.so.7
+solo  = lib/libnettle.a
+solo  = lib/libnettle.so
+solo  = lib/libnettle.so.9
+solo  = include/nettle
+solo  = src/nettle
+
+[libtasn1]
+nome  = libtasn1
+dice  = libtasn1 4.21.0: ASN.1 per GnuTLS
+prova = lib/libtasn1.so.6
+mbyte = 1
+solo  = lib/libtasn1.a
+solo  = lib/libtasn1.so
+solo  = lib/libtasn1.so.6
+solo  = include/libtasn1.h
+solo  = src/libtasn1
+
+[libunistring]
+nome  = libunistring
+dice  = libunistring 1.5: le stringhe Unicode
+prova = lib/libunistring.so.5
+mbyte = 3
+solo  = lib/libunistring.a
+solo  = lib/libunistring.so
+solo  = lib/libunistring.so.5
+solo  = include/unicase.h
+solo  = include/uniconv.h
+solo  = include/unictype.h
+solo  = include/unigbrk.h
+solo  = include/unilbrk.h
+solo  = include/unimetadata.h
+solo  = include/uniname.h
+solo  = include/uninorm.h
+solo  = include/unistdio.h
+solo  = include/unistr.h
+solo  = include/unistring
+solo  = include/unitypes.h
+solo  = include/uniwbrk.h
+solo  = include/uniwidth.h
+solo  = src/libunistring
+
+[libidn2]
+nome  = libidn2
+dice  = libidn2 2.3.8: i nomi di dominio internazionali (IDNA 2008)
+prova = lib/libidn2.so.0
+vuole = libunistring
+vuole = libintl
+mbyte = 1
+solo  = lib/libidn2.a
+solo  = lib/libidn2.so
+solo  = lib/libidn2.so.0
+solo  = include/idn2.h
+solo  = src/libidn2
+
+[libidn]
+nome  = libidn
+dice  = libidn 1.44: i nomi di dominio internazionali (IDNA 2003, FileZilla)
+prova = lib/libidn.so.12
+vuole = libintl
+mbyte = 1
+solo  = lib/libidn.a
+solo  = lib/libidn.so
+solo  = lib/libidn.so.12
+solo  = include/idn-free.h
+solo  = include/idn-int.h
+solo  = include/idna.h
+solo  = include/pr29.h
+solo  = include/punycode.h
+solo  = include/stringprep.h
+solo  = include/tld.h
+solo  = src/libidn
+
+[gnutls]
+nome  = GnuTLS
+dice  = GnuTLS 3.8.14: TLS (FileZilla)
+prova = lib/libgnutls.so.30
+vuole = nettle
+vuole = gmp
+vuole = libtasn1
+vuole = libidn2
+vuole = libunistring
+vuole = zlib
+vuole = brotli
+vuole = zstd
+vuole = libintl
+mbyte = 4
+solo  = lib/libgnutls.a
+solo  = lib/libgnutls.so
+solo  = lib/libgnutls.so.30
+solo  = include/gnutls
+solo  = src/gnutls
+
+[argon2]
+nome  = Argon2
+dice  = Argon2 20190702: le password (fzssh)
+prova = lib/libargon2.so.1
+mbyte = 1
+solo  = lib/libargon2.a
+solo  = lib/libargon2.so
+solo  = lib/libargon2.so.1
+solo  = include/argon2.h
+solo  = src/argon2
+
+[wxwidgets]
+nome  = wxWidgets
+dice  = wxWidgets 3.2.12: le finestre di FileZilla, su GTK 3
+prova = lib/libwx_baseu-3.2.so.0
+vuole = gtk3
+vuole = expat
+vuole = zlib
+mbyte = 25
+solo  = lib/libwx_baseu-3.2-x86_64-exos.so
+solo  = lib/libwx_baseu-3.2.so
+solo  = lib/libwx_baseu-3.2.so.0
+solo  = lib/libwx_baseu_net-3.2-x86_64-exos.so
+solo  = lib/libwx_baseu_net-3.2.so
+solo  = lib/libwx_baseu_net-3.2.so.0
+solo  = lib/libwx_baseu_xml-3.2-x86_64-exos.so
+solo  = lib/libwx_baseu_xml-3.2.so
+solo  = lib/libwx_baseu_xml-3.2.so.0
+solo  = lib/libwx_gtk3u_adv-3.2-x86_64-exos.so
+solo  = lib/libwx_gtk3u_adv-3.2.so
+solo  = lib/libwx_gtk3u_adv-3.2.so.0
+solo  = lib/libwx_gtk3u_aui-3.2-x86_64-exos.so
+solo  = lib/libwx_gtk3u_aui-3.2.so
+solo  = lib/libwx_gtk3u_aui-3.2.so.0
+solo  = lib/libwx_gtk3u_core-3.2-x86_64-exos.so
+solo  = lib/libwx_gtk3u_core-3.2.so
+solo  = lib/libwx_gtk3u_core-3.2.so.0
+solo  = lib/libwx_gtk3u_html-3.2-x86_64-exos.so
+solo  = lib/libwx_gtk3u_html-3.2.so
+solo  = lib/libwx_gtk3u_html-3.2.so.0
+solo  = lib/libwx_gtk3u_propgrid-3.2-x86_64-exos.so
+solo  = lib/libwx_gtk3u_propgrid-3.2.so
+solo  = lib/libwx_gtk3u_propgrid-3.2.so.0
+solo  = lib/libwx_gtk3u_qa-3.2-x86_64-exos.so
+solo  = lib/libwx_gtk3u_qa-3.2.so
+solo  = lib/libwx_gtk3u_qa-3.2.so.0
+solo  = lib/libwx_gtk3u_ribbon-3.2-x86_64-exos.so
+solo  = lib/libwx_gtk3u_ribbon-3.2.so
+solo  = lib/libwx_gtk3u_ribbon-3.2.so.0
+solo  = lib/libwx_gtk3u_richtext-3.2-x86_64-exos.so
+solo  = lib/libwx_gtk3u_richtext-3.2.so
+solo  = lib/libwx_gtk3u_richtext-3.2.so.0
+solo  = lib/libwx_gtk3u_stc-3.2-x86_64-exos.so
+solo  = lib/libwx_gtk3u_stc-3.2.so
+solo  = lib/libwx_gtk3u_stc-3.2.so.0
+solo  = lib/libwx_gtk3u_xrc-3.2-x86_64-exos.so
+solo  = lib/libwx_gtk3u_xrc-3.2.so
+solo  = lib/libwx_gtk3u_xrc-3.2.so.0
+solo  = lib/wx
+solo  = include/wx-3.2
+file  = wxstd-3.2.mo
+solo  = src/wxwidgets
+
+[libfilezilla]
+nome  = libfilezilla
+dice  = libfilezilla 0.59.0: la base di FileZilla
+prova = lib/libfilezilla.so.61
+vuole = gnutls
+vuole = nettle
+vuole = gmp
+mbyte = 4
+solo  = lib/libfilezilla.so
+solo  = lib/libfilezilla.so.61
+solo  = include/libfilezilla
+solo  = src/libfilezilla
+
+[fzssh]
+nome  = fzssh
+dice  = fzssh 1.5.2: SFTP per FileZilla (AGPL, Tim Kosse e Business Follows Srl)
+prova = lib/libfzssh.so.16.1.0
+vuole = libfilezilla
+vuole = nettle
+vuole = gmp
+vuole = argon2
+mbyte = 1
+solo  = lib/libfzssh-client.so
+solo  = lib/libfzssh-client.so.16.1.0
+solo  = lib/libfzssh-crypt.so
+solo  = lib/libfzssh-crypt.so.16.1.0
+solo  = lib/libfzssh.so
+solo  = lib/libfzssh.so.16.1.0
+solo  = include/fzssh
+solo  = src/fzssh
+
+[filezilla]
+nome  = FileZilla
+dice  = FileZilla 3.72.1: il cliente FTP, FTPS e SFTP con le finestre
+prova = bin/filezilla
+vuole = wxwidgets
+vuole = libfilezilla
+vuole = fzssh
+vuole = libidn
+vuole = sqlite
+vuole = gtk3
+vuole = icone-hicolor
+mbyte = 30
+nota  = Contiene parti di fzssh, copyright (c) 2025-2026 Tim Kosse e Business Follows Srl (AGPL)
+solo  = bin/filezilla
+solo  = share/filezilla
+file  = filezilla.mo
+file  = filezilla.png
+solo  = src/filezilla
+menu  = Internet/FileZilla | /exos/bin/filezilla | /exos/share/filezilla/filezilla_64.ico

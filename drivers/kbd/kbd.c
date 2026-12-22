@@ -129,7 +129,8 @@
 
 /* +0.001 a ogni modifica: `kbd.drv -version` la stampa. Vedi
  * EX_VERSIONE in libc.h. */
-EX_VERSIONE("kbd.drv", "0.015");   /* 0.015: the Linux console's K_MEDIUMRAW and K_RAW, KDGKBENT, KDGETLED, one mouse sum and wait per reader (voce 173, FreeBASIC's MULTIKEY and gpm) */
+EX_VERSIONE("kbd.drv", "0.016");   /* 0.016: a board without the 8042 (voce 192) */
+/* 0.015: the Linux console's K_MEDIUMRAW and K_RAW, KDGKBENT, KDGETLED, one mouse sum and wait per reader (voce 173, FreeBASIC's MULTIKEY and gpm) */
 /* 0.014: Ctrl+] [ \ 6 - Spazio in termios byte mode, by the key's place (voce 167, telnet) */
 
 static const Keymap *g_map = &g_keymaps[0];   /* us */
@@ -1268,6 +1269,30 @@ static void kbd_raw_scancode(unsigned char sc, unsigned char esteso)
 #define KBC_TMO_CFG      200    /* lettura di un registro interno */
 #define KBC_TMO_SELFTEST 1000   /* 0xAA: diagnostica interna dell'8042 */
 
+/* ! NO 8042 AT ALL (0.016, voce 192). A UEFI board may not have one, and the
+ * empty port reads 0xFF: always "a byte is ready", always from the mouse. Every
+ * wait below would chew that garbage forever. The driver stays all the same: its
+ * service is where the keys of a USB keyboard arrive.
+ * A hundred readings, 10 ms: a live controller cannot say 0xFF that long
+ * (parity AND timeout errors, both buffers full). */
+static int g_kbc_manca = 0;
+
+static int kbc_stato(void)
+{
+    return g_kbc_manca ? 0 : ioport_in(KBC_STATUS);
+}
+
+static void kbc_cerca(void)
+{
+    int i;
+
+    for (i = 0; i < 100; i++) {
+        if (ioport_in(KBC_STATUS) != 0xFF) return;
+        if (i % 10 == 9) usleep(1000);
+    }
+    g_kbc_manca = 1;
+}
+
 /* =============================================================================
  * Attesa che il KBC accetti un comando (Input Buffer vuoto)
  * ============================================================================= */
@@ -1277,7 +1302,7 @@ static void kbc_wait_write(void)
     int      veloce = KBC_POLL_FAST;
 
     for (;;) {
-        int st = ioport_in(KBC_STATUS);
+        int st = kbc_stato();
         if (st < 0 || !(st & KBC_IBF)) return;
 
         /* Prima un giro stretto: nel caso normale l'input buffer si
@@ -1298,7 +1323,7 @@ static int kbc_wait_read_ms(unsigned timeout_ms)
     int      veloce = KBC_POLL_FAST;
 
     for (;;) {
-        int st = ioport_in(KBC_STATUS);
+        int st = kbc_stato();
         if (st < 0) return -1;
         if (st & KBC_OBF) return ioport_in(KBC_DATA);
 
@@ -1332,11 +1357,12 @@ static int kbd_manda(unsigned char byte)
 {
     unsigned inizio;
 
+    if (g_kbc_manca) return -1;
     kbc_wait_write();
     ioport_out(KBC_DATA, byte);
     inizio = uptime_ms();
     for (;;) {
-        int st = ioport_in(KBC_STATUS);
+        int st = kbc_stato();
 
         if (st >= 0 && (st & KBC_OBF)) {
             int d = ioport_in(KBC_DATA);
@@ -1899,7 +1925,7 @@ static void kbd_drain(void)
     int guard;
 
     for (guard = 0; guard < KBD_RING_SIZE; guard++) {
-        int st = ioport_in(KBC_STATUS);
+        int st = kbc_stato();
         if (st < 0 || !(st & KBC_OBF)) break;
 
         int data = ioport_in(KBC_DATA);
@@ -1999,7 +2025,7 @@ static int mouse_leggi_ms(unsigned timeout_ms)
     unsigned inizio = uptime_ms();
 
     for (;;) {
-        int st = ioport_in(KBC_STATUS);
+        int st = kbc_stato();
         if (st < 0) return -1;
 
         if (st & KBC_OBF) {
@@ -2105,7 +2131,7 @@ static int mouse_hw_init(void)
      * costano niente e chiudono la finestra. */
     usleep(20000);
     for (drain = 0; drain < 32; drain++) {
-        int st = ioport_in(KBC_STATUS);
+        int st = kbc_stato();
         if (st < 0 || !(st & KBC_OBF)) {
             if (drain == 0) { usleep(10000); continue; }   /* una seconda passata */
             break;
@@ -2137,7 +2163,7 @@ static int mouse_hw_init(void)
             /* Quel che e' arrivato tardi dal giro prima non deve confondere
                questo: si rilegge e si butta. */
             for (drain = 0; drain < 16; drain++) {
-                int st = ioport_in(KBC_STATUS);
+                int st = kbc_stato();
                 if (st < 0 || !(st & KBC_OBF)) break;
                 ioport_in(KBC_DATA);
             }
@@ -2211,7 +2237,7 @@ static void kbd_hw_init(void)
 
     /* Svuota qualunque byte residuo lasciato dal BIOS */
     for (drain = 0; drain < 32; drain++) {
-        int st = ioport_in(KBC_STATUS);
+        int st = kbc_stato();
         if (st < 0 || !(st & KBC_OBF)) break;
         ioport_in(KBC_DATA);
     }
@@ -2450,6 +2476,12 @@ int main(int argc, char **argv)
         return 1;
     }
 
+    kbc_cerca();
+    if (g_kbc_manca) {
+        snprintf(g_mouse_perche, sizeof(g_mouse_perche), "nessun controllore 8042");
+        printf("kbd: nessun controllore PS/2 su questa macchina: tastiera e mouse solo USB\n");
+        goto pronto;
+    }
     kbd_hw_init();
 
     /* =====================================================================
@@ -2551,6 +2583,7 @@ int main(int argc, char **argv)
         kbd_drain();
     }
 
+pronto:
     /* Messaggio di avvio solo se il boot è verboso: con verboseboot=0
      * questa riga sarebbe l'unica a sfuggire al silenzio, perché non
      * passa da klog() del kernel ma è una write() di un processo ring3 —

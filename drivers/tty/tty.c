@@ -21,6 +21,21 @@
 #include "pty.h"       /* PtyTermios: the console keeps one too (0.279) */
 #include "asincrono.h" /* SIGIO on a key (0.394, D67) */
 
+/* ! BOUNDED, AND 0xFF IS NOBODY HOME (0.398, voce 192). A UEFI board without
+ * the 8042 answers 0xFF on an empty port: bit 0 always set, and the boot sat
+ * here emptying a fucking keyboard that does not exist, forever. */
+static void kbc_svuota(void)
+{
+    int i;
+
+    for (i = 0; i < 256; i++) {
+        uint8_t st = port_inb(0x64);
+
+        if (st == 0xFF || !(st & 0x01)) return;
+        port_inb(0x60);
+    }
+}
+
 /* =============================================================================
  * Due sorgenti di input, una sola interfaccia
  *
@@ -366,9 +381,7 @@ int drv_init(void)
     /* Svuota buffer tastiera KBC: qualunque byte lasciato lì dal BIOS
      * tiene alto OBF e impedisce al KBC di generare nuovi fronti su
      * IRQ1 — sia per l'handler interno sia per il driver ring3. */
-    while (port_inb(0x64) & 0x01) {
-        port_inb(0x60);
-    }
+    kbc_svuota();
 
     klog(LOG_INFO, "TTY: output VGA pronto, sorgente input da definire");
     klog(LOG_INFO, "TTY: ring buffer input %u byte", TTY_BUF_SIZE);
@@ -480,9 +493,7 @@ void tty_set_input_source(int src)
         /* Il driver ring3 potrebbe essere morto con un byte non letto in
          * 0x60: finché OBF resta alto il KBC non produce altri fronti e
          * la tastiera sembrerebbe rotta anche dopo il fallback. */
-        while (port_inb(0x64) & 0x01) {
-            port_inb(0x60);
-        }
+        kbc_svuota();
 
         /* =================================================================
          * ! IL CONFIGURATION BYTE VA RIPROGRAMMATO ANCHE QUI, e non solo in

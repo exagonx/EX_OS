@@ -56,6 +56,10 @@ extern "C" {
  * serve: si legge un byte e si fa un carattere, e *src avanza come vuole C99. */
 size_t    mbsrtowcs(wchar_t *dst, const char **src, size_t n, mbstate_t *stato);
 size_t    wcsrtombs(char *dst, const wchar_t **src, size_t n, mbstate_t *stato);
+size_t    mbsnrtowcs(wchar_t *dst, const char **src, size_t nms, size_t n, mbstate_t *stato);  /* POSIX 2008 */
+size_t    wcsnrtombs(char *dst, const wchar_t **src, size_t nwc, size_t n, mbstate_t *stato);
+int       wcscasecmp(const wchar_t *a, const wchar_t *b);
+int       wcsncasecmp(const wchar_t *a, const wchar_t *b, size_t n);
 size_t    wcrtomb(char *dst, wchar_t c, mbstate_t *stato);
 
 /* wchar_t, wint_t, WEOF, mbstate_t, mbstowcs, mbrtowc e wcstombs stanno
@@ -155,6 +159,10 @@ using ::mbrtowc;
 using ::wcrtomb;
 using ::mbsrtowcs;
 using ::wcsrtombs;
+using ::mbsnrtowcs;
+using ::wcsnrtombs;
+using ::wcscasecmp;
+using ::wcsncasecmp;
 using ::fputwc;
 using ::fputws;
 }

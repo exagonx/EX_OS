@@ -220,6 +220,13 @@ typedef struct {
 #define IP_EREDITA_TCP     1
 #define IP_EREDITA_UDP     2
 #define IP_EREDITA_INS     3
+/* (ip.drv 0.032, kernel 0.397) A SOCKET SENT WITH SCM_RIGHTS. The sender does
+ * not know the receiver, so it makes a ticket the owner: `pid` =
+ * IP_BIGLIETTO | the kernel's ticket (kernel/include/biglietto.h). Who got
+ * the message sends the same with tipo | IP_EREDITA_RITIRA and takes the
+ * ticket's place, if the kernel says it did receive it (-EPERM otherwise). */
+#define IP_EREDITA_RITIRA  0x100
+#define IP_BIGLIETTO       0x80000000u
 
 /* =============================================================================
  * IP_MSG_RITIRA (ip.drv 0.026, voce 37): the sender's pending poll
@@ -524,11 +531,10 @@ typedef struct {
  * pendente e non manda datagrammi di sua iniziativa, altrimenti due
  * processi possono restare fermi ognuno dentro la propria ipc_send.
  *
- * ! NIENTE CODA PER I DATAGRAMMI NON RICHIESTI. Se arriva qualcosa per
- * una porta aperta e nessuno sta aspettando, si scarta e si conta. Un UDP
- * senza coda perde pacchetti — ma UDP li perde comunque per definizione, e
- * una coda che cresce mentre nessuno legge è un modo lento di finire la
- * memoria per colpa di chi manda.
+ * ! UN DATAGRAMMA CHE NESSUNO ASPETTA ANCORA SI TIENE (0.032). Fino alla
+ * 0.031 si scartava: chi mandava prima che l'altro tornasse in recvfrom lo
+ * perdeva, anche su 127.0.0.1. Ora ogni porta ha la sua coda, al massimo
+ * 212992 byte come Linux (rmem_default): oltre, si scarta e si conta.
  * ============================================================================= */
 
 /* Porta locale. 0 in IP_MSG_UDP_APRI significa «scegline una tu». */

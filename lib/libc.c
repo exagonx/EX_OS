@@ -395,6 +395,7 @@ typedef struct {
 } DmaZona;
 
 #define SYS_MMIO_MAP      241
+#define SYS_MMIO_MAP64    326   /* kernel 0.398 */
 #define SYS_BLK_OFFRI     208
 #define SYS_BLK_ATTENDI   209
 #define SYS_BLK_RISPOSTA  210
@@ -5821,6 +5822,7 @@ static int  (*g_shm_fstat)(int fd, struct stat *st);
 static long (*g_shm_mmap)(size_t lung, int fd, long off);
 static int  (*g_shm_munmap)(void *addr);
 static int  (*g_shm_dup)(int fd);
+static int  (*g_shm_dup2)(int vecchio, int nuovo);
 /* shm_open's zone of number fd, +1 (0 = not a zone) */
 #define SHMFD_ZONA(fd)  ((int)(uintptr_t)fdl_ogg((fd), FDL_SHM))
 #endif
@@ -6036,12 +6038,18 @@ int dup(int fd)
 #endif
 }
 
+#ifndef EXOS_LIBC_SO
+static int fdl_dup2(int vecchio, int nuovo);
+#endif
 int dup2(int vecchio, int nuovo)
 {
-    if (E_PRESA(vecchio) || E_PRESA(nuovo) || E_SHMFD(vecchio) || E_SHMFD(nuovo)) {
-        errno = 95;
-        return -1;
-    }
+#ifndef EXOS_LIBC_SO
+    /* A socket or a shm zone on either side (22/12/2026): it was EOPNOTSUPP,
+     * and vsftpd's child, writing its greeting on the socket it had put on
+     * descriptor 0, got EBADF and every client hung up on a silent server. */
+    if (E_PRESA(vecchio) || E_PRESA(nuovo) || E_SHMFD(vecchio) || E_SHMFD(nuovo))
+        return fdl_dup2(vecchio, nuovo);
+#endif
 #ifdef EXOS_DIRFD
     {
         int n = (int)err_posix(_syscall2(SYS_DUP2, (uint32_t)vecchio, (uint32_t)nuovo));
@@ -6176,6 +6184,8 @@ int fcntl(int fd, int cmd, ...)
     if (E_SHMFD(fd)) {
         if (cmd == 0 /* F_DUPFD */ || cmd == 1030 /* F_DUPFD_CLOEXEC */) return dup(fd);
         if (!g_shm_dup || SHMFD_ZONA(fd) == 0) { errno = EBADF; return -1; }
+        /* a named zone is no memfd: it cannot be sealed, as on Linux */
+        if (cmd == 1033 /* F_ADD_SEALS */ || cmd == 1034 /* F_GET_SEALS */) { errno = EINVAL; return -1; }
         return (cmd == 3 /* F_GETFL */) ? 2 /* O_RDWR */ : 0;
     }
 #endif
@@ -6259,6 +6269,12 @@ ssize_t write(int fd, const void *buf, size_t n)
 int proc_gruppo(int pid)
 {
     return (int)err_posix(_syscall1(SYS_PROC_GRUPPO, (uint32_t)pid));
+}
+
+#define SYS_BIGLIETTO   325             /* kernel/include/biglietto.h */
+int biglietto_stato(unsigned int id)
+{
+    return (int)_syscall2(SYS_BIGLIETTO, 2 /* STATO */, (uint32_t)id);
 }
 
 /* ! getpid() E' IL PROCESSO, filo_id() IL FILO (1 ottobre 2026, Exilla).
@@ -8629,13 +8645,16 @@ FILE *tmpfile(void)
 int access(const char *path, int modo)
 {
     struct stat st;
+    long        r;
 
-    /* I permessi non esistono ancora: un file che c'e' e' leggibile e
-     * scrivibile, salvo che il montaggio sia in sola lettura — e quello si
-     * scopre alla scrittura. F_OK, R_OK e W_OK danno quindi la stessa
-     * risposta, X_OK compresa: su un sistema senza bit di esecuzione,
-     * "eseguibile" vuol dire "esiste". */
-    (void)modo;
+    /* ! THE PERMISSIONS ARE THE KERNEL'S (SYS_ACCESS 320, 0.397). Until then
+     * this said yes to every file that existed, from the days without
+     * permissions, and vsftpd's pre-login process, user ftp in a 0555
+     * folder of root's, died with "refusing to run with writable root
+     * inside chroot()". An older kernel answers ENOSYS: the old answer. */
+    if (path == NULL) { errno = EFAULT; return -1; }
+    r = _syscall2(320, (uintptr_t)path, (uintptr_t)(unsigned)modo);
+    if (r != -ENOSYS) return (int)err_posix(r);
     if (stat(path, &st) != 0) return -1;
     return 0;
 }
@@ -10343,15 +10362,67 @@ int usleep(unsigned int us)
  * era onesto — non c'erano utenti — e adesso sarebbe una bugia: un programma
  * che chiede chi e' e si sente rispondere «root» si comporterebbe da root.
  *
- * ! EFFETTIVO E REALE COINCIDONO, e coincideranno finche' non ci sara' il bit
- * setuid sui file: e' quel bit a creare la differenza fra «chi sono» e «con
- * quali diritti sto girando», e senza di lui distinguere due numeri sempre
- * uguali sarebbe fingere una cosa che non c'e'. */
-uid_t getuid(void)  { return (uid_t)_syscall1(SYS_GETUID, 0); }
+ * ! REAL, EFFECTIVE AND SAVED since kernel 0.397 (vsftpd steps down to the
+ * user with seteuid and comes back). SYS_GETUID is the effective one, what
+ * every check reads; the real and the saved ones come from SYS_GETRESUID.
+ * On an older kernel (ENOSYS) the three are one number, as before. */
+#define SYS_SETRESUID_ 321
+#define SYS_GETRESUID_ 322
+#define SYS_SETRESGID_ 323
+#define SYS_GETRESGID_ 324
+
+static int ids_leggi(int gruppi, uint32_t v[3])
+{
+    return (int)_syscall3(gruppi ? SYS_GETRESGID_ : SYS_GETRESUID_,
+                          (uintptr_t)&v[0], (uintptr_t)&v[1], (uintptr_t)&v[2]);
+}
+
+uid_t getuid(void)
+{
+    uint32_t v[3];
+
+    if (ids_leggi(0, v) == 0) return (uid_t)v[0];
+    return (uid_t)_syscall1(SYS_GETUID, 0);
+}
 int proc_uid(int pid) { int r = (int)_syscall1(SYS_PROC_UID, (uintptr_t)pid); if (r < 0) { errno = -r; return -1; } return r; }
 uid_t geteuid(void) { return (uid_t)_syscall1(SYS_GETUID, 0); }
-gid_t getgid(void)  { return (gid_t)_syscall1(SYS_GETUID, 0); }
-gid_t getegid(void) { return (gid_t)_syscall1(SYS_GETUID, 0); }
+/* the groups: the kernel's (one number per user before 0.397: the uid) */
+gid_t getgid(void)
+{
+    uint32_t v[3];
+
+    if (ids_leggi(1, v) == 0) return (gid_t)v[0];
+    return (gid_t)_syscall1(SYS_GETUID, 0);
+}
+gid_t getegid(void)
+{
+    uint32_t v[3];
+
+    if (ids_leggi(1, v) == 0) return (gid_t)v[1];
+    return (gid_t)_syscall1(SYS_GETUID, 0);
+}
+
+int getresuid(uid_t *r, uid_t *e, uid_t *s)
+{
+    uint32_t v[3];
+
+    if (ids_leggi(0, v) != 0) v[0] = v[1] = v[2] = (uint32_t)_syscall1(SYS_GETUID, 0);
+    if (r) *r = v[0];
+    if (e) *e = v[1];
+    if (s) *s = v[2];
+    return 0;
+}
+
+int getresgid(gid_t *r, gid_t *e, gid_t *s)
+{
+    uint32_t v[3];
+
+    if (ids_leggi(1, v) != 0) v[0] = v[1] = v[2] = (uint32_t)getgid();
+    if (r) *r = v[0];
+    if (e) *e = v[1];
+    if (s) *s = v[2];
+    return 0;
+}
 
 /* -----------------------------------------------------------------------------
  * setuid — scendere a un utente, e non si torna su
@@ -10381,24 +10452,57 @@ int chown(const char *percorso, unsigned int uid, unsigned int gid)
     return 0;
 }
 
+int setresuid(uid_t reale, uid_t effettivo, uid_t salvato);
+int setresgid(gid_t reale, gid_t effettivo, gid_t salvato);
+
 int setuid(unsigned int uid)
 {
-    int32_t r = _syscall2(SYS_SETUID, uid, uid);
+    int32_t r;
 
+    /* POSIX: not root, only the effective id, to the real or saved one */
+    if (geteuid() != 0) return setresuid((uid_t)-1, uid, (uid_t)-1);
+    r = _syscall2(SYS_SETUID, uid, uid);
     if (r < 0) { errno = -r; return -1; }
     return 0;
 }
 
-/* setgid & c.: see lib/include/libc.h. getgid() reads the uid (there is one
- * number per user), so the group already held is the uid. */
-int setgid(unsigned int gid)
+int setresuid(uid_t reale, uid_t effettivo, uid_t salvato)
 {
-    int32_t r;
+    int32_t r = _syscall3(SYS_SETRESUID_, reale, effettivo, salvato);
 
-    if (gid == (unsigned int)getgid()) return 0;
-    r = _syscall2(SYS_SETUID, (uint32_t)getuid(), gid);
+    if (r == -ENOSYS) {                 /* an older kernel: one number */
+        uid_t id = (reale != (uid_t)-1) ? reale : (effettivo != (uid_t)-1) ? effettivo : salvato;
+
+        if (id == (uid_t)-1 || id == geteuid()) return 0;
+        r = _syscall2(SYS_SETUID, (uint32_t)id, (uint32_t)id);
+    }
     if (r < 0) { errno = -r; return -1; }
     return 0;
+}
+
+int setresgid(gid_t reale, gid_t effettivo, gid_t salvato)
+{
+    int32_t r = _syscall3(SYS_SETRESGID_, reale, effettivo, salvato);
+
+    if (r == -ENOSYS) {
+        gid_t id = (reale != (gid_t)-1) ? reale : (effettivo != (gid_t)-1) ? effettivo : salvato;
+
+        if (id == (gid_t)-1 || id == getgid()) return 0;
+        r = _syscall2(SYS_SETUID, (uint32_t)geteuid(), (uint32_t)id);
+    }
+    if (r < 0) { errno = -r; return -1; }
+    return 0;
+}
+
+int seteuid(uid_t uid) { return setresuid((uid_t)-1, uid, (uid_t)-1); }
+int setegid(gid_t gid) { return setresgid((gid_t)-1, gid, (gid_t)-1); }
+
+/* setgid & c.: see lib/include/libc.h. Root sets the three, anyone else the
+ * effective one to its real or saved group (POSIX). */
+int setgid(unsigned int gid)
+{
+    if (geteuid() == 0) return setresgid(gid, gid, gid);
+    return setresgid((gid_t)-1, gid, (gid_t)-1);
 }
 
 int setgroups(size_t n, const unsigned int *gruppi)
@@ -10408,31 +10512,20 @@ int setgroups(size_t n, const unsigned int *gruppi)
     return 0;
 }
 
-/* the one id that a (real, effective) pair asks for, or -2 for two */
-static int id_unico(int reale, int effettivo, int ora)
+/* setreuid/setregid as Linux: setting the real id, or an effective one
+ * other than the old real id, makes the saved id the new effective one */
+static int re_a_res(int gruppi, uint32_t reale, uint32_t effettivo)
 {
-    if (reale == -1 && effettivo == -1) return ora;
-    if (reale == -1) return effettivo;
-    if (effettivo == -1 || effettivo == reale) return reale;
-    return -2;
+    uint32_t v[3], salvato = (uint32_t)-1;
+
+    if (gruppi) getresgid(&v[0], &v[1], &v[2]); else getresuid(&v[0], &v[1], &v[2]);
+    if (reale != (uint32_t)-1 || (effettivo != (uint32_t)-1 && effettivo != v[0]))
+        salvato = (effettivo != (uint32_t)-1) ? effettivo : v[1];
+    return gruppi ? setresgid(reale, effettivo, salvato) : setresuid(reale, effettivo, salvato);
 }
 
-int setreuid(uid_t reale, uid_t effettivo)
-{
-    int id = id_unico((int)reale, (int)effettivo, getuid());
-
-    if (id == -2) { errno = EINVAL; return -1; }
-    if (id == getuid()) return 0;
-    return setuid((unsigned int)id);
-}
-
-int setregid(gid_t reale, gid_t effettivo)
-{
-    int id = id_unico((int)reale, (int)effettivo, getgid());
-
-    if (id == -2) { errno = EINVAL; return -1; }
-    return setgid((unsigned int)id);
-}
+int setreuid(uid_t reale, uid_t effettivo) { return re_a_res(0, reale, effettivo); }
+int setregid(gid_t reale, gid_t effettivo) { return re_a_res(1, reale, effettivo); }
 
 int initgroups(const char *utente, unsigned int gid)
 {
@@ -12595,6 +12688,19 @@ int mmio_map(MmioZona *m)
     return (int)_syscall1(SYS_MMIO_MAP, (uintptr_t)m);
 }
 
+int mmio_map_a(MmioZona *m, unsigned long long fisico)
+{
+    struct { unsigned long long fisico; unsigned int byte, virt; } z;
+    int r;
+
+    m->fisico = (unsigned int)fisico;
+    if ((fisico >> 32) == 0) return mmio_map(m);
+    z.fisico = fisico; z.byte = m->byte; z.virt = 0;
+    r = (int)_syscall1(SYS_MMIO_MAP64, (uintptr_t)&z);
+    if (r == 0) m->virt = z.virt;
+    return r;
+}
+
 /* --- Un disco servito da questo processo: vedi libc.h ----------------------
  *
  * ! STRUTTURE DUPLICATE A MANO da kernel/include/syscall.h e da libc.h, come
@@ -13169,6 +13275,7 @@ static int  shmfd_fstat(int fd, struct stat *st);
 static long shmfd_mmap(size_t lung, int fd, long off);
 static int  shmfd_munmap(void *addr);
 static int  shmfd_dup(int fd);
+static int  shmfd_dup2(int vecchio, int nuovo);
 
 int shm_open(const char *nome, int flag, mode_t modo)
 {
@@ -13185,6 +13292,7 @@ int shm_open(const char *nome, int flag, mode_t modo)
     g_shm_mmap   = shmfd_mmap;
     g_shm_munmap = shmfd_munmap;
     g_shm_dup    = shmfd_dup;
+    g_shm_dup2   = shmfd_dup2;
 
     /* ! SHM_ANON IS THE KERNEL'S (0.358, voce 115): an FD_SHM, memory that
      * is a descriptor - ftruncate, fstat, mmap, dup, close, fork, spawn and
@@ -13274,8 +13382,11 @@ static int ftruncate_zona(int fd, off_t lung);
 int memfd_create(const char *nome, unsigned int flag)
 {
     (void)nome;
-    if (flag & ~1u) { errno = EINVAL; return -1; }
-    return (int)err_posix(_syscall1(SYS_SHMFD_CREA, (flag & 1u) ? 0x80000u /* O_CLOEXEC */ : 0u));
+    if (flag & ~3u) { errno = EINVAL; return -1; }
+    /* MFD_ALLOW_SEALING: bit 0 of the call (SHMFD_SIGILLABILE, kernel 0.396);
+     * an older kernel ignores it and the seals answer EINVAL there */
+    return (int)err_posix(_syscall1(SYS_SHMFD_CREA, ((flag & 1u) ? 0x80000u /* O_CLOEXEC */ : 0u) |
+                                                    ((flag & 2u) ? 1u : 0u)));
 }
 
 int ftruncate(int fd, off_t lung)
@@ -13357,6 +13468,28 @@ static int shmfd_dup(int fd)
     r = shmfd_nuovo(z->indice);
     mutex_lascia(&g_shm_m);
     return r;
+}
+
+/* dup2 of a zone onto number `nuovo`, already emptied by fdl_dup2 */
+static int shmfd_dup2(int vecchio, int nuovo)
+{
+    ShmZonaP *z;
+    long      r = 0;
+
+    mutex_prendi(&g_shm_m);
+    z = shmfd_zona(vecchio);
+    if (z == NULL) { mutex_lascia(&g_shm_m); errno = EBADF; return -1; }
+    if (!g_fdl_vecchio) r = (long)_syscall2(SYS_DUP2, (uint32_t)vecchio, (uint32_t)nuovo);
+    if (r >= 0) {
+        mutex_prendi(&g_fdl_m);
+        r = fdl_metti(nuovo, FDL_SHM, (void *)(uintptr_t)(z->indice + 1));
+        mutex_lascia(&g_fdl_m);
+        if (r < 0 && !g_fdl_vecchio) _syscall1(SYS_CLOSE, (uint32_t)nuovo);
+    }
+    if (r >= 0) z->descrittori++;
+    mutex_lascia(&g_shm_m);
+    if (r < 0) { errno = (int)-r; return -1; }
+    return nuovo;
 }
 
 static int shmfd_fstat(int fd, struct stat *st)
@@ -17135,7 +17268,9 @@ int fchown(int fd, unsigned int u, unsigned int g)
     errno = ENOSYS;
     return -1;
 }
-int chroot(const char *p)                                   { (void)p; errno = ENOSYS; return -1; }
+/* chroot (kernel 0.397, SYS_CHROOT 319, vsftpd): an older kernel answers
+ * ENOSYS. Root only; the current directory stays where it was. */
+int chroot(const char *p)                                   { return (int)err_posix(_syscall1(319, (uintptr_t)p)); }
 
 /* mknod, mkfifo (kernel 0.388, SYS_MKNOD 302): see libc.h; an older kernel
  * answers ENOSYS. The device number has no use: EX-OS makes no device nodes. */
@@ -18717,6 +18852,8 @@ struct passwd *getpwent(void)
 void setpwent(void) { g_pwent_n = 0; }
 void endpwent(void) { g_pwent_n = 0; }
 
+#include "libc_crypt.c"      /* crypt, <shadow.h>, getusershell (voce 189, vsftpd) */
+
 /* <grp.h>: each user's group, with the user's name and no other member
  * (see the header); without /boot/utenti, the caller's only. */
 struct group { char *gr_name; char *gr_passwd; gid_t gr_gid; char **gr_mem; };
@@ -18983,6 +19120,79 @@ size_t wcsrtombs(char *dst, const wchar_t **src, size_t n, mbstate_t *stato)
         i += (size_t)l;
     }
 }
+
+/* mbsnrtowcs, wcsnrtombs (POSIX 2008; 22 December 2026, libfilezilla): the
+ * two above with a limit on the INPUT too - at most nms bytes read, at most
+ * nwc wide characters taken. A UTF-8 character cut by nms stays in the state
+ * and the next call goes on from it, as mbrtowc does. */
+static mbstate_t g_mbsnrtowcs_st;
+
+size_t mbsnrtowcs(wchar_t *dst, const char **src, size_t nms, size_t n, mbstate_t *stato)
+{
+    const unsigned char *s = (const unsigned char *)*src, *fine = s + nms;
+    size_t               i = 0;
+
+    if (stato == NULL) stato = &g_mbsnrtowcs_st;
+    while (!dst || i < n) {
+        wchar_t w;
+        size_t  r;
+
+        if (s >= fine) break;
+        if (mb_utf8()) {
+            r = utf8_dec(&w, s, (size_t)(fine - s) < 4 ? (size_t)(fine - s) : 4, &stato->__st);
+            if (r == (size_t)-1) { if (dst) *src = (const char *)s; return (size_t)-1; }
+            if (r == (size_t)-2) { s = fine; break; }   /* the rest is in the state */
+        } else {
+            w = (wchar_t)*s;
+            r = w ? 1 : 0;
+        }
+        if (r == 0) { if (dst) { dst[i] = 0; *src = NULL; } return i; }
+        if (dst) dst[i] = w;
+        i++;
+        s += r;
+    }
+    if (dst) *src = (const char *)s;
+    return i;
+}
+
+size_t wcsnrtombs(char *dst, const wchar_t **src, size_t nwc, size_t n, mbstate_t *stato)
+{
+    const wchar_t *s = *src, *fine = s + nwc;
+    size_t         i = 0;
+
+    if (stato) stato->__st = 0;
+    for (; s < fine; s++) {
+        char b[4];
+        int  l;
+        wchar_t c = *s;
+
+        if (mb_utf8()) l = utf8_enc(b, (unsigned long)c);
+        else if ((unsigned int)c > 0xFFu) l = -1;
+        else { b[0] = (char)c; l = 1; }
+        if (l < 0) { errno = EILSEQ; if (dst) *src = s; return (size_t)-1; }
+        if (c == 0) { if (dst) { if (i < n) dst[i] = 0; *src = NULL; } return i; }
+        if (dst) {
+            if (i + (size_t)l > n) { *src = s; return i; }
+            memcpy(dst + i, b, (size_t)l);
+        }
+        i += (size_t)l;
+    }
+    if (dst) *src = s;
+    return i;
+}
+
+/* POSIX 2008 wcscasecmp and wcsncasecmp (libfilezilla's string compares) */
+int wcsncasecmp(const wchar_t *a, const wchar_t *b, size_t n)
+{
+    for (; n; n--, a++, b++) {
+        wint_t x = towlower((wint_t)*a), y = towlower((wint_t)*b);
+
+        if (x != y) return x < y ? -1 : 1;
+        if (!*a) break;
+    }
+    return 0;
+}
+int wcscasecmp(const wchar_t *a, const wchar_t *b) { return wcsncasecmp(a, b, (size_t)-1); }
 #endif /* !EXOS_LIBC_SO */
 
 /* ! NON NELLA libc.so (29 settembre 2026): la libreria condivisa sta sul floppy
@@ -19326,32 +19536,47 @@ static void prese_nel_figlio(void)
     }
 }
 
-static int presa_nuova(int tipo)
+/* A Presa with no descriptor yet, one reference; NULL without memory. */
+static Presa *presa_alloca(int tipo)
 {
     Presa *p;
-    int    fd;
 
     mutex_prendi(&g_prese_m);
     p = g_prese_libere;
     if (p) g_prese_libere = (Presa *)p->libera_dopo;
     mutex_lascia(&g_prese_m);
     if (p == NULL) p = (Presa *)malloc(sizeof(Presa));
-    if (p == NULL) return -12;                          /* ENOMEM */
+    if (p == NULL) return NULL;
     memset(p, 0, sizeof(Presa));
     p->usata = 1;
     p->rif   = 1;
     p->tipo  = tipo;
     g_prese_figlio = prese_nel_figlio;  /* fork: see there */
     g_prese_padre  = prese_al_figlio;
+    return p;
+}
+
+static void presa_rendi(Presa *p)
+{
+    free(p->avanzo);
+    free(p->udp_dato);
+    p->avanzo = NULL;
+    p->udp_dato = NULL;
+    mutex_prendi(&g_prese_m);
+    p->usata = 0;
+    p->libera_dopo = g_prese_libere;
+    g_prese_libere = p;
+    mutex_lascia(&g_prese_m);
+}
+
+static int presa_nuova(int tipo)
+{
+    Presa *p = presa_alloca(tipo);
+    int    fd;
+
+    if (p == NULL) return -12;                          /* ENOMEM */
     fd = fdl_prendi(FDL_PRESA, p);
-    if (fd < 0) {
-        mutex_prendi(&g_prese_m);
-        p->usata = 0;
-        p->libera_dopo = g_prese_libere;
-        g_prese_libere = p;
-        mutex_lascia(&g_prese_m);
-        return fd;
-    }
+    if (fd < 0) presa_rendi(p);
     return fd;
 }
 
@@ -20903,7 +21128,8 @@ static long unix_io(int numero, int fd, void *buf, size_t n, int flag,
     r = punto_eintr(_syscall2(pn((uint32_t)numero), (uint32_t)fd, (uintptr_t)&m));
     /* presi: how many arrived; bit 31 = more came than fds had room for,
      * the kernel closed the rest (UNIX_TRONCATI, MSG_CTRUNC) */
-    if (presi) *presi = m.presi | ((m.flags & 0x100u) ? 0x80000000u : 0u);
+    if (presi) *presi = m.presi | ((m.flags & 0x100u) ? 0x80000000u : 0u) |
+                        ((m.flags & 0x200u) ? 0x40000000u : 0u);  /* UNIX_PRESE */
     return r;
 }
 
@@ -21528,6 +21754,175 @@ static int cmsg_descrittori(const struct msghdr *m, int *fds, int max)
 
 #define UNIX_FDS_MAX 253                /* SCM_MAX_FD of Linux */
 
+/* =============================================================================
+ * A TCP OR UDP SOCKET IN A MESSAGE (kernel 0.397, ip.drv 0.032, voce 189)
+ *
+ * The socket is ip.drv's and its state is in this table, so a ticket travels
+ * in its place: see kernel/include/biglietto.h. This is what is inside, the
+ * same for 32 and 64 bit programs; after it the bytes already taken from
+ * ip.drv and not read yet, or the program would lose them.
+ * ============================================================================= */
+#define P_EREDITA_RITIRA    0x100
+#define P_BIGLIETTO         0x80000000u
+typedef struct {
+    unsigned int  biglietto;            /* the kernel writes its number here */
+    int           tipo;
+    unsigned int  id, porta_loc, porta_rem, udp_da_porta;
+    unsigned char ip_loc[4], ip_rem[4], udp_da_ip[4];
+    int           ascolta, connesso, nonblocc, chiusa_rd, chiusa_wr, fine;
+    int           udp_aperta, udp_pieno;
+    unsigned int  rcv_ms, snd_ms;
+    unsigned int  n_avanzo, n_udp;      /* the bytes that follow */
+} PBiglietto;
+
+/* what ip.drv knows it by: 0 if it has nothing of it yet */
+static unsigned int presa_eredita(int tipo, unsigned int id, int udp_aperta,
+                                  unsigned int porta, PEredita *e)
+{
+    e->tipo = tipo == S_SOCK_STREAM ? P_EREDITA_TCP : P_EREDITA_UDP;
+    e->id   = tipo == S_SOCK_STREAM ? id : udp_aperta ? porta : 0;
+    return e->id;
+}
+
+/* The ticket of socket `fd` as it goes in sendmsg's array, or 0 with *err. */
+static unsigned int presa_biglietto(int fd, int *err)
+{
+    Presa         *p = presa_di(fd);
+    PBiglietto    *b;
+    PEredita       e;
+    unsigned int   na, nu;
+    long           r;
+
+    if (p == NULL) { *err = EBADF; return 0; }
+    if (p->tipo != S_SOCK_STREAM && p->tipo != S_SOCK_DGRAM) { *err = E_OPNOTSUPP; return 0; }
+    na = p->avanzo && p->a_fine > p->a_pos ? p->a_fine - p->a_pos : 0;
+    nu = p->udp_pieno && p->udp_dato ? p->udp_len : 0;
+    b = (PBiglietto *)calloc(1, sizeof(*b) + na + nu);
+    if (b == NULL) { *err = ENOMEM; return 0; }
+    b->tipo = p->tipo;           b->id = p->id;
+    b->porta_loc = p->porta_loc; b->porta_rem = p->porta_rem;
+    b->udp_da_porta = p->udp_da_porta;
+    memcpy(b->ip_loc, p->ip_loc, 4);
+    memcpy(b->ip_rem, p->ip_rem, 4);
+    memcpy(b->udp_da_ip, p->udp_da_ip, 4);
+    b->ascolta = p->ascolta;     b->connesso = p->connesso;
+    b->nonblocc = p->nonblocc;   b->fine = p->fine;
+    b->chiusa_rd = p->chiusa_rd; b->chiusa_wr = p->chiusa_wr;
+    b->udp_aperta = p->udp_aperta; b->udp_pieno = p->udp_pieno;
+    b->rcv_ms = p->rcv_ms;       b->snd_ms = p->snd_ms;
+    b->n_avanzo = na;            b->n_udp = nu;
+    if (na) memcpy((char *)(b + 1), p->avanzo + p->a_pos, na);
+    if (nu) memcpy((char *)(b + 1) + na, p->udp_dato, nu);
+    r = _syscall3(SYS_BIGLIETTO, 0 /* CREA */, (uintptr_t)b, (uint32_t)(sizeof(*b) + na + nu));
+    free(b);
+    if (r <= 0) { *err = r == -ENOSYS ? E_OPNOTSUPP : (int)-r; return 0; }
+    if (presa_eredita(p->tipo, p->id, p->udp_aperta, p->porta_loc, &e)) {
+        int k;
+
+        e.pid = P_BIGLIETTO | (unsigned int)r;
+        k = ip_esito(P_IP_MSG_EREDITA, &e, sizeof(e));
+        if (k < 0) {
+            _syscall2(SYS_BIGLIETTO, 3 /* VIA */, (uint32_t)r);
+            *err = -k;
+            return 0;
+        }
+    }
+    return P_BIGLIETTO | (unsigned int)r;
+}
+
+/* Number `fd`, just arrived, becomes a socket if it is a ticket. 0 (also when
+ * it is not one), or -errno: then the number is closed. */
+static int presa_arrivata(int fd, int cloexec)
+{
+    PBiglietto   *b = NULL;
+    Presa        *p = NULL;
+    PEredita      e;
+    long          n = _syscall4(SYS_BIGLIETTO, 1 /* LEGGI */, (uint32_t)fd, 0, 0);
+    int           r = 0, i;
+
+    if (n < 0) return 0;                /* a descriptor of the kernel */
+    b = (PBiglietto *)malloc((size_t)n);
+    if (b == NULL) r = -ENOMEM;
+    else if (n < (long)sizeof(*b) ||
+             _syscall4(SYS_BIGLIETTO, 1, (uint32_t)fd, (uintptr_t)b, (uint32_t)n) != n ||
+             sizeof(*b) + b->n_avanzo + b->n_udp != (size_t)n || b->n_avanzo > P_TCP_DATI_MAX)
+        r = -EINVAL;
+    if (r == 0) {
+        unsigned int c = presa_eredita(b->tipo, b->id, b->udp_aperta, b->porta_loc, &e);
+
+        /* ! ONE Presa PER SOCKET IN A PROCESS: sent to itself, or received
+         * twice, it is a dup. Two of them would own the connection once, and
+         * the first close would take it away from the other. */
+        for (i = 0; c && i < presa_quante(); i++) {
+            Presa *q = presa_ennesima(i);
+
+            if (q && q->tipo == b->tipo &&
+                (q->tipo == S_SOCK_STREAM ? q->id == b->id
+                                          : q->udp_aperta && q->porta_loc == b->porta_loc)) {
+                p = q;
+                __atomic_add_fetch(&p->rif, 1, __ATOMIC_ACQ_REL);
+                break;
+            }
+        }
+        if (c) {
+            e.tipo |= P_EREDITA_RITIRA;
+            e.pid   = P_BIGLIETTO | b->biglietto;
+            r = ip_esito(P_IP_MSG_EREDITA, &e, sizeof(e));
+        }
+        if (r == 0 && p == NULL) {
+            p = presa_alloca(b->tipo);
+            if (p == NULL) r = -ENOMEM;
+            else {
+                p->id = b->id;               p->porta_loc = b->porta_loc;
+                p->porta_rem = b->porta_rem; p->udp_da_porta = b->udp_da_porta;
+                memcpy(p->ip_loc, b->ip_loc, 4);
+                memcpy(p->ip_rem, b->ip_rem, 4);
+                memcpy(p->udp_da_ip, b->udp_da_ip, 4);
+                p->ascolta = b->ascolta;     p->connesso = b->connesso;
+                p->nonblocc = b->nonblocc;   p->fine = b->fine;
+                p->chiusa_rd = b->chiusa_rd; p->chiusa_wr = b->chiusa_wr;
+                p->udp_aperta = b->udp_aperta;
+                p->rcv_ms = b->rcv_ms;       p->snd_ms = b->snd_ms;
+                p->cloexec = cloexec;
+                if (b->n_avanzo) {
+                    p->avanzo = (unsigned char *)malloc(P_TCP_DATI_MAX);
+                    if (p->avanzo) {
+                        memcpy(p->avanzo, (char *)(b + 1), b->n_avanzo);
+                        p->a_fine = b->n_avanzo;
+                    } else r = -ENOMEM;
+                }
+                if (b->udp_pieno) {
+                    p->udp_dato = (unsigned char *)malloc(b->n_udp > IPC_MSG_MAX_DATA ? b->n_udp : IPC_MSG_MAX_DATA);
+                    if (p->udp_dato) {
+                        memcpy(p->udp_dato, (char *)(b + 1) + b->n_avanzo, b->n_udp);
+                        p->udp_len   = b->n_udp;
+                        p->udp_pieno = 1;
+                    } else r = -ENOMEM;
+                }
+            }
+        }
+        _syscall2(SYS_BIGLIETTO, 3 /* VIA */, b->biglietto);
+    }
+    if (r == 0) {
+        mutex_prendi(&g_fdl_m);
+        r = fdl_metti(fd, FDL_PRESA, p);
+        mutex_lascia(&g_fdl_m);
+    }
+    free(b);
+    if (r == 0) return 0;
+    if (p && __atomic_sub_fetch(&p->rif, 1, __ATOMIC_ACQ_REL) == 0) {
+        if (p->tipo == S_SOCK_STREAM && p->id) {
+            PTcpRif c;
+
+            c.id = p->id;
+            ip_esito(P_IP_MSG_TCP_CHIUDI, &c, sizeof(c));
+        }
+        presa_rendi(p);
+    }
+    _syscall1(SYS_CLOSE, (uint32_t)fd);
+    return r;
+}
+
 ssize_t sendmsg(int fd, const struct msghdr *m, int flag)
 {
     unsigned char *tutto;
@@ -21549,8 +21944,22 @@ ssize_t sendmsg(int fd, const struct msghdr *m, int flag)
             memcpy(tutto + o, m->msg_iov[i].iov_base, m->msg_iov[i].iov_len);
             o += m->msg_iov[i].iov_len;
         }
+        for (i = 0; i < nf; i++) {      /* the sockets go as tickets */
+            int err = 0;
+
+            if (!E_PRESA(fds[i])) continue;
+            fds[i] = (int)presa_biglietto(fds[i], &err);
+            if (fds[i] == 0) {
+                while (--i >= 0)
+                    if (fds[i] < 0) _syscall2(SYS_BIGLIETTO, 3, (uint32_t)fds[i] & ~P_BIGLIETTO);
+                free(tutto);
+                return presa_errore(err);
+            }
+        }
         k = unix_io(SYS_UNIX_MANDA, fd, tutto, tot, flag, fds, (unsigned int)nf, NULL);
         free(tutto);
+        for (i = 0; k < 0 && i < nf; i++)       /* not sent: nobody will take them */
+            if (fds[i] < 0) _syscall2(SYS_BIGLIETTO, 3, (uint32_t)fds[i] & ~P_BIGLIETTO);
         if (k == -E_NOTSOCK || k == -ENOSYS) return presa_errore(presa_non(fd));
         return (ssize_t)err_posix(k);
     }
@@ -21588,7 +21997,17 @@ ssize_t recvmsg(int fd, struct msghdr *m, int flag)
         k = unix_io(SYS_UNIX_RICEVI, fd, tutto, tot, flag, fds, posto, &presi);
         if (k == -E_NOTSOCK || k == -ENOSYS) { free(tutto); return presa_errore(presa_non(fd)); }
         m->msg_flags = (presi & 0x80000000u) ? 0x8 /* MSG_CTRUNC */ : 0;
-        presi &= 0x7FFFFFFFu;
+        if (presi & 0x40000000u) {      /* sockets among them */
+            unsigned int j, ok = 0;
+
+            presi &= 0x3FFFFFFFu;
+            for (j = 0; j < presi; j++) {
+                if (presa_arrivata(fds[j], (flag & 0x40000000 /* MSG_CMSG_CLOEXEC */) != 0) < 0) m->msg_flags |= 0x8;
+                else fds[ok++] = fds[j];
+            }
+            presi = ok;
+        }
+        presi &= 0x3FFFFFFFu;
         for (i = 0; k > 0 && i < m->msg_iovlen && o < (size_t)k; i++) {
             size_t q = m->msg_iov[i].iov_len;
 
@@ -21699,6 +22118,55 @@ static int presa_dup(int fd)
     return n;
 }
 
+/* dup2 of a socket onto number `nuovo`, already emptied by fdl_dup2: the
+ * kernel copies the reserved number (FD_SERVIZIO), the table points it at
+ * the same Presa. */
+static int presa_dup2(int vecchio, int nuovo)
+{
+    Presa *p = presa_di(vecchio);
+    long   r = 0;
+
+    if (!p) return presa_errore(EBADF);
+    __atomic_add_fetch(&p->rif, 1, __ATOMIC_ACQ_REL);
+    if (!g_fdl_vecchio) r = (long)_syscall2(SYS_DUP2, (uint32_t)vecchio, (uint32_t)nuovo);
+    if (r >= 0) {
+        mutex_prendi(&g_fdl_m);
+        r = fdl_metti(nuovo, FDL_PRESA, p);
+        mutex_lascia(&g_fdl_m);
+        if (r < 0 && !g_fdl_vecchio) _syscall1(SYS_CLOSE, (uint32_t)nuovo);
+    }
+    if (r < 0) {
+        __atomic_sub_fetch(&p->rif, 1, __ATOMIC_ACQ_REL);
+        return presa_errore((int)-r);
+    }
+    return nuovo;
+}
+
+/* dup2 when a socket or a shm zone is on either side. `nuovo` is closed
+ * first through close(), which knows every kind; ! that is not atomic as
+ * POSIX wants: another thread opening right then may get the number. The
+ * kernel refuses close() on 0-2, its dup2 then replaces them anyway. */
+static int fdl_dup2(int vecchio, int nuovo)
+{
+    int tipo = fdl_tipo(vecchio);
+
+    if (nuovo < 0) return presa_errore(EBADF);
+    if (vecchio == nuovo) {
+        if (tipo) return nuovo;
+        return (int)err_posix(_syscall2(SYS_DUP2, (uint32_t)vecchio, (uint32_t)nuovo));
+    }
+    /* a bad `vecchio` must leave `nuovo` alone */
+    if (tipo == 0 && (long)_syscall3(SYS_FCNTL, (uint32_t)vecchio, 1 /* F_GETFD */, 0) < 0)
+        return presa_errore(EBADF);
+    if (fdl_tipo(nuovo)) {
+        close(nuovo);
+        if (fdl_tipo(nuovo)) return presa_errore(EBADF);   /* no endless loop */
+    }
+    if (tipo == FDL_PRESA) return presa_dup2(vecchio, nuovo);
+    if (tipo == FDL_SHM)   return g_shm_dup2 ? g_shm_dup2(vecchio, nuovo) : presa_errore(EBADF);
+    return dup2(vecchio, nuovo);        /* a kernel one, onto a number now free */
+}
+
 static int presa_chiudi(int fd)
 {
     Presa *p = presa_di(fd);
@@ -21723,16 +22191,8 @@ static int presa_chiudi(int fd)
          * arrivera' a nessuno: udp_smista lo buttera' quando lo trova. */
     }
     if (p->tipo == P_TIPO_NL) g_nl->chiudi(p);
-    free(p->avanzo);
-    free(p->udp_dato);
-    p->avanzo = NULL;
-    p->udp_dato = NULL;
     fdl_lascia(fd);
-    mutex_prendi(&g_prese_m);
-    p->usata = 0;
-    p->libera_dopo = g_prese_libere;
-    g_prese_libere = p;
-    mutex_lascia(&g_prese_m);
+    presa_rendi(p);
     return 0;
 }
 
@@ -24835,6 +25295,7 @@ int fstat64(int fd, struct stat64 *st)
 #include "libc_getopt.c"     /* getopt, getopt_long: static libc only */
 #include "libc_iconv.c"      /* iconv: for ported software, static libc only */
 #include "libc_glob.c"       /* fnmatch, glob: for ported software, static libc only */
+#include "libc_wordexp.c"    /* wordexp, wordfree (FileZilla), after glob */
 #include "libc_regex.c"      /* regcomp, regexec: for ported software, static libc only */
 
 /* strndup, asprintf, vasprintf, bzero (5 November 2026, Valkey): POSIX 2008

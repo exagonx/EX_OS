@@ -167,7 +167,7 @@ fi
 # without, as the 32-bit Makefile links them. The others (eximg, exfont,
 # excss, exsuono, the JavaScript engines) are opened when wanted, by exlib.
 SO_PROGRAMMI=""
-for n in exdlg exwin exdom exhtml exhttp exzip excodice; do
+for n in exdlg exwin libexwin exdom exhtml exhttp exzip excodice; do
     [ -f "$SOD/$n.so" ] && SO_PROGRAMMI="$SO_PROGRAMMI $SOD/$n.so"
 done
 

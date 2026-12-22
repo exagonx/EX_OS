@@ -392,6 +392,14 @@ void syscall_init(void)
     syscall_table[SYS_BLOCCA]         = sys_blocca;         /* 0.393, voce 181 */
     syscall_table[SYS_STATAT]         = sys_statat;         /* 0.395, D57 */
     syscall_table[SYS_GETDENTS64]     = sys_getdents64;     /* 0.395, D57 */
+    syscall_table[SYS_CHROOT]         = sys_chroot;         /* 0.397, vsftpd */
+    syscall_table[SYS_ACCESS]         = sys_access;         /* 0.397, vsftpd */
+    syscall_table[SYS_SETRESUID]      = sys_setresuid;      /* 0.397, POSIX ids */
+    syscall_table[SYS_GETRESUID]      = sys_getresuid;
+    syscall_table[SYS_SETRESGID]      = sys_setresgid;
+    syscall_table[SYS_GETRESGID]      = sys_getresgid;
+    syscall_table[SYS_MMIO_MAP64]     = sys_mmio_map64_gruppo; /* 0.398 */
+    syscall_table[SYS_BIGLIETTO]      = sys_biglietto;      /* 0.397, sockets over SCM_RIGHTS */
     syscall_table[SYS_IOPERM]         = sys_ioperm;         /* 0.389, voce 173 */
     syscall_table[SYS_COLLEGAMENTO]   = sys_collegamento;   /* 0.382 */
     syscall_table[SYS_EVENTFD]        = sys_eventfd;        /* 0.386 */

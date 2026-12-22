@@ -105,11 +105,23 @@ static int uguali(const uint8_t *a, const char *b, uint32_t n)
     return 1;
 }
 
+static paddr_t g_rsdp_uefi;
+
+void acpi_rsdp_uefi(uint64_t rsdp) { g_rsdp_uefi = (paddr_t)rsdp; }
+
 /* the RSDP: 16-byte aligned, in the first KB of the EBDA or in 0xE0000-0xFFFFF */
 static paddr_t cerca_rsdp(void)
 {
     uint8_t  b[20];
     uint32_t ebda, zone[2][2], z, p;
+
+    /* ! WITH UEFI THE FIRMWARE SAYS WHERE IT IS. No EBDA, no ROM at 0xE0000:
+     * digging there finds whatever shit was left in that RAM. */
+    if (g_uefi) {
+        if (g_rsdp_uefi == 0) return 0;
+        fis_copia(g_rsdp_uefi, b, 8);
+        return uguali(b, "RSD PTR ", 8) && fis_somma(g_rsdp_uefi, 20) == 0 ? g_rsdp_uefi : 0;
+    }
 
     fis_copia(0x40E, b, 2);
     ebda = (uint32_t)(b[0] | (b[1] << 8)) << 4;
@@ -147,6 +159,18 @@ static paddr_t cerca_tabella(paddr_t sdt, int larga, const char *firma)
         if (uguali(t, firma, 4)) return tab;
     }
     return 0;
+}
+
+uint64_t acpi_tabella(const char *firma)
+{
+    uint8_t r[36];
+    paddr_t rsdp = cerca_rsdp(), t = 0;
+
+    if (rsdp == 0) return 0;
+    fis_copia(rsdp, r, 36);
+    if (r[15] >= 2 && le64(r + 24) != 0) t = cerca_tabella((paddr_t)le64(r + 24), 1, firma);
+    if (t == 0 && le32(r + 16) != 0)     t = cerca_tabella((paddr_t)le32(r + 16), 0, firma);
+    return t;
 }
 
 /* _S5_ in the DSDT: NameOp (0x08, maybe after a '\') "_S5_" PackageOp (0x12)

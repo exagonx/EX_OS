@@ -305,6 +305,8 @@ long syscall(long numero, ...)
     case __NR_setregid:        return setregid(U(0), U(1));
     case __NR_getresuid:       return getresuid(P(0), P(1), P(2));
     case __NR_getresgid:       return getresgid(P(0), P(1), P(2));
+    case __NR_setresuid:       return setresuid(U(0), U(1), U(2));
+    case __NR_setresgid:       return setresgid(U(0), U(1), U(2));
     case __NR_getgroups:       return getgroups(I(0), P(1));
     case __NR_setgroups:       return setgroups(Z(0), P(1));
     case __NR_setpgid:         return setpgid(I(0), I(1));

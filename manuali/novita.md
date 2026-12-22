@@ -6,6 +6,11 @@
 
 **Contents**
 
+- [Code put into data no longer runs; any program could stop the machine with one read() (kernel 0.399 and 0.400, voce 193) — tested in QEMU](#code-put-into-data-no-longer-runs-any-program-could-stop-the-machine-with-one-read-kernel-0399-and-0400-voce-193--tested-in-qemu)
+- [GPT disks are read; install on a USB stick no longer writes to the first disk (kernel 0.400, voce 179) — tested in QEMU](#gpt-disks-are-read-install-on-a-usb-stick-no-longer-writes-to-the-first-disk-kernel-0400-voce-179--tested-in-qemu)
+- [64-bit UEFI boot: the CD starts from BIOS and from UEFI, usb64uefi.img for the sticks; keyboard, mouse, sticks and hubs together on USB 3 (kernel 0.398, xhci.drv 0.010, kbd.drv 0.016, pci.drv 0.003, item 192) — tested in QEMU](#64-bit-uefi-boot-the-cd-starts-from-bios-and-from-uefi-usb64uefiimg-for-the-sticks-keyboard-mouse-sticks-and-hubs-together-on-usb-3-kernel-0398-xhcidrv-0010-kbddrv-0016-pcidrv-0003-item-192--tested-in-qemu)
+- [Two new games: EXLander, the Moon landing, and EXSnake, the crystal snake (voce 191) — tested in QEMU](#two-new-games-exlander-the-moon-landing-and-exsnake-the-crystal-snake-voce-191--tested-in-qemu)
+- [vsftpd, the FTP server, and FileZilla; the 32-bit boot that now and then ended in a panic fixed in the loader; chroot, effective and saved uids, sockets sent to another process (kernel 0.397, ip.drv 0.032, voce 189) — tested in QEMU](#vsftpd-the-ftp-server-and-filezilla-the-32-bit-boot-that-now-and-then-ended-in-a-panic-fixed-in-the-loader-chroot-effective-and-saved-uids-sockets-sent-to-another-process-kernel-0397-ipdrv-0032-voce-189--tested-in-qemu)
 - [SIGIO for the programs that ask for it, stat and readdir in Linux's shape, the holes left by munmap reused, MULTIKEY in the Terminale (kernel 0.395, wserver 0.035, libexwin.so 0.001, D67, D57, D64, D54) — tested in QEMU](#sigio-for-the-programs-that-ask-for-it-stat-and-readdir-in-linuxs-shape-the-holes-left-by-munmap-reused-multikey-in-the-terminale-kernel-0395-wserver-0035-libexwinso-0001-d67-d57-d64-d54--tested-in-qemu)
 - [ExPdfViewer reads PDF documents in a window (expdfviewer 0.001, voce 188) — tested in QEMU](#expdfviewer-reads-pdf-documents-in-a-window-expdfviewer-0001-voce-188--tested-in-qemu)
 - [GIMP opens HEIC, AVIF, JPEG XL, OpenEXR, FITS, WMF, QOI and PostScript pictures, and writes MNG (Ghostscript 10.08.1, voce 186) — tested in QEMU](#gimp-opens-heic-avif-jpeg-xl-openexr-fits-wmf-qoi-and-postscript-pictures-and-writes-mng-ghostscript-10081-voce-186--tested-in-qemu)
@@ -322,6 +327,112 @@
 - [Compilation chain](#compilation-chain)
 
 ---
+
+## Code put into data no longer runs; any program could stop the machine with one read() (kernel 0.399 and 0.400, voce 193) — tested in QEMU
+
+- **Stack, heap, data and mmap's memory no longer run** (NX, at 64 bit): a
+  program under attack that jumps into its own data dies of SIGSEGV instead of
+  running what was written there. mmap and mprotect obey PROT_EXEC, the loader
+  obeys the segments' rights.
+- Programs that make code (Exilla's JavaScript) go on working: they ask for
+  executable memory as on Linux. An old program without `PT_GNU_STACK` keeps an
+  executable stack.
+- **SMEP**: the kernel can no longer be led into running a program's code.
+  **UMIP**: a program no longer reads where the kernel keeps its tables (sgdt,
+  sidt, sldt, str, smsw give SIGSEGV). At 32 and 64 bit.
+- What the CPU has is switched on by itself: `cat /proc/cpuinfo` shows `smep`
+  and `umip`, the boot log says «protezioni accese» and «NX acceso». If NX is
+  missing on a recent CPU, it is off in the BIOS (Execute Disable, XD, NX).
+- At 32 bit there is no NX: it wants different page tables (PAE).
+- **! Any program could stop the whole machine** with a read() into a read-only
+  page, since kernel 0.313. Fixed in 0.399.
+- **O_APPEND**: programs appending to the same log file no longer lose lines.
+- access() sees the devices again (`/dev/null`, `/dev/urandom`...): it had lost
+  them in 0.397.
+
+**Tested** in QEMU at 32 and 64 bit: `tools/prova_nx.sh` (thirteen tries at
+running data and the five instructions, on this CPU and on one without the
+protections, which starts all the same), and the tests of fork, threads, shared
+memory, uids, seccomp, the desktop. At 64 bit Exilla with JavaScript,
+WebAssembly and regular expressions. The UEFI start with `tools/prova_uefi.sh`.
+Not yet on real hardware.
+
+## GPT disks are read; install on a USB stick no longer writes to the first disk (kernel 0.400, voce 179) — tested in QEMU
+
+- **Disks and sticks with a GPT**, today's Windows and Linux ones, are seen:
+  their partitions are called `hd0p1`, `usb0p1` like the others, they mount and
+  can be written to. `automount` mounts the sticks by itself. Before, the disk
+  was there and its partitions were not.
+- Past 2 TiB as well, where an MBR table does not reach.
+- If the table at the start of the disk is damaged, EX-OS uses the copy at the
+  end; `disk` says so. If both are damaged it makes nothing up.
+- EX-OS reads a GPT and does not write it: `fdisk` refuses it as before, and
+  **`install` does not accept a GPT disk** (booting from the BIOS wants an MBR
+  table).
+- **! `install` on a partition of a USB stick could write the boot code to the
+  first disk, hd0**, instead of the stick: the MBR's code and the active
+  partition. Now it refuses before writing. If it happened, the repair is in
+  `help problemi`.
+
+**Tested** in QEMU at 32 and 64 bit (`tools/prova_gpt.sh`, 15 checks): FAT32 and
+ext4 on GPT, a damaged primary table, a 3 TiB disk, a stick. The reader was also
+tested on the host with randomly damaged tables. Not yet on real disks.
+
+## 64-bit UEFI boot: the CD starts from BIOS and from UEFI, usb64uefi.img for the sticks; keyboard, mouse, sticks and hubs together on USB 3 (kernel 0.398, xhci.drv 0.010, kbd.drv 0.016, pci.drv 0.003, item 192) — tested in QEMU
+
+A machine with UEFI only, without the BIOS compatibility mode (CSM), starts the
+64-bit EX-OS. Nothing changes at 32 bit.
+
+- **`dist/exos64.iso`** is the same CD as before, and starts from both.
+- **`dist/usb64uefi.img`** (`make usb64uefi`) is the image for the stick:
+  `sudo dd if=dist/usb64uefi.img of=/dev/sdX bs=4M conv=fsync`, where `sdX` is
+  the stick, which is erased completely. It carries the CD's system, loaded
+  whole into memory: at least 512 MB of RAM, and what is written is gone at
+  power off. As from the CD, there is no password.
+- **Secure Boot must be off** in the board's settings: the loader is not signed.
+- For now it is for starting and trying: **installing on a disk that starts from
+  UEFI is not there yet**. An installed disk starts as before, from the BIOS or
+  the CSM.
+- **xhci.drv** serves every device at once: keyboards, mice, sticks, behind hubs
+  too, even chained, plugged and unplugged while running. Before it served one
+  only, the first it found. With several controllers, one process each. An
+  endpoint the device has stalled starts again. Left out: the USB 3 half of a
+  hub; plug a USB 3 stick into the machine, not into the hub.
+- Started from UEFI, xhci.drv runs by itself; with a BIOS it is turned on by hand
+  as before (`xhci.drv -install`).
+- A machine without a PS/2 controller no longer stops at boot.
+- A card's registers above 4 GB can be reached: xhci.drv, e1000.drv, rtl8169.drv,
+  hdaudio.drv.
+- Short lower-case names on FAT sticks show in lower case, as on Linux and
+  Windows.
+- `/proc/uefi` is there only if the machine was started by UEFI.
+
+**Tested** in QEMU with the OVMF firmware: stick and CD, without PS/2, up to the
+desktop and the shutdown; a keyboard behind two hubs, unplugged and plugged
+again; the same CD with the BIOS. Not yet on a real machine.
+
+## Two new games: EXLander, the Moon landing, and EXSnake, the crystal snake (voce 191) — tested in QEMU
+
+22 December 2026: the user asked for two games for ExWin (voce 191).
+
+- **EXLander**: the classic Moon Lander with modern graphics. Four pads worth from 1 to 5 times, fuel that runs out, rougher ground and more gravity at every level, the record.
+- **EXSnake**: a snake of faceted gems. Six crystals, each with its shape, colour, points and length; the body takes the colour of what it eats; two are rare and melt away; the edges can be opened.
+- Start > Giochi, at 32 and 64 bit. F4 shows a demonstration. They pause when another window takes the keyboard. `help exlander`. They have no sound.
+- **! By mouse the entries of a submenu did nothing** (ExOffice's File > New, from Calc to Writer and back; also in GIMP, FileZilla, Exilla), by keyboard they did: the window server closed the menu under the submenu before the click arrived. The arrow next to New in the toolbar did not open either: the tooltip came up under the pointer and took the click. Fixed in wserver 0.036 and in Qt's platform plugin, libqexwin.so (voce 190): `netupdate -check -yes` and a reboot.
+- Tested: the two games on the host with ASan and UBSan and in QEMU at 64 bit, where the demonstrations land and eat by themselves; ExOffice in QEMU at 64 bit both ways: by keyboard, by mouse from File > New and from the toolbar's arrow.
+
+## vsftpd, the FTP server, and FileZilla; the 32-bit boot that now and then ended in a panic fixed in the loader; chroot, effective and saved uids, sockets sent to another process (kernel 0.397, ip.drv 0.032, voce 189) — tested in QEMU
+
+22 December 2026: the user asked for a port of an FTP server and of FileZilla (voce 189).
+
+- **! THE 32-BIT BOOT THAT NOW AND THEN ENDED IN A PANIC**: since kernel 0.382 (4 December) the loader could copy a piece of the kernel into memory shifted by 128 bytes, if an interrupt came during the copy. Measured in QEMU: 32 boots out of 236 had a damaged kernel in memory, nearly always in code that never runs; now and then a panic, each time somewhere else. With the new loader 0 out of 109. The disk is not damaged. Remedy: `netupdate -check -yes` and a reboot, which brings `/boot/stage2.bin` too.
+- **vsftpd 3.0.5**, an FTP and FTPS server: `netupdate -install:vsftpd`, then `vsftpd-svc -install`. EX-OS's users log in with their password, each closed in their own directory; TLS 1.3 is offered. `help vsftpd`.
+- **FileZilla 3.72.1** in the Internet group of the Start menu: `netupdate -install:filezilla`. With it wxWidgets 3.2.12, GnuTLS 3.8.14, Nettle 4.0, GMP 6.3.0, libfilezilla 0.59.0 and fzssh 1.5.2, all shared.
+- **chroot** (kernel 0.397): a directory becomes the "/" of a process; `access()` really looks at the permissions.
+- **Real, effective and saved uids** (kernel 0.397) as POSIX wants: `seteuid`, `setreuid`, `setresuid` and the same for groups. A root service can work as a user and become root again. `getgid` now answers the kernel's group.
+- **A TCP or UDP socket can be sent to another process** with `sendmsg` and SCM_RIGHTS (kernel 0.397, ip.drv 0.032).
+- **memfd with seals** (kernel 0.396): `F_ADD_SEALS`, `F_GET_SEALS`. In the libc also `crypt`, `getspnam`, `wordexp` and `dup2` on a socket.
+- Tested in QEMU at 32 and 64 bit: vsftpd from the host and from EX-OS's ftp client (login, wrong password, listing, upload and download, TLS 1.3, reboot), sockets to another process, uids, chroot, seals; FileZilla 8 checks out of 8 at 32 and 64 bit. Found by the tests: a UDP datagram that arrived while nobody was reading was lost, now ip.drv queues it.
 
 ## SIGIO for the programs that ask for it, stat and readdir in Linux's shape, the holes left by munmap reused, MULTIKEY in the Terminale (kernel 0.395, wserver 0.035, libexwin.so 0.001, D67, D57, D64, D54) — tested in QEMU
 

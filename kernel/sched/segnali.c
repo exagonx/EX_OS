@@ -1334,7 +1334,11 @@ static int32_t bersaglio(Process *self, uint32_t pid, int sig, Process **out)
         return ERR(ESRCH);
     if (p != self && p->tgid != self->tgid) {
         if (p->pid <= 1) return ERR(EPERM);             /* init: never */
-        if (self->uid != 0 && self->uid != p->uid) return ERR(EPERM);
+        /* Linux's rule (0.397): the sender's real or effective id is the
+         * target's real or saved one */
+        if (self->uid != 0 &&
+            self->ruid != p->ruid && self->ruid != p->suid &&
+            self->uid  != p->ruid && self->uid  != p->suid) return ERR(EPERM);
     }
     *out = p;
     return 0;

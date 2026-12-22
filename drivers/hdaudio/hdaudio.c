@@ -65,7 +65,7 @@
 #include "pci_proto.h"
 
 /* +0.001 a ogni modifica: `hdaudio.drv -version` la stampa. */
-EX_VERSIONE("hdaudio.drv", "0.009");
+EX_VERSIONE("hdaudio.drv", "0.010");   /* 0.010: registers above 4 GB (voce 192) */
 
 /* =============================================================================
  * I registri del controller (MMIO, BAR0)
@@ -961,7 +961,7 @@ static int hd_sonda(AudioInfo *info)
         printf("hdaudio: il BIOS non ha assegnato un IRQ al controller.\n");
         return -1;
     }
-    if (!d.bar[0] || d.bar_io[0]) {
+    if (!pci_bar_mem(&d, 0)) {
         printf("hdaudio: il BAR0 non e' una finestra di memoria.\n");
         return -1;
     }
@@ -976,9 +976,8 @@ static int hd_sonda(AudioInfo *info)
      * puntatore e' volatile perche' quei valori cambiano senza che nessuno
      * scriva — vedi mmio_map in lib/include/libc.h. */
     memset(&m, 0, sizeof(m));
-    m.fisico = d.bar[0];
     m.byte   = 0x4000;
-    if (mmio_map(&m) < 0) {
+    if (mmio_map_a(&m, pci_bar_mem(&d, 0)) < 0) {
         printf("hdaudio: mmio_map(0x%x) fallita\n", d.bar[0]);
         return -1;
     }

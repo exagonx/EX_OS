@@ -220,6 +220,7 @@ int usb_configura_hid_tutte(UsbControllo ctl, unsigned int dev, UsbDispositivo *
         } else if (tipo == 5 && dentro >= 0 && len >= 7) {      /* ENDPOINT */
             if ((b[i + 2] & 0x80) && (b[i + 3] & 0x03) == 3 && out[dentro].ep == 0) {
                 out[dentro].ep      = b[i + 2] & 0x0F;
+                out[dentro].ep_intervallo = b[i + 6];
                 out[dentro].ep_maxp = (unsigned int)b[i + 4] |
                                       (((unsigned int)b[i + 5] & 0x07) << 8);
                 n = dentro + 1;
@@ -348,7 +349,7 @@ int usb_hub_descrittore(UsbControllo ctl, unsigned int dev,
 
     *porte = b[2];
     if (*porte == 0) return 0;
-    if (*porte > 8) *porte = 8;     /* quante ne guardiamo, non quante ne ha */
+    if (*porte > 15) *porte = 15;   /* quante ne guardiamo, non quante ne ha */
 
     /* Il quinto byte e' in unita' da 2 ms. */
     *attesa_ms = (unsigned int)b[5] * 2u;
@@ -500,7 +501,9 @@ static unsigned int accoda(unsigned char *out, unsigned int n,
     return n;
 }
 
-void usb_tastiera_rapporto(const unsigned char *r, int kbd_pid)
+/* `prima_di`: the last report of THIS keyboard, 8 bytes the caller keeps. With
+ * one for all of them, two keyboards released each other's keys. */
+void usb_tastiera_di(const unsigned char *r, unsigned char *prima_di, int kbd_pid)
 {
     unsigned char out[32];
     unsigned int  n = 0;
@@ -509,13 +512,13 @@ void usb_tastiera_rapporto(const unsigned char *r, int kbd_pid)
     /* Modificatori: si guarda ogni bit che e' cambiato. */
     for (i = 0; i < 8; i++) {
         unsigned int ora = (r[0] >> i) & 1;
-        unsigned int pri = (g_rap_prec[0] >> i) & 1;
+        unsigned int pri = (prima_di[0] >> i) & 1;
         if (ora != pri) n = accoda(out, n, mod2set1[i], (int)ora);
     }
 
     /* Rilasci: c'era prima, non c'e' adesso. */
     for (i = 2; i < 8; i++) {
-        unsigned char u = g_rap_prec[i];
+        unsigned char u = prima_di[i];
         int ancora = 0;
         if (u == 0) continue;
         for (j = 2; j < 8; j++) if (r[j] == u) { ancora = 1; break; }
@@ -530,14 +533,19 @@ void usb_tastiera_rapporto(const unsigned char *r, int kbd_pid)
         /* 0x01 in tutte e sei le posizioni vuol dire «troppi tasti insieme»:
          * il rapporto non dice quali, quindi non c'e' niente da tradurre. */
         if (u == 0x01) continue;
-        for (j = 2; j < 8; j++) if (g_rap_prec[j] == u) { prima = 1; break; }
+        for (j = 2; j < 8; j++) if (prima_di[j] == u) { prima = 1; break; }
         if (!prima && u < sizeof(hid2set1)) n = accoda(out, n, hid2set1[u], 1);
     }
 
-    memcpy(g_rap_prec, r, 8);
+    memcpy(prima_di, r, 8);
 
     if (n > 0 && kbd_pid >= 0)
         ipc_send((unsigned int)kbd_pid, KBD_MSG_SCANCODE, out, n);
+}
+
+void usb_tastiera_rapporto(const unsigned char *r, int kbd_pid)
+{
+    usb_tastiera_di(r, g_rap_prec, kbd_pid);
 }
 
 /* =============================================================================

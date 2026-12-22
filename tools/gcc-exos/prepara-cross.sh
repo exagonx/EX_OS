@@ -164,7 +164,9 @@ bash tools/costruisci-ld.sh 32 "$PREFISSO/i386-exos/lib" || exit 1
 # ! LIBRERIE VUOTE per -lpthread, -ldl e -lrt (30 settembre 2026): i thread,
 # dlopen e i tempi stanno nella libc, ma il codice portato da Linux (NSS fra i
 # primi) le chiede per nome, e il linker si ferma su «cannot find -lpthread».
-for l in pthread dl rt; do
+# -lcrypt (22 dicembre 2026): crypt() e' nella libc (lib/libc_crypt.c), e
+# libfilezilla la chiede come su Linux, dove sta in libcrypt (libxcrypt).
+for l in pthread dl rt crypt; do
     rm -f "$PREFISSO/i386-exos/lib/lib$l.a"
     ar rcs "$PREFISSO/i386-exos/lib/lib$l.a"
 done

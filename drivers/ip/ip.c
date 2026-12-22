@@ -124,7 +124,7 @@ static int ip_ricevi(IpcMessage *meta, void *buf, unsigned int len, unsigned int
 
 /* +0.001 a ogni modifica: `ip.drv -version` la stampa. Vedi
  * EX_VERSIONE in libc.h. */
-EX_VERSIONE("ip.drv", "0.031");   /* 0.031: every card an interface (voce 101) */
+EX_VERSIONE("ip.drv", "0.032");   /* 0.032: a socket sent with SCM_RIGHTS (voce 189) */
 
 /* =============================================================================
  * Costanti di protocollo
@@ -376,8 +376,22 @@ static unsigned int padroni_vivi(unsigned int *primo, Altri *a)
  * datagram goes to the first one (one datagram, one reader, as on Linux), and
  * one that is gone is skipped. The queue keeps the first reader inline and the
  * others in an array that doubles. */
+/* ! A DATAGRAM NOBODY WAITS FOR YET IS KEPT (0.032). It used to go straight
+ * to the bin: the client that sends before the server is back in recvfrom
+ * lost its datagram, on loopback too, where nothing gets lost. Now it queues,
+ * at most UDP_CODA_MAX bytes a port (Linux's rmem_default, the bookkeeping
+ * counted): beyond that it is dropped and counted, as on Linux. */
+#define UDP_CODA_MAX 212992u
+typedef struct UdpAttesa {
+    struct UdpAttesa *dopo;
+    unsigned int      n;            /* bytes of msg */
+    unsigned char     msg[];        /* IpUdpDati and the payload */
+} UdpAttesa;
+
 typedef struct {
     unsigned int porta;
+    UdpAttesa   *coda, *coda_fine;  /* arrived, nobody read them yet */
+    unsigned int coda_byte;
     unsigned int proprietario;   /* chi l'ha aperta */
     Altri        altri;          /* the other owners (fork, 0.021) */
     Altri        lettori;        /* who waits for a datagram, first first */
@@ -971,6 +985,47 @@ static unsigned int udp_lettore_prendi(int i)
     return p;
 }
 
+static void udp_coda_vuota(int i)
+{
+    UdpAttesa *a;
+
+    while ((a = g_udp[i].coda) != NULL) { g_udp[i].coda = a->dopo; free(a); }
+    g_udp[i].coda_fine = NULL;
+    g_udp[i].coda_byte = 0;
+}
+
+static void udp_coda_metti(int i, const unsigned char *msg, unsigned int n)
+{
+    UdpAttesa *a;
+
+    if (g_udp[i].coda_byte + sizeof(*a) + n > UDP_CODA_MAX ||
+        (a = (UdpAttesa *)malloc(sizeof(*a) + n)) == NULL) {
+        g_st.scartati++;
+        return;
+    }
+    a->dopo = NULL;
+    a->n    = n;
+    memcpy(a->msg, msg, n);
+    if (g_udp[i].coda_fine) g_udp[i].coda_fine->dopo = a;
+    else                    g_udp[i].coda = a;
+    g_udp[i].coda_fine  = a;
+    g_udp[i].coda_byte += sizeof(*a) + n;
+}
+
+/* the oldest kept datagram to `client`: 1 sent, 0 there is none, -1 gone */
+static int udp_coda_dai(int i, unsigned int client)
+{
+    UdpAttesa *a = g_udp[i].coda;
+
+    if (a == NULL) return 0;
+    if (ipc_send(client, IP_MSG_UDP_DATI, a->msg, a->n) < 0) return -1;
+    g_udp[i].coda = a->dopo;
+    if (a->dopo == NULL) g_udp[i].coda_fine = NULL;
+    g_udp[i].coda_byte -= sizeof(*a) + a->n;
+    free(a);
+    return 1;
+}
+
 /* the readers of group g leave the queue of port i (its close) */
 static void udp_lettori_togli_gruppo(int i, unsigned int g)
 {
@@ -1113,10 +1168,6 @@ static void tratta_udp(const unsigned char *f, unsigned int ihl, unsigned int to
 
     g_st.udp_ricevuti++;
 
-    /* Nessuno sta aspettando: si scarta. Vedi ip_proto.h — una coda che
-     * cresce mentre nessuno legge e' un modo lento di finire la memoria. */
-    if (g_udp[i].lettori.n == 0) return;
-
     {
         static unsigned char msg[sizeof(IpUdpDati) + UDP_CARICO_MAX];
         IpUdpDati            d;
@@ -1136,7 +1187,8 @@ static void tratta_udp(const unsigned char *f, unsigned int ihl, unsigned int to
             unsigned int chi;
 
             while ((chi = udp_lettore_prendi(i)) != 0)
-                if (ipc_send(chi, IP_MSG_UDP_DATI, msg, sizeof(d) + n) >= 0) break;
+                if (ipc_send(chi, IP_MSG_UDP_DATI, msg, sizeof(d) + n) >= 0) return;
+            udp_coda_metti(i, msg, sizeof(d) + n);
         }
     }
 }
@@ -1867,6 +1919,9 @@ static int pid_vivo(unsigned int pid)
     int          n, i;
 
     if (pid == 0) return 0;
+    /* a socket on its way inside a message (0.032): alive while the kernel
+     * still has its ticket */
+    if (pid & IP_BIGLIETTO) return biglietto_stato(pid & ~IP_BIGLIETTO) >= 0;
 
     while ((n = procinfo(v, PROCINFO_MAX_BATCH, da)) > 0) {
         for (i = 0; i < n; i++)
@@ -4205,6 +4260,7 @@ static void udp_apri_su(unsigned int client, unsigned int porta, int iface)
             return;
         }
         g_udp[i].usata = 0;
+        udp_coda_vuota(i);
     }
 
     for (i = 0; i < (int)g_udp_n; i++) if (!g_udp[i].usata) { libero = i; break; }
@@ -4228,6 +4284,7 @@ static void udp_apri_su(unsigned int client, unsigned int porta, int iface)
     }
 
     altri_libera(&g_udp[libero].altri);
+    udp_coda_vuota(libero);         /* a dead owner's port left some */
     g_udp[libero].lettori.n    = 0;
     g_udp[libero].porta        = porta;
     g_udp[libero].proprietario = gruppo_di(client);
@@ -4261,6 +4318,7 @@ static void udp_chiudi(unsigned int client, const IpUdpApri *a)
     }
 
     g_udp[i].usata = 0;
+    udp_coda_vuota(i);
     altri_libera(&g_udp[i].altri);
     g_udp[i].lettori.n = 0;
     rispondi_esito(client, 0);
@@ -4383,18 +4441,57 @@ static void udp_ricevi(unsigned int client, const IpUdpApri *a)
         Altri       *l = &g_udp[i].lettori;
         unsigned int a;
 
+        if (udp_coda_dai(i, client) != 0) return;   /* one was already here */
         for (a = 0; a < l->n; a++) if (l->v[a] == client) return;    /* already */
         if (altri_metti(l, client) != 0) rispondi_esito(client, -ENOMEM);
     }
 }
 
+/* IP_EREDITA_RITIRA (0.032): the asker received ticket q->pid with recvmsg and
+ * takes its place among the owners. ! THE KERNEL SAYS WHO RECEIVED IT, not
+ * the message: ticket numbers are easy to guess. */
+static void ritira_biglietto(unsigned int cliente, const IpEredita *q)
+{
+    unsigned int  t = q->pid, g = gruppo_di(cliente), id = q->id;
+    unsigned int *primo = NULL;
+    Altri        *altri = NULL;
+    int           r;
+
+    if (!(t & IP_BIGLIETTO) || biglietto_stato(t & ~IP_BIGLIETTO) != (int)g) {
+        rispondi_esito(cliente, -EPERM);
+        return;
+    }
+    if (q->tipo == (IP_EREDITA_TCP | IP_EREDITA_RITIRA)) {
+        if (id != 0 && id <= g_tcp_n && g_tcp[id - 1]->stato != S_LIBERA) {
+            primo = &g_tcp[id - 1]->proprietario;
+            altri = &g_tcp[id - 1]->altri;
+        }
+    } else if (q->tipo == (IP_EREDITA_UDP | IP_EREDITA_RITIRA)) {
+        int i = udp_cerca_di(id, t);
+
+        if (i >= 0) {
+            primo = &g_udp[i].proprietario;
+            altri = &g_udp[i].altri;
+        }
+    }
+    if (primo == NULL || !padrone_di(*primo, altri, t)) {
+        rispondi_esito(cliente, -EBADF);        /* it closed on the way */
+        return;
+    }
+    r = padrone_aggiungi(*primo, altri, g);
+    if (r == 0) padrone_lascia(primo, altri, t);
+    rispondi_esito(cliente, r);
+}
+
 /* IP_MSG_EREDITA (0.021): see ip_proto.h and «MORE THAN ONE OWNER» */
 static void eredita(unsigned int cliente, const IpEredita *q)
 {
-    unsigned int g = gruppo_di(q->pid);
+    /* to a ticket (0.032): it is an owner by itself, not a process */
+    unsigned int g = (q->pid & IP_BIGLIETTO) ? q->pid : gruppo_di(q->pid);
     int          r = -EINVAL;
 
     if (q->pid == 0) { rispondi_esito(cliente, -EINVAL); return; }
+    if (q->tipo & IP_EREDITA_RITIRA) { ritira_biglietto(cliente, q); return; }
     if (q->tipo == IP_EREDITA_TCP) {
         Conn *c = tcp_da_id(q->id, cliente);
 

@@ -243,6 +243,13 @@ defaults). The **rules** live in the kernel and cannot be worked around: no
 overlaps, no partitions past the end of the disk, no writing to a GPT disk or
 to a mounted partition.
 
+**GPT disks are read** (item 179): their partitions are named like the others,
+`hd0p1`, `usb0p2`, they mount and can be written to, past 2 TiB as well. If
+the table at the start of the disk is damaged the copy at the end is used, and
+`disk` says so. EX-OS neither creates nor changes a GPT, and does not install
+on a GPT disk: booting from the BIOS looks for an active partition, and there
+is none.
+
 It does not handle **logical** partitions and does not write EBRs: it shows
 them, but the extended entry containing them is locked — moving it would
 leave their chain alive on the disk and unreachable.

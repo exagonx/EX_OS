@@ -33,7 +33,7 @@ flock fsync fdatasync truncate ftruncate getcwd chdir fchdir rename mkdir
 rmdir link unlink symlink readlink chmod fchmod chown fchown lchown umask
 gettimeofday getrlimit setrlimit prlimit64 getuid getgid setuid setgid
 geteuid getegid setpgid getpgrp setsid getpgid getsid setreuid setregid
-getgroups setgroups getresuid getresgid sched_getaffinity sched_setaffinity
+getgroups setgroups getresuid getresgid setresuid setresgid sched_getaffinity sched_setaffinity
 sched_get_priority_max sched_get_priority_min clock_gettime clock_getres
 clock_nanosleep openat mkdirat unlinkat renameat linkat symlinkat readlinkat
 fchmodat fchownat faccessat faccessat2 utimensat pipe2 dup3 eventfd eventfd2

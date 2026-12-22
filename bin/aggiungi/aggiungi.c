@@ -30,7 +30,7 @@
 #include "libc.h"
 
 /* +0.001 a ogni modifica: `aggiungi -version` la stampa. */
-EX_VERSIONE("aggiungi", "0.002");
+EX_VERSIONE("aggiungi", "0.003");   /* 0.003: xhci.drv -uefi in autoexec.sh (voce 192) */
 
 #define BLOCCO        4096
 #define PERCORSO_MAX  256
@@ -128,6 +128,7 @@ static int sistema_autoexec(void)
         "dhcp\n";
     static const char usb[] =
         "\n# chiavette USB: aggiunte da `aggiungi` (make support)\n"
+        "/dev/xhci.drv -uefi &\n"
         "/dev/ehci.drv -avvio &\n"
         "/dev/ohci.drv -avvio &\n"
         "/dev/uhci.drv -avvio &\n"

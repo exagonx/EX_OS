@@ -64,6 +64,7 @@ extern void vga_putchar(char c);
 #include "cpufreq.h"   /* SYS_CPUFREQ (0.311) */
 #include "condivise.h" /* SYS_SO_MAPPA (0.351) */
 #include "asincrono.h" /* fcntl F_SETOWN, O_ASYNC (0.394) */
+#include "biglietto.h" /* a TCP socket over SCM_RIGHTS (0.397) */
 
 /* =============================================================================
  * ! LE SYSCALL CHE SCAVALCANO IL FILESYSTEM DEVONO CHIEDERE CHI SEI
@@ -265,15 +266,70 @@ void path_normalizza(char *p)
     *out = '\0';
 }
 
+/* chroot (0.397): the current program's root, "" = the real one. Also for
+ * vfs.c (the symbolic links) and elf.c (PT_INTERP). */
+const char *radice_corrente(void)
+{
+    Process *p = proc_get_current();
+
+    if (p == NULL || p->radicet == NULL) return "";
+    return p->radicet;
+}
+
+/* `p` real and absolute: normalized, and if it lies under the root `rad`
+ * its ".." stop there, as they stop at "/" - a chroot is left only by a
+ * descriptor or a directory opened outside it, as on Linux. */
+void path_normalizza_in(char *p, const char *rad)
+{
+    uint32_t rl = kstrlen(rad), k;
+
+    for (k = 0; k < rl && p[k] == rad[k]; k++) ;
+    if (rl > 1 && k == rl && (p[rl] == '/' || p[rl] == '\0')) {
+        if (p[rl] == '/') {
+            path_normalizza(p + rl);
+            if (p[rl + 1] == '\0') p[rl] = '\0';     /* the root itself */
+        }
+    } else path_normalizza(p);
+}
+
+/* What the program sees of the real path `p`: p without the root, "/" for
+ * the root itself; NULL when p lies outside it. */
+static const char *visto_da_dentro(const char *p, const char *rad)
+{
+    uint32_t rl = kstrlen(rad), k;
+
+    if (rl <= 1) return p;
+    for (k = 0; k < rl && p[k] == rad[k]; k++) ;
+    if (k < rl) return NULL;
+    if (p[rl] == '\0') return "/";
+    return p[rl] == '/' ? p + rl : NULL;
+}
+
+/* An absolute path written by the program, joined to its root: the real
+ * one (PT_INTERP's /lib/ld-exos.so too). 0, or <0 if it does not fit. */
+int32_t percorso_in_radice(const char *rad, const char *in, char *out, uint32_t max)
+{
+    uint32_t i = 0;
+
+    if (rad[0] == '/' && rad[1] != '\0') while (*rad && i < max - 1) out[i++] = *rad++;
+    while (*in && i < max - 1) out[i++] = *in++;
+    out[i] = '\0';
+    if (*rad || *in) return ERR(ENAMETOOLONG);
+    return 0;
+}
+
 static int32_t resolve_path(const char *in, char *out, uint32_t max)
 {
-    uint32_t i = 0, j = 0;
+    uint32_t    i = 0, j = 0;
+    const char *rad = radice_corrente();
 
     if (in == NULL || out == NULL || max < 2) return ERR(EINVAL);
 
     if (in[0] == '/') {
-        out[i++] = '/';
-        in++;
+        /* chroot: "/" is the root (0.397) */
+        if (percorso_in_radice(rad, in, out, max) != 0) return ERR(EINVAL);
+        path_normalizza_in(out, rad);
+        return 0;
     } else {
         /* Relativo: parte dalla directory corrente.
          *
@@ -292,7 +348,7 @@ static int32_t resolve_path(const char *in, char *out, uint32_t max)
 
     if (*in != '\0') return ERR(EINVAL);   /* percorso troppo lungo */
 
-    path_normalizza(out);
+    path_normalizza_in(out, rad);
     return 0;
 }
 
@@ -941,14 +997,8 @@ int32_t sys_write(InterruptFrame *frame)
             uint32_t       *pos = fd_pos(d);
             int32_t         n;
 
-            /* the end is read under the position lock: two threads appending
-             * would otherwise both write at the same old end */
-            if (d->flags & O_APPEND) {
-                VfsStat st;
-
-                if (vfs_fstat((int)d->inode, &st) == 0) *pos = st.dimensione;
-            }
-            n = vfs_write((int)d->inode, buf, count, *pos);
+            if (d->flags & O_APPEND) n = vfs_accoda((int)d->inode, buf, count, pos);
+            else                     n = vfs_write((int)d->inode, buf, count, *pos);
             if (n >= 0) *pos += (uint32_t)n;
             fd_posizione_lascia(d, mio);
             return n;
@@ -1164,10 +1214,13 @@ static void unix_conta(const FileDescriptor *d)
  * stays alive until the receiver has it, or until nobody can receive it any
  * more. recvmsg puts them into the receiver's table, numbers of its own.
  *
- * Only what the kernel holds can travel. A socket of ip.drv, an epoll set, a
- * zone of the libc (FD_SERVIZIO) are tables of the sender's libc: in another
- * process the number would mean nothing. Those give EOPNOTSUPP, said in the
- * log, not a number that points nowhere.
+ * Only what the kernel holds can travel. An epoll set, a zone of the libc
+ * (FD_SERVIZIO) are tables of the sender's libc: in another process the
+ * number would mean nothing. Those give EOPNOTSUPP, said in the log, not a
+ * number that points nowhere. ! A SOCKET OF ip.drv TRAVELS AS A TICKET
+ * (0.397, vsftpd): the libc puts BIGLIETTO_BIT | id in the array in place
+ * of its number, see kernel/include/biglietto.h; here it is a FD_SERVIZIO
+ * whose inode is the ticket.
  *
  * ! A cycle (an end sent over itself and never received) is not collected,
  * as Linux does with its garbage collector: those pipes stay until reboot.
@@ -1254,6 +1307,7 @@ static void fd_riferimento_via(const FileDescriptor *d)
     case FD_UNIX_PRESA: unixn_chiudi((int)d->inode);           break;
     case FD_PTY_M:  pty_chiudi((int)d->inode, 1);              break;
     case FD_PTY_S:  pty_chiudi((int)d->inode, 0);              break;
+    case FD_SERVIZIO: bigl_perso(d->inode);                    break;   /* only on the way */
     default:        break;
     }
 }
@@ -1708,7 +1762,7 @@ int32_t sys_unix_presa(InterruptFrame *frame)
 int32_t sys_shmfd_crea(InterruptFrame *frame)
 {
     Process *proc = proc_get_current();
-    int      h    = shmfd_crea();
+    int      h    = shmfd_crea((FR_A1(frame) & SHMFD_SIGILLABILE) ? 0u : F_SEAL_SEAL);
     int      fd;
 
     if (h < 0) return (int32_t)h;
@@ -1863,6 +1917,17 @@ int32_t sys_unix_manda(InterruptFrame *frame)
         a->contati = proc->uid != 0 ? m.nfds : 0;
         if (a->contati) unix_volo(proc->uid, 0)->n += a->contati;
         for (i = 0; i < m.nfds; i++) {
+            if ((uint32_t)k[i] & BIGLIETTO_BIT) {           /* a socket: its ticket */
+                uint32_t id = (uint32_t)k[i] & ~BIGLIETTO_BIT, j;
+
+                if (!bigl_parte(id)) { r = ERR(EBADF); break; }
+                for (j = 0; j < sizeof(a->d[i]); j++) ((uint8_t *)&a->d[i])[j] = 0;
+                a->d[i].type  = FD_SERVIZIO;
+                a->d[i].flags = FD_SERV_PRESA;
+                a->d[i].inode = id;
+                a->t.n = i + 1;
+                continue;
+            }
             if (k[i] < 0 || k[i] >= FD_N(proc) || FDV(proc, k[i]).type == FD_UNUSED) {
                 r = ERR(EBADF);
                 break;
@@ -1919,7 +1984,10 @@ int32_t sys_unix_ricevi(InterruptFrame *frame)
                 continue;
             }
             FDV(proc, nfd) = a->d[i];
-            if (m.flags & UNIX_CLOEXEC) FDV(proc, nfd).flags |= O_CLOEXEC;
+            if (a->d[i].type == FD_SERVIZIO) {      /* the libc makes the socket */
+                bigl_arriva(a->d[i].inode);
+                um->flags |= UNIX_PRESE;
+            } else if (m.flags & UNIX_CLOEXEC) FDV(proc, nfd).flags |= O_CLOEXEC;
             ((int32_t *)(uintptr_t)m.fds)[presi++] = nfd;
         }
         unix_volo_rendi(a);
@@ -1929,6 +1997,37 @@ int32_t sys_unix_ricevi(InterruptFrame *frame)
     }
     unix_orfani_via();
     return r;
+}
+
+/* SYS_BIGLIETTO (325): kernel/include/biglietto.h */
+int32_t sys_biglietto(InterruptFrame *frame)
+{
+    Process *proc = proc_get_current();
+    void    *dati;
+    uint32_t n;
+
+    switch (FR_A1(frame)) {
+    case BIGLIETTO_CREA:
+        dati = (void *)FR_A2(frame);
+        n    = FR_A3(frame);
+        if (n > BIGLIETTO_DATI_MAX) return ERR(EINVAL);
+        if (n == 0 || !syscall_verify_ptr(dati, n)) return ERR(EFAULT);
+        return bigl_crea(dati, n);
+    case BIGLIETTO_LEGGI: {
+        int      fd = (int)FR_A2(frame);
+
+        dati = (void *)FR_A3(frame);
+        n    = FR_A4(frame);
+        if (n > BIGLIETTO_DATI_MAX) n = BIGLIETTO_DATI_MAX;
+        if (n && !syscall_verify_ptr(dati, n)) return ERR(EFAULT);
+        if (fd < 0 || fd >= FD_N(proc) || FDV(proc, fd).type != FD_SERVIZIO ||
+            FDV(proc, fd).inode == 0) return ERR(EBADF);
+        return bigl_leggi(FDV(proc, fd).inode, dati, n);
+    }
+    case BIGLIETTO_STATO: return bigl_stato(FR_A2(frame));
+    case BIGLIETTO_VIA:   return bigl_via(FR_A2(frame));
+    }
+    return ERR(EINVAL);
 }
 
 int32_t sys_dup(InterruptFrame *frame)
@@ -2255,6 +2354,15 @@ int32_t sys_fcntl(InterruptFrame *frame)
     case F_SETSIG: return asinc_segnale(proc, fd, (int)arg);
     case F_GETSIG: return asinc_segnale_di(proc, fd);
 
+    /* memfd seals (0.396): only memory that is a descriptor has them */
+    case F_ADD_SEALS:                   /* Linux's order: not writable, then not memfd */
+        if ((FDV(proc, fd).flags & 3u) == O_RDONLY) return ERR(EPERM);
+        if (FDV(proc, fd).type != FD_SHM) return ERR(EINVAL);
+        return shmfd_sigilla((int)FDV(proc, fd).inode, (uint32_t)arg);
+    case F_GET_SEALS:
+        if (FDV(proc, fd).type != FD_SHM) return ERR(EINVAL);
+        return (int32_t)shmfd_sigilli((int)FDV(proc, fd).inode);
+
     default:
         return ERR(EINVAL);
     }
@@ -2480,9 +2588,12 @@ int32_t sys_fork(InterruptFrame *frame)
     seccomp_eredita(figlio, io);                    /* D42: the filters */
     ioport_eredita(figlio, io);                     /* ioperm's ports (0.389) */
     figlio->gid        = capo->gid;
+    figlio->ruid = capo->ruid; figlio->suid = capo->suid;   /* POSIX ids (0.397) */
+    figlio->rgid = capo->rgid; figlio->sgid = capo->sgid;
     figlio->console    = io->console;
     figlio->sottofondo = io->sottofondo;
     kstrcpy(figlio->cwd, capo->cwdt ? capo->cwdt : capo->cwd, sizeof(figlio->cwd));
+    kstrcpy(figlio->radice, capo->radicet ? capo->radicet : "", sizeof(figlio->radice));
 
     /* --- the memory around the copy ------------------------------------- */
     figlio->heap_start       = capo->heap_start;
@@ -2490,6 +2601,7 @@ int32_t sys_fork(InterruptFrame *frame)
     figlio->heap_max         = capo->heap_max;
     figlio->user_stack_base  = io->user_stack_base;
     figlio->user_stack_top   = io->user_stack_top;
+    figlio->pila_esegue      = capo->pila_esegue;
     figlio->user_stack_limit = io->user_stack_limit;
     figlio->filo_posto       = io->filo_posto;     /* its stack is in that slot */
     figlio->fili_banda       = capo->fili_banda;
@@ -3284,6 +3396,7 @@ static int32_t mmap_dentro(InterruptFrame *frame, uint32_t *pagine)
     pg_flags = PG_PRESENT;
     if (p->prot & (PROT_READ | PROT_WRITE | PROT_EXEC)) pg_flags |= PG_USER;
     if (p->prot & PROT_WRITE) pg_flags |= PG_WRITABLE;
+    if (!(p->prot & PROT_EXEC)) pg_flags |= PG_NOEXEC;
 
     /* ! MAP_FIXED SOPRA PAGINE GIA' MAPPATE LE LIBERA PRIMA (kernel 0.234).
      * paging_map_page sostituisce la PTE e basta: la pagina fisica di prima
@@ -3506,7 +3619,7 @@ int32_t sys_mprotect(InterruptFrame *frame)
 
         /* the pages a file zone has still to give get them too (0.388) */
         if (r == 0 && zona_permessi(proc, addr, pages, (prot & (PROT_READ | PROT_EXEC)) != 0,
-                                    (prot & PROT_WRITE) != 0) != 0)
+                                    (prot & PROT_WRITE) != 0, (prot & PROT_EXEC) != 0) != 0)
             return ERR(ENOMEM);
         return r;
     }
@@ -4396,6 +4509,8 @@ static int32_t exec_con_argv(const char *kpath, char **uargv, char **uenvp)
     /* (0.388) the old program's handlers and timers do not survive it */
     segnali_dopo_exec(proc);
     seccomp_dopo_exec(proc);            /* D42: the filters stay, a TRAP's registers not */
+    proc->suid = proc->uid;             /* POSIX exec: saved = effective (0.397) */
+    proc->sgid = proc->gid;
 
     klog(LOG_INFO, "SYSCALL exec: salto a entry=0x%08x stack=0x%08x", res.entry_point, usp);
     /* ! THE NEW THREAD POINTER INTO THE PROCESSOR NOW (0.361). The scheduler
@@ -4630,14 +4745,17 @@ return ERR(ENOMEM); }
      * l'accesso successivo. Vedi lib/include/spawn_abi.h. */
     child->uid = parent->uid;
     child->gid = parent->gid;
+    /* a new program: the saved ids are the effective ones (POSIX exec) */
+    child->ruid = parent->ruid; child->suid = parent->uid;
+    child->rgid = parent->rgid; child->sgid = parent->gid;
     child->umask = umask_di(parent);                /* (0.388) */
     child->traccia = parent->traccia;               /* SYS_TRACCIA (0.382) */
     seccomp_eredita(child, parent);                 /* D42: the filters */
     ioport_eredita(child, parent);                  /* ioperm's ports (0.389) */
 
     if (ha_extra && (kex.flag & SPAWN_F_UTENTE) != 0) {
-        child->uid = kex.uid;
-        child->gid = kex.gid;
+        child->uid = child->ruid = child->suid = kex.uid;
+        child->gid = child->rgid = child->sgid = kex.gid;
         klog(LOG_INFO, "SYSCALL spawn: '%s' nasce come uid %u gid %u "
                        "(chiesto dal PID %u)", kpath, child->uid, child->gid,
              parent->pid);
@@ -4771,6 +4889,7 @@ return ERR(ENOMEM); }
      * l'altra faccia di quel difetto — vedi Process.cwd in sched.h. */
     kstrcpy(child->cwd, (parent->cwdt && parent->cwdt[0]) ? parent->cwdt : "/",
             sizeof(child->cwd));
+    kstrcpy(child->radice, parent->radicet ? parent->radicet : "", sizeof(child->radice));
 
 /* ! SI DICE A elf_load QUANTO STACK SERVE, e si dice PRIMA di caricare.
  * Qui sotto le stringhe di argv e i due array di puntatori vengono scritti
@@ -5171,7 +5290,7 @@ int32_t sys_sbrk(InterruptFrame *frame)
          * Espandiamo l'heap allocando e mappando le pagine direttamente,
          * senza passare per sys_mmap che richiederebbe un frame valido. */
         pages    = ALIGN_UP((uint32_t)incr, PAGE_SIZE) / PAGE_SIZE;
-        pg_flags = PG_PRESENT | PG_WRITABLE | PG_USER;
+        pg_flags = PG_PRESENT | PG_WRITABLE | PG_USER | PG_NOEXEC;
 
         /* IL TETTO. Si controlla PRIMA di allocare, non a meta' del ciclo:
          * fermarsi dopo aver mappato mezza richiesta lascerebbe heap_end
@@ -5286,8 +5405,11 @@ int32_t sys_getcwd(InterruptFrame *frame)
     if (size == 0)                       return ERR(EINVAL);
 
     {
-        const char *cwd = cwd_corrente();
+        const char *cwd = visto_da_dentro(cwd_corrente(), radice_corrente());
 
+        /* outside the chroot (chroot without chdir): Linux says
+         * "(unreachable)", glibc ENOENT */
+        if (cwd == NULL) return ERR(ENOENT);
         len = kstrlen(cwd);
         if (len + 1 > size) return ERR(EINVAL);
 
@@ -5362,6 +5484,80 @@ int32_t sys_chdir(InterruptFrame *frame)
 
     klog(LOG_DEBUG, "SYSCALL chdir('%s')", cwd_corrente());
     return 0;
+}
+
+/* =============================================================================
+ * SYS_CHROOT (319, kernel 0.397) - see syscall.h
+ *
+ * vsftpd shuts each user in his folder (chroot_local_user) and its pre-login
+ * process in an empty one, and said "500 OOPS: chroot" to every client: the
+ * libc answered ENOSYS. Root only (CAP_SYS_CHROOT is root's here), on a
+ * directory the caller may enter; the directory does not change, as on
+ * Linux, so vsftpd's chdir(dir) + chroot(".") is what makes it a jail.
+ * ============================================================================= */
+int32_t sys_chroot(InterruptFrame *frame)
+{
+    const char *path = (const char *)FR_A1(frame);
+    Process    *p = proc_get_current();
+    char        abs[PERCORSO_MAX];
+    VfsStat     st;
+    int         r;
+
+    if (!syscall_verify_str(path, PERCORSO_MAX)) return ERR(EFAULT);
+    if (p == NULL || p->radicet == NULL)         return ERR(ESRCH);
+    if (p->uid != 0)                             return ERR(EPERM);
+    if (path[0] == '\0')                         return ERR(ENOENT);
+    if (resolve_path(path, abs, sizeof(abs)) != 0) return ERR(ENAMETOOLONG);
+    r = vfs_stat_utente(abs, &st);
+    if (r == ERR(EACCES)) return r;
+    if (r != 0)           return ERR(ENOENT);
+    if (!st.is_dir)       return ERR(ENOTDIR);
+    if (vfs_puo(abs, 1u) != 0) return ERR(EACCES);
+    /* "/" is kept as "": the real root, no prefix anywhere */
+    kstrcpy(p->radicet, (abs[0] == '/' && abs[1] == '\0') ? "" : abs, VFS_PATH_MAX);
+    klog(LOG_DEBUG, "SYSCALL chroot('%s') PID=%u", abs, p->pid);
+    return 0;
+}
+
+/* =============================================================================
+ * SYS_ACCESS (320, kernel 0.397) - see syscall.h and vfs_accesso
+ * ============================================================================= */
+/* access() of the devices open() knows by name and no disk has: 1 = not one
+ * of them. ! 0.397 went straight to the VFS, and /dev/urandom "did not
+ * exist" while open() was reading it. */
+static int32_t accesso_dispositivo(const char *abs, uint32_t modo)
+{
+    Process *p = proc_get_current();
+    int32_t  n = dev_pty_nome(abs);
+    uint32_t u = 0, g = 0, m = 0666u, bit;
+
+    if (n >= 0) {
+        if (pty_stato((uint32_t)n, &u, &g, &m) != 0) return ERR(ENOENT);
+    } else if (n != -1 && dev_speciale(abs) < 0 && !nome_e(abs, "/dev/tty")) return 1;
+
+    if (p == NULL || p->uid == 0) bit = 6u;          /* root: no x to be had */
+    else if (p->uid == u)         bit = (m >> 6) & 7u;
+    else if (p->gid == g)         bit = (m >> 3) & 7u;
+    else                          bit = m & 7u;
+    return (bit & modo) == modo ? 0 : ERR(EACCES);
+}
+
+int32_t sys_access(InterruptFrame *frame)
+{
+    const char *path = (const char *)FR_A1(frame);
+    uint32_t    modo = (uint32_t)FR_A2(frame);
+    char        abs[PERCORSO_MAX];
+
+    if (!syscall_verify_str(path, PERCORSO_MAX)) return ERR(EFAULT);
+    if (modo & ~7u)                              return ERR(EINVAL);
+    if (path[0] == '\0')                         return ERR(ENOENT);
+    if (resolve_path(path, abs, sizeof(abs)) != 0) return ERR(ENAMETOOLONG);
+    {
+        int32_t r = accesso_dispositivo(abs, modo);
+
+        if (r != 1) return r;
+    }
+    return vfs_accesso(abs, modo);
 }
 
 static void stat_da_vfs(const VfsStat *vs, Stat *st);
@@ -5733,7 +5929,11 @@ static int32_t percorso_at(int32_t dirfd, const char *path, char *abs, uint32_t 
     kstrcpy(t, base, lb + 1u);
     if (lb == 0 || t[lb - 1] != '/') t[lb++] = '/';
     kstrcpy(t + lb, path, lp + 1u);
-    r = resolve_path(t, abs, max) != 0 ? ERR(ENAMETOOLONG) : 0;
+    /* ! a REAL path already (vfs_percorso_h): resolve_path would put the
+     * chroot's root in front of it a second time (0.397) */
+    kstrcpy(abs, t, max);
+    path_normalizza_in(abs, radice_corrente());
+    r = 0;
     kfree(t);
     kfree(base);
     return r;
@@ -7134,8 +7334,8 @@ int32_t sys_su(InterruptFrame *frame)
 
     /* --- puo' fare root: si' -------------------------------------------- */
     {
-        self->uid = 0;
-        self->gid = 0;
+        self->uid = self->ruid = self->suid = 0;
+        self->gid = self->rgid = self->sgid = 0;
 
         klog(LOG_INFO, "SYSCALL su: PID %u e' diventato root provando di essere "
              "'%s'", self->pid, nome);
@@ -8375,7 +8575,7 @@ typedef struct HwRisorsa {
     struct HwRisorsa *succ;
     uint32_t          tgid;
     uint32_t          tipo;         /* HW_PORTE or HW_MMIO */
-    uint32_t          base, fine;   /* [base, fine) */
+    paddr_t           base, fine;   /* [base, fine) */
     uint32_t          condivisa;
 } HwRisorsa;
 
@@ -8396,7 +8596,7 @@ static const struct { uint16_t base, fine; } g_porte_di_sistema[] = {
     { 0x0CF8, 0x0D00 },     /* PCI configuration: every PCI driver    */
 };
 
-static int hw_di_sistema(uint32_t tipo, uint32_t base, uint32_t fine)
+static int hw_di_sistema(uint32_t tipo, paddr_t base, paddr_t fine)
 {
     uint32_t i;
 
@@ -8423,12 +8623,13 @@ static void hw_lascia(uintptr_t fl)
 }
 
 /* 0 = granted (and written down), -EBUSY = another live group holds it. */
-static int32_t hw_rivendica(Process *self, uint32_t tipo, uint32_t base,
-                            uint32_t fine, uint32_t condivisa)
+static int32_t hw_rivendica(Process *self, uint32_t tipo, paddr_t base,
+                            paddr_t fine, uint32_t condivisa)
 {
     HwRisorsa *nuova, **pp, *morta = NULL;
     uint32_t   tgid = self->tgid ? self->tgid : self->pid;
-    uint32_t   altro = 0, altro_base = 0, altro_fine = 0;
+    uint32_t   altro = 0;
+    paddr_t    altro_base = 0, altro_fine = 0;
     uintptr_t  fl;
 
     if (hw_di_sistema(tipo, base, fine)) return 0;
@@ -8484,8 +8685,8 @@ static int32_t hw_rivendica(Process *self, uint32_t tipo, uint32_t base,
 
         klog(LOG_WARN, "SYSCALL %s(0x%x-0x%x): PID %u (%s) rifiutato, la "
              "scheda e' gia' del processo %u (%s, 0x%x-0x%x)",
-             tipo == HW_PORTE ? "ioport_bind" : "mmio_map", base, fine - 1u,
-             self->pid, self->name, altro, nome, altro_base, altro_fine - 1u);
+             tipo == HW_PORTE ? "ioport_bind" : "mmio_map", (uint32_t)base, (uint32_t)(fine - 1u),
+             self->pid, self->name, altro, nome, (uint32_t)altro_base, (uint32_t)(altro_fine - 1u));
     }
     return ERR(EBUSY);
 }
@@ -9067,7 +9268,7 @@ int32_t sys_dma_alloc(InterruptFrame *frame)
         if (paging_map_page(proc->page_directory,
                             vaddr + i * PAGE_SIZE,
                             fisico + i * PAGE_SIZE,
-                            PG_PRESENT | PG_USER | PG_WRITABLE | PG_FISSA) != 0) {
+                            PG_PRESENT | PG_USER | PG_WRITABLE | PG_NOEXEC | PG_FISSA) != 0) {
             uint32_t j;
             for (j = 0; j < i; j++)
                 paging_unmap_page(proc->page_directory, vaddr + j * PAGE_SIZE);
@@ -9310,8 +9511,9 @@ int32_t sys_interrompi(InterruptFrame *frame)
 int32_t sys_fb_map(InterruptFrame *frame)
 {
     Process *proc = proc_get_current();
-    uint32_t fisico, passo, larg, alt, bit;
-    uint32_t base, fine, pagine, vaddr, i, byte;
+    uint32_t passo, larg, alt, bit;
+    uint32_t pagine, vaddr, i, byte;
+    paddr_t  fisico, base, fine;
 
     (void)frame;
     if (proc == NULL) return ERR(ESRCH);
@@ -9324,7 +9526,8 @@ int32_t sys_fb_map(InterruptFrame *frame)
         return ERR(EPERM);
     }
 
-    vga_info_fb(&fisico, &passo, &larg, &alt, &bit);
+    vga_info_fb(NULL, &passo, &larg, &alt, &bit);
+    fisico = vga_fb_fisico();           /* all of it: with UEFI it may be above 4 GB */
     if (fisico == 0 || passo == 0 || alt == 0) return ERR(ENODEV);
 
     byte = passo * alt;
@@ -9333,9 +9536,9 @@ int32_t sys_fb_map(InterruptFrame *frame)
      * chiedere piu' byte del framebuffer vorrebbe dire mappare cio' che gli
      * sta dietro — ed e' esattamente il modo in cui una capacita' stretta
      * torna a essere larga. */
-    base   = fisico & ~(PAGE_SIZE - 1);
-    fine   = base + ALIGN_UP((fisico - base) + byte, PAGE_SIZE);
-    pagine = (fine - base) / PAGE_SIZE;
+    base   = fisico - (fisico & (PAGE_SIZE - 1));
+    fine   = base + ALIGN_UP((uint32_t)(fisico - base) + byte, PAGE_SIZE);
+    pagine = (uint32_t)(fine - base) / PAGE_SIZE;
 
     if (fine < base) return ERR(EINVAL);
     if (proc->heap_max == 0) return ERR(ENOMEM);
@@ -9363,8 +9566,8 @@ int32_t sys_fb_map(InterruptFrame *frame)
         for (i = 0; i < pagine; i++) {
             /* pat_flag_wc(): combinabile in scrittura (vedi mtrr.c, il PAT) */
             if (paging_map_page(proc->page_directory, vaddr + i * PAGE_SIZE,
-                                base + i * PAGE_SIZE,
-                                PG_PRESENT | PG_USER | PG_WRITABLE | PG_FISSA | pat_flag_wc()) != 0) {
+                                base + (paddr_t)i * PAGE_SIZE,
+                                PG_PRESENT | PG_USER | PG_WRITABLE | PG_NOEXEC | PG_FISSA | pat_flag_wc()) != 0) {
                 uint32_t j;
                 for (j = 0; j < i; j++)
                     paging_unmap_page(proc->page_directory, vaddr + j * PAGE_SIZE);
@@ -9381,9 +9584,9 @@ int32_t sys_fb_map(InterruptFrame *frame)
     }
 
     klog(LOG_INFO, "SYSCALL fb_map: PID %u (uid %u) -> 0x%08x, %u KB",
-         proc->pid, proc->uid, vaddr + (fisico - base), byte / 1024u);
+         proc->pid, proc->uid, vaddr + (uint32_t)(fisico - base), byte / 1024u);
 
-    return (int32_t)(vaddr + (fisico - base));
+    return (int32_t)(vaddr + (uint32_t)(fisico - base));
 }
 
 int32_t sys_video_info(InterruptFrame *frame)
@@ -9759,18 +9962,87 @@ int32_t sys_setuid(InterruptFrame *frame)
             Process *q = PROC_POSTO(i);
 
             if (q->state == PROC_UNUSED || q->tgid != self->tgid) continue;
-            q->uid = uid;
-            q->gid = gid;
+            q->uid = q->ruid = q->suid = uid;
+            q->gid = q->rgid = q->sgid = gid;
         }
         interrupts_enable();
     }
-    self->uid = uid;
-    self->gid = gid;
+    self->uid = self->ruid = self->suid = uid;
+    self->gid = self->rgid = self->sgid = gid;
 
     klog(LOG_INFO, "SYSCALL setuid: il PID %u scende a uid %u gid %u",
          self->pid, uid, gid);
     return 0;
 }
+
+/* =============================================================================
+ * SYS_SETRESUID (321) .. SYS_GETRESGID (324) -- POSIX's three ids (0.397)
+ *
+ * ! THE RULE OF setuid STILL HOLDS, ONE LEVEL DOWN: privilege is not lent
+ * unless the process kept it. A root program can step down to a user for a
+ * moment (effective = user, real or saved still 0) and come back; once all
+ * three are the user's, nothing brings it up. vsftpd needs exactly that:
+ * chdir into the user's home as the user, back to root, chroot, then drop.
+ * ========================================================================== */
+#define ID_TIENI 0xFFFFFFFFu
+
+static int id_ammesso(uint32_t v, uint32_t r, uint32_t e, uint32_t s, uint32_t euid)
+{
+    return v == ID_TIENI || euid == 0 || v == r || v == e || v == s;
+}
+
+static int32_t imposta_res(InterruptFrame *frame, int gruppi)
+{
+    Process *self = proc_get_current();
+    uint32_t r = FR_A1(frame), e = FR_A2(frame), s = FR_A3(frame), i;
+    uint32_t or_, oe, os;
+
+    if (self == NULL) return ERR(ESRCH);
+    or_ = gruppi ? self->rgid : self->ruid;
+    oe  = gruppi ? self->gid  : self->uid;
+    os  = gruppi ? self->sgid : self->suid;
+    if (!id_ammesso(r, or_, oe, os, self->uid) || !id_ammesso(e, or_, oe, os, self->uid) ||
+        !id_ammesso(s, or_, oe, os, self->uid))
+        return ERR(EPERM);
+    if (r == ID_TIENI) r = or_;
+    if (e == ID_TIENI) e = oe;
+    if (s == ID_TIENI) s = os;
+
+    /* the whole program, as setuid (0.279) */
+    interrupts_disable();
+    for (i = 0; i < g_proc_posti; i++) {
+        Process *q = PROC_POSTO(i);
+
+        if (q->state == PROC_UNUSED || q->tgid != self->tgid) continue;
+        if (gruppi) { q->rgid = r; q->gid = e; q->sgid = s; }
+        else        { q->ruid = r; q->uid = e; q->suid = s; }
+    }
+    interrupts_enable();
+    if (gruppi) { self->rgid = r; self->gid = e; self->sgid = s; }
+    else        { self->ruid = r; self->uid = e; self->suid = s; }
+    return 0;
+}
+
+static int32_t leggi_res(InterruptFrame *frame, int gruppi)
+{
+    Process  *self = proc_get_current();
+    uint32_t *pr = (uint32_t *)FR_A1(frame), *pe = (uint32_t *)FR_A2(frame);
+    uint32_t *ps = (uint32_t *)FR_A3(frame);
+
+    if (self == NULL) return ERR(ESRCH);
+    if ((pr && !syscall_verify_ptr(pr, 4)) || (pe && !syscall_verify_ptr(pe, 4)) ||
+        (ps && !syscall_verify_ptr(ps, 4)))
+        return ERR(EFAULT);
+    if (pr) *pr = gruppi ? self->rgid : self->ruid;
+    if (pe) *pe = gruppi ? self->gid  : self->uid;
+    if (ps) *ps = gruppi ? self->sgid : self->suid;
+    return 0;
+}
+
+int32_t sys_setresuid(InterruptFrame *frame) { return imposta_res(frame, 0); }
+int32_t sys_getresuid(InterruptFrame *frame) { return leggi_res(frame, 0); }
+int32_t sys_setresgid(InterruptFrame *frame) { return imposta_res(frame, 1); }
+int32_t sys_getresgid(InterruptFrame *frame) { return leggi_res(frame, 1); }
 
 /* =============================================================================
  * SYS_CHOWN (182) — consegnare un file a un altro utente
@@ -10250,18 +10522,19 @@ int32_t sys_shm_chiudi(InterruptFrame *frame)
  * framebuffer 2560x1600 a 32 bit e restano lontani dall'essere «tutto». */
 #define MMIO_BYTE_MAX   (16u * 1024u * 1024u)   /* 16 MB: ci sta un framebuffer */
 
-int32_t sys_mmio_map(InterruptFrame *frame)
+/* The window at `fis`, `chiesti` bytes (with MMIO_CONDIVISA or not); where the
+ * process sees it in *virt. For SYS_MMIO_MAP and SYS_MMIO_MAP64. */
+static int32_t mmio_finestra(paddr_t fis, uint32_t chiesti, uint32_t *virt)
 {
-    MmioZona *z    = (MmioZona *)FR_A1(frame);
     Process  *proc = proc_get_current();
-    uint32_t  base, fine, dentro, pagine, vaddr, i, limite_ram;
+    paddr_t   base, fine;
+    uint32_t  dentro, pagine, vaddr, i, limite_ram;
 
     uint32_t  cond, byte;
     int32_t   rc;
 
-    if (!syscall_verify_ptr(z, sizeof(MmioZona))) return ERR(EFAULT);
-    cond = (z->byte & MMIO_CONDIVISA) ? 1u : 0u;
-    byte = z->byte & ~MMIO_CONDIVISA;
+    cond = (chiesti & MMIO_CONDIVISA) ? 1u : 0u;
+    byte = chiesti & ~MMIO_CONDIVISA;
     if (byte == 0) return ERR(EINVAL);
     if (byte > MMIO_BYTE_MAX) return ERR(EINVAL);
 
@@ -10271,10 +10544,10 @@ int32_t sys_mmio_map(InterruptFrame *frame)
      * allineato a 4096: si mappa la pagina che lo contiene e si RESTITUISCE
      * l'indirizzo esatto. Arrotondare in giu' e tacere darebbe a chi chiama
      * un puntatore che sembra giusto e punta qualche byte prima. */
-    base   = z->fisico & ~(PAGE_SIZE - 1);
-    dentro = z->fisico - base;
+    dentro = (uint32_t)(fis & (PAGE_SIZE - 1));
+    base   = fis - dentro;
     fine   = base + ALIGN_UP(dentro + byte, PAGE_SIZE);
-    pagine = (fine - base) / PAGE_SIZE;
+    pagine = (uint32_t)(fine - base) / PAGE_SIZE;
 
     /* ! IL CONTROLLO CHE VALE PER TUTTI GLI ALTRI: la finestra deve stare
      * SOPRA la RAM. pmm_get_total_pages() conta fino all'indirizzo piu' alto
@@ -10291,9 +10564,17 @@ int32_t sys_mmio_map(InterruptFrame *frame)
     } else if (base < limite_ram) {
         klog(LOG_WARN, "SYSCALL mmio_map: PID %u chiede 0x%08x, che e' RAM "
              "(la RAM finisce a 0x%08x) - rifiutato",
-             proc->pid, z->fisico, limite_ram);
+             proc->pid, (uint32_t)fis, limite_ram);
         return ERR(EPERM);
     }
+#if defined(__x86_64__)
+    /* above 4 GB the same rule, with the end of the RAM that is up there */
+    if (base >= 0x100000000ull && base < pmm_alta_fine()) {
+        klog(LOG_WARN, "SYSCALL mmio_map: PID %u chiede 0x%x%08x, che e' RAM oltre i "
+             "4 GB - rifiutato", proc->pid, (uint32_t)(base >> 32), (uint32_t)base);
+        return ERR(EPERM);
+    }
+#endif
     if (fine < base) return ERR(EINVAL);        /* traboccato */
 
     if (proc->heap_max == 0) return ERR(ENOMEM);
@@ -10304,8 +10585,8 @@ int32_t sys_mmio_map(InterruptFrame *frame)
      * ! THE BYTES ASKED, NOT THE PAGES (seen on the test PC, 30/11): the
      * EHCI of the MCP73 is 256 bytes at 0xfce7ec00 and the OHCI starts at
      * 0xfce7f000; claiming whole pages gave the OHCI to ehci.drv. */
-    rc = hw_rivendica(proc, HW_MMIO, z->fisico,
-                      (z->fisico + byte < z->fisico) ? 0xFFFFFFFFu : z->fisico + byte,
+    rc = hw_rivendica(proc, HW_MMIO, fis,
+                      (fis + byte < fis) ? (paddr_t)~(paddr_t)0 : fis + byte,
                       cond);
     if (rc != 0) return rc;
 
@@ -10320,8 +10601,8 @@ int32_t sys_mmio_map(InterruptFrame *frame)
          * dispositivo prima ancora che il driver lo guardi. */
         if (paging_map_page(proc->page_directory,
                             vaddr + i * PAGE_SIZE,
-                            base + i * PAGE_SIZE,
-                            PG_PRESENT | PG_USER | PG_WRITABLE | PG_FISSA |
+                            base + (paddr_t)i * PAGE_SIZE,
+                            PG_PRESENT | PG_USER | PG_WRITABLE | PG_NOEXEC | PG_FISSA |
                             PG_CACHE_DIS | PG_WRITE_THRU) != 0) {
             uint32_t j;
             for (j = 0; j < i; j++)
@@ -10331,11 +10612,38 @@ int32_t sys_mmio_map(InterruptFrame *frame)
     }
 
     proc->heap_end = vaddr + pagine * PAGE_SIZE;
-    z->virt = vaddr + dentro;
+    *virt = vaddr + dentro;
 
-    klog(LOG_INFO, "SYSCALL mmio_map: PID %u, fisico 0x%08x -> virt 0x%08x "
-         "(%u pagine, non cacheabili)", proc->pid, z->fisico, z->virt, pagine);
+    klog(LOG_INFO, "SYSCALL mmio_map: PID %u, fisico 0x%x%08x -> virt 0x%08x "
+         "(%u pagine, non cacheabili)", proc->pid, (uint32_t)((uint64_t)fis >> 32),
+         (uint32_t)fis, *virt, pagine);
     return 0;
+}
+
+int32_t sys_mmio_map(InterruptFrame *frame)
+{
+    MmioZona *z = (MmioZona *)FR_A1(frame);
+    uint32_t  virt;
+    int32_t   rc;
+
+    if (!syscall_verify_ptr(z, sizeof(MmioZona))) return ERR(EFAULT);
+    rc = mmio_finestra(z->fisico, z->byte, &virt);
+    if (rc == 0) z->virt = virt;
+    return rc;
+}
+
+/* SYS_MMIO_MAP64 (326, 0.398): see syscall.h */
+static int32_t sys_mmio_map64(InterruptFrame *frame)
+{
+    MmioZona64 *z = (MmioZona64 *)FR_A1(frame);
+    uint32_t    virt;
+    int32_t     rc;
+
+    if (!syscall_verify_ptr(z, sizeof(MmioZona64))) return ERR(EFAULT);
+    if ((uint64_t)(paddr_t)z->fisico != z->fisico) return ERR(EINVAL);  /* 32-bit kernel */
+    rc = mmio_finestra((paddr_t)z->fisico, z->byte, &virt);
+    if (rc == 0) z->virt = virt;
+    return rc;
 }
 
 /* =============================================================================
@@ -10711,6 +11019,7 @@ int32_t sys_shm_chiudi_gruppo(InterruptFrame *f) { return con_lo_spazio(sys_shm_
 int32_t sys_dma_alloc_gruppo(InterruptFrame *f)  { return con_lo_spazio(sys_dma_alloc, f); }
 int32_t sys_fb_map_gruppo(InterruptFrame *f)     { return con_lo_spazio(sys_fb_map, f); }
 int32_t sys_mmio_map_gruppo(InterruptFrame *f)   { return con_lo_spazio(sys_mmio_map, f); }
+int32_t sys_mmio_map64_gruppo(InterruptFrame *f) { return con_lo_spazio(sys_mmio_map64, f); }
 
 /* SYS_SO_MAPPA (0.351, voce 105): a shared object from the kernel's cache
  * (loader/condivise.c) into the space of the group, above the heap as mmap */

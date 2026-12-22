@@ -110,6 +110,7 @@ static const char *spiega(int e)
         case 28: return "spazio esaurito";
         case 29: return "file frammentato: ricopialo su un volume con spazio contiguo";
         case 30: return "montato in sola lettura";
+        case 95: return "disco GPT: l'avvio dal BIOS vuole una tabella MBR";
         default: return "errore";
     }
 }

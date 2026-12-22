@@ -41,6 +41,8 @@ static int32_t numero(uint32_t num)
     case SYS_PRESA:       return LNR_socket;        /* (domain, type, protocol), the separate call at 32 too */
     case SYS_IOPERM:      return LNR_ioperm;        /* (from, num, on); iopl is (0, 65536, 1) */
     case SYS_GETDENTS64:  return LNR_getdents64;    /* (fd, buf, n), the same record (0.395) */
+    case SYS_CHROOT:      return LNR_chroot;        /* (path), 0.397 */
+    case SYS_ACCESS:      return LNR_access;        /* (path, mode), 0.397 */
     /* (path), (path, mode), (fd)... as Linux; the constants (O_*, PROT_*,
      * F_*, the ioctl requests) are Linux's values too, checked 10/12/2026 */
     case SYS_MUNMAP:      return LNR_munmap;        /* (addr, len) */
@@ -75,6 +77,10 @@ static int32_t numero(uint32_t num)
     case SYS_FCNTL:       return LNR_fcntl;         /* (fd, cmd, arg) */
     case SYS_GETUID:      return LNR_getuid;
     case SYS_SETUID:      return LNR_setuid;
+    case SYS_SETRESUID:   return LNR_setresuid;
+    case SYS_GETRESUID:   return LNR_getresuid;
+    case SYS_SETRESGID:   return LNR_setresgid;
+    case SYS_GETRESGID:   return LNR_getresgid;
     case SYS_CHOWN:       return LNR_chown;         /* (path, uid, gid) */
     case SYS_FCHOWN:      return LNR_fchown;
 #else
@@ -86,6 +92,10 @@ static int32_t numero(uint32_t num)
     case SYS_FCNTL:       return LNR_fcntl64;
     case SYS_GETUID:      return LNR_getuid32;
     case SYS_SETUID:      return LNR_setuid32;
+    case SYS_SETRESUID:   return LNR_setresuid32;
+    case SYS_GETRESUID:   return LNR_getresuid32;
+    case SYS_SETRESGID:   return LNR_setresgid32;
+    case SYS_GETRESGID:   return LNR_getresgid32;
     case SYS_CHOWN:       return LNR_chown32;
     case SYS_FCHOWN:      return LNR_fchown32;
 #endif

@@ -67,7 +67,7 @@
 /* Schema rilevato sul settore 0 */
 #define PT_SCHEMA_NESSUNO   0    /* niente di riconoscibile */
 #define PT_SCHEMA_MBR       1    /* tabella MBR valida */
-#define PT_SCHEMA_GPT       2    /* MBR protettivo: il disco e' GPT */
+#define PT_SCHEMA_GPT       2    /* GPT, behind a protective MBR: see gpt.h */
 
 /* Anomalie (maschera di bit) */
 #define PT_PROB_FIRMA       0x0001  /* manca 0x55AA */
@@ -80,6 +80,8 @@
 #define PT_PROB_TROPPE_EXT  0x0080  /* piu' di una estesa fra le primarie */
 #define PT_PROB_TRONCATA    0x0100  /* piu' partizioni di quante ne stiano */
 #define PT_PROB_SETTORE0    0x0200  /* partizione che comincia dall'LBA 0 */
+#define PT_PROB_GPT_COPIA   0x0400  /* GPT: primary broken, the backup is used */
+#define PT_PROB_GPT_ROTTA   0x0800  /* GPT: both tables broken, no partitions */
 
 typedef struct {
     uint8_t  attiva;        /* 0x80 = avviabile */
@@ -110,16 +112,18 @@ typedef struct {
 } TabellaPartizioni;
 
 void mbr_libera(TabellaPartizioni *t);
+void mbr_aggiungi(TabellaPartizioni *t, uint8_t attiva, uint8_t tipo,
+                  uint64_t inizio, uint64_t settori, int logica, int numero);
 
 /* Legge e valida la tabella del disco `indice` (indice ATA).
  * Ritorna 0 se il settore 0 e' stato letto, <0 se nemmeno quello.
  * Lo schema e le anomalie stanno dentro `out` — un ritorno 0 NON
  * significa "tabella sana", significa "sono riuscito a guardarla". */
-/* Come si arriva a un settore del supporto: rende 0, o un valore negativo.
+/* Come si arriva a `n` settori del supporto: rende 0, o un valore negativo.
  * Serve a leggere la tabella di un disco che non e' ATA — una chiavetta USB
  * servita da un processo, per esempio. Il perche' per esteso sta accanto a
  * mbr_leggi_da() in kernel/block/mbr.c. */
-typedef int (*MbrLettore)(void *ctx, uint64_t lba, uint8_t *sett);
+typedef int (*MbrLettore)(void *ctx, uint64_t lba, uint32_t n, uint8_t *sett);
 
 int mbr_leggi_da(MbrLettore leggi, void *ctx, uint64_t settori,
                  TabellaPartizioni *out);

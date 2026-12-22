@@ -79,7 +79,7 @@
 
 /* +0.001 a ogni modifica: `ehci.drv -version` la stampa. Vedi
  * EX_VERSIONE in libc.h. */
-EX_VERSIONE("ehci.drv", "0.006");   /* 0.006: maps its 256 bytes, not 4 KB */
+EX_VERSIONE("ehci.drv", "0.007");   /* 0.007: shared USB code of xhci 0.010 (voce 192); 0.006: maps its 256 bytes, not 4 KB */
 
 /* --- Registri di capacita' (all'inizio della finestra) --------------------- */
 #define C_CAPLENGTH   0x00      /* byte 0 = lunghezza, byte 2-3 = versione */

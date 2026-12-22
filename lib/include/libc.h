@@ -880,6 +880,9 @@ int     thread_devo_fermarmi(void);   /* 1 se qualcuno l'ha chiesto */
  * capogruppo; -1 con ESRCH se non c'e'. Serve ai servizi: un messaggio porta il
  * pid del FILO che l'ha mandato, e le risorse sono del programma. */
 int     proc_gruppo(int pid);
+/* ip.drv: who received the ticket of a socket sent with SCM_RIGHTS: 0 nobody
+ * yet, the group's pid, or < 0 when it is gone (kernel 0.397, SYS_BIGLIETTO) */
+int     biglietto_stato(unsigned int id);
 
 /* =============================================================================
  * ! EXOS_SOLO_POSIX NASCONDE I NOMI DI EX-OS (30 settembre 2026, @EXILLA-JS).
@@ -1241,16 +1244,28 @@ int        setuid(unsigned int uid);
  * list is empty anyway) and give EPERM otherwise, like Linux. */
 int        setgid(unsigned int gid);
 int        setgroups(size_t n, const unsigned int *gruppi);
-/* setreuid/setregid: -1 leaves a part as it is. Real and effective are one
- * number here (see getuid), so asking for two different ones is EINVAL; one
- * of them is setuid/setgid. */
+/* POSIX's real, effective and saved ids (kernel 0.397, vsftpd): -1 leaves
+ * one as it is; root sets any, anyone else only to an id it holds (EPERM).
+ * setreuid/setregid as Linux (the saved id follows a new effective one). */
 int        setreuid(uid_t reale, uid_t effettivo);
 int        setregid(gid_t reale, gid_t effettivo);
+int        seteuid(uid_t uid);
+int        setegid(gid_t gid);
+int        setresuid(uid_t reale, uid_t effettivo, uid_t salvato);
+int        setresgid(gid_t reale, gid_t effettivo, gid_t salvato);
 int        initgroups(const char *utente, unsigned int gid);
 /* getlogin: the user of the session, from $USER ("utente" without it); the
  * _r form copies it and gives ERANGE if it does not fit. */
 char      *getlogin(void);
 int        getlogin_r(char *buf, size_t dim);
+/* crypt: the hash of a password in the setting's method ($exos$, $6$, $5$,
+ * $1$; "*0" and EINVAL for any other), compared with getspnam's sp_pwdp
+ * (<shadow.h>, <crypt.h>; voce 189). getusershell: the shells of
+ * /boot/shells, /bin/sh without it. lib/libc_crypt.c. */
+char      *crypt(const char *chiave, const char *impostazione);
+char      *getusershell(void);
+void       setusershell(void);
+void       endusershell(void);
 /* Consegna un file a un altro utente. Solo root; su FAT rende -1 con ENOSYS
  * invece di fingere. */
 int        chown(const char *percorso, unsigned int uid, unsigned int gid);
@@ -1697,6 +1712,8 @@ int proc_uso(ProcUso *buf, unsigned int max, unsigned int start, const char *pun
 #define PT_PROB_TROPPE_EXT  0x0080
 #define PT_PROB_TRONCATA    0x0100
 #define PT_PROB_SETTORE0    0x0200
+#define PT_PROB_GPT_COPIA   0x0400
+#define PT_PROB_GPT_ROTTA   0x0800
 
 typedef struct {
     unsigned int attiva, tipo, logica;
@@ -1964,7 +1981,16 @@ int truncate64(const char *path, off64_t size);
 #define F_OWNER_TID  0
 #define F_OWNER_PID  1
 #define F_OWNER_PGRP 2
-struct f_owner_ex { int type; int pid; };
+/* struct f_owner_ex: <fcntl.h>. Here its field 'type' reached every program
+ * that includes <stdint.h>, and openlibm has a macro with that name. */
+/* memfd seals (kernel 0.396): on a memfd_create(MFD_ALLOW_SEALING) */
+#define F_ADD_SEALS  1033
+#define F_GET_SEALS  1034
+#define F_SEAL_SEAL          0x0001
+#define F_SEAL_SHRINK        0x0002
+#define F_SEAL_GROW          0x0004
+#define F_SEAL_WRITE         0x0008
+#define F_SEAL_FUTURE_WRITE  0x0010
 
 /* FD_CLOEXEC (kernel 0.349): exec closes the descriptor, as on every Unix.
  * Up to 0.348 F_GETFD answered 0 and fork + exec kept every descriptor.
@@ -2740,7 +2766,7 @@ char   *mkdtemp(char *modello);      /* XXXXXX: crea la directory (0700) e ne re
 /* voce 160 (lib/libc_glib.c, libc.a only): what GLib asks */
 int     mkostemp(char *modello, int flag);               /* mkstemp with O_CLOEXEC, O_APPEND... */
 int     mkostemps(char *modello, int suffisso, int flag);
-int     getresuid(uid_t *r, uid_t *e, uid_t *s);         /* the saved id is the effective one */
+int     getresuid(uid_t *r, uid_t *e, uid_t *s);         /* the three ids (kernel 0.397) */
 int     getresgid(gid_t *r, gid_t *e, gid_t *s);
 pid_t   gettid(void);                                    /* the thread's id */
 void   *memmem(const void *pagliaio, size_t lp, const void *ago, size_t la);
@@ -3076,6 +3102,11 @@ typedef struct ucontext_t {
 
 int     sigaction(int sig, const struct sigaction *nuova, struct sigaction *prima);
 int     sigprocmask(int come, const sigset_t *nuova, sigset_t *prima);
+/* POSIX puts these two in <signal.h> too, not only <pthread.h>: gnulib's
+ * pselect and select replacements call pthread_sigmask with only <signal.h>
+ * (libunistring, voce 178). pthread_t is unsigned long (lib/include/pthread.h). */
+int     pthread_sigmask(int come, const sigset_t *nuovo, sigset_t *vecchio);
+int     pthread_kill(unsigned long filo, int sig);
 int     sigaltstack(const stack_t *nuova, stack_t *prima);
 int     kill(int pid, int sig);
 int     execve(const char *percorso, char *const argv[], char *const envp[]);
@@ -3911,6 +3942,11 @@ typedef struct {
 
 int     mmio_map(MmioZona *m);
 
+/* mmio_map of a window that may be above 4 GB (kernel 0.398), where a UEFI
+ * firmware puts the 64-bit BARs: the address from pci_bar_mem() of
+ * drivers/pci/pci_proto.h, m->byte as for mmio_map, m->virt back. */
+int     mmio_map_a(MmioZona *m, unsigned long long fisico);
+
 /* mmio_map with MMIO_CONDIVISA, leaving m->byte as the caller wrote it */
 /* __inline__, not inline: -std=c89 programs (argon2 in LibreOffice) include this */
 static __inline__ int mmio_map_condivisa(MmioZona *m)
@@ -4307,8 +4343,8 @@ int     shm_unlink(const char *nome);
 /* (0.358, voce 115) shm_open(SHM_ANON) and memfd_create give memory that is
  * a KERNEL descriptor (FD_SHM): it grows with ftruncate, maps MAP_SHARED with
  * mmap, and goes to another process with fork, spawn or SCM_RIGHTS, the same
- * memory there. MAP_PRIVATE of it is EINVAL. memfd_create: MFD_CLOEXEC only,
- * no seals. */
+ * memory there. MAP_PRIVATE of it is EINVAL. memfd_create: MFD_CLOEXEC and,
+ * since kernel 0.396, MFD_ALLOW_SEALING (fcntl F_ADD_SEALS, F_GET_SEALS). */
 #define MFD_CLOEXEC        0x0001u
 #define MFD_ALLOW_SEALING  0x0002u
 int     memfd_create(const char *nome, unsigned int flag);
@@ -4813,6 +4849,10 @@ typedef unsigned int    in_addr_t;
 #define INADDR_BROADCAST ((in_addr_t)0xFFFFFFFF)
 #define INADDR_NONE      ((in_addr_t)0xFFFFFFFF)
 #define INADDR_LOOPBACK  ((in_addr_t)0x7F000001)   /* ordine dell'host */
+/* the ports only root may bind (ip.drv), and where the free ones start:
+ * <netinet/in.h> of glibc (vsftpd, voce 189) */
+#define IPPORT_RESERVED     1024
+#define IPPORT_USERRESERVED 5000
 /* the old classes of IPv4 addresses, as glibc's <netinet/in.h> (sal) */
 #define IN_CLASSA(a)        ((((in_addr_t)(a)) & 0x80000000) == 0)
 #define IN_CLASSA_NET       0xff000000

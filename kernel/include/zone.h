@@ -46,7 +46,7 @@ int  zona_contiene(struct Process *p, uint32_t va);
 /* mprotect: the zones over [va, +pagine) take the new permissions for the
  * pages they still have to give (split at the edges). writable: a private
  * zone becomes copy-on-write, a shared one writable. 0 or -ENOMEM. */
-int  zona_permessi(struct Process *p, uint32_t va, uint32_t pagine, int leggibile, int scrivibile);
+int  zona_permessi(struct Process *p, uint32_t va, uint32_t pagine, int leggibile, int scrivibile, int eseguibile);
 
 /* The zones over [va, va + pagine pages) go, those across the edges are cut. */
 void zona_togli(struct Process *p, uint32_t va, uint32_t pagine);
