@@ -24,6 +24,7 @@
 #include "syscall.h"    /* gli errno del kernel */
 #include "kmalloc.h"
 #include "attese.h"
+#include "asincrono.h"
 
 /* Le quattro che ogni ambiente freestanding deve fornire; vedi
  * kernel/arch/x86/memfun.c. */
@@ -113,11 +114,34 @@ static void pty_azzera(Pty *p)
     p->riga_posti = sizeof(p->riga_base);
 }
 
+/* the handle of a pair, for SIGIO only (0.394, D67): a look through the
+ * table, done only when somebody has an owner at all */
+static uint32_t pty_numero(const Pty *p)
+{
+    uint32_t i;
+    for (i = 0; i < g_pty_n; i++) if (g_pty_dir[i] == p) return i;
+    return 0xFFFFFFFFu;
+}
+
+/* Interrupts OFF. Who sleeps reading the slave (att_in) or the master
+ * (att_out) wakes, and the owner of an O_ASYNC end hears it. */
+static void sveglia_in(Pty *p)
+{
+    attese_sveglia_locked(&p->att_in);
+    if (asinc_attivi()) asinc_evento_locked(AS_PTY_S, pty_numero(p));
+}
+
+static void sveglia_out(Pty *p)
+{
+    attese_sveglia_locked(&p->att_out);
+    if (asinc_attivi()) asinc_evento_locked(AS_PTY_M, pty_numero(p));
+}
+
 /* Interrupts OFF: everyone on all three sides wakes (a close) */
 static void pty_sveglia_tutti_locked(Pty *p)
 {
-    attese_sveglia_locked(&p->att_in);
-    attese_sveglia_locked(&p->att_out);
+    sveglia_in(p);
+    sveglia_out(p);
     attese_sveglia_locked(&p->att_spazio);
 }
 
@@ -322,7 +346,7 @@ static void disciplina(Pty *p, uint8_t c)
     if (cc[T_VEOF] && c == cc[T_VEOF]) {
         if (p->riga_n == 0) {
             p->fine_dati = 1;
-            attese_sveglia_locked(&p->att_in);
+            sveglia_in(p);
         }
         return;
     }
@@ -618,8 +642,8 @@ int32_t pty_scrivi_master(int h, const void *buf, uint32_t n)
 
         /* Chi aspettava una riga puo' averla adesso; e l'eco ha messo roba
          * anche nel tubo di ritorno. */
-        if (p->in_quanti)  attese_sveglia_locked(&p->att_in);
-        if (p->out_quanti) attese_sveglia_locked(&p->att_out);
+        if (p->in_quanti)  sveglia_in(p);
+        if (p->out_quanti) sveglia_out(p);
 
         if (fl_if & 0x200u) interrupts_enable();
         fatti += i;
@@ -705,7 +729,7 @@ int32_t pty_scrivi_slave(int h, const void *buf, uint32_t n)
 
         /* ! SI SVEGLIA IL LETTORE PRIMA DI ANDARE A DORMIRE, sempre: e' lui
          * che fara' il posto che stiamo per aspettare. */
-        attese_sveglia_locked(&p->att_out);
+        sveglia_out(p);
 
         if (scritti == n) { if (fl_if & 0x200u) interrupts_enable(); return (int32_t)scritti; }
         /* the piece went in whole: the next one, no sleeping */
@@ -831,7 +855,7 @@ int32_t pty_leggi_slave(int h, void *buf, uint32_t n, int nonblocca)
 
     presi = prendi(p->in, p->in_posti, &p->in_testa, &p->in_quanti, appoggio, n);
     /* room in the input: who polls the master for POLLOUT waits on att_out */
-    if (presi) attese_sveglia_locked(&p->att_out);
+    if (presi) sveglia_out(p);
     if (fl_if & 0x200u) interrupts_enable();
 
     for (i = 0; i < presi; i++) dst[i] = appoggio[i];
@@ -980,7 +1004,7 @@ int32_t pty_ioctl(int h, uint32_t req, uintptr_t arg)
          * as PTY_CTL_MODO does: POSIX keeps it, and a readline that switches
          * mode between two keys would otherwise lose what was typed ahead. */
         if (era && !(p->t.c_lflag & T_ICANON)) consegna_riga(p);
-        if (p->in_quanti) attese_sveglia_locked(&p->att_in);
+        if (p->in_quanti) sveglia_in(p);
         break;
     }
 

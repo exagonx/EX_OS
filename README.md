@@ -4,7 +4,7 @@
 
 **Download the ISOs:** <http://exagonx.altervista.org/exos>
 
-**Version:** 0.393
+**Version:** 0.395
 **Author:** Graziano Falcone <exagonx@hotmail.com>
 **License:** GNU General Public License v2 (GPL-2.0)
 **Architecture:** x86 32-bit (Pentium MMX and up) and x86-64, from the same sources
@@ -120,14 +120,14 @@ Inside EX-OS the same manuals are in `/doc/manuali` (from the CD:
 
 ## Latest changes
 
-- [GIMP opens HEIC, AVIF, JPEG XL, OpenEXR, FITS, WMF and QOI, and writes MNG](manuali/novita.md#gimp-opens-heic-avif-jpeg-xl-openexr-fits-wmf-and-qoi-pictures-and-writes-mng-voce-186--tested-in-qemu) — *tested in QEMU*
+- [SIGIO and O_ASYNC; stat, readdir and statfs in Linux's shape; big allocations given back at once; MULTIKEY in the Terminale](manuali/novita.md#sigio-for-the-programs-that-ask-for-it-stat-and-readdir-in-linuxs-shape-the-holes-left-by-munmap-reused-multikey-in-the-terminale-kernel-0395-wserver-0035-libexwinso-0001-d67-d57-d64-d54--tested-in-qemu) — *tested in QEMU*
+- [ExPdfViewer: PDF documents in a window, from the Office group](manuali/novita.md#expdfviewer-reads-pdf-documents-in-a-window-expdfviewer-0001-voce-188--tested-in-qemu) — *tested in QEMU*
+- [GIMP opens HEIC, AVIF, JPEG XL, OpenEXR, FITS, WMF, QOI and PostScript, and writes MNG](manuali/novita.md#gimp-opens-heic-avif-jpeg-xl-openexr-fits-wmf-qoi-and-postscript-pictures-and-writes-mng-ghostscript-10081-voce-186--tested-in-qemu) — *tested in QEMU*
 - [GIMP opens WebP; JPEG, TIFF, GIF, BMP and six more formats tested one by one](manuali/novita.md#gimp-opens-webp-pictures-and-its-formats-are-tested-one-by-one-libwebp-160-voce-186--tested-in-qemu) — *tested in QEMU*
 - [ExEditor and ExIDE write code: the list of names, line numbers, the colours of C, C++, FreeBASIC, Java, Rust, PHP and HTML, suggestions while you type](manuali/novita.md#exeditor-and-exide-write-code-the-list-of-names-line-numbers-the-colours-of-seven-languages-suggestions-while-you-type-exeditor-0011-exide-0033-excodiceso-0003-exwinso-0049-voce-185--tested-in-qemu) — *tested in QEMU*
 - [The screen's resolution changes without a reboot: Impostazioni > Video asks the card's driver or the card's BIOS, the windows and GTK and Qt programs follow; GTK 4 no longer keeps the processor busy; mlock keeps pages in RAM](manuali/novita.md#the-screens-resolution-changes-without-a-reboot-kernel-0393-wserver-0034-exwinso-0047-pm-0040-bgadrv-0003-svgadrv-0008-hwconfig-0013-vmsvgadrv-0003-nv50drv-0017-host-0002-voce-184--tested-in-qemu)
 - [Translated programs speak Italian, printf with %1$s, fork with busy threads, the environment from several threads](manuali/novita.md#programs-speak-italian-printf-with-1s-fork-with-busy-threads-the-environment-from-several-threads-iconvs-code-pages-kernel-0391-ld-exosso-voce-180--tested-in-qemu) — *tested in QEMU*
 - [GIMP 3.2.8 from the network; every GTK program finds its fonts; fopen("rb+") writes](manuali/novita.md#gimp-328-installs-from-the-network-every-gtk-program-finds-its-fonts-fopen-with-rb-writes-fontconfig-2184-voci-178-181--tested-in-qemu-and-on-the-253) — *tested in QEMU and on the .253*
-- [ExIDE's projects at 64 bit, line numbers in its editor, drop-down lists that scroll, chown user:group](manuali/novita.md#exides-projects-build-at-64-bit-line-numbers-in-its-editor-drop-down-lists-that-scroll-chown-usergroup-exide-0032-exwinso-0046-exirc-0002-chmod-0002-voci-174-176--tested-in-qemu) — *tested in QEMU*
-- [FreeBASIC reads the keys at the console; the Terminale speaks xterm, colours and mouse](manuali/novita.md#freebasic-programs-read-the-keyboard-and-draw-at-the-console-and-in-the-terminale-which-now-speaks-xterm-kernel-0389-kbddrv-0015-exwinso-0046-voce-173--tested-in-qemu) — *tested in QEMU*
 
 All the others, newest first: [What's new](manuali/novita.md).
 

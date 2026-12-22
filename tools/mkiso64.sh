@@ -119,9 +119,10 @@ if [ "$QUALE" = "intero" ]; then
         cp ${EXOS_FUORI}/build-64/exwin/bin/* "$RADICE/exwin/bin/" 2>/dev/null || true
         # ! THE LAUNCHERS OF THE PACKAGES ARE NOT THE SYSTEM'S (voce 79):
         # costruisci-utente64.sh builds every exwin/bin/*, but exilla belongs
-        # to the exilla package (/exwin/app/exilla) and vlcapri to vlc
-        # (/exos/bin). On the 32-bit CD the Makefile builds them aside.
-        rm -f "$RADICE/exwin/bin/exilla" "$RADICE/exwin/bin/exbird" "$RADICE/exwin/bin/vlcapri"
+        # to the exilla package (/exwin/app/exilla), vlcapri to vlc and
+        # expdfviewer to poppler (/exos/bin, voce 188). On the 32-bit CD the
+        # Makefile builds them aside.
+        rm -f "$RADICE/exwin/bin/exilla" "$RADICE/exwin/bin/exbird" "$RADICE/exwin/bin/vlcapri" "$RADICE/exwin/bin/expdfviewer"
         [ -f ${EXOS_FUORI}/build-64/drivers/wserver.drv ] && cp ${EXOS_FUORI}/build-64/drivers/wserver.drv "$RADICE/exwin/bin/wserver"
     fi
     # /lib/ld-exos.so (voce 105): the shared libc and the interpreter that

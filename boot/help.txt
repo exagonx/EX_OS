@@ -898,6 +898,31 @@ lo toglie lui).
 !! NIENTE CURSORE, Calc fermo su "=s", File > Nuovo che non apre niente:
 wserver di prima della 0.028. netupdate -check -yes, poi esci e rientra.
 
+[expdfviewer pdf documenti]
+ExPdfViewer: legge i documenti PDF in una finestra (pacchetto poppler)
+
+  netupdate -install:poppler -yes    lo installa, con pdftoppm e pdfinfo
+  Avvio > Ufficio > ExPdfViewer      la finestra; File > Apri (Ctrl+O)
+  expdfviewer documento.pdf          da un Terminale della scrivania; un
+                                     doppio clic su un .pdf nel file manager
+
+  PagGiu, Spazio / PagSu, Backspace  uno schermo avanti / indietro, anche
+                                     da una pagina all'altra
+  Home, Fine                         la prima, l'ultima pagina
+  frecce, rotella, trascinare        scorrere la pagina
+  W, P, 1, +, -                      larga quanto la finestra, intera, al
+                                     100%, ingrandire, rimpicciolire (25-400%)
+  Ctrl+G                             vai alla pagina
+  Ctrl+F, F3                         cerca una parola, la pagina dopo che
+                                     la contiene
+  Ctrl+I                             proprieta' (titolo, autore, pagine)
+  Ctrl+Q                             esce
+
+Un documento con la password la chiede. Ogni pagina la disegna pdftoppm
+(Poppler) in /tmp/expdf-PID-*, che se ne vanno all'uscita; la pagina dopo
+e' gia' pronta quando si va avanti.
+!! "pdftoppm non c'e'": manca il pacchetto, netupdate -install:poppler -yes.
+
 [exirc irc chat mirc dcc]
 exirc: il client IRC (Avvio > Internet), alla maniera di mIRC
 
@@ -2782,8 +2807,13 @@ alla console di testo e nel Terminale di ExWin. La libreria di FreeBASIC
 e' quella di Linux: chiede alla console i codici dei tasti (K_MEDIUMRAW)
 e la posizione del cursore (ESC[6n), e EX-OS risponde.
 
-!! MULTIKEY NEL TERMINALE DI ExWin rende 0: li' FreeBASIC chiede i tasti
-a X11, che EX-OS non ha (domanda D54). Alla console va.
+MULTIKEY NEL TERMINALE DI ExWin (wserver 0.035, D54): i tasti tenuti giu'
+li chiede al server a finestre con libexwin.so, al posto di X11 che EX-OS
+non ha. Il server li dice solo a un programma che sta sotto la finestra con
+la tastiera (il Terminale da cui parte): un altro programma ne riceve zero.
+!! MULTIKEY nel Terminale rende sempre 0: libreria di FreeBASIC di prima
+del 22/12/2026, o wserver di prima della 0.035 (netupdate -check -yes,
+poi esci dalla scrivania e rientra).
 
 !! GETMOUSE ALLA CONSOLE vuole gpm acceso (`gpm`, o `gpm -install` per
 averlo a ogni avvio): senza rende -1, come su Linux senza gpm. Nel Terminale

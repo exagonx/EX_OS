@@ -40,6 +40,7 @@ static int32_t numero(uint32_t num)
     case SYS_SECCOMP:     return LNR_seccomp;       /* (op, flags, args) */
     case SYS_PRESA:       return LNR_socket;        /* (domain, type, protocol), the separate call at 32 too */
     case SYS_IOPERM:      return LNR_ioperm;        /* (from, num, on); iopl is (0, 65536, 1) */
+    case SYS_GETDENTS64:  return LNR_getdents64;    /* (fd, buf, n), the same record (0.395) */
     /* (path), (path, mode), (fd)... as Linux; the constants (O_*, PROT_*,
      * F_*, the ioctl requests) are Linux's values too, checked 10/12/2026 */
     case SYS_MUNMAP:      return LNR_munmap;        /* (addr, len) */
@@ -198,6 +199,12 @@ void seccomp_vista(const InterruptFrame *f, uint32_t num, SeccompDati *d)
         d->args[1] = (uint64_t)FR_A1(f);
         d->args[0] = AT_FDCWD_L;
         zero_da(d, 3);
+        break;
+    case SYS_STATAT:
+        /* (dirfd, path, st, flags, size): newfstatat at 64, fstatat64 at
+         * 32 with the same four arguments; the size is EX-OS's (0.395) */
+        d->nr = LNR_fstatat_L;
+        zero_da(d, 4);
         break;
     case SYS_THREAD_CREA:
         /* (entry, arg): glibc's pthread_create is clone with these flags -
@@ -523,6 +530,9 @@ void seccomp_vista(const InterruptFrame *f, uint32_t num, SeccompDati *d)
          * 32 the 64-bit ones with the struct's size (84) in the middle */
         uint64_t path = (uint64_t)FR_A1(f), fd = (uint64_t)FR_A2(f), out = (uint64_t)FR_A3(f);
 
+        /* (0.395, D57) with VFS_SPAZIO_LINUX the buffer is Linux's struct, and
+         * what a broker writes there the libc reads; an older libc's VfsSpazio
+         * would not be: then the filter decides, the broker should not answer */
         zero_da(d, 0);
         d->nr = path ? LNR_statfs_L : LNR_fstatfs_L;
         d->args[0] = path ? path : fd;

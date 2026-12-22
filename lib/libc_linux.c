@@ -381,6 +381,7 @@ long syscall(long numero, ...)
     case __NR_fallocate:       return fallocate(I(0), I(1), (off_t)a[2], (off_t)a[3]);
     case __NR_statfs:          return statfs(S(0), P(1));
     case __NR_fstatfs:         return fstatfs(I(0), P(1));
+    case __NR_getdents64:      return getdents64(I(0), P(1), Z(2));    /* (0.395, D57) */
 #if defined(__x86_64__)
     case __NR_mmap: {
         void *r = mmap(P(0), Z(1), I(2), I(3), I(4), a[5]);

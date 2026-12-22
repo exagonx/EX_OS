@@ -176,6 +176,22 @@ static inline void win_nome_servizio(char *out, unsigned int max)
 #define WIN_MSG_CHIUDI      0x5719  /* WinRegione: id, or id 0 and x = pid    */
 
 /* =============================================================================
+ * THE KEYS HELD DOWN (wserver 0.035, D54, 22 December 2026): FreeBASIC's
+ * MULTIKEY in the Terminale, through libexwin.so (lib/libexwin). No data;
+ * the answer WIN_MSG_TASTI_STATO is a WinTastiGiu. fuoco = 1 when the window
+ * with the keyboard belongs to the asker or to one of its ancestors (the
+ * terminal it runs in): only then giu holds the keys, one bit per physical
+ * key - bit n = PC set 1 code n, bit 256 + n = code n after 0xE0, as
+ * KbdTasto.fisico. Any other program gets fuoco 0 and no keys.
+ * ============================================================================= */
+#define WIN_MSG_TASTI_GIU   0x571E
+#define WIN_MSG_TASTI_STATO 0x578C
+typedef struct {
+    unsigned int  fuoco;
+    unsigned char giu[64];
+} WinTastiGiu;
+
+/* =============================================================================
  * THE SERVER MOVES OR RESIZES A WINDOW ON REQUEST (wserver 0.030, voce 168)
  *
  * WinRegione: id, x = 0 to move, or the sides to drag (WIN_LATO_*). Sent

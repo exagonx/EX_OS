@@ -42,7 +42,7 @@ sysinfo statx close_range copy_file_range futex membarrier socket connect
 accept4 sendto recvfrom sendmsg recvmsg shutdown bind listen getsockname
 getpeername socketpair setsockopt getsockopt getcpu getpriority setpriority
 prctl sigaltstack times getrusage alarm pause sync mknod mknodat
-fallocate statfs fstatfs pread64 pwrite64 seccomp""".split()
+fallocate statfs fstatfs pread64 pwrite64 seccomp getdents64""".split()
 # what each architecture names its own way
 SOLO32 = "mmap2 stat64 lstat64 fstat64 fstatat64 fcntl64 _newselect sendfile64".split()
 SOLO64 = "mmap stat lstat fstat newfstatat select sendfile accept".split()

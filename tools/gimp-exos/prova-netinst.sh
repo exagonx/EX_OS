@@ -84,6 +84,9 @@ python3 tools/prove/qoi_campione.py "$P/campione.qoi" && FORMATI="$FORMATI qoi"
 # WMF: tools/prove/wmf_campione.py (drawn green by libwmf's wmf2gd); its
 # size follows the resolution GIMP loads it at, so only the colour counts
 python3 tools/prove/wmf_campione.py "$P/campione.wmf" && COLORE="wmf"
+# EPS: tools/prove/eps_campione.py (Ghostscript on the host draws it green);
+# GIMP renders it at its own resolution, so the colour only, as WMF
+python3 tools/prove/eps_campione.py "$P/campione.eps" && COLORE="$COLORE eps"
 # HEIC (HEVC) and AVIF (AV1): nothing on the host writes them, so libheif's
 # own test pictures, 64x64 once their clean aperture is applied (libheif's
 # tests/*.cc: clap_cropped.avif and .heic)
@@ -177,7 +180,7 @@ except Exception:
         *) no "GIMP non apre .$e: $r; $(grep -a -m1 "FORMATO-NO $e\|campione.$e" "$S" | cut -c1-150)" ;;
     esac
 done
-for e in $COLORE; do      # WMF: green, whatever the size
+for e in $COLORE; do      # WMF, EPS: green, whatever the size
     /sbin/debugfs -R "dump /boot/da-$e.png $P/da-$e.png" "$P/p1.img" > /dev/null 2>&1
     r=$(python3 -c "
 from PIL import Image

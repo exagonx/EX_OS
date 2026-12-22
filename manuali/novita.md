@@ -6,7 +6,9 @@
 
 **Contents**
 
-- [GIMP opens HEIC, AVIF, JPEG XL, OpenEXR, FITS, WMF and QOI pictures, and writes MNG (voce 186) — tested in QEMU](#gimp-opens-heic-avif-jpeg-xl-openexr-fits-wmf-and-qoi-pictures-and-writes-mng-voce-186--tested-in-qemu)
+- [SIGIO for the programs that ask for it, stat and readdir in Linux's shape, the holes left by munmap reused, MULTIKEY in the Terminale (kernel 0.395, wserver 0.035, libexwin.so 0.001, D67, D57, D64, D54) — tested in QEMU](#sigio-for-the-programs-that-ask-for-it-stat-and-readdir-in-linuxs-shape-the-holes-left-by-munmap-reused-multikey-in-the-terminale-kernel-0395-wserver-0035-libexwinso-0001-d67-d57-d64-d54--tested-in-qemu)
+- [ExPdfViewer reads PDF documents in a window (expdfviewer 0.001, voce 188) — tested in QEMU](#expdfviewer-reads-pdf-documents-in-a-window-expdfviewer-0001-voce-188--tested-in-qemu)
+- [GIMP opens HEIC, AVIF, JPEG XL, OpenEXR, FITS, WMF, QOI and PostScript pictures, and writes MNG (Ghostscript 10.08.1, voce 186) — tested in QEMU](#gimp-opens-heic-avif-jpeg-xl-openexr-fits-wmf-qoi-and-postscript-pictures-and-writes-mng-ghostscript-10081-voce-186--tested-in-qemu)
 - [GIMP opens WebP pictures, and its formats are tested one by one (libwebp 1.6.0, voce 186) — tested in QEMU](#gimp-opens-webp-pictures-and-its-formats-are-tested-one-by-one-libwebp-160-voce-186--tested-in-qemu)
 - [ExEditor and ExIDE write code: the list of names, line numbers, the colours of seven languages, suggestions while you type (exeditor 0.011, exide 0.033, excodice.so 0.003, exwin.so 0.049, voce 185) — tested in QEMU](#exeditor-and-exide-write-code-the-list-of-names-line-numbers-the-colours-of-seven-languages-suggestions-while-you-type-exeditor-0011-exide-0033-excodiceso-0003-exwinso-0049-voce-185--tested-in-qemu)
 - [The screen's resolution changes without a reboot (kernel 0.393, wserver 0.034, exwin.so 0.047, pm 0.040, bga.drv 0.003, svga.drv 0.008, hwconfig 0.013, vmsvga.drv 0.003, nv50.drv 0.017, host 0.002, voce 184) — tested in QEMU](#the-screens-resolution-changes-without-a-reboot-kernel-0393-wserver-0034-exwinso-0047-pm-0040-bgadrv-0003-svgadrv-0008-hwconfig-0013-vmsvgadrv-0003-nv50drv-0017-host-0002-voce-184--tested-in-qemu)
@@ -321,7 +323,29 @@
 
 ---
 
-## GIMP opens HEIC, AVIF, JPEG XL, OpenEXR, FITS, WMF and QOI pictures, and writes MNG (voce 186) — tested in QEMU
+## SIGIO for the programs that ask for it, stat and readdir in Linux's shape, the holes left by munmap reused, MULTIKEY in the Terminale (kernel 0.395, wserver 0.035, libexwin.so 0.001, D67, D57, D64, D54) — tested in QEMU
+
+22 December 2026, the questions of the queue answered by the user (D57, D64, D54) and D67.
+
+- **SIGIO** (D67, kernel 0.394): `fcntl(F_SETOWN)`, `F_SETOWN_EX`, `F_SETSIG` and `F_SETFL` with `O_ASYNC` now work. The kernel sends SIGIO, or the signal chosen with F_SETSIG (with `si_fd` and `si_band`), when a pipe, FIFO, terminal, pty, eventfd, named Unix socket or inotify descriptor becomes ready. alsa-lib's asynchronous handlers and older programs use it.
+- **stat, fstatat and getdents64 in Linux's shape** (D57, kernel 0.395): the kernel writes the libc's `struct stat` and Linux's `linux_dirent64` itself, and `statfs` writes Linux's `struct statfs`. `readdir` reads a directory through its descriptor in batches. `fstatat` takes `AT_SYMLINK_NOFOLLOW` and `AT_EMPTY_PATH`. This is what the Firefox sandbox broker needs, and every program benefits. Older kernels still answer, and the libc falls back to the old calls. `stat` now follows a symbolic link as POSIX says; `lstat` describes the link itself.
+- **Memory given back** (D64, kernel 0.395): an allocation of 256 KB or more is mapped by itself and returned to the system with `free()`. A hole left by `munmap` in the middle of the space is reused by the next `mmap` that fits, so long-running programs that allocate and free large buffers no longer push the top of their memory higher and higher.
+- **MULTIKEY in the ExWin Terminale** (D54, wserver 0.035): FreeBASIC programs see which keys are held down in the Terminale too, not only at the console. The keys come from the window server through the new `/exwin/lib/libexwin.so`, and only to a program under the window that has the keyboard.
+- Tested: at 32 and 64 bit in QEMU: tools/prova_sigio.sh, prova_eventfd.sh, prova_getdents.sh, prova_buchi.sh, prova_statfs.sh, prova_stat.sh, prova_swapmem.sh (VmRSS back to 364 kB after free), prova_multikey.sh (2 of 2), prova_freebasic.sh, prova_seccomp.sh (83 checks), prova_codice.sh and prova_desktop.sh, all passed.
+
+## ExPdfViewer reads PDF documents in a window (expdfviewer 0.001, voce 188) — tested in QEMU
+
+21 December 2026: the user asked for a native ExWin program that reads PDF documents by itself (voce 188).
+
+- **ExPdfViewer** is in the Office group of the Start menu, and a double click on a .pdf in the file manager opens it. From a Terminale: `expdfviewer documento.pdf [pagina]`.
+- **Reading**: Page Down / Space and Page Up / Backspace move a screen at a time and go on to the next or previous page; Home and End go to the first and last page; the arrows, the wheel and dragging move the page.
+- **Size**: W fits the width (the default), P shows the whole page, 1 is 100%, and + and - zoom from 25% to 400%.
+- **Ctrl+G** goes to a page, **Ctrl+F** finds a word (Ctrl+F again or F3 goes to the next page that has it), **Ctrl+I** shows the properties (title, author, pages), Ctrl+O opens, Ctrl+Q closes. A document with a password asks for it.
+- How it works: the drawing is Poppler's (pdftoppm, pdfinfo, pdftotext) and the window is ExWin's, the same split as vlcapri and VLC. The next page is drawn while you read the current one. The pictures live in /tmp/expdf-PID-* and are deleted when the program closes.
+- It is in the `poppler` package, at 32 and 64 bit: `netupdate -install:poppler -yes`. `help expdfviewer` explains it all.
+- Tested: tools/expdfviewer/prova-netinst.sh at 64 bit in QEMU, 12 of 12 (netupdate -install:poppler from the test repository, the Start menu line and the .pdf type, the first page and End's last page on screen, Ctrl+Q with code 0, the pages in /tmp removed at exit, no fault).
+
+## GIMP opens HEIC, AVIF, JPEG XL, OpenEXR, FITS, WMF, QOI and PostScript pictures, and writes MNG (Ghostscript 10.08.1, voce 186) — tested in QEMU
 
 21 December 2026: the rest of voce 186, after WebP. Each library is its own package, at 32 and 64 bit, and GIMP wants the ones it uses: `netupdate -check -yes` brings them with GIMP.
 
@@ -332,8 +356,9 @@
 - **WMF opens** (Windows Metafile drawings): libwmf 0.2.17, with its 35 standard fonts in `/exos/share/libwmf/fonts`.
 - **MNG saves** (PNG's animated cousin; GIMP writes it and never read it): libmng 2.0.3.
 - **QOI opens and saves**: qoi.h, a single header built into GIMP's plug-in.
-- Still missing: PostScript/EPS and PDF import (they go through Ghostscript, under the AGPL: not ported), XPM (libXpm wants X11's libraries), saving HEIC/AVIF.
-- Tested: tools/gimp-exos/prova-netinst.sh in QEMU at 64 bit, 31 of 31 (`netupdate -install:gimp` from the test repository with 68 packages; .jpg .tif .gif .bmp .webp .ico .tga .pcx .ppm .jp2 .png .jxl .exr .fits .qoi .wmf open 40x30 in the right colour, .heic and .avif 64x64, a PNG saves as .mng; GIMP's window, Ctrl+Q with code 0, no fault). The EXR, FITS, WMF and QOI samples are written by the test (tools/prove/), checked first with the libraries' own tools. GIMP is 64-bit only for now; the libraries are at 32 bit too.
+- **PostScript and EPS open** (the user: "si porta ghostscript"): Ghostscript 10.08.1 as a shared library (libgs.so.10) with the `gs` program, its own package `ghostscript` at 32 and 64 bit, on the system's zlib, libpng, libjpeg, libtiff, OpenJPEG, FreeType and Brotli (none of its bundled copies). Its configure did not know EX-OS and linked libgs.so as a program: EX-OS joins Linux's cases. Ghostscript is under the AGPL 3.
+- Still missing: XPM (libXpm wants X11's libraries), saving HEIC/AVIF.
+- Tested: tools/gimp-exos/prova-netinst.sh in QEMU at 64 bit, 32 of 32 (`netupdate -install:gimp` from the test repository with 69 packages; .jpg .tif .gif .bmp .webp .ico .tga .pcx .ppm .jp2 .png .jxl .exr .fits .qoi .wmf open 40x30 in the right colour, an .eps (tools/prove/eps_campione.py) opens in the right colour, .heic and .avif 64x64, a PNG saves as .mng; GIMP's window, Ctrl+Q with code 0, no fault). The EXR, FITS, WMF and QOI samples are written by the test (tools/prove/), checked first with the libraries' own tools. GIMP is 64-bit only for now; the libraries are at 32 bit too.
 
 ## GIMP opens WebP pictures, and its formats are tested one by one (libwebp 1.6.0, voce 186) — tested in QEMU
 

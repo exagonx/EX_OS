@@ -1335,7 +1335,22 @@
 /* 0.393 (16 December 2026, voce 184 step A): the boot mode is kept
  * (SYS_VIDEO_AVVIO 312) and video_cambia with fisico 0 takes the screen back
  * to it - a card driver that stops gives it back. */
-#define EXOS_VERSION    "0.393"
+/* 0.394 (21 December 2026, domande D67): signal-driven I/O. fcntl F_SETOWN,
+ * F_GETOWN, F_SETSIG, F_GETSIG and the O_ASYNC of F_SETFL: the owner gets
+ * SIGIO (or F_SETSIG's signal, with si_fd, si_band, si_code POLL_IN or
+ * POLL_OUT) where poll() is woken - pipes, unix pairs and listening unix
+ * sockets, ptys, the console, eventfd, inotify (kernel/ipc/asincrono.c).
+ * F_SETOWN_EX and F_GETOWN_EX too: the libc's F_GETOWN asks with them, a
+ * group's negative id is not an error code. */
+/* 0.395 (22 December 2026, D57 and D64 point 2): SYS_STATAT (317) writes the
+ * libc's own struct stat (100, 104 or 120 bytes) from a dirfd and a path,
+ * and SYS_GETDENTS64 (318) gives Linux's directory records from an open
+ * directory: the buffer of the call is the caller's struct, as on Linux,
+ * for a seccomp broker; SYS_STATFS with VFS_SPAZIO_LINUX writes Linux's
+ * struct statfs (statfs64 at 32 bit). munmap's holes below heap_end go into
+ * a list of the space and mmap uses them before heap_end grows (mm/zone.c,
+ * buchi_*); the libc puts blocks of 256 KB or more on mmap. */
+#define EXOS_VERSION    "0.395"
 
 /* Autore e contatto */
 #define EXOS_AUTHOR     "Graziano Falcone"

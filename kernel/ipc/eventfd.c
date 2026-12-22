@@ -19,6 +19,7 @@
 #include "sched.h"
 #include "kmalloc.h"
 #include "syscall.h"
+#include "asincrono.h"
 
 #define CONTO_MAX 0xFFFFFFFFFFFFFFFEull
 
@@ -194,6 +195,7 @@ int32_t eventfd_leggi(int h, void *ubuf, uint32_t n, int nonblocca)
             v = x->semaforo ? 1u : x->conto;
             x->conto -= v;
             sveglia(x);                 /* a writer waiting for room */
+            asinc_evento_locked(AS_EVENTFD, (uint32_t)h);
             interrupts_enable();
             {
                 uint8_t *d = (uint8_t *)ubuf; const uint8_t *s = (const uint8_t *)&v; int i;
@@ -225,7 +227,7 @@ int32_t eventfd_scrivi(int h, const void *ubuf, uint32_t n, int nonblocca)
         if ((x = da_handle(h)) == NULL) { interrupts_enable(); return ERR(EBADF); }
         if (v <= CONTO_MAX - x->conto) {
             x->conto += v;
-            if (v) sveglia(x);
+            if (v) { sveglia(x); asinc_evento_locked(AS_EVENTFD, (uint32_t)h); }
             interrupts_enable();
             return 8;
         }

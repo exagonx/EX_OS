@@ -1471,6 +1471,41 @@ file  = qoi.h
 solo  = src/qoi
 
 
+[ghostscript]
+nome  = Ghostscript
+dice  = Ghostscript 10.08.1 (AGPL): PostScript, EPS e PDF; gs, ps2pdf, pdf2ps...
+prova = lib/libgs.so.10
+vuole = zlib
+vuole = libpng
+vuole = libjpeg
+vuole = libtiff
+vuole = freetype
+vuole = openjpeg
+vuole = brotli
+mbyte = 25
+solo  = lib/libgs.so
+solo  = lib/libgs.so.10
+solo  = include/ghostscript
+solo  = share/ghostscript
+solo  = bin/eps2eps
+solo  = bin/gs
+solo  = bin/pdf2dsc
+solo  = bin/pdf2ps
+solo  = bin/pf2afm
+solo  = bin/pfbtopfa
+solo  = bin/printafm
+solo  = bin/ps2ascii
+solo  = bin/ps2epsi
+solo  = bin/ps2pdf
+solo  = bin/ps2pdf12
+solo  = bin/ps2pdf13
+solo  = bin/ps2pdf14
+solo  = bin/ps2pdfwr
+solo  = bin/ps2ps
+solo  = bin/ps2ps2
+solo  = src/ghostscript
+
+
 [graphene]
 nome  = Graphene
 dice  = Graphene 1.10.8: vettori e matrici per GTK 4
@@ -1977,7 +2012,7 @@ solo  = src/openjpeg
 
 [poppler]
 nome  = Poppler
-dice  = Poppler 26.12.0: leggere e disegnare i PDF, pdftotext, pdftoppm..., poppler-data
+dice  = Poppler 26.12.0: leggere e disegnare i PDF, pdftotext, pdftoppm..., poppler-data, ExPdfViewer
 prova = lib/libpoppler-cpp.so.3
 vuole = glib
 vuole = cairo
@@ -2021,6 +2056,9 @@ solo  = bin/pdftops
 solo  = bin/pdftotext
 solo  = bin/pdfunite
 solo  = src/poppler
+solo  = bin/expdfviewer
+solo  = share/expdfviewer
+menu  = Ufficio/ExPdfViewer | /exos/bin/expdfviewer | /exos/share/expdfviewer/expdfviewer_64.ico
 
 
 [librsvg]
@@ -2125,6 +2163,7 @@ vuole = openexr
 vuole = cfitsio
 vuole = libmng
 vuole = libwmf
+vuole = ghostscript
 vuole = libjpeg
 vuole = libpng
 vuole = icone-hicolor

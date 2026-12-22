@@ -297,6 +297,7 @@ void zone_tutte_via(Process *p)
 
     if (p == NULL) return;
     blocchi_via(p);             /* mlock's ranges go with the image (0.393) */
+    buchi_via(p);               /* and the holes of the space (0.395) */
     lista = p->zone;
     n     = p->n_zone;
     p->zone = NULL;
@@ -320,7 +321,9 @@ int zone_copia(Process *figlio, Process *padre)
     uint32_t i;
 
     padre = proc_spazio_capo(padre);
-    if (figlio == NULL || padre == NULL || padre->n_zone == 0) return 0;
+    if (figlio == NULL || padre == NULL) return 0;
+    buchi_copia(figlio, padre);         /* the same space, the same holes (0.395) */
+    if (padre->n_zone == 0) return 0;
     if (posto(figlio, padre->n_zone) != 0) return -ENOMEM;
     for (i = 0; i < padre->n_zone; i++) {
         if (vfs_dup(padre->zone[i].handle) < 0) continue;      /* closed: lost */
@@ -568,4 +571,148 @@ int blocchi_dentro(const Process *capo, uint32_t va)
         else return 1;
     }
     return 0;
+}
+
+/* =============================================================================
+ * THE HOLES OF THE SPACE (kernel 0.395, D64 point 2)
+ *
+ * Until 0.394 mmap without an address always took heap_end and went up, and
+ * munmap gave back the space only at the top (heap_end came down): a block
+ * unmapped in the middle stayed a hole for ever. A program that maps and
+ * unmaps blocks of different sizes (a malloc with big blocks on mmap, GCC's
+ * collector, a JIT) climbed to heap_max with most of its space empty, and
+ * then mmap said ENOMEM.
+ *
+ * Pairs [from, to) of page addresses, sorted and apart (touching holes are
+ * one), on the leader of the space; only mmap, munmap and the calls under
+ * con_lo_spazio change them, with the space taken. A list that doubles
+ * when full (no ceiling); when it cannot grow a hole is simply forgotten -
+ * space lost as before 0.395, never a hole that is not one. Nobody reads it
+ * with interrupts off, unlike mlock's.
+ * ============================================================================= */
+static int buchi_posto(Process *c, uint32_t piu)
+{
+    uint32_t *nuova, posti, i;
+
+    if (c->buchi_n + piu <= c->buchi_posti) return 0;
+    posti = c->buchi_posti ? c->buchi_posti * 2u : 16u;
+    while (posti < c->buchi_n + piu) posti *= 2u;
+    nuova = (uint32_t *)kmalloc(posti * 2u * sizeof(uint32_t));
+    if (nuova == NULL) return -ENOMEM;
+    for (i = 0; i < 2u * c->buchi_n; i++) nuova[i] = c->buchi[i];
+    if (c->buchi) kfree(c->buchi);
+    c->buchi = nuova;
+    c->buchi_posti = posti;
+    return 0;
+}
+
+/* pairs [i, n) moved to start at j */
+static void buchi_sposta(Process *c, uint32_t i, uint32_t j)
+{
+    uint32_t k, n = c->buchi_n - i;
+
+    if (j > i) for (k = n; k-- > 0;) { c->buchi[2 * (j + k)] = c->buchi[2 * (i + k)]; c->buchi[2 * (j + k) + 1] = c->buchi[2 * (i + k) + 1]; }
+    else       for (k = 0; k < n; k++) { c->buchi[2 * (j + k)] = c->buchi[2 * (i + k)]; c->buchi[2 * (j + k) + 1] = c->buchi[2 * (i + k) + 1]; }
+}
+
+int buchi_aggiungi(Process *c, uint32_t da, uint32_t a)
+{
+    uint32_t i = 0, j;
+
+    if (c == NULL || a <= da) return 0;
+    while (i < c->buchi_n && c->buchi[2 * i + 1] < da) i++;       /* the first that may touch */
+    for (j = i; j < c->buchi_n && c->buchi[2 * j] <= a; j++) {    /* touching or overlapping: one */
+        if (c->buchi[2 * j] < da)     da = c->buchi[2 * j];
+        if (c->buchi[2 * j + 1] > a)  a  = c->buchi[2 * j + 1];
+    }
+    if (j == i) {                                                  /* a new pair at i */
+        if (buchi_posto(c, 1) != 0) return -ENOMEM;
+        buchi_sposta(c, i, i + 1);
+        c->buchi_n++;
+    } else if (j > i + 1) {                                        /* j - i pairs become one */
+        buchi_sposta(c, j, i + 1);
+        c->buchi_n -= j - i - 1;
+    }
+    c->buchi[2 * i] = da;
+    c->buchi[2 * i + 1] = a;
+    return 0;
+}
+
+void buchi_togli(Process *c, uint32_t da, uint32_t a)
+{
+    uint32_t i = 0;
+
+    if (c == NULL || a <= da) return;
+    while (i < c->buchi_n) {
+        uint32_t x = c->buchi[2 * i], y = c->buchi[2 * i + 1];
+
+        if (y <= da || x >= a) { i++; continue; }
+        if (x < da && y > a) {                  /* in the middle: two holes */
+            if (buchi_posto(c, 1) == 0) {
+                buchi_sposta(c, i + 1, i + 2);
+                c->buchi_n++;
+                c->buchi[2 * (i + 1)] = a;
+                c->buchi[2 * (i + 1) + 1] = y;
+            }                                   /* no room: the right one is forgotten */
+            c->buchi[2 * i + 1] = da;
+            return;
+        }
+        if (x < da)      { c->buchi[2 * i + 1] = da; i++; }
+        else if (y > a)  { c->buchi[2 * i] = a; i++; }
+        else             { buchi_sposta(c, i + 1, i); c->buchi_n--; }
+    }
+}
+
+/* the first hole of `pagine` pages or more: its start, 0 = none */
+uint32_t buchi_cerca(const Process *c, uint32_t pagine)
+{
+    uint32_t i;
+
+    if (c == NULL || pagine == 0) return 0;
+    for (i = 0; i < c->buchi_n; i++)
+        if ((c->buchi[2 * i + 1] - c->buchi[2 * i]) / PAGE_SIZE >= pagine) return c->buchi[2 * i];
+    return 0;
+}
+
+/* heap_end comes down to `confine`: the holes just under it come down with
+ * it, the new heap_end is returned */
+uint32_t buchi_cima(Process *c, uint32_t confine)
+{
+    if (c == NULL) return confine;
+    buchi_sotto(c, confine);
+    while (c->buchi_n && c->buchi[2 * (c->buchi_n - 1) + 1] == confine)
+        confine = c->buchi[2 * (--c->buchi_n)];
+    return confine;
+}
+
+/* nothing at or above `confine` (heap_end) is a hole */
+void buchi_sotto(Process *c, uint32_t confine)
+{
+    if (c == NULL) return;
+    while (c->buchi_n && c->buchi[2 * (c->buchi_n - 1)] >= confine) c->buchi_n--;
+    if (c->buchi_n && c->buchi[2 * (c->buchi_n - 1) + 1] > confine)
+        c->buchi[2 * (c->buchi_n - 1) + 1] = confine;
+}
+
+void buchi_via(Process *c)
+{
+    uint32_t *l;
+
+    if (c == NULL) return;
+    l = c->buchi;
+    c->buchi = NULL;
+    c->buchi_n = c->buchi_posti = 0;
+    if (l) kfree(l);
+}
+
+/* fork: the child's space is a copy, its holes are the same */
+void buchi_copia(Process *figlio, const Process *padre)
+{
+    uint32_t i;
+
+    if (figlio == NULL || padre == NULL || padre->buchi_n == 0) return;
+    buchi_via(figlio);
+    if (buchi_posto(figlio, padre->buchi_n) != 0) return;     /* none: space lost, nothing wrong */
+    for (i = 0; i < 2u * padre->buchi_n; i++) figlio->buchi[i] = padre->buchi[i];
+    figlio->buchi_n = padre->buchi_n;
 }

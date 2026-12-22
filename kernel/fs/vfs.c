@@ -3333,6 +3333,20 @@ static int per_handle(int h, char **p)
     return ok ? 0 : ERR(EBADF);
 }
 
+/* (0.395, D57) the absolute path of an open file or directory, kmalloc'd;
+ * NULL for a bad handle or a name gone (deleted while open). sys_statat
+ * and sys_getdents64 find a directory descriptor's path here: the libc no
+ * longer has to remember it. */
+char *vfs_percorso_h(int h)
+{
+    char *p;
+
+    fs_prendi_n("percorso");
+    p = (VFS_H_VALIDO(h) && g_file_(h).usato) ? percorso_h_sempre_nl(h) : NULL;
+    fs_rilascia();
+    return p;
+}
+
 int vfs_fchmod(int h, uint32_t modo)
 {
     char *p;

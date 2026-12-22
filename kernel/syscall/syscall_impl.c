@@ -63,6 +63,7 @@ extern void vga_putchar(char c);
 #include "smp.h"       /* SmpInfo: i processori trovati all'avvio (SYS_CPU_INFO) */
 #include "cpufreq.h"   /* SYS_CPUFREQ (0.311) */
 #include "condivise.h" /* SYS_SO_MAPPA (0.351) */
+#include "asincrono.h" /* fcntl F_SETOWN, O_ASYNC (0.394) */
 
 /* =============================================================================
  * ! LE SYSCALL CHE SCAVALCANO IL FILESYSTEM DEVONO CHIEDERE CHI SEI
@@ -1285,6 +1286,7 @@ static void unix_orfani_via(void)
 
 static void fd_lascia(Process *p, int fd)
 {
+    asinc_dimentica(p->fdt, fd);        /* its owner and signal (0.394) */
     switch (FDV(p, fd).type) {
     case FD_UNIX:
         pipe_chiudi_lettore((int)FDV(p, fd).inode);
@@ -2035,6 +2037,26 @@ int32_t sys_tempi(InterruptFrame *frame)
     return vfs_tempi(NULL, (int)FDV(proc, fd).inode, &t);
 }
 
+/* Linux's struct statfs (x86_64) and statfs64 (i386, packed at 4): the
+ * same fields, longs at 64 bit, 32-bit words and 64-bit counts at 32 */
+#if defined(__x86_64__)
+typedef struct {
+    int64_t  f_type, f_bsize;
+    uint64_t f_blocks, f_bfree, f_bavail, f_files, f_ffree;
+    int32_t  f_fsid[2];
+    int64_t  f_namelen, f_frsize, f_flags, f_spare[4];
+} StatfsLinux;
+_Static_assert(sizeof(StatfsLinux) == 120, "struct statfs of x86_64");
+#else
+typedef struct __attribute__((packed, aligned(4))) {
+    uint32_t f_type, f_bsize;
+    uint64_t f_blocks, f_bfree, f_bavail, f_files, f_ffree;
+    int32_t  f_fsid[2];
+    uint32_t f_namelen, f_frsize, f_flags, f_spare[4];
+} StatfsLinux;
+_Static_assert(sizeof(StatfsLinux) == 84, "struct statfs64 of i386");
+#endif
+
 /* SYS_STATFS (284, voce 131): see syscall.h. A path is resolved like any
  * other (relative to the cwd); with ebx NULL, ecx is an open file. */
 int32_t sys_statfs(InterruptFrame *frame)
@@ -2042,8 +2064,10 @@ int32_t sys_statfs(InterruptFrame *frame)
     const char *path = (const char *)FR_A1(frame);
     int32_t     fd   = (int32_t)FR_A2(frame);
     VfsSpazio  *u    = (VfsSpazio *)FR_A3(frame);
+    uint32_t    tag  = (uint32_t)FR_A4(frame);
     /* (0.373) the type only to who asks: a 0.372 libc's struct ends before it */
-    uint32_t    dim  = (uint32_t)FR_A4(frame) == VFS_SPAZIO_TIPO
+    uint32_t    dim  = tag == VFS_SPAZIO_LINUX ? (uint32_t)sizeof(StatfsLinux)
+                     : tag == VFS_SPAZIO_TIPO
                      ? (uint32_t)sizeof(VfsSpazio) : (uint32_t)__builtin_offsetof(VfsSpazio, tipo);
     Process    *proc = proc_get_current();
     VfsSpazio   s;
@@ -2061,6 +2085,23 @@ int32_t sys_statfs(InterruptFrame *frame)
         r = vfs_fstatfs((int)FDV(proc, fd).inode, &s);
     }
     if (r != 0) return r;
+    if (tag == VFS_SPAZIO_LINUX) {
+        StatfsLinux l;
+
+        __builtin_memset(&l, 0, sizeof(l));
+        l.f_type    = s.tipo;
+        l.f_bsize   = s.dim_blocco;
+        l.f_frsize  = s.dim_blocco;
+        l.f_blocks  = s.blocchi;
+        l.f_bfree   = s.liberi;
+        l.f_bavail  = s.disponibili;
+        l.f_files   = s.inode;
+        l.f_ffree   = s.inode_liberi;
+        l.f_namelen = s.nome_max;
+        l.f_flags   = 0x20u | (s.sola_lettura ? 1u : 0u);   /* ST_VALID, ST_RDONLY */
+        __builtin_memcpy(u, &l, sizeof(l));
+        return 0;
+    }
     __builtin_memcpy(u, &s, dim);
     return 0;
 }
@@ -2178,13 +2219,41 @@ int32_t sys_fcntl(InterruptFrame *frame)
 
     case F_GETFL:  return (int32_t)(FDV(proc, fd).flags & ~(uint32_t)O_CLOEXEC);
 
-    case F_SETFL:
+    case F_SETFL: {
         /* La modalita' di accesso di un file aperto non si cambia: e' cio'
          * che dice POSIX, e qui sarebbe anche una bugia — il driver ha
-         * gia' aperto il file come gli e' stato chiesto. */
+         * gia' aperto il file come gli e' stato chiesto.
+         * O_ASYNC (0.394, D67): SIGIO to the owner when it becomes ready,
+         * see kernel/include/asincrono.h */
+        int32_t r = asinc_attiva(proc, fd, (arg & O_ASYNC) != 0);
+        if (r < 0) return r;
         FDV(proc, fd).flags = (FDV(proc, fd).flags & ~(O_APPEND | O_NONBLOCK))
                             | (arg & (O_APPEND | O_NONBLOCK));
         return 0;
+    }
+
+    /* who gets SIGIO, and which signal (0.394, D67) */
+    case F_SETOWN: return asinc_padrone(proc, fd, (int32_t)arg);
+    case F_GETOWN: return asinc_padrone_di(proc, fd);
+    /* ! F_GETOWN OF A GROUP IS NEGATIVE, and a negative return is an errno:
+     * the libc asks with F_GETOWN_EX, as glibc does. {type, pid}: F_OWNER_TID
+     * 0 and F_OWNER_PID 1 are the process, F_OWNER_PGRP 2 the group. */
+    case F_SETOWN_EX:
+    case F_GETOWN_EX: {
+        int32_t *u = (int32_t *)(uintptr_t)FR_A3(frame);
+        int32_t  v;
+        if (!syscall_verify_ptr(u, 2 * sizeof(int32_t))) return ERR(EFAULT);
+        if (cmd == F_SETOWN_EX) {
+            if (u[0] < 0 || u[0] > 2 || u[1] < 0) return ERR(EINVAL);
+            return asinc_padrone(proc, fd, u[0] == 2 ? -u[1] : u[1]);
+        }
+        v = asinc_padrone_di(proc, fd);
+        u[0] = v < 0 ? 2 : 1;
+        u[1] = v < 0 ? -v : v;
+        return 0;
+    }
+    case F_SETSIG: return asinc_segnale(proc, fd, (int)arg);
+    case F_GETSIG: return asinc_segnale_di(proc, fd);
 
     default:
         return ERR(EINVAL);
@@ -3126,7 +3195,23 @@ int32_t sys_getppid(InterruptFrame *frame)
  *
  * Ritorna: indirizzo virtuale mappato, o errore negativo
  * ============================================================================= */
+static int32_t mmap_dentro(InterruptFrame *frame, uint32_t *pagine);
+
+/* (0.395, D64 point 2) whatever mmap gave - a hole, heap_end, MAP_FIXED - is
+ * no longer a hole of the space */
 int32_t sys_mmap(InterruptFrame *frame)
+{
+    Process *proc   = proc_get_current();
+    Process *c      = proc_spazio_capo(proc);
+    uint32_t pagine = 0;
+    int32_t  r      = mmap_dentro(frame, &pagine);
+
+    if ((uint32_t)r != 0 && (uint32_t)r < 0xFFFFF001u && pagine != 0)
+        buchi_togli(c ? c : proc, (uint32_t)r, (uint32_t)r + pagine * PAGE_SIZE);
+    return r;
+}
+
+static int32_t mmap_dentro(InterruptFrame *frame, uint32_t *pagine)
 {
     MmapParams *p    = (MmapParams *)FR_A1(frame);
     Process    *proc = proc_get_current();
@@ -3140,6 +3225,7 @@ int32_t sys_mmap(InterruptFrame *frame)
     if (p->length == 0) return ERR(EINVAL);
 
     pages = ALIGN_UP(p->length, PAGE_SIZE) / PAGE_SIZE;
+    *pagine = pages;
 
     /* Determina indirizzo virtuale */
     if (p->flags & MAP_FIXED) {
@@ -3168,6 +3254,10 @@ int32_t sys_mmap(InterruptFrame *frame)
                  proc->pid, vaddr, fine, proc->heap_max);
             return ERR(EINVAL);
         }
+    } else if ((vaddr = buchi_cerca(proc_spazio_capo(proc) ? proc_spazio_capo(proc) : proc,
+                                    pages)) != 0) {
+        /* (0.395, D64 point 2) a hole munmap left below heap_end: the space
+         * is used again before heap_end grows (sys_mmap takes it off) */
     } else {
         /* Alloca nel heap utente (cresce verso l'alto) */
         vaddr = ALIGN_UP(proc->heap_end, PAGE_SIZE);
@@ -3473,10 +3563,19 @@ int32_t sys_munmap(InterruptFrame *frame)
      *
      * Solo la CIMA si puo' recuperare, come per sbrk: un buco in mezzo
      * resta un buco, perche' heap_end e' un confine e non una mappa. */
-    if (addr + pages * PAGE_SIZE == proc->heap_end &&
-        addr >= proc->heap_start) {
-        proc->heap_end = addr;
-        klog(LOG_DEBUG, "SYSCALL munmap: confine riportato a 0x%08x", addr);
+    /* (0.395, D64 point 2) e ora anche un buco in mezzo torna buono: va
+     * nella lista dello spazio (mm/zone.c), e mmap lo prende prima di far
+     * salire heap_end. In cima, i buchi appena sotto scendono con lui. */
+    {
+        Process *c    = proc_spazio_capo(proc) ? proc_spazio_capo(proc) : proc;
+        uint32_t fine = addr + pages * PAGE_SIZE;
+
+        if (addr >= proc->heap_start && addr < proc->heap_end && fine >= proc->heap_end) {
+            proc->heap_end = buchi_cima(c, addr);
+            klog(LOG_DEBUG, "SYSCALL munmap: confine riportato a 0x%08x", proc->heap_end);
+        } else if (addr >= proc->heap_start && fine < proc->heap_end) {
+            (void)buchi_aggiungi(c, addr, fine);    /* no room: lost, as before 0.395 */
+        }
     }
 
     klog(LOG_DEBUG, "SYSCALL munmap: %u pagine da 0x%08x", pages, addr);
@@ -5328,18 +5427,27 @@ int32_t sys_stat_vecchia(InterruptFrame *frame)
  * ebx = path*
  * ecx = stat*  (buffer Stat utente)
  * ============================================================================= */
+static int32_t stat_assoluto(const char *abs, Stat *st);
+
 int32_t sys_stat(InterruptFrame *frame)
 {
     const char *path = (const char *)FR_A1(frame);
     Stat       *st   = (Stat *)FR_A2(frame);
     char        abs[PERCORSO_MAX];
-    VfsStat     vs;
-    int32_t     r;
 
     if (!syscall_verify_str(path, PERCORSO_MAX)) return ERR(EFAULT);
     if (!syscall_verify_ptr(st, sizeof(Stat)))   return ERR(EFAULT);
 
     if (resolve_path(path, abs, sizeof(abs)) != 0) return ERR(EINVAL);
+    return stat_assoluto(abs, st);
+}
+
+/* stat of an absolute path into st, a kernel buffer or a checked one of
+ * the user: sys_stat, sys_statat (0.395) */
+static int32_t stat_assoluto(const char *abs, Stat *st)
+{
+    VfsStat vs;
+    int32_t r;
 
     /* (0.318) the devices with a name: /dev/null, /dev/ptmx, /dev/pts/N
      * exist for stat too, as character devices (stat_dispositivo) - glibc's
@@ -5440,15 +5548,22 @@ static void stat_da_vfs(const VfsStat *vs, Stat *st)
  * («attempt to write a readonly database», SQLITE_READONLY_DBMOVED). E con
  * tutti i file aperti a identita' 0, i suoi lock li credeva di un file solo.
  * ============================================================================= */
+static int32_t stat_fd(Process *proc, int32_t fd, Stat *st);
+
 int32_t sys_fstat(InterruptFrame *frame)
 {
-    int32_t  fd   = (int32_t)FR_A1(frame);
-    Stat    *st   = (Stat *)FR_A2(frame);
-    Process *proc = proc_get_current();
+    Stat *st = (Stat *)FR_A2(frame);
+
+    if (!syscall_verify_ptr(st, sizeof(Stat)))  return ERR(EFAULT);
+    return stat_fd(proc_get_current(), (int32_t)FR_A1(frame), st);
+}
+
+/* fstat into st: sys_fstat, sys_statat with AT_EMPTY_PATH (0.395) */
+static int32_t stat_fd(Process *proc, int32_t fd, Stat *st)
+{
     VfsStat  vs;
     int32_t  r;
 
-    if (!syscall_verify_ptr(st, sizeof(Stat)))  return ERR(EFAULT);
     if (fd < 0 || fd >= FD_N(proc))             return ERR(EBADF);
     if (FDV(proc, fd).type == FD_UNUSED)        return ERR(EBADF);
     /* (0.318) a pty and /dev/null are character devices, as for stat */
@@ -5511,6 +5626,219 @@ int32_t sys_fstat(InterruptFrame *frame)
 
     stat_da_vfs(&vs, st);
     return 0;
+}
+
+/* =============================================================================
+ * SYS_STATAT (317, kernel 0.395, D57) -- stat into the libc's own struct stat
+ *
+ * ebx = dirfd, ecx = path, edx = struct stat*, esi = flags, edi = the size
+ * of the struct, which says its layout (see SYS_STATAT in syscall.h).
+ *
+ * ! WHY THE KERNEL WRITES THE LIBC'S STRUCT: until 0.394 the libc asked for
+ * the 56-byte Stat and moved the fields itself. A seccomp broker (Firefox's
+ * sandbox, D42 step 4) answers a trapped stat on its own and writes a
+ * struct stat into the buffer of the call - which was the libc's private
+ * Stat: every field in the wrong place, a size where the mode should be.
+ * Now the buffer of the call is the caller's struct stat, as on Linux.
+ * ============================================================================= */
+#define STATAT_NOFOLLOW  0x100u
+#define STATAT_NOAUTO    0x800u
+#define STATAT_VUOTO     0x1000u
+
+static void metti_le(uint8_t *b, uint32_t o, uint64_t v, uint32_t n)
+{
+    uint32_t i;
+
+    for (i = 0; i < n; i++) b[o + i] = (uint8_t)(v >> (8u * i));
+}
+
+/* Stat -> struct stat of exos_stat.h. Per layout: the offsets of st_size,
+ * st_blksize, st_blocks, st_atime, st_mtime, st_ctime, st_rdev, st_atim,
+ * st_mtim, st_ctim (st_dev..st_gid are 0..20 in all three). Measured with
+ * offsetof on the libc's headers, 21/12/2026. */
+static int32_t stat_in_libc(const Stat *g, void *utente, uint32_t dim)
+{
+    static const uint8_t pos[3][10] = {
+        { 24, 28, 32, 36, 44, 52, 60, 64, 76,  88 },    /* 100: stat, 32 bit */
+        { 24, 32, 36, 40, 48, 56, 64, 68, 80,  92 },    /* 104: stat64, 32 bit */
+        { 24, 32, 36, 40, 48, 56, 64, 72, 88, 104 },    /* 120: stat, 64 bit */
+    };
+    uint8_t        b[120];
+    const uint8_t *o;
+    uint32_t       k, i;
+    int64_t        t[3];
+
+    if (dim == 100) k = 0; else if (dim == 104) k = 1; else if (dim == 120) k = 2;
+    else return ERR(EINVAL);
+    o = pos[k];
+    for (i = 0; i < sizeof(b); i++) b[i] = 0;
+    /* st_dev 0: the volume is already inside st_ident (stat_interno) */
+    metti_le(b, 4,  g->st_ident, 4);
+    metti_le(b, 8,  g->st_mode, 4);
+    metti_le(b, 12, g->st_nlink ? g->st_nlink : 1u, 4);
+    metti_le(b, 16, g->st_uid, 4);
+    metti_le(b, 20, g->st_gid, 4);
+    metti_le(b, o[0], g->st_size, k ? 8u : 4u);
+    metti_le(b, o[1], 512u, 4);                        /* the sector, as the libc did */
+    metti_le(b, o[2], (g->st_size + 511u) >> 9, 4);
+    t[0] = g->st_atime; t[1] = g->st_mtime; t[2] = g->st_ctime;
+    for (i = 0; i < 3; i++) {
+        metti_le(b, o[3 + i], (uint64_t)t[i], 8);
+        metti_le(b, o[7 + i], (uint64_t)t[i], 8);     /* tv_sec; tv_nsec stays 0 */
+    }
+    metti_le(b, o[6], (g->st_attr & STAT_ATTR_DISPOSITIVO) ? g->st_ident : 0u, 4);
+    for (i = 0; i < dim; i++) ((uint8_t *)utente)[i] = b[i];
+    return 0;
+}
+
+/* lstat of an absolute path: the link itself; devices have none */
+static int32_t lstat_assoluto(const char *abs, Stat *st)
+{
+    VfsStat vs;
+    int32_t r;
+
+    if (dev_speciale(abs) >= 0 || dev_pty_nome(abs) != -2 || nome_e(abs, "/dev/tty"))
+        return stat_assoluto(abs, st);
+    r = vfs_lstat_utente(abs, &vs);
+    if (r != 0) return r;
+    stat_da_vfs(&vs, st);
+    return 0;
+}
+
+/* (dirfd, path) -> the absolute path openat would open. The directory's
+ * path is the kernel's (vfs_percorso_h): until 0.394 only the libc of the
+ * ported programs remembered it, at open (dirfd_dopo_open). */
+static int32_t percorso_at(int32_t dirfd, const char *path, char *abs, uint32_t max)
+{
+    Process *proc = proc_get_current();
+    VfsStat  vs;
+    char    *base, *t;
+    uint32_t lb, lp;
+    int32_t  r;
+
+    if (path[0] == '/' || dirfd == -100)
+        return resolve_path(path, abs, max) != 0 ? ERR(ENAMETOOLONG) : 0;
+    if (dirfd < 0 || dirfd >= FD_N(proc) || FDV(proc, dirfd).type == FD_UNUSED) return ERR(EBADF);
+    if (FDV(proc, dirfd).type != FD_FILE) return ERR(ENOTDIR);
+    r = vfs_fstat((int)FDV(proc, dirfd).inode, &vs);
+    if (r != 0) return r;
+    if (!vs.is_dir) return ERR(ENOTDIR);
+    if ((base = vfs_percorso_h((int)FDV(proc, dirfd).inode)) == NULL) return ERR(ENOENT);
+    lb = kstrlen(base);
+    lp = kstrlen(path);
+    if (lb + lp + 2u > max || (t = (char *)kmalloc(lb + lp + 2u)) == NULL) {
+        kfree(base);
+        return ERR(ENAMETOOLONG);
+    }
+    kstrcpy(t, base, lb + 1u);
+    if (lb == 0 || t[lb - 1] != '/') t[lb++] = '/';
+    kstrcpy(t + lb, path, lp + 1u);
+    r = resolve_path(t, abs, max) != 0 ? ERR(ENAMETOOLONG) : 0;
+    kfree(t);
+    kfree(base);
+    return r;
+}
+
+int32_t sys_statat(InterruptFrame *frame)
+{
+    int32_t     dirfd = (int32_t)FR_A1(frame);
+    const char *path  = (const char *)FR_A2(frame);
+    void       *ust   = (void *)FR_A3(frame);
+    uint32_t    fl    = (uint32_t)FR_A4(frame);
+    uint32_t    dim   = (uint32_t)FR_A5(frame);
+    char        abs[PERCORSO_MAX];
+    Stat        g;
+    int32_t     r;
+
+    if (dim != 100 && dim != 104 && dim != 120)                  return ERR(EINVAL);
+    if (fl & ~(STATAT_NOFOLLOW | STATAT_NOAUTO | STATAT_VUOTO)) return ERR(EINVAL);
+    if (!syscall_verify_ptr(ust, dim))                           return ERR(EFAULT);
+    if (!syscall_verify_str(path, PERCORSO_MAX))                 return ERR(EFAULT);
+
+    if (path[0] == '\0') {
+        if (!(fl & STATAT_VUOTO)) return ERR(ENOENT);
+        if (dirfd == -100) {
+            if (resolve_path(".", abs, sizeof(abs)) != 0) return ERR(ENAMETOOLONG);
+            r = stat_assoluto(abs, &g);
+        } else {
+            r = stat_fd(proc_get_current(), dirfd, &g);
+        }
+    } else {
+        r = percorso_at(dirfd, path, abs, sizeof(abs));
+        if (r == 0) r = (fl & STATAT_NOFOLLOW) ? lstat_assoluto(abs, &g) : stat_assoluto(abs, &g);
+    }
+    if (r != 0) return r;
+    return stat_in_libc(&g, ust, dim);
+}
+
+/* =============================================================================
+ * SYS_GETDENTS64 (318, kernel 0.395, D57) -- the entries of an open directory
+ *
+ * ebx = fd, ecx = buffer, edx = its bytes -> bytes written, 0 at the end.
+ * Linux's struct linux_dirent64 { u64 d_ino; s64 d_off; u16 d_reclen;
+ * u8 d_type; char d_name[]; }, each record 8-aligned. The position is the
+ * index of the next entry, in the open description (VfsFile.posiz): dup
+ * and fork share it, lseek(fd, 0, SEEK_SET) rewinds. readdir of the libc
+ * reads here; a seccomp broker sees Linux's own call.
+ * ============================================================================= */
+#define GETDENTS_LOTTO 16     /* entries per vfs_readdir, as sys_readdir */
+
+int32_t sys_getdents64(InterruptFrame *frame)
+{
+    int32_t       fd   = (int32_t)FR_A1(frame);
+    uint8_t      *buf  = (uint8_t *)FR_A2(frame);
+    uint32_t      n    = (uint32_t)FR_A3(frame);
+    Process      *proc = proc_get_current();
+    VfsDirEntry  *v;
+    VfsPosizione *pz;
+    VfsStat       vs;
+    char         *abs;
+    uint32_t      fatto = 0, pos, cnt, i;
+    int32_t       r;
+    int           h, mio, fine = 0, stretto = 0;
+
+    if (fd < 0 || fd >= FD_N(proc) || FDV(proc, fd).type == FD_UNUSED) return ERR(EBADF);
+    if (FDV(proc, fd).type != FD_FILE) return ERR(ENOTDIR);
+    if (!syscall_verify_ptr(buf, n))   return ERR(EFAULT);
+    h = (int)FDV(proc, fd).inode;
+    if ((r = vfs_fstat(h, &vs)) != 0)  return r;
+    if (!vs.is_dir)                    return ERR(ENOTDIR);
+    if ((abs = vfs_percorso_h(h)) == NULL) return 0;     /* removed while open: empty, as Linux */
+    v = (VfsDirEntry *)kmalloc(sizeof(VfsDirEntry) * GETDENTS_LOTTO);
+    if (v == NULL) { kfree(abs); return ERR(ENOMEM); }
+
+    pz  = vfs_posizione(h);
+    mio = fd_posizione_prendi(&FDV(proc, fd));
+    pos = pz ? pz->pos : 0;
+    r   = 0;
+    while (!fine) {
+        r = vfs_readdir(abs, v, GETDENTS_LOTTO, &cnt, pos);
+        if (r != 0) break;
+        for (i = 0; i < cnt; i++) {
+            uint32_t l   = kstrlen(v[i].nome);
+            uint32_t rec = (19u + l + 1u + 7u) & ~7u, k;
+            uint8_t *d   = buf + fatto;
+
+            if (fatto + rec > n) { fine = 1; stretto = (fatto == 0); break; }
+            metti_le(d, 0, v[i].ident, 8);
+            metti_le(d, 8, pos + 1u, 8);
+            metti_le(d, 16, rec, 2);
+            d[18] = v[i].collegamento ? 10u : v[i].is_dir ? 4u : 8u;   /* DT_LNK, DT_DIR, DT_REG */
+            for (k = 0; k < l; k++) d[19 + k] = (uint8_t)v[i].nome[k];
+            for (k = 19 + l; k < rec; k++) d[k] = 0;
+            fatto += rec;
+            pos++;
+        }
+        if (cnt < GETDENTS_LOTTO) fine = 1;
+    }
+    if (pz) pz->pos = pos;
+    fd_posizione_lascia(&FDV(proc, fd), mio);
+    kfree(v);
+    kfree(abs);
+    if (fatto > 0) return (int32_t)fatto;
+    if (stretto)   return ERR(EINVAL);
+    if (r == ERR(EACCES)) return r;
+    return r != 0 ? ERR(ENOENT) : 0;
 }
 
 /* =============================================================================
@@ -10270,6 +10598,7 @@ static int32_t con_lo_spazio(int32_t (*fai)(InterruptFrame *), InterruptFrame *f
     io->heap_end = capo->heap_end;
     r = fai(frame);
     capo->heap_end = io->heap_end;
+    buchi_sotto(capo, capo->heap_end);      /* (0.395) sbrk may have come down */
     proc_spazio_lascia(capo);
     return r;
 }

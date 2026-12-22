@@ -27,31 +27,6 @@ D66. VOCE 184 TAPPA E (D61 = 1, "minimo 256 colori"): QUALE MODO A 256 COLORI?
     Risposta:
 
 ---------------------------------------------------------------------------
-D67. D58 (OPENJDK, PASSO 2: ALSA): SIGIO E O_ASYNC NEL KERNEL?
-    IL FATTO: alsa-lib (src/async.c) e qualche programma vecchio chiedono
-    con fcntl(F_SETOWN, F_SETSIG, F_SETFL O_ASYNC) che il kernel mandi
-    SIGIO quando un descrittore e' pronto. Il kernel di EX-OS non lo fa:
-    F_SETFL tiene solo O_APPEND e O_NONBLOCK, F_SETOWN risponde EINVAL.
-    Oggi la libc ha i nomi (O_ASYNC, F_SETOWN... con i numeri di Linux) e
-    il kernel dice di no, quindi nessuno crede di avere un segnale che non
-    arriva. ALSA lo usa solo in snd_async_add_pcm_handler, che il JDK non
-    chiama (e il plugin exos sveglia poll() con un eventfd).
-    Esempio: un programma che apre un socket, mette O_ASYNC e aspetta SIGIO
-    in pause() oggi riceve EINVAL dal fcntl; con il punto 1 riceverebbe il
-    segnale quando arrivano i dati.
-    1) Implementarlo: il kernel ricorda proprietario e segnale per ogni
-       descrittore, e manda SIGIO (o quello di F_SETSIG, con si_fd e
-       si_band, gia' in siginfo_t) da pipe, socket, terminali, FIFO,
-       eventfd: dove oggi sveglia poll().
-       PRO: un pezzo di POSIX/Linux in piu', nessun ripiego.
-       CONTRO: ogni punto che sveglia poll() deve anche mandare il segnale
-       (una giornata di lavoro e una prova per tipo di descrittore).
-    2) Lasciarlo cosi' finche' un programma portato non ne ha bisogno.
-       PRO: niente lavoro adesso. CONTRO: resta un buco noto.
-    CONSIGLIO: 1, dopo OpenJDK (non lo blocca).
-    Risposta:
-
----------------------------------------------------------------------------
 QUELLO CHE FACCIO DA SOLO (niente domande)
 ---------------------------------------------------------------------------
 - 136 disco lento in QEMU: la stessa prova con un'ISO vecchia da git, per

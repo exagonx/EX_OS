@@ -158,6 +158,10 @@ typedef struct {
     uint32_t tipo;
 } VfsSpazio;
 #define VFS_SPAZIO_TIPO 0x53505A02u     /* "SPZ" 2 */
+/* (0.395, D57) Linux's own struct in place of VfsSpazio: struct statfs at 64
+ * bit (120 bytes), struct statfs64 at 32 (84, packed at 4). What seccomp's
+ * user-space broker writes for LNR_statfs(64) into the same buffer. */
+#define VFS_SPAZIO_LINUX 0x53505A03u    /* "SPZ" 3 */
 
 int vfs_statfs(const char *abs, VfsSpazio *s);
 int vfs_fstatfs(int h, VfsSpazio *s);
@@ -297,6 +301,7 @@ typedef struct {
     volatile uint32_t di;
 } VfsPosizione;
 VfsPosizione *vfs_posizione(int h);
+char *vfs_percorso_h(int h);   /* (0.395) kmalloc'd path of an open file, or NULL */
 int  vfs_stat   (const char *abs, VfsStat *st);
 
 /* Dichiara un descrittore in piu' sullo stesso file aperto: ritorna `h`

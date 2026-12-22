@@ -289,6 +289,8 @@
 #define SYS_pwrite64                    __NR_pwrite64
 #define __NR_seccomp                    317
 #define SYS_seccomp                     __NR_seccomp
+#define __NR_getdents64                 217
+#define SYS_getdents64                  __NR_getdents64
 #define __NR_mmap                       9
 #define SYS_mmap                        __NR_mmap
 #define __NR_stat                       4
@@ -590,6 +592,8 @@
 #define SYS_pwrite64                    __NR_pwrite64
 #define __NR_seccomp                    354
 #define SYS_seccomp                     __NR_seccomp
+#define __NR_getdents64                 220
+#define SYS_getdents64                  __NR_getdents64
 #define __NR_mmap2                      192
 #define SYS_mmap2                       __NR_mmap2
 #define __NR_stat64                     195

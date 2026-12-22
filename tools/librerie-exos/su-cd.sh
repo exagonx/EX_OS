@@ -63,7 +63,7 @@ fatte=""
 for NOME in zlib bzip2 xz lz4 zstd pcre2 fmt libpng freetype graphite harfbuzz openssl mariadb-connector-c mariadb-connector-cpp mariadb \
         expat apr apr-util httpd php valkey nano ogg vorbis opus flac libvpx dav1d ffmpeg vlc mesa \
         icu nspr nss sqlite fontconfig libintl libffi gdbm mpdecimal readline libuuid python \
-        shared-mime-info glib pixman fribidi libjpeg-turbo libxml2 libepoxy libtiff libwebp libde265 libheif highway libjxl libdeflate imath openexr cfitsio libmng libwmf qoi graphene cairo pango gdk-pixbuf atk hicolor-icon-theme adwaita-icon-theme gtk3 \
+        shared-mime-info glib pixman fribidi libjpeg-turbo libxml2 libepoxy libtiff libwebp libde265 libheif highway libjxl libdeflate imath openexr cfitsio libmng libwmf qoi ghostscript graphene cairo pango gdk-pixbuf atk hicolor-icon-theme adwaita-icon-theme gtk3 \
         brotli nghttp2 lcms2 json-c json-glib babl gegl exiv2 gexiv2 libmypaint mypaint-brushes libarchive curl glib-networking libfyaml libxmlb appstream gobject-introspection openjpeg poppler librsvg gtk4 glade gimp; do
     # librsvg is Rust: 64 bit only until Rust builds for 32 (voce 159), and
     # GIMP wants it (domande D37)
@@ -127,8 +127,9 @@ for NOME in zlib bzip2 xz lz4 zstd pcre2 fmt libpng freetype graphite harfbuzz o
     # GTK draws with, the translations (exos/share, XDG_DATA_DIRS); the
     # .gir, Glade's catalogs, MyPaint's brushes, poppler-data (Chinese,
     # Japanese, Korean PDFs), AppStream's data, libwmf's fonts (a WMF is
-    # drawn with them: without, "failed to load *any* font" and no picture)
-    for d in glib-2.0 gtk-3.0 gtk-4.0 icons themes locale mime gir-1.0 glade mypaint-data poppler appstream gimp libwmf; do
+    # drawn with them: without, "failed to load *any* font" and no picture),
+    # Ghostscript's PostScript utilities (ps2epsi and co. run them)
+    for d in glib-2.0 gtk-3.0 gtk-4.0 icons themes locale mime gir-1.0 glade mypaint-data poppler appstream gimp libwmf ghostscript; do
         if [ -d "$N/share/$d" ]; then
             mkdir -p "$E/share"; cp -rp --remove-destination "$N/share/$d" "$E/share/"
         fi
@@ -201,6 +202,19 @@ if [ -x ${EXOS_FUORI}/cross_build/vlc-exos$BIT/exos/bin/vlc ]; then
     fi
     mkdir -p "$E/share/vlc"
     cp tools/vlc-exos/icone/vlc_64.ico tools/vlc-exos/icone/vlc_128.ico "$E/share/vlc/"
+fi
+# ExPdfViewer (voce 188): the PDF reader of ExWin, whose pages Poppler's
+# pdftoppm draws. Group [poppler]: solo = bin/expdfviewer, share/expdfviewer.
+if [ -x ${EXOS_FUORI}/cross_build/poppler-exos$BIT/exos/bin/pdftoppm ]; then
+    if [ "$BIT" = 64 ]; then L=${EXOS_FUORI}/build-64/exwin/bin/expdfviewer; else L=${EXOS_FUORI}/build/expdfviewer/expdfviewer; fi
+    if [ -f "$L" ]; then
+        "$STRIP" -o "$E/bin/expdfviewer" "$L" 2> /dev/null || cp -p "$L" "$E/bin/expdfviewer"
+        chmod 755 "$E/bin/expdfviewer"
+    else
+        echo "     expdfviewer assente ($L): Poppler senza lettore di PDF" >&2
+    fi
+    mkdir -p "$E/share/expdfviewer"
+    cp tools/expdfviewer/expdfviewer_64.ico tools/expdfviewer/expdfviewer_128.ico "$E/share/expdfviewer/"
 fi
 [ -n "$fatte" ] && cp tools/prove/libreprova.cpp "$CD/prova-librerie.cpp"
 [ -n "$fatte" ] && echo "     librerie:$fatte (con i sorgenti)"

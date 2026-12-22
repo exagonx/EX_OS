@@ -127,6 +127,8 @@ if [ $# -eq 0 ]; then
     so_fai exdom   lib/exdom/exdom.ver     "lib/exdom/exdom.c lib/exjs/exjs_stub.c" "exhtml.so"
     so_fai exzip   lib/exzip/exzip.ver     "lib/exzip/exzip.c lib/eximg/inflate.c lib/exzip/deflate.c" ""
     so_fai exsuono lib/exsuono/exsuono.ver "lib/exsuono/exsuono.c" ""
+    # D54: the keys held down for a program without windows (FreeBASIC's MULTIKEY)
+    so_fai libexwin lib/libexwin/libexwin.ver "lib/libexwin/libexwin.c" ""
     # exdb (voce 141): the grid's sources; libmariadb.so.3 by dlopen, its header here
     MYH=${EXOS_FUORI}/cross_build/mariadb-connector-c-exos64/exos/include/mysql
     if [ -f "$MYH/mysql.h" ]; then

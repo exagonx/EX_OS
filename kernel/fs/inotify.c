@@ -21,6 +21,7 @@
 #include "kmalloc.h"
 #include "syscall.h"
 #include "cfg.h"
+#include "asincrono.h"
 #include "vfs.h"
 
 typedef struct Sorv {
@@ -111,6 +112,10 @@ static void metti(Ino *x, int32_t wd, uint32_t mask, uint32_t cookie, const char
     x->n_ev++;
     x->byte += 16u + len;
     sveglia(x);
+    if (asinc_attivi()) {                       /* SIGIO (0.394): its handle */
+        uint32_t k;
+        for (k = 0; k < g_n; k++) if (g_dir[k] == x) asinc_evento(AS_INOTIFY, k);
+    }
 }
 
 static void sorv_via(Ino *x, Sorv **pp)

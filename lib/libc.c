@@ -4723,7 +4723,67 @@ static void heap_spezza(Blocco *b, size_t utile)
     heap_fondi_con_succ(resto);
 }
 
+/* =============================================================================
+ * MALLOC GRANDI CON mmap (kernel 0.395, D64 point 2)
+ *
+ * A block of HEAP_MMAP_SOGLIA or more is a mapping of its own: free gives
+ * it back whole (munmap) whatever is around it, and its pages come at the
+ * first touch, already zero (calloc does not clear them). Out of the
+ * address list and of the drawers, marked libero = HEAP_MAPPATO.
+ * ! ONLY ON A KERNEL THAT REUSES THE HOLES munmap LEAVES (0.395, buchi_* in
+ * kernel/mm/zone.c): on an older one every freed block would leave its
+ * address space empty for ever, and heap_max comes soon. The test: SYS_STATAT
+ * of the same kernel says EINVAL to a size 0, an older kernel ENOSYS.
+ * Not with EXOS_MALLOC_CONTROLLA (its red zones walk the list). The calls
+ * are the kernel's own: mmap() and munmap() of the libc look in the tables
+ * of shm_open and of the mapped files, with their locks, under the heap's.
+ * ============================================================================= */
+#define HEAP_MAPPATO      2u
+#define HEAP_MMAP_SOGLIA  (256u * 1024u)
+
+static int heap_mmap_si(void)
+{
+    static int si = -1;
+
+#ifdef EXOS_LIBC_PORTATI
+    if (g_heap_controlla > 0) return 0;
+#endif
+    if (si < 0) si = _syscall5(317 /* SYS_STATAT */, (uintptr_t)(long)-100, (uintptr_t)"", 0, 0, 0) != -38;
+    return si;
+}
+
+static void *heap_mappa(size_t utile)
+{
+    size_t  tot = (utile + BLOCCO_HDR + HEAP_PAGINA - 1u) & ~(size_t)(HEAP_PAGINA - 1u);
+    Blocco    *b;
+    MmapParams p;
+    int32_t    r;
+
+    if (tot < utile || tot > 0xFFFFF000u) return NULL;
+    p.addr   = 0;
+    p.length = (uint32_t)tot;
+    p.prot   = 3;                       /* PROT_READ | PROT_WRITE */
+    p.flags  = 0x22;                    /* MAP_PRIVATE | MAP_ANONYMOUS */
+    p.fd     = -1;
+    p.offset = 0;
+    r = _syscall1(SYS_MMAP, (uintptr_t)&p);
+    mm_dice("mmap-malloc", 0, p.length, 0, r);
+    if (r == 0 || (uint32_t)r >= 0xFFFFF001u) return NULL;
+    b = (Blocco *)(uintptr_t)(uint32_t)r;
+    b->prec   = NULL;
+    b->succ   = NULL;
+    b->dim    = tot - BLOCCO_HDR;
+    b->libero = HEAP_MAPPATO;
+    return BLOCCO_DATI(b);
+}
+
+static void *heap_malloc_da(size_t size, int mappa);
 static void *heap_malloc(size_t size)
+{
+    return heap_malloc_da(size, 1);
+}
+
+static void *heap_malloc_da(size_t size, int mappa)
 {
     Blocco *b;
     size_t  utile;
@@ -4735,6 +4795,11 @@ static void *heap_malloc(size_t size)
 
     utile = heap_allinea(size);
     if (utile < size) return NULL;      /* overflow dell'arrotondamento */
+    if (mappa && utile >= HEAP_MMAP_SOGLIA && heap_mmap_si()) {
+        void *m = heap_mappa(utile);
+
+        if (m != NULL) return m;        /* no mapping: the heap, as before */
+    }
 
     b = cassetto_cerca(utile);
     if (b == NULL) {
@@ -4919,6 +4984,16 @@ static void heap_free(void *ptr)
     if (ptr == NULL) return;            /* heap_free(NULL) e' legittima */
 
     b = DATI_BLOCCO(ptr);
+    if (b->libero == HEAP_MAPPATO) {    /* a mapping of its own (0.395) */
+        /* ! the size is read BEFORE: after munmap the header is gone, and
+         * mm_dice reading b->dim faulted every free of a big block */
+        uint32_t l = (uint32_t)(b->dim + BLOCCO_HDR);
+        int32_t  r = _syscall2(SYS_MUNMAP, (uintptr_t)b, l);
+
+        mm_dice("munmap-free", (uint32_t)(uintptr_t)b, l, 0, r);
+        (void)r;
+        return;
+    }
 
     /* Una doppia free corromperebbe la lista fondendo due volte lo stesso
      * blocco. Qui si ignora invece di proseguire: e' un difetto del
@@ -4987,7 +5062,8 @@ static void *heap_calloc(size_t nmemb, size_t size)
     if (nmemb != 0 && tot / nmemb != size) return NULL;
 
     p = heap_malloc(tot);
-    if (p) memset(p, 0, tot);
+    /* a mapping of its own comes zero (0.395): its pages are not touched */
+    if (p && DATI_BLOCCO(p)->libero != HEAP_MAPPATO) memset(p, 0, tot);
     return p;
 }
 
@@ -5001,6 +5077,17 @@ static void *heap_realloc(void *ptr, size_t size)
     if (size == 0)    { heap_free(ptr); return NULL; }
 
     b = DATI_BLOCCO(ptr);
+
+    /* (0.395) a mapping of its own: kept if the size still fits it and it
+     * is not more than twice as big, else moved (malloc, copy, munmap) */
+    if (b->libero == HEAP_MAPPATO) {
+        if (b->dim >= heap_allinea(size) && heap_allinea(size) >= b->dim / 2u) return ptr;
+        nuovo = heap_malloc(size);
+        if (nuovo == NULL) return b->dim >= size ? ptr : NULL;
+        memcpy(nuovo, ptr, b->dim < size ? b->dim : size);
+        heap_free(ptr);
+        return nuovo;
+    }
 
     /* Sta gia' dentro: si tiene il blocco com'e'. Rimpicciolire spezzando
      * e' possibile, e si fa: su un buffer che cresce a raddoppi il
@@ -5095,7 +5182,7 @@ static void *heap_memalign(size_t allineamento, size_t size)
     /* Il margine e' `allineamento` (quanto al piu' si deve avanzare) piu'
      * un'intestazione (quella che va messa davanti al risultato). */
     if (utile + allineamento + BLOCCO_HDR < utile) return NULL;
-    grezzo = heap_malloc(utile + allineamento + BLOCCO_HDR);
+    grezzo = heap_malloc_da(utile + allineamento + BLOCCO_HDR, 0);   /* split below: on the heap */
     if (grezzo == NULL) return NULL;
 
     if (((uintptr_t)grezzo & (allineamento - 1u)) == 0) {
@@ -6069,6 +6156,13 @@ int fcntl(int fd, int cmd, ...)
     }
 
     if (E_PRESA(fd)) return presa_fcntl(fd, cmd, arg);
+    /* (kernel 0.394) a group's owner is negative: asked as glibc asks it */
+    if (cmd == 9 /* F_GETOWN */) {
+        int32_t o[2], r = _syscall3(SYS_FCNTL, (uint32_t)fd, 16 /* F_GETOWN_EX */, (uintptr_t)o);
+        if (r == -EINVAL) return (int)err_posix(_syscall3(SYS_FCNTL, (uint32_t)fd, 9, 0));
+        if (r < 0) { errno = -r; return -1; }
+        return o[0] == 2 ? -o[1] : o[1];
+    }
 #ifndef EXOS_LIBC_SO
     /* Una zona di shm_open: F_DUPFD e' dup, il resto (close-on-exec, flag)
      * non ha niente da cambiare — EX-OS non ha exec che erediti descrittori
@@ -8017,10 +8111,23 @@ int waitid(unsigned int tipo, unsigned int id, siginfo_t *info, int opzioni)  /*
  * cosi' due directory aperte insieme non si disturbano — che e' proprio
  * cio' che fa chi cerca un file dentro una catena di percorsi.
  * ============================================================================= */
+/* kernel 0.395, D57: the struct stat and the directory entries from the
+ * kernel in the caller's own layout (stat_kernel, readdir) */
+#define SYS_STATAT      317
+#define SYS_GETDENTS64  318
+
 struct __dir {
     char     *percorso;     /* malloc'd: no ceiling on the length (1/12/2026) */
-    int       fd;           /* dirfd's descriptor, or fdopendir's; -1 = none yet */
-    DirEntry  voci[LISTDIR_MAX_BATCH];
+    /* (0.395, D57) the directory open in the kernel: readdir reads it with
+     * getdents64, dirfd gives it, closedir closes it. -1 = an older kernel
+     * that does not open directories: listdir_from by path */
+    int       fd;
+    int       gd;           /* 1 getdents64 answers, 0 not tried yet, -1 ENOSYS */
+    int       gd_n, gd_i;   /* bytes in the buffer, next record */
+    union {                 /* one or the other, never both */
+        DirEntry voci[LISTDIR_MAX_BATCH];
+        char     gd_buf[2048];
+    } u;
     int       n;            /* voci valide nel buffer */
     int       i;            /* prossima da consegnare */
     int       start;        /* offset della prossima pagina */
@@ -8051,7 +8158,9 @@ DIR *opendir(const char *path)
     d->percorso = (char *)malloc(i + 1);
     if (d->percorso == NULL) { free(d); errno = ENOMEM; return NULL; }
     memcpy(d->percorso, path, i + 1);
-    d->fd = -1;
+    /* O_DIRECTORY | O_CLOEXEC, as glibc's opendir */
+    d->fd = open(path, 0x10000 | 0x80000);
+    d->gd = d->gd_n = d->gd_i = 0;
 
     d->n = d->i = d->start = d->finito = 0;
     return d;
@@ -8061,12 +8170,45 @@ struct dirent *readdir(DIR *d)
 {
     if (d == NULL) { errno = EBADF; return NULL; }
 
+    /* (0.395) from the descriptor: getdents64, Linux's records */
+    if (d->fd >= 0 && d->gd >= 0) {
+        const unsigned char *r;
+        unsigned int         rec, ino;
+        size_t               k;
+
+        if (d->gd_i >= d->gd_n) {
+            int n;
+
+            if (d->finito) return NULL;
+            n = (int)_syscall3(SYS_GETDENTS64, (uint32_t)d->fd, (uintptr_t)d->u.gd_buf,
+                               (uint32_t)sizeof(d->u.gd_buf));
+            if (n == -38 && d->gd == 0) { d->gd = -1; goto per_nome; }
+            if (n <= 0) {
+                d->finito = 1;
+                if (n < 0) errno = -n;
+                return NULL;
+            }
+            d->gd = 1; d->gd_n = n; d->gd_i = 0;
+        }
+        r   = (const unsigned char *)d->u.gd_buf + d->gd_i;
+        rec = (unsigned int)r[16] | ((unsigned int)r[17] << 8);
+        ino = (unsigned int)r[0] | ((unsigned int)r[1] << 8) |
+              ((unsigned int)r[2] << 16) | ((unsigned int)r[3] << 24);
+        d->gd_i += rec ? (int)rec : d->gd_n;
+        for (k = 0; k + 1 < sizeof(d->corrente.d_name) && r[19 + k]; k++)
+            d->corrente.d_name[k] = (char)r[19 + k];
+        d->corrente.d_name[k] = '\0';
+        d->corrente.d_ino  = ino;           /* the identity, as st_ino */
+        d->corrente.d_type = r[18];         /* DT_REG, DT_DIR, DT_LNK */
+        return &d->corrente;
+    }
+per_nome:
     if (d->i >= d->n) {
         int n;
 
         if (d->finito) return NULL;
 
-        n = listdir_from(d->percorso, d->voci, LISTDIR_MAX_BATCH, d->start);
+        n = listdir_from(d->percorso, d->u.voci, LISTDIR_MAX_BATCH, d->start);
         if (n <= 0) { d->finito = 1; return NULL; }
 
         /* Meno voci di quante ne abbiamo chieste: era l'ultima pagina.
@@ -8079,7 +8221,7 @@ struct dirent *readdir(DIR *d)
     }
 
     {
-        DirEntry *v = &d->voci[d->i++];
+        DirEntry *v = &d->u.voci[d->i++];
         size_t    k;
 
         for (k = 0; k + 1 < sizeof(d->corrente.d_name) && v->name[k]; k++)
@@ -8105,15 +8247,15 @@ struct dirent *readdir(DIR *d)
 void rewinddir(DIR *d)
 {
     if (d == NULL) return;
+    if (d->fd >= 0) _syscall3(SYS_LSEEK, (uint32_t)d->fd, 0, 0);   /* SEEK_SET 0 */
+    d->gd_n = d->gd_i = 0;
     d->n = d->i = d->start = d->finito = 0;
 }
 
 int closedir(DIR *d)
 {
     if (d == NULL) { errno = EBADF; return -1; }
-#ifdef EXOS_DIRFD
     if (d->fd >= 0) close(d->fd);
-#endif
     free(d->percorso);
     free(d);
     return 0;
@@ -8123,6 +8265,16 @@ int closedir(DIR *d)
 /* fdopendir: the DIR of a directory descriptor, which it owns from now on
  * (closedir closes it, as POSIX says). dirfd: the descriptor of a DIR,
  * opened the first time it is asked. See DIRECTORY DESCRIPTORS. */
+ssize_t getdents64(int fd, void *buf, size_t n)
+{
+    int32_t r;
+
+    if (n > 0x7FFFFFFFu) n = 0x7FFFFFFFu;
+    r = _syscall3(SYS_GETDENTS64, (uint32_t)fd, (uintptr_t)buf, (uint32_t)n);
+    if (r < 0) { errno = -r; return -1; }
+    return r;
+}
+
 DIR *fdopendir(int fd)
 {
     char *p = at_percorso(fd, "");
@@ -8131,7 +8283,10 @@ DIR *fdopendir(int fd)
     if (!p) return NULL;
     d = opendir(p);
     free(p);
-    if (d) d->fd = fd;
+    if (d) {                        /* its own descriptor, not opendir's */
+        if (d->fd >= 0) close(d->fd);
+        d->fd = fd;
+    }
     return d;
 }
 
@@ -14691,6 +14846,15 @@ static void stat_da_grezzo(const Stat *g, struct stat *st)
     st->st_ctim.tv_sec = st->st_ctime;
 }
 
+/* (kernel 0.395, D57) the struct stat straight from the kernel, into the
+ * caller's buffer: the size says the layout. -38 = an older kernel, then
+ * SYS_STAT and stat_da_grezzo as before. */
+static int stat_kernel(int dirfd, const char *path, void *st, int flag, unsigned int dim)
+{
+    return (int)_syscall5(SYS_STATAT, (uintptr_t)(long)dirfd, (uintptr_t)path,
+                          (uintptr_t)st, (uintptr_t)(unsigned int)flag, dim);
+}
+
 int stat(const char *path, struct stat *st)
 {
     Stat g;
@@ -14703,6 +14867,11 @@ int stat(const char *path, struct stat *st)
      * fs::metadata di un file cancellato rispondeva Ok, create_dir_all non
      * creava niente. statraw imposta gia' errno. */
     if (st == NULL) { errno = EFAULT; return -1; }
+    r = stat_kernel(-100, path, st, 0, sizeof(*st));
+    if (r != -38) {
+        if (r < 0) { errno = -r; return -1; }
+        return 0;
+    }
 
     r = statraw(path, &g);
     if (r < 0) return -1;
@@ -14727,6 +14896,11 @@ int lstat(const char *path, struct stat *st)
     int32_t r;
 
     if (st == NULL) { errno = EFAULT; return -1; }
+    r = stat_kernel(-100, path, st, 0x100 /* AT_SYMLINK_NOFOLLOW */, sizeof(*st));
+    if (r != -38) {
+        if (r < 0) { errno = -r; return -1; }
+        return 0;
+    }
     r = _syscall3(SYS_COLLEGAMENTO, COLL_LSTAT, (uintptr_t)path, (uintptr_t)&g);
     if (r == -38) return stat(path, st);
     if (r < 0) { errno = -r; return -1; }
@@ -14766,6 +14940,9 @@ int fstat(int fd, struct stat *st)
      * numero vero voleva dire «il file e' stato spostato», e rifiutava di
      * scriverci — il database delle chiavi di NSS restava senza password.
      * Vedi sys_fstat in kernel/syscall/syscall_impl.c. */
+    /* (0.395) the kernel writes the struct itself; on any error the old
+     * way below, which knows the console of an older kernel */
+    if (stat_kernel(fd, "", st, 0x1000 /* AT_EMPTY_PATH */, sizeof(*st)) == 0) return 0;
     {
         Stat g;
 
@@ -17965,6 +18142,11 @@ int __exos_fstatat3(int dirfd, const char *path, struct stat *st, int flag)
 
     if (r < 0) return -1;
     if (r == 1) return dirfd == -100 ? stat(".", st) : fstat(dirfd, st);
+    r = stat_kernel(dirfd, path, st, flag, sizeof(*st));      /* 0.395 */
+    if (r != -38) {
+        if (r < 0) { errno = -r; return -1; }
+        return 0;
+    }
     if (!(p = at_percorso(dirfd, path))) return -1;
     r = (flag & 0x100 /* AT_SYMLINK_NOFOLLOW */) ? lstat(p, st) : stat(p, st);
     free(p);
@@ -17978,6 +18160,11 @@ int __exos_fstatat64_3(int dirfd, const char *path, struct stat64 *st, int flag)
 
     if (r < 0) return -1;
     if (r == 1) return dirfd == -100 ? stat64(".", st) : fstat64(dirfd, st);
+    r = stat_kernel(dirfd, path, st, flag, sizeof(*st));      /* 0.395 */
+    if (r != -38) {
+        if (r < 0) { errno = -r; return -1; }
+        return 0;
+    }
     if (!(p = at_percorso(dirfd, path))) return -1;
     r = (flag & 0x100 /* AT_SYMLINK_NOFOLLOW */) ? lstat64(p, st) : stat64(p, st);
     free(p);
@@ -24362,11 +24549,61 @@ typedef struct {                        /* VfsSpazio, kernel/include/vfs.h */
     uint32_t tipo;                      /* Linux's f_type; 0 from a 0.372 kernel */
 } StatfsK;
 
+#define VFS_SPAZIO_LINUX 0x53505A03u    /* kernel 0.395: Linux's struct (D57) */
+/* Linux's struct statfs (x86_64) / statfs64 (i386, packed at 4), as the
+ * kernel writes it with VFS_SPAZIO_LINUX - and as a seccomp broker does */
+#if defined(__x86_64__)
+typedef struct {
+    long          f_type, f_bsize;
+    unsigned long f_blocks, f_bfree, f_bavail, f_files, f_ffree;
+    int           f_fsid[2];
+    long          f_namelen, f_frsize, f_flags, f_spare[4];
+} StatfsL;
+#else
+typedef struct __attribute__((packed, aligned(4))) {
+    uint32_t f_type, f_bsize;
+    uint64_t f_blocks, f_bfree, f_bavail, f_files, f_ffree;
+    int32_t  f_fsid[2];
+    uint32_t f_namelen, f_frsize, f_flags, f_spare[4];
+} StatfsL;
+#endif
+_Static_assert(sizeof(StatfsL) == (sizeof(long) == 8 ? 120 : 84), "Linux's statfs");
+
 /* ! k.tipo stays 0 with a kernel of 0.372: it does not know the fourth
- * argument and writes the struct without the field */
+ * argument and writes the struct without the field.
+ * (0.395) Linux's struct first; a kernel that does not know the tag writes
+ * VfsSpazio without tipo (0.372) or with it: the tag is the only way to
+ * tell, so the old call follows only an error, and a reply in the old
+ * shape is told by the kernel's version through the old tag. */
 static int statfs_k(const char *percorso, int fd, StatfsK *k)
 {
+    static int linux_no;                /* 1: the kernel is before 0.395 */
+    StatfsL    l;
+    int32_t    r;
+
     memset(k, 0, sizeof(*k));
+    if (!linux_no) {
+        memset(&l, 0, sizeof(l));
+        l.f_spare[3] = 0x5A5A5A5A;      /* untouched by an old kernel's 36 bytes */
+        r = _syscall4(SYS_STATFS, (uintptr_t)percorso, (uint32_t)fd, (uintptr_t)&l,
+                      VFS_SPAZIO_LINUX);
+        if (r < 0) return r;
+        if (l.f_spare[3] == 0 && (l.f_flags & 0x20)) {     /* ST_VALID: the new shape */
+            if (l.f_blocks > 0xFFFFFFFFu || l.f_files > 0xFFFFFFFFu) return -EOVERFLOW;
+            k->dim_blocco   = (uint32_t)l.f_bsize;
+            k->blocchi      = (uint32_t)l.f_blocks;
+            k->liberi       = (uint32_t)l.f_bfree;
+            k->disponibili  = (uint32_t)l.f_bavail;
+            k->inode        = (uint32_t)l.f_files;
+            k->inode_liberi = (uint32_t)l.f_ffree;
+            k->sola_lettura = (uint32_t)(l.f_flags & 1);
+            k->nome_max     = (uint32_t)l.f_namelen;
+            k->tipo         = (uint32_t)l.f_type;
+            return 0;
+        }
+        linux_no = 1;                   /* it wrote VfsSpazio: ask the old way */
+        memset(k, 0, sizeof(*k));
+    }
     return _syscall4(SYS_STATFS, (uintptr_t)percorso, (uint32_t)fd, (uintptr_t)k,
                      VFS_SPAZIO_TIPO);
 }
@@ -24562,6 +24799,11 @@ static void stat_a_64(const struct stat *s, struct stat64 *d)
 int stat64(const char *path, struct stat64 *st)
 {
     struct stat s;
+    int r = st ? stat_kernel(-100, path, st, 0, sizeof(*st)) : -38;    /* 0.395 */
+    if (r != -38) {
+        if (r < 0) { errno = -r; return -1; }
+        return 0;
+    }
     if (stat(path, &s) < 0) return -1;
     stat_a_64(&s, st);
     return 0;
@@ -24570,6 +24812,11 @@ int stat64(const char *path, struct stat64 *st)
 int lstat64(const char *path, struct stat64 *st)
 {
     struct stat s;
+    int r = st ? stat_kernel(-100, path, st, 0x100, sizeof(*st)) : -38;  /* 0.395 */
+    if (r != -38) {
+        if (r < 0) { errno = -r; return -1; }
+        return 0;
+    }
     if (lstat(path, &s) < 0) return -1;
     stat_a_64(&s, st);
     return 0;
@@ -24578,6 +24825,8 @@ int lstat64(const char *path, struct stat64 *st)
 int fstat64(int fd, struct stat64 *st)
 {
     struct stat s;
+    /* a kernel descriptor straight (0.395); sockets, shm and errors the old way */
+    if (st && !E_PRESA(fd) && stat_kernel(fd, "", st, 0x1000, sizeof(*st)) == 0) return 0;
     if (fstat(fd, &s) < 0) return -1;
     stat_a_64(&s, st);
     return 0;

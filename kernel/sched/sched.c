@@ -38,6 +38,7 @@
 #include "cfg.h"     /* fdmax: the descriptors a program may hold (0.281) */
 #include "syscall.h" /* FD_IPC, EMFILE, ENOMEM */
 #include "power.h"   /* guardia_controlla: the countdown of `guardia` */
+#include "asincrono.h" /* asinc_tabella_via (0.394) */
 
 /* =============================================================================
  * Variabili globali scheduler
@@ -632,6 +633,7 @@ void fd_tabella_libera(FdTabella *t)
     FdIndice *ind = t->ind, *prima;
     uint32_t  i;
 
+    asinc_tabella_via(t);               /* SIGIO's owners of its descriptors (0.394) */
     if (ind != NULL)
         for (i = 0; i < t->n_blocchi; i++) kfree(ind->blocco[i]);
     while (ind != NULL) {

@@ -64,6 +64,15 @@ void     blocchi_togli(struct Process *capo, uint32_t da, uint32_t a);
 void     blocchi_via(struct Process *capo);
 int      blocchi_dentro(const struct Process *capo, uint32_t va);
 
+/* the holes munmap leaves below heap_end (0.395, D64 point 2) */
+int      buchi_aggiungi(struct Process *capo, uint32_t da, uint32_t a);
+void     buchi_togli(struct Process *capo, uint32_t da, uint32_t a);
+uint32_t buchi_cerca(const struct Process *capo, uint32_t pagine);
+uint32_t buchi_cima(struct Process *capo, uint32_t confine);
+void     buchi_sotto(struct Process *capo, uint32_t confine);
+void     buchi_via(struct Process *capo);
+void     buchi_copia(struct Process *figlio, const struct Process *padre);
+
 /* fork: the child gets the parent's zones, files included. 0 or -ENOMEM. */
 int  zone_copia(struct Process *figlio, struct Process *padre);
 

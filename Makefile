@@ -494,7 +494,7 @@ PROGRAMMI_FLOPPY := shell id date_prog chmod shutdown ls mem stack ps_prog kill_
 # =============================================================================
 PROGRAMMI_CD := sync_prog guardia polltest modulo wifid extaskbar prova64 sha256sum cattura grep readlink aggiungi dmesg smpprova cpu ahci cdinstall swaptest libctest filiprova hello netdetect nettest ping ipcfg dhcp host tcptest tcpserv crypttest ftp ftpswap soccorso scarica telnet telnetd sshd senderror netspeed xcp winprova exwincmd audio netupdate wifi blkscan automount eject gpm fbprova memprova gfedit zip_prog tar_prog runbas_prog shmtest help_prog kbprova nice_prog renice_prog traccia_prog ln_prog
 # Le applicazioni grafiche non stanno in PROGRAMMI_CD: hanno un albero loro.
-PROGRAMMI_EXWIN := exwin_so exdlg_so excodice_so exsuono_so exzip_so exdb_so eximg_so exfont_so exhttp_so exhtml_so excss_so exjs_so exdom_so wserver pm filemgr exeditor term fontprova finestreprova orologio accesso exbrowser exide archivi calctor pennello immagini exklondike exspider excell exmajong exgo explayer exvolume exwifi risorse exirc expackage exilla exbird exoffice vlcapri scegli salvaschermo
+PROGRAMMI_EXWIN := exwin_so exdlg_so excodice_so exsuono_so libexwin_so exzip_so exdb_so eximg_so exfont_so exhttp_so exhtml_so excss_so exjs_so exdom_so wserver pm filemgr exeditor term fontprova finestreprova orologio accesso exbrowser exide archivi calctor pennello immagini exklondike exspider excell exmajong exgo explayer exvolume exwifi risorse exirc expackage exilla exbird exoffice vlcapri expdfviewer scegli salvaschermo
 
 # I driver, con la stessa regola dei programmi. Quelli di base stanno gia'
 # dentro PROGRAMMI_FLOPPY (floppy_drv, kbd_drv): sul floppy servono a
@@ -866,6 +866,7 @@ BUILD_EXWIN_LIB_PRIMA := $(BUILD_DIR)/exwin/lib
 EXTTF_SO   := $(BUILD_EXWIN_LIB_PRIMA)/exfont.so
 EXHTTP_SO  := $(BUILD_EXWIN_LIB_PRIMA)/exhttp.so
 EXSUONO_SO := $(BUILD_EXWIN_LIB_PRIMA)/exsuono.so
+LIBEXWIN_SO := $(BUILD_EXWIN_LIB_PRIMA)/libexwin.so
 EXHTML_SO  := $(BUILD_EXWIN_LIB_PRIMA)/exhtml.so
 EXCSS_SO   := $(BUILD_EXWIN_LIB_PRIMA)/excss.so
 EXJS_SO    := $(BUILD_EXWIN_LIB_PRIMA)/exjs.so
@@ -2184,6 +2185,20 @@ $(EXSUONO_SO): $(EXSUONO_SRC) $(EXSUONO_HDR) \
 .PHONY: exsuono_so
 exsuono_so: dirs $(EXSUONO_SO)
 
+# --- /exwin/lib/libexwin.so: what a program without windows asks the server --
+# D54: the keys held down, for FreeBASIC's MULTIKEY in the Terminale (dlopen).
+$(LIBEXWIN_SO): lib/libexwin/libexwin.c lib/libexwin/libexwin.ver $(WIN_PROTO) \
+                $(LIBC_HDR) $(LD_EXOS_SO) $(SEGNO_FLAG)
+	@echo "=== Compilazione libreria condivisa /exwin/lib/libexwin.so ==="
+	@mkdir -p $(BUILD_EXWIN_LIB) $(BUILD_OBJ)
+	$(CC) $(CFLAGS_SO) -I lib/include -c lib/libexwin/libexwin.c -o $(BUILD_OBJ)/libexwin.o
+	$(LD) -m $(CROSS_LD_EMU) $(LD_SO) -soname libexwin.so --version-script lib/libexwin/libexwin.ver \
+	    $(BUILD_OBJ)/libexwin.o $(LIBC_SO_DIN) -o $@
+	@echo "[OK] libexwin.so compilata: $@"
+
+.PHONY: libexwin_so
+libexwin_so: dirs $(LIBEXWIN_SO)
+
 # =============================================================================
 # /exwin/lib/exhtml.so — l'albero del marcatore, a disposizione di tutti
 #
@@ -3280,6 +3295,32 @@ $(VLCAPRI_BIN): $(VLCAPRI_SRC) $(VLCAPRI_LD) $(EXWIN_SO) $(EXLIB_HDR) $(EXWIN_HD
 .PHONY: vlcapri
 vlcapri: dirs $(VLCAPRI_BIN)
 
+# --- expdfviewer: the PDF reader of ExWin (voce 188) ---------------------------
+#
+# ! LIKE vlcapri, NOT ON THE SYSTEM CD: it belongs to the poppler package,
+# whose pdftoppm draws the pages. tools/librerie-exos/su-cd.sh puts it in
+# /exos/bin of the tools CD with its icons (tools/expdfviewer).
+EXPDF_SRC := exwin/bin/expdfviewer/expdfviewer.c
+EXPDF_BIN := $(BUILD_DIR)/expdfviewer/expdfviewer
+EXPDF_LD  := exwin/bin/expdfviewer/expdfviewer.ld
+
+$(EXPDF_BIN): $(EXINFO_SRC) $(EXINFO_HDR) $(EXPDF_SRC) $(EXPDF_LD) lib/eximg/eximg.h \
+             $(EXWIN_SO) $(EXLIB_HDR) $(EXWIN_HDR) $(EXDLG_SO) $(EXDLG_HDR) \
+             $(WIN_PROTO) $(LIBC_HDR) $(LIBC_DIN) $(LIBC_START) $(SEGNO_FLAG)
+	@echo "=== Compilazione expdfviewer (lettore di PDF, per il pacchetto poppler) ==="
+	@mkdir -p $(dir $(EXPDF_BIN)) $(BUILD_OBJ)
+	$(CC) $(CFLAGS_USER) -I lib/include -I lib/exwin -I lib/exdlg -I lib/exinfo -I lib/eximg -I drivers/wserver -I drivers/kbd -c $(EXPDF_SRC) -o $(BUILD_OBJ)/expdfviewer_main.o
+	$(CC) $(CFLAGS_USER) -I lib/include -I lib/exinfo -c $(EXINFO_SRC) -o $(BUILD_OBJ)/expdfviewer_info.o
+	$(CC) -m32 -c $(LIBC_START)            -o $(BUILD_OBJ)/expdfviewer_start.o
+	$(LD) -m $(CROSS_LD_EMU) -nostdlib --gc-sections $(LD_DIN) \
+	    $(BUILD_OBJ)/expdfviewer_start.o $(BUILD_OBJ)/expdfviewer_main.o \
+	    $(EXWIN_SO) $(EXDLG_SO) $(BUILD_OBJ)/expdfviewer_info.o \
+	    $(LIBC_DIN) -o $@
+	@echo "[OK] expdfviewer compilato: $@"
+
+.PHONY: expdfviewer
+expdfviewer: dirs $(EXPDF_BIN)
+
 # --- /exwin/bin/scegli: the file dialog for Firefox (voce 118) ---------------
 # Firefox's file picker (widget/exos) starts it and reads the path chosen on
 # its stdout: a process of its own, because exwin.so inside Firefox would
@@ -3739,7 +3780,7 @@ EXWIN_OUT := $(PM_BIN) $(FILEMGR_BIN) $(EDIT_BIN) $(TERM_BIN) $(FONTPROVA_BIN) $
              $(SCEGLI_BIN) $(SALVASCH_BIN) \
              $(EXHTTP_SO) \
              $(EXWIN_SO) $(EXDLG_SO) $(EXZIP_SO) $(EXSUONO_SO) $(EXDB_SO) \
-             $(EXTTF_SO) \
+             $(EXTTF_SO) $(LIBEXWIN_SO) \
              $(EXIMG_SO)
 
 # --- /bin/testo: rimette lo schermo, si digita alla cieca --------------------
@@ -6397,6 +6438,7 @@ KERNEL_C_SRC   := $(KERNEL_DIR)/arch/x86/gdt.c \
                   $(KERNEL_DIR)/ipc/pipe.c \
                   $(KERNEL_DIR)/ipc/unixnome.c \
                   $(KERNEL_DIR)/ipc/eventfd.c \
+                  $(KERNEL_DIR)/ipc/asincrono.c \
                   $(KERNEL_DIR)/ipc/pty.c \
                   $(KERNEL_DIR)/syscall/syscall.c \
                   $(KERNEL_DIR)/syscall/syscall_impl.c \
@@ -7399,7 +7441,7 @@ ESOS_STUB := lib/exwin/exwin.h      lib/exwin/appmenu.h      lib/include/exlib.h
              lib/exdom/exdom.h \
              lib/eximg/eximg.h
 
-$(ISO_IMG): Makefile $(BINARI_ESTERNI) $(ISO_MKISO) $(ISO_PROVE) $(ESOS_STUB) $(VLCAPRI_BIN) \
+$(ISO_IMG): Makefile $(BINARI_ESTERNI) $(ISO_MKISO) $(ISO_PROVE) $(ESOS_STUB) $(VLCAPRI_BIN) $(EXPDF_BIN) \
             lib/programma.ld \
             $(LIBC_SRC) $(LIBC_HDR) $(LIBC_START) \
             $(EXWIN_HDR) $(EXWIN_SRC) $(EXWIN_PEZZI) $(EXDB_HDR) $(EXTEMA_HDR) $(EXTEMA_SRC) $(WIN_PROTO) \

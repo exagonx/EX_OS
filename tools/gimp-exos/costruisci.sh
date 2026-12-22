@@ -28,11 +28,11 @@
 #
 # Left out: Python, JavaScript and Lua plug-ins (no PyGObject, GJS or Lua
 # for EX-OS), X11 (no X server), ALSA (MIDI controllers), gudev, the help
-# browser over WebKit, PostScript and PDF import through Ghostscript (AGPL,
-# not ported), XPM (libXpm wants X11's libraries), the API docs, the tests,
-# libunwind/libbacktrace. The other formats are in (voce 186): WebP, HEIF
-# (HEIC, AVIF: open only, libheif has no encoders here), JPEG XL, OpenEXR,
-# FITS, MNG (write only, as upstream), WMF, QOI, JPEG 2000.
+# browser over WebKit, XPM (libXpm wants X11's libraries), the API docs,
+# the tests, libunwind/libbacktrace. The other formats are in (voce 186):
+# WebP, HEIF (HEIC, AVIF: open only, libheif has no encoders here), JPEG XL,
+# OpenEXR, FITS, MNG (write only, as upstream), WMF, QOI, JPEG 2000, and
+# PostScript, EPS and PDF through Ghostscript (tools/ghostscript-exos, AGPL).
 # =============================================================================
 NOME=gimp
 VER=3.2.8
@@ -232,7 +232,7 @@ FINE
         -Dcan-crosscompile-gir=true -Dbuild-id=org.exos.gimp \
         -Dcheck-update=no -Drelocatable-bundle=no -Dlibunwind=false -Dlibbacktrace=false \
         -Daa=disabled -Dalsa=disabled -Dappdata-test=disabled -Dfits=enabled \
-        -Dghostscript=disabled -Dgudev=disabled -Dheif=enabled -Djpeg-xl=enabled \
+        -Dghostscript=enabled -Dgudev=disabled -Dheif=enabled -Djpeg-xl=enabled \
         -Dmng=enabled -Dopenexr=enabled -Dopenmp=disabled -Dwebp=enabled -Dwmf=enabled \
         -Dxcursor=disabled -Dxpm=disabled -Dheadless-tests=disabled -Dgi-docgen=disabled \
         -Dlinux-input=disabled -Dvala=disabled -Djavascript=disabled -Dlua=false \

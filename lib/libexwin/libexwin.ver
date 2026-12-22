@@ -1,0 +1,7 @@
+/* lib/libexwin/libexwin.ver - what libexwin.so offers (D54): the rest stays inside.
+ * ! A NEW PUBLIC FUNCTION GOES HERE TOO, or programs will not find it. */
+{
+    global:
+        exwin_tasti_giu;
+    local: *;
+};

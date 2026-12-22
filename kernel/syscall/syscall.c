@@ -390,6 +390,8 @@ void syscall_init(void)
     syscall_table[SYS_MONOTONO]       = sys_monotono;       /* 0.393, voce 182 */
     syscall_table[SYS_TCB]            = sys_tcb;            /* 0.393, voce 180 J */
     syscall_table[SYS_BLOCCA]         = sys_blocca;         /* 0.393, voce 181 */
+    syscall_table[SYS_STATAT]         = sys_statat;         /* 0.395, D57 */
+    syscall_table[SYS_GETDENTS64]     = sys_getdents64;     /* 0.395, D57 */
     syscall_table[SYS_IOPERM]         = sys_ioperm;         /* 0.389, voce 173 */
     syscall_table[SYS_COLLEGAMENTO]   = sys_collegamento;   /* 0.382 */
     syscall_table[SYS_EVENTFD]        = sys_eventfd;        /* 0.386 */

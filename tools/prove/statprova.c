@@ -71,11 +71,18 @@ int main(int argc, char **argv)
         mostra(cosa, sizeof(cosa), "d", &t);
         esito("directory", t.st_mode != 040710 || t.st_nlink != 3, cosa);
     }
+    /* (kernel 0.395, D57) stat follows the link, as POSIX and Linux: the
+     * target's own data; lstat is the link itself */
     snprintf(g, sizeof(g), "%s/lnk", argv[1]);
-    if (stat(g, &t) != 0) esito("simbolico", 1, "stat lnk fallita");
+    if (lstat(g, &t) != 0) esito("simbolico", 1, "lstat lnk fallita");
     else {
-        mostra(cosa, sizeof(cosa), "lnk", &t);
+        mostra(cosa, sizeof(cosa), "lnk (lstat)", &t);
         esito("simbolico", !S_ISLNK(t.st_mode), cosa);
+    }
+    if (stat(g, &t) != 0) esito("simbolico-segue", 1, "stat lnk fallita");
+    else {
+        mostra(cosa, sizeof(cosa), "lnk (stat)", &t);
+        esito("simbolico-segue", !S_ISREG(t.st_mode) || t.st_ino != s.st_ino, cosa);
     }
 
     /* --- chmod, then stat and fstat agree --- */
@@ -100,7 +107,9 @@ int main(int argc, char **argv)
     else {
         mostra(cosa, sizeof(cosa), "nuovo.txt", &s);
         esito("fat", s.st_mode != 0100644 || s.st_nlink != 1 || s.st_uid != 0 || s.st_size != 3 ||
-                     s.st_mtime < ora - 120 || s.st_mtime > ora + 120 || s.st_atime != s.st_mtime, cosa);
+                     s.st_mtime < ora - 120 || s.st_mtime > ora + 120 ||
+                     /* (0.373) FAT keeps the day of the access: its local midnight */
+                     s.st_atime > s.st_mtime || s.st_atime < s.st_mtime - 90000, cosa);
     }
     if (stat(argv[2], &s) != 0) esito("fat-radice", 1, "stat della radice fallita");
     else {

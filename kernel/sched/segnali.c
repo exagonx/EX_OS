@@ -817,6 +817,12 @@ void segnali_manda_locked(Process *p, int sig)
     (void)manda_locked(p, sig, NULL);           /* SI_KERNEL, as Linux's alarm */
 }
 
+/* the same with what it carries: SIGIO's si_fd and si_band (0.394, D67) */
+void segnali_manda_con_locked(Process *p, int sig, const SegDato *d)
+{
+    (void)manda_locked(p, sig, d);
+}
+
 /* =============================================================================
  * THE ALARM: alarm(), setitimer(ITIMER_REAL) (kernel 0.317)
  *

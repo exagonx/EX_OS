@@ -19,6 +19,7 @@
 #include "kbd_proto.h"
 #include "syscall.h"   /* EINTR: una lettura interrotta lo rende */
 #include "pty.h"       /* PtyTermios: the console keeps one too (0.279) */
+#include "asincrono.h" /* SIGIO on a key (0.394, D67) */
 
 /* =============================================================================
  * Due sorgenti di input, una sola interfaccia
@@ -317,6 +318,7 @@ static void kbd_irq1_handler(InterruptFrame *frame)
             sched_unblock(g_waiting_pid);
             g_waiting_pid = 0;
         }
+        asinc_evento(AS_CONSOLE, vga_visible_console());   /* SIGIO (0.394) */
         return;
     }
 
@@ -799,6 +801,7 @@ void tty_console_dati(uint32_t console, uint32_t quanti)
         sched_unblock(g_waiting_pid);
         g_waiting_pid = 0;
     }
+    if (quanti) asinc_evento(AS_CONSOLE, console);          /* SIGIO (0.394) */
 }
 
 static int tty_chiedi_kbd(char *dst, uint32_t n, uint32_t modi, uint32_t min)

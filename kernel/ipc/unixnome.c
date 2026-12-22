@@ -18,6 +18,7 @@
 #include "kmalloc.h"
 #include "syscall.h"
 #include "vfs.h"
+#include "asincrono.h"
 
 typedef struct {
     int leggi, scrivi;              /* the server end's pipes */
@@ -285,6 +286,10 @@ int32_t unixn_connetti(const char *chiave, uint32_t lchiave, int *leggi, int *sc
             x->coda[x->n].scrivi = ba;
             x->n++;
             sveglia(x);
+            if (asinc_attivi()) {               /* SIGIO (0.394): its handle */
+                uint32_t k;
+                for (k = 0; k < g_n; k++) if (g_dir[k] == x) asinc_evento_locked(AS_UNIXN, k);
+            }
             interrupts_enable();
             *leggi  = ba;
             *scrivi = ab;

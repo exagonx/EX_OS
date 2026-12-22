@@ -10887,6 +10887,18 @@ tools/netinst/velocita tolto da netinst.
          & C. rifiutati dal kernel - domande D67 -, si_fd, ffs, strverscmp,
          versionsort, strcasestr, EBADFD); tools/alsa-exos/prova.sh. Poi il
          configure di OpenJDK di nuovo.
+         [22/12] D67 (SIGIO e O_ASYNC), fatta col consiglio 1 (la notte
+         21-22/12 in autonomia, domanda senza risposta): kernel 0.394,
+         kernel/ipc/asincrono.c. F_SETOWN/F_GETOWN (pid, -gruppo),
+         F_SETOWN_EX/F_GETOWN_EX (F_OWNER_TID, _PID, _PGRP), F_SETSIG/
+         F_GETSIG, F_SETFL tiene O_ASYNC; SIGIO (o il segnale di F_SETSIG,
+         con si_fd, si_band e si_code POLL_IN/OUT/HUP in siginfo_t) da
+         pipe, FIFO, pty, tty, eventfd, socket Unix con nome, inotify, dove
+         prima si svegliava solo poll(). Il proprietario va via con close()
+         e con l'uscita del processo. La libc: F_GETOWN passa da
+         F_GETOWN_EX (un gruppo negativo non si confonde con un errore).
+         PROVATO: tools/prova_sigio.sh 32 e 64 (tools/prove/sigioprova.c,
+         21 controlli, uguali su Linux), tools/prova_eventfd.sh 32 e 64.
          [17/12] D-NOMI, risposta "Nascondere i nomi": gli header standard
          mostrano solo i nomi di POSIX e del C, quelli di EX-OS solo a chi
          include libc.h (EXOS_SOLO_POSIX acceso dalle specs dei 4
@@ -11193,6 +11205,40 @@ tools/netinst/velocita tolto da netinst.
         ferro di EX-OS.
       - 4.1 code per processore: utile solo dopo il BKL; prima no.
 
+  188. EXPDFVIEWER, LEGGERE I PDF DA SOLI (l'utente, 21/12/2026: "serve il
+      porting per la lettura dei documenti pdf e expdfviewer un app exwin che
+      permette la lettura dei pdf autonomamente").
+      COME: un'app ExWin nativa (exwin/bin/expdfviewer, 32 e 64 bit) che fa
+      disegnare la pagina a pdftoppm di Poppler (gia' portato: [poppler],
+      26.12.0) in un PNG temporaneo e la mostra con eximg.so, come immagini;
+      pdfinfo per le pagine e la misura, pdftotext per cercare. Stesso schema
+      di vlcapri con VLC: fa parte del pacchetto [poppler] (su-cd.sh la mette
+      in /exos/bin con le icone), menu Ufficio, tipi.txt per il doppio clic
+      sui .pdf. Poppler c'e' a 32 e 64 bit.
+      FATTO (22/12/2026, expdfviewer 0.001): Pag giu'/Spazio e Pag su'/
+      Backspace uno schermo e poi la pagina dopo/prima, Home e Fine, W
+      larghezza, P pagina intera, + e - dal 25% al 400%, Ctrl+G pagina,
+      Ctrl+F/F3 cerca (pdftotext), Ctrl+O apri, Ctrl+I proprieta', Ctrl+Q;
+      la password la chiede; la pagina dopo si disegna mentre si legge;
+      le PNG in /tmp/expdf-PID-* tolte all'uscita. Pacchetto [poppler]
+      (menu Ufficio, tipi.txt pdf), help expdfviewer.
+      PROVATO: tools/expdfviewer/prova-netinst.sh a 64 bit, 12 su 12
+      (netupdate -install:poppler dal repository di prova, pagina 1 rossa
+      al 71% dello schermo, Fine porta all'ultima blu, Ctrl+Q codice 0,
+      /tmp pulita, nessun fault).
+
+  NOTTE 21-22/12 (l'utente: "hai autonomia per tutta la notte e fare tutto
+  quello che ce in coda in domande per domani"): D67 (senza risposta, il
+  consiglio 1 non tocca il disegno del sistema: SIGIO e O_ASYNC come
+  Linux) fatta e provata, tolta dalla coda; poi le risposte date e non
+  ancora fatte: D64 punto 2, D54 (libexwin.so), D57 (strutture della libc
+  dal kernel, getdents64). D66 (quale modo a 256 colori nel kernel) RESTA
+  in domande-per-domani: senza risposta, e cambia l'avvio, la console e
+  ExWin a 8 bit, non si sceglie da soli. OpenJDK resta in pausa.
+  [22/12 mattina] FATTE tutte e quattro, provate a 32 e 64 bit (voci qui
+  sotto: D64 alla lettera K, D54 nella voce di FreeBASIC, D57 al passo 4
+  di Exilla).
+
   187. UN CLIENT DELL'ASSISTENTE IA PER EX-OS (l'utente, 21/12/2026: un
       client dello strumento da terminale dell'assistente IA, per usarlo
       direttamente dentro EX-OS). MESSA DA PARTE dall'utente ("no ignora
@@ -11247,8 +11293,15 @@ tools/netinst/velocita tolto da netinst.
       ESITO (21/12 sera): prova-netinst.sh 31/31 a 64 bit; server locale
       sincronizzato. Restano: PostScript/PDF (ghostscript, AGPL: chiedere),
       XPM (X11), salvare HEIC/AVIF.
-      Restano: PostScript/PDF in lettura (ghostscript, AGPL: da chiedere),
-      XPM (libXpm vuole le librerie di X11), salvare HEIC/AVIF (x265, aom).
+      GHOSTSCRIPT (21/12 notte, l'utente: "si porta ghostscript e vai
+      avanti"): tools/ghostscript-exos (10.08.1, SHA512SUMS verificato), le
+      sue copie di zlib, libpng, jpeg, tiff, freetype, openjpeg, brotli tolte,
+      configure con *-exos* nei casi di Linux (se no libgs.so collegata come
+      programma), make so, libgs.so.10 e gs; pacchetto [ghostscript] a 32 e
+      64; GIMP -Dghostscript=enabled; tools/prove/eps_campione.py.
+      ESITO: prova-netinst.sh 32/32 a 64 bit (anche .eps), server locale
+      sincronizzato. Restano: XPM (libXpm vuole le librerie di X11), salvare
+      HEIC/AVIF (x265, aom).
   185. EXEDITOR ED EXIDE COME EDITOR DI CODICE: ELENCO DEI NOMI, NUMERI DI
       RIGA, COLORI PER LINGUAGGIO, SUGGERIMENTI MENTRE SI SCRIVE (l'utente,
       17/12/2026: "La colonna a sinistra dove mostra l'elenco di funzioni,
@@ -11688,6 +11741,17 @@ tools/netinst/velocita tolto da netinst.
          di 128 KB o piu' (dopo l'unione) rende le pagine intere con
          SYS_SCARTA; rendiprova.c in prova_swapmem.sh (VmRSS 65900 kB -> 364
          dopo free, con un filo nato). RESTA il punto 2.
+         [22/12] PUNTO 2 FATTO (kernel 0.395): kernel/mm/zone.c tiene i
+         buchi che munmap lascia sotto la cima (buchi_aggiungi, uniti ai
+         vicini; buchi_cima abbassa la cima se il buco la tocca), mmap senza
+         indirizzo prende il primo buco abbastanza grande prima di salire;
+         la libc mette i blocchi da 256 KB in su su mmap per conto loro
+         (HEAP_MAPPATO) e free li rende con munmap. Trovato per strada: free
+         leggeva b->dim DOPO il munmap per il registro mm_dice (solo nelle
+         libc dei porting) -> FAULT in buchiprova, rendiprova e pm sulla
+         scrivania; ora la lunghezza si calcola prima. Prove: prova_buchi.sh
+         32/64 (buchiprova.c, passa anche su Linux), prova_swapmem.sh i386 e
+         x86_64 (VmRSS 364 kB -> 65932 -> 364 dopo free), prova_desktop.sh.
       L. Piccoli: dlerror per filo (1.8), canarino della pila da SYS_RANDOM
          (3.2, mai bloccante), controllo di trabocco in ctl_marca (1.7),
          dlpi_tls_data (4.5), /boot/hosts + TCP se TC=1 + CNAME seguiti in
@@ -11978,6 +12042,18 @@ tools/netinst/velocita tolto da netinst.
       Terminale) in una libexwin.so di EX-OS sopra wserver (un messaggio
       nuovo: i tasti giu' per la finestra con la tastiera), e FreeBASIC
       la usa nel ramo HOST_EXOS quando c'e' EXWIN_TERMINALE.
+      [22/12] FATTO: lib/libexwin/libexwin.c (libexwin.so, simboli in
+      libexwin.ver: exwin_tasti_giu) chiede a wserver 0.035 il messaggio
+      nuovo WIN_MSG_TASTI_GIU (0x571E, risposta WIN_MSG_TASTI_STATO 0x578C:
+      la mappa dei tasti giu' della finestra che ha la tastiera, 64 byte,
+      scancode normali ed estesi); costruita a 32 e 64 bit
+      (costruisci-utente64.sh). tools/freebasic-exos/applica.py: in
+      io_multikey.c, con HOST_EXOS ed EXWIN_TERMINALE, keyboard_init carica
+      libexwin.so con fb_hDynLoad e il gestore riempie key_state da li';
+      fuori dal Terminale tutto come prima. Prove: tools/prova_multikey.sh
+      32/64 2 su 2 (prove/multiterm.bas tiene a e freccia su con sendkey,
+      MULTIKEY le vede; prove/tastigiu.c dalla console: TG 0 0),
+      prova_freebasic.sh 32/64 3 su 3.
 
   172. I NOMI CON # E % NEGLI INDIRIZZI (trovato l'8/12/2026 dalla verifica
       di repo-update: 9 DIVERSO e 2 MANCA (400), tutti pennelli di mypaint,
@@ -18910,6 +18986,21 @@ tools/netinst/velocita tolto da netinst.
     libc (stat/fstatat/lstat con la struct stat di Linux a 32 e 64 bit,
     statfs) e getdents64 su descrittore (readdir della libc passa da li');
     le chiamate vecchie restano. Poi il passo 4 vero.
+    [22/12] FATTO (kernel 0.395): SYS_STATAT 317 (stat/lstat/fstatat
+    scritte dal kernel nella struct stat del chiamante, quella della libc
+    in exos_stat.h, la forma scelta dalla dimensione passata: il buffer di
+    un broker seccomp ora e' giusto) e SYS_GETDENTS64
+    318 (linux_dirent64 su descrittore); la libc li usa (stat, lstat,
+    fstat, fstatat, readdir) e ha getdents64(), anche da syscall() coi
+    numeri di Linux (exos_linux_nr.h rigenerato da linux-syscall-nr.py).
+    SYS_STATFS con VFS_SPAZIO_LINUX scrive struct statfs (120 byte, x86_64)
+    o statfs64 (84, i386) con f_flags ST_VALID|ST_RDONLY; la libc la prova
+    per prima e ripiega sulla forma vecchia con un kernel vecchio. CAMBIA:
+    stat() ora segue i collegamenti simbolici come POSIX (ls, extar, nftw
+    usano gia' lstat dove serve). Prove: prova_getdents.sh 32/64
+    (dentprova.c, passa anche su Linux), prova_stat.sh i386/x86_64 A POSTO
+    (l'attesa sull'atime FAT era vecchia: mezzanotte del giorno, dalla
+    0.373), prova_statfs.sh, prova_dirfd.sh, prova_seccomp.sh 83 controlli.
     PASSO 4: Exilla con --enable-sandbox: Syscall::Call di Chromium
     chiama la syscall() della libc (D45 risposta 1); provare la pagina.
     Differenze da Linux scritte in seccomp.c: niente NEW_LISTENER,

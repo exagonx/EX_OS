@@ -84,6 +84,73 @@ MODIFICHE = [
 #include <linux/kd.h>
 #endif""",
     ),
+    # MULTIKEY IN THE EXWIN TERMINALE (D54, 22 December 2026): there is no X
+    # server, so the X11 branch (or nothing, with DISABLE_X11) gave every key
+    # up. The keys held down come from the window server through
+    # libexwin.so, opened as libX11.so would be: the server answers only to
+    # a program under the focused window (wserver, WIN_MSG_TASTI_GIU).
+    (
+        "src/rtlib/linux/io_multikey.c",
+        """static int keyboard_init(void)
+{""",
+        """#ifdef HOST_EXOS
+#include "../fb_private_hdynload.h"     /* with DISABLE_X11 nobody includes it */
+typedef int (*EXWIN_TASTI_GIU)(unsigned char *giu);
+static FB_DYLIB exwin_lib = NULL;
+static struct { EXWIN_TASTI_GIU TastiGiu; } EXW = { NULL };
+
+/* one bit per physical key: bit n = set 1 code n, bit 256 + n = after 0xE0
+   (the arrows): FreeBASIC's SC_* are the set 1 codes, so both are n */
+static void keyboard_exwin_handler(void)
+{
+	unsigned char giu[64];
+	int i;
+
+	if (EXW.TastiGiu(giu) != 1) {
+		memset(key_state, FALSE, 128);
+		return;
+	}
+	for (i = 0; i < 128; i++)
+		key_state[i] = (((giu[i >> 3] | giu[32 + (i >> 3)]) >> (i & 7)) & 1) ? TRUE : FALSE;
+}
+#endif
+
+static int keyboard_init(void)
+{""",
+    ),
+    (
+        "src/rtlib/linux/io_multikey.c",
+        """		ioctl(key_fd, KDGETLED, &key_leds);
+	}
+""",
+        """		ioctl(key_fd, KDGETLED, &key_leds);
+	}
+#ifdef HOST_EXOS
+	else if (getenv("EXWIN_TERMINALE")) {
+		const char *const funcs[] = { "exwin_tasti_giu", NULL };
+
+		exwin_lib = fb_hDynLoad("libexwin.so", funcs, (void **)&EXW);
+		if (!exwin_lib)
+			return -1;
+		__fb_con.keyboard_handler = keyboard_exwin_handler;
+	}
+#endif
+""",
+    ),
+    (
+        "src/rtlib/linux/io_multikey.c",
+        """		key_fd = -1;
+	}
+""",
+        """		key_fd = -1;
+	}
+#ifdef HOST_EXOS
+	else if (exwin_lib) {
+		fb_hDynUnload(&exwin_lib);
+	}
+#endif
+""",
+    ),
 ]
 
 

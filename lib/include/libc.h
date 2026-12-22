@@ -1946,16 +1946,25 @@ int truncate64(const char *path, off64_t size);
 #define F_GETFL     3
 #define F_SETFL     4
 /* Signal-driven I/O, Linux's numbers (D58, 17 December 2026: alsa-lib's hw
- * plugin names them). EX-OS sends no SIGIO yet (domande D67): F_SETFL keeps
- * only O_APPEND and O_NONBLOCK, so O_ASYNC does not come back from F_GETFL,
- * and the kernel answers EINVAL to F_SETOWN and the others - a program sees
- * that it has no SIGIO, nobody waits for one. */
+ * plugin names them). Since kernel 0.394 (D67) the owner gets SIGIO, or
+ * F_SETSIG's signal with si_fd, si_band and si_code POLL_IN / POLL_OUT, when
+ * a pipe, a unix socket, a pty, the console, an eventfd or inotify becomes
+ * ready (kernel/include/asincrono.h). The sockets of ip.drv (TCP, UDP) are
+ * the libc's: there F_SETOWN still says EOPNOTSUPP. */
 #define O_ASYNC     0x2000
 #define FASYNC      O_ASYNC
 #define F_SETOWN    8
 #define F_GETOWN    9
 #define F_SETSIG    10
 #define F_GETSIG    11
+/* F_GETOWN of a group is negative, which a return value cannot tell from
+ * an errno: fcntl asks with F_GETOWN_EX, as glibc does (kernel 0.394) */
+#define F_SETOWN_EX 15
+#define F_GETOWN_EX 16
+#define F_OWNER_TID  0
+#define F_OWNER_PID  1
+#define F_OWNER_PGRP 2
+struct f_owner_ex { int type; int pid; };
 
 /* FD_CLOEXEC (kernel 0.349): exec closes the descriptor, as on every Unix.
  * Up to 0.348 F_GETFD answered 0 and fork + exec kept every descriptor.
@@ -2713,6 +2722,10 @@ int     symlinkat(const char *bersaglio, int dirfd, const char *path);
 int     fchdir(int fd);
 DIR    *fdopendir(int fd);      /* closedir closes fd */
 int     dirfd(DIR *d);
+/* (kernel 0.395, D57) Linux's linux_dirent64 records of an open directory,
+ * as glibc 2.30's getdents64: the bytes written, 0 at the end, -1 and
+ * errno (EINVAL buffer too small, ENOTDIR, ENOSYS on an older kernel) */
+ssize_t getdents64(int fd, void *buf, size_t n);
 /* pipe2: pipe() e poi i flag (O_NONBLOCK, e O_CLOEXEC dal kernel 0.349).
  * Solo in libc.a. */
 int     pipe2(int fd[2], int flag);
@@ -2896,8 +2909,8 @@ typedef struct {
             int          si_overrun;
             union sigval si_sigval;
         } _timer;
-        struct {                        /* SIGPOLL/SIGIO: Linux's _sigpoll (D58; no
-                                         * SIGIO is sent yet, domande D67) */
+        struct {                        /* SIGPOLL/SIGIO: Linux's _sigpoll (D58;
+                                         * sent since kernel 0.394, D67) */
             long         si_band;
             int          si_fd;
         } _sigpoll;
@@ -2948,6 +2961,13 @@ int     waitid(idtype_t tipo, id_t id, siginfo_t *info, int opzioni);
 #define CLD_TRAPPED   4
 #define CLD_STOPPED   5
 #define CLD_CONTINUED 6
+/* SIGIO's codes, Linux numbers (kernel 0.394, D67) */
+#define POLL_IN       1
+#define POLL_OUT      2
+#define POLL_MSG      3
+#define POLL_ERR      4
+#define POLL_PRI      5
+#define POLL_HUP      6
 #define SEGV_MAPERR  1
 #define SEGV_ACCERR  2
 #define BUS_ADRALN   1

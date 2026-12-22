@@ -4,7 +4,7 @@
 
 **Scarica le ISO:** <http://exagonx.altervista.org/exos>
 
-**Versione:** 0.393
+**Versione:** 0.395
 **Autore:** Graziano Falcone <exagonx@hotmail.com>
 **Licenza:** GNU General Public License v2 (GPL-2.0)
 **Architettura:** x86 a 32 bit (dal Pentium MMX in su) e x86-64, dagli stessi sorgenti
@@ -120,14 +120,14 @@ Dentro EX-OS gli stessi manuali sono in `/doc/manuali` (dal CD:
 
 ## Ultime novità
 
-- [GIMP apre HEIC, AVIF, JPEG XL, OpenEXR, FITS, WMF e QOI, e scrive MNG](manuali/novita.it.md#gimp-apre-le-immagini-heic-avif-jpeg-xl-openexr-fits-wmf-e-qoi-e-scrive-mng-voce-186--testato-in-qemu) — *testato in QEMU*
+- [SIGIO e O_ASYNC; stat, readdir e statfs nella forma di Linux; le allocazioni grandi rese subito; MULTIKEY nel Terminale](manuali/novita.it.md#sigio-per-i-programmi-che-lo-chiedono-stat-e-readdir-nella-forma-di-linux-i-buchi-lasciati-da-munmap-riusati-multikey-nel-terminale-kernel-0395-wserver-0035-libexwinso-0001-d67-d57-d64-d54--testato-in-qemu) — *testato in QEMU*
+- [ExPdfViewer: i documenti PDF in una finestra, dal gruppo Ufficio](manuali/novita.it.md#expdfviewer-legge-i-documenti-pdf-in-una-finestra-expdfviewer-0001-voce-188--testato-in-qemu) — *testato in QEMU*
+- [GIMP apre HEIC, AVIF, JPEG XL, OpenEXR, FITS, WMF, QOI e PostScript, e scrive MNG](manuali/novita.it.md#gimp-apre-le-immagini-heic-avif-jpeg-xl-openexr-fits-wmf-qoi-e-postscript-e-scrive-mng-ghostscript-10081-voce-186--testato-in-qemu) — *testato in QEMU*
 - [GIMP apre i WebP; JPEG, TIFF, GIF, BMP e altri sei formati provati uno per uno](manuali/novita.it.md#gimp-apre-le-immagini-webp-e-i-suoi-formati-sono-provati-uno-per-uno-libwebp-160-voce-186--testato-in-qemu) — *testato in QEMU*
 - [ExEditor ed ExIDE scrivono codice: l'elenco dei nomi, i numeri di riga, i colori di C, C++, FreeBASIC, Java, Rust, PHP e HTML, i suggerimenti mentre scrivi](manuali/novita.it.md#exeditor-ed-exide-scrivono-codice-lelenco-dei-nomi-i-numeri-di-riga-i-colori-di-sette-linguaggi-i-suggerimenti-mentre-scrivi-exeditor-0011-exide-0033-excodiceso-0003-exwinso-0049-voce-185--testato-in-qemu) — *testato in QEMU*
 - [La risoluzione cambia senza riavviare: Impostazioni > Video la chiede al driver della scheda o al suo BIOS, le finestre e i programmi GTK e Qt seguono; GTK 4 non tiene più occupato il processore; mlock tiene le pagine in RAM](manuali/novita.it.md#la-risoluzione-dello-schermo-cambia-senza-riavviare-kernel-0393-wserver-0034-exwinso-0047-pm-0040-bgadrv-0003-svgadrv-0008-hwconfig-0013-vmsvgadrv-0003-nv50drv-0017-host-0002-voce-184--testato-in-qemu)
 - [I programmi tradotti parlano italiano, printf con %1$s, fork con fili al lavoro, l'ambiente da più fili](manuali/novita.it.md#i-programmi-parlano-italiano-printf-con-1s-fork-con-fili-al-lavoro-lambiente-da-più-fili-le-code-page-di-iconv-kernel-0391-ld-exosso-voce-180--testato-in-qemu) — *testato in QEMU*
 - [GIMP 3.2.8 dalla rete; ogni programma GTK trova i suoi caratteri; fopen("rb+") scrive](manuali/novita.it.md#gimp-328-si-installa-dalla-rete-ogni-programma-gtk-trova-i-suoi-caratteri-fopen-con-rb-scrive-fontconfig-2184-voci-178-181--testato-in-qemu-e-sul-253) — *testato in QEMU e sul .253*
-- [I progetti di ExIDE a 64 bit, i numeri di riga nel suo editor, elenchi a tendina che scorrono, chown utente:gruppo](manuali/novita.it.md#i-progetti-di-exide-si-compilano-a-64-bit-i-numeri-di-riga-nel-suo-editor-elenchi-a-tendina-che-scorrono-chown-utentegruppo-exide-0032-exwinso-0046-exirc-0002-chmod-0002-voci-174-176--testato-in-qemu) — *testato in QEMU*
-- [FreeBASIC legge i tasti alla console; il Terminale parla xterm, colori e mouse](manuali/novita.it.md#i-programmi-freebasic-leggono-la-tastiera-e-disegnano-alla-console-e-nel-terminale-che-ora-parla-xterm-kernel-0389-kbddrv-0015-exwinso-0046-voce-173--testato-in-qemu) — *testato in QEMU*
 
 Tutte le altre, dalla più recente: [Novità](manuali/novita.it.md).
 

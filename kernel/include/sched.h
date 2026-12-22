@@ -692,6 +692,15 @@ typedef struct Process {
     uint32_t         blocchi_pagine;        /* pages in them: the users' limit */
     uint8_t          blocca_tutto;          /* mlockall: every page, now and later */
 
+    /* --- Holes of the space (0.395, D64 point 2): pairs [from, to) of page
+     * addresses below heap_end that munmap gave back, sorted and apart;
+     * mmap without an address takes the first that fits before heap_end
+     * grows. On the leader, as the zones: fork copies them, exec and exit
+     * drop them (mm/zone.c). Never at or above heap_end (buchi_sotto after
+     * every call of the space), so what grows heap_end never meets one. */
+    uint32_t        *buchi;
+    uint32_t         buchi_n, buchi_posti;
+
     /* --- File descriptors (0.281: a growing table, see FdTabella) --- */
     FdTabella       fdt_mia;
 
@@ -1218,6 +1227,7 @@ int  proc_da_interrompere(void);
 int  segnali_interrompono(const Process *p);
 /* a signal raised by the kernel itself (the alarm), interrupts OFF */
 void segnali_manda_locked(Process *p, int sig);
+void segnali_manda_con_locked(Process *p, int sig, const SegDato *d);   /* 0.394, D67 */
 /* the alarms that are due (the tick, interrupts OFF) */
 void segnali_allarmi_tick(void);
 void segnali_cpu_tick(Process *p);          /* 0.388: CPU-clock timers, after ticks_total++ */

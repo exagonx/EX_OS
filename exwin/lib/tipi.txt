@@ -27,6 +27,9 @@ bmp png jpg jpeg gif ico webp | /exwin/bin/immagini
 [Testi e documenti]
 txt rtf doc odt           | /exwin/bin/exeditor
 
+[Documenti PDF]
+pdf                       | /exos/bin/expdfviewer
+
 [Pagine web]
 html htm                  | /exwin/bin/exbrowser
 

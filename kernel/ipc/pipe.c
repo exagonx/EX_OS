@@ -74,6 +74,7 @@
 #include "syscall.h"
 #include "kmalloc.h"
 #include "attese.h"
+#include "asincrono.h"
 
 void *memset(void *dst, int c, uint32_t n);
 
@@ -358,6 +359,7 @@ void pipe_chiudi_lettore_locked(int h)
     if (p->lettori > 0) p->lettori--;
     if (p->lettori == 0) {
         attese_sveglia_locked(&p->att_scrittori);   /* si sveglieranno e prenderanno EPIPE */
+        asinc_evento_locked(AS_PIPE_SPAZIO, (uint32_t)h);
         allegati_via_locked(p);                     /* nobody will take them */
     }
     pipe_libera_se_orfana(p);
@@ -370,8 +372,10 @@ void pipe_chiudi_scrittore_locked(int h)
     if (p == NULL) return;
 
     if (p->scrittori > 0) p->scrittori--;
-    if (p->scrittori == 0)
+    if (p->scrittori == 0) {
         attese_sveglia_locked(&p->att_lettori);     /* si sveglieranno e vedranno la fine */
+        asinc_evento_locked(AS_PIPE_DATI, (uint32_t)h);
+    }
     pipe_libera_se_orfana(p);
 }
 
@@ -430,6 +434,8 @@ int32_t pipe_spegni(int h, int scrittura)
     else { p->spenta_let = 1; p->testa = (p->testa + p->quanti) % PIPE_DIM; p->quanti = 0; }
     attese_sveglia_locked(&p->att_lettori);
     attese_sveglia_locked(&p->att_scrittori);
+    asinc_evento_locked(AS_PIPE_DATI, (uint32_t)h);
+    asinc_evento_locked(AS_PIPE_SPAZIO, (uint32_t)h);
     interrupts_enable();
     return 0;
 }
@@ -546,6 +552,7 @@ int32_t pipe_leggi_con(int h, void *buf, uint32_t n, int nonblocca,
     p->quanti -= presi;
 
     attese_sveglia_locked(&p->att_scrittori);   /* si e' liberato spazio */
+    if (presi) asinc_evento_locked(AS_PIPE_SPAZIO, (uint32_t)h);
     interrupts_enable();
 
     /* La memoria UTENTE si tocca solo qui, a interrupt abilitati: puo'
@@ -636,6 +643,7 @@ int32_t pipe_scrivi_con(int h, const void *buf, uint32_t n, int nonblocca,
     p->quanti  += messi;
 
     attese_sveglia_locked(&p->att_lettori);     /* sono arrivati dati */
+    if (messi) asinc_evento_locked(AS_PIPE_DATI, (uint32_t)h);
     interrupts_enable();
 
     return (int32_t)messi;

@@ -77,7 +77,7 @@
 
 /* +0.001 a ogni modifica: `wserver -version` la stampa. Vedi
  * EX_VERSIONE in libc.h. */
-EX_VERSIONE("wserver", "0.034");   /* 0.034: WIN_MSG_SCHERMO_MODO 0x0 = the boot mode, for a driver that stops (voce 184 step A); 0.033: the 2D service looked for every 2 s: one started after the desktop is used, one that stops leaves the drawing to the server (voce 184 step C); 0.032: WIN_MSG_SCHERMO_MODO, the screen's mode changes while the desktop runs, the windows laid again, WIN_EV_SCHERMO to every window (voce 184); 0.031: WIN_MSG_ATTENZIONE, a window asks for attention and its taskbar entry blinks until it gets the keyboard (exirc, voce 166); WIN_MSG_MASSIMIZZA, a window that draws its own title bar maximizes and restores through the server (GTK, voce 168); 0.030: WIN_MSG_MUOVI, the server drags or resizes a window that draws its own title bar (GTK's headerbar, voce 168); a frameless window (WIN_TELAIO_NUDO) stays in the taskbar; 0.029: WIN_MSG_CHIUDI, the X button of one window or of every window of a process (Gestione risorse, voce 143 D7); 0.028: WIN_MSG_FUOCO, a window told when it gets and loses the focus (WIN_EV_FUOCO: Qt's caret); 0.027: the rectangles shown go to a card that shows only what it is told (ACC_MSG_MOSTRA, SCHERMO: vmsvga.drv, voce 155); 0.026: WIN_PUNT_NESSUNO, no pointer over a window that asks (the screensaver); 0.025: -resta, the screen stays in graphics when the server ends: the graphical login starts the next one (voce 150); 0.024: the pointer at 48 px on large screens or by choice (WIN_MSG_PUNTATORE_MISURA, voce 139 D14); 0.023: resize from the four sides and corners, a 4 px band outside the frame, the crystal arrow of that side (voce 142); */ /* 0.022: crystal pointers, the shape chosen by the window (WIN_MSG_PUNTATORE, voce 139) */
+EX_VERSIONE("wserver", "0.035");   /* 0.035: WIN_MSG_TASTI_GIU, the keys held down to the program under the focused window (FreeBASIC's MULTIKEY in the Terminale, libexwin.so, D54); 0.034: WIN_MSG_SCHERMO_MODO 0x0 = the boot mode, for a driver that stops (voce 184 step A); 0.033: the 2D service looked for every 2 s: one started after the desktop is used, one that stops leaves the drawing to the server (voce 184 step C); 0.032: WIN_MSG_SCHERMO_MODO, the screen's mode changes while the desktop runs, the windows laid again, WIN_EV_SCHERMO to every window (voce 184); 0.031: WIN_MSG_ATTENZIONE, a window asks for attention and its taskbar entry blinks until it gets the keyboard (exirc, voce 166); WIN_MSG_MASSIMIZZA, a window that draws its own title bar maximizes and restores through the server (GTK, voce 168); 0.030: WIN_MSG_MUOVI, the server drags or resizes a window that draws its own title bar (GTK's headerbar, voce 168); a frameless window (WIN_TELAIO_NUDO) stays in the taskbar; 0.029: WIN_MSG_CHIUDI, the X button of one window or of every window of a process (Gestione risorse, voce 143 D7); 0.028: WIN_MSG_FUOCO, a window told when it gets and loses the focus (WIN_EV_FUOCO: Qt's caret); 0.027: the rectangles shown go to a card that shows only what it is told (ACC_MSG_MOSTRA, SCHERMO: vmsvga.drv, voce 155); 0.026: WIN_PUNT_NESSUNO, no pointer over a window that asks (the screensaver); 0.025: -resta, the screen stays in graphics when the server ends: the graphical login starts the next one (voce 150); 0.024: the pointer at 48 px on large screens or by choice (WIN_MSG_PUNTATORE_MISURA, voce 139 D14); 0.023: resize from the four sides and corners, a 4 px band outside the frame, the crystal arrow of that side (voce 142); */ /* 0.022: crystal pointers, the shape chosen by the window (WIN_MSG_PUNTATORE, voce 139) */
 
 /* ! NO FIXED NUMBER OF WINDOWS (wserver 0.013, the user's rule: only the
  * configuration and the hardware set limits). Up to 0.012 there were 16
@@ -2597,11 +2597,79 @@ static void kbd_tasto(unsigned int k)
     kbd_tasto_ev(k, NULL);
 }
 
+/* =============================================================================
+ * THE KEYS HELD DOWN (0.035, D54): one bit per physical key from kbd.drv's
+ * long events, presses and releases, those the server keeps for itself too.
+ * WIN_MSG_TASTI_GIU gives them only to the program whose window has the
+ * keyboard or to one of its descendants (win_proto.h).
+ * ============================================================================= */
+static unsigned char g_giu[2 * KBD_FISICO_E0 / 8];
+
+static void giu_segna(const KbdTasto *t)
+{
+    unsigned int f = t->fisico & (2 * KBD_FISICO_E0 - 1);
+
+    if (t->stato & KBD_EV_RILASCIO) g_giu[f >> 3] &= (unsigned char)~(1u << (f & 7u));
+    else                            g_giu[f >> 3] |= (unsigned char)(1u << (f & 7u));
+}
+
+/* is `chi` the process `capo` (its group) or one of its descendants? The
+ * parents from procinfo; the last answer is kept for a second, as long as
+ * asker and focus stay the same (MULTIKEY asks in a loop) */
+static int discende(unsigned int chi, unsigned int capo)
+{
+    static unsigned int c_chi, c_capo, c_quando;
+    static int          c_si;
+    static ProcInfo    *tutti = 0;
+    static unsigned int posti = 0;
+    unsigned int        n = 0, k, p = chi, passi, ora = uptime_ms();
+    int                 r;
+
+    if (chi == c_chi && capo == c_capo && ora - c_quando < 1000u) return c_si;
+    for (;;) {
+        if (n + PROCINFO_MAX_BATCH > posti) {
+            unsigned int nuovi = posti ? posti * 2u : 256u;
+            ProcInfo    *x = (ProcInfo *)realloc(tutti, nuovi * sizeof(ProcInfo));
+
+            if (!x) return 0;
+            tutti = x;
+            posti = nuovi;
+        }
+        r = procinfo(tutti + n, PROCINFO_MAX_BATCH, n);
+        if (r <= 0) break;
+        n += (unsigned int)r;
+        if (r < PROCINFO_MAX_BATCH) break;
+    }
+    r = 0;
+    for (passi = 0; passi < 64 && p > 1; passi++) {     /* 64: a loop of parents is not followed for ever */
+        if (suo(capo, p)) { r = 1; break; }
+        for (k = 0; k < n && tutti[k].pid != p; k++) ;
+        if (k == n) break;
+        p = tutti[k].ppid;
+    }
+    c_chi = chi; c_capo = capo; c_quando = ora; c_si = r;
+    return r;
+}
+
+static void tasti_giu_rispondi(unsigned int chi)
+{
+    WinTastiGiu r;
+    int         i = fuoco_per_tasti();
+
+    memset(&r, 0, sizeof(r));
+    if (i >= 0 && discende(chi, g_fin[i].pid)) {
+        r.fuoco = 1;
+        memcpy(r.giu, g_giu, sizeof(r.giu));
+    }
+    ipc_send(chi, WIN_MSG_TASTI_STATO, &r, sizeof(r));
+}
+
 static void kbd_tasto_lungo(const KbdTasto *t)
 {
     unsigned int f = t->fisico & (2 * KBD_FISICO_E0 - 1);
 
     g_key_chiesta = 0;
+    giu_segna(t);
     if (t->stato & KBD_EV_RILASCIO) {
         if (g_inghiottito[f]) { g_inghiottito[f] = 0; return; }
         tasto_lungo_a_fuoco(t, WIN_EV_RILASCIATO);
@@ -4625,6 +4693,10 @@ static int servi_messaggio(unsigned int ms)
 
     case WIN_MSG_APPUNTI_CHIEDI:
         if (meta.len >= sizeof(WinAppunti)) appunti_chiedi(meta.sender_pid, (const WinAppunti *)buf);
+        break;
+
+    case WIN_MSG_TASTI_GIU:
+        tasti_giu_rispondi(meta.sender_pid);
         break;
 
     case WIN_MSG_TASTI: {

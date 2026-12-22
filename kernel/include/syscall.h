@@ -271,7 +271,7 @@ typedef struct {
  * cioe' sopra qualunque cosa il compilatore avesse messo dopo. Il sintomo era
  * «video_info non risponde», che non somiglia per niente a una scrittura fuori
  * limite. Chi aggiunge una syscall aggiorna anche questo. */
-#define SYSCALL_COUNT   317     /* the highest is SYS_BLOCCA = 316 */
+#define SYSCALL_COUNT   319     /* the highest is SYS_GETDENTS64 = 318 */
 
 /* =============================================================================
  * Codici errno
@@ -483,7 +483,9 @@ typedef struct {
 /* (0.372, voce 131) statfs: ebx = path (NULL: use ecx = fd), edx = VfsSpazio*
  * (kernel/include/vfs.h). The room of the volume, for statvfs/fstatvfs.
  * (0.373) esi = VFS_SPAZIO_TIPO: the struct with its last field, tipo
- * (f_type); anything else gets it without, as 0.372 did. */
+ * (f_type); anything else gets it without, as 0.372 did.
+ * (0.395, D57) esi = VFS_SPAZIO_LINUX: edx is Linux's struct statfs (64
+ * bit) or struct statfs64 (32 bit) instead. */
 #define SYS_STATFS         284
 /* (0.373) the dates of a file: ebx = path (NULL: use ecx = fd), edx =
  * VfsTempi* (kernel/include/vfs.h). utimensat, futimens, utimes, utime. */
@@ -1251,6 +1253,19 @@ extern uint8_t g_bios_bassa[BIOS_BASSA_BYTE];
  * KB (memlock in kernel.cfg, 8 MB by default; 0xFFFFFFFF root and drivers:
  * none). fork does not copy the locks, exec drops them. */
 #define SYS_BLOCCA        316
+
+/* SYS_STATAT (317, 0.395, D57): ebx = dirfd (AT_FDCWD -100), ecx = path,
+ * edx = the caller's struct stat, esi = flags (AT_SYMLINK_NOFOLLOW 0x100,
+ * AT_NO_AUTOMOUNT 0x800, AT_EMPTY_PATH 0x1000), edi = sizeof that struct:
+ * 100 struct stat at 32 bit, 104 struct stat64 at 32 bit, 120 struct stat
+ * at 64 bit (lib/include/exos_stat.h). Linux's newfstatat / fstatat64 for
+ * seccomp. An older kernel answers ENOSYS: the libc uses SYS_STAT. */
+#define SYS_STATAT        317
+
+/* SYS_GETDENTS64 (318, 0.395, D57): ebx = fd of a directory, ecx = buffer,
+ * edx = its bytes -> bytes of struct linux_dirent64 written, 0 at the end
+ * (EINVAL if not even one fits). The position is in the open description. */
+#define SYS_GETDENTS64    318
 #define BLOCCA_PAGINE     0
 #define BLOCCA_SBLOCCA    1
 #define BLOCCA_TUTTO      2
@@ -1775,6 +1790,7 @@ typedef struct {
 #define O_TRUNC     0x0200
 #define O_APPEND    0x0400
 #define O_NONBLOCK  0x0800
+#define O_ASYNC     0x2000   /* SIGIO when ready (0.394, D67): kernel/include/asincrono.h */
 /* ! FD_CLOEXEC LIVES HERE, as this bit of `flags` (0.349): every place that
  * makes a descriptor sets `flags` whole, so it cannot stay behind; dup clears
  * it on the copy, F_GETFL hides it, and exec closes what has it. */
@@ -1813,7 +1829,13 @@ typedef struct {
 #define F_GETLK     5   /* chi tiene il lucchetto: arg = KFlock* */
 #define F_SETLK     6   /* prende o lascia, EAGAIN se e' di un altro */
 #define F_SETLKW    7   /* come F_SETLK, ma aspetta */
-#define F_SETFL     4   /* solo O_APPEND e O_NONBLOCK sono modificabili */
+#define F_SETFL     4   /* O_APPEND, O_NONBLOCK and O_ASYNC (0.394) */
+#define F_SETOWN    8   /* who gets SIGIO: pid, -pgid (0.394, D67) */
+#define F_GETOWN    9
+#define F_SETSIG    10  /* the signal instead of SIGIO, with si_fd */
+#define F_GETSIG    11
+#define F_SETOWN_EX 15  /* {type, pid}: F_GETOWN of a group is negative, */
+#define F_GETOWN_EX 16  /* which looks like an errno (0.394) */
 
 #define FD_CLOEXEC  1
 #define F_DUPFD_CLOEXEC 1030    /* F_DUPFD, and the copy closes at exec */
@@ -2428,6 +2450,8 @@ int32_t sys_bios_bassa(InterruptFrame *f);
 int32_t sys_monotono(InterruptFrame *f);
 int32_t sys_tcb(InterruptFrame *f);
 int32_t sys_blocca(InterruptFrame *f);
+int32_t sys_statat(InterruptFrame *f);       /* 0.395, D57 */
+int32_t sys_getdents64(InterruptFrame *f);   /* 0.395, D57 */
 int32_t sys_modulo(InterruptFrame *f);
 int32_t sys_log(InterruptFrame *f);
 int32_t sys_interrompi(InterruptFrame *f);
