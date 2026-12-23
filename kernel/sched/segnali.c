@@ -635,6 +635,17 @@ int32_t sys_seg_ritorno(InterruptFrame *frame)
     }
     c = *uc;
 
+#ifdef __x86_64__
+    /* ! RIP IS THE PROGRAM'S WORD, AND IRETQ BELIEVES IT (0.407). An address
+     * that is not canonical blew up inside the iretq, in ring 0: twenty lines
+     * from any user and the whole machine was fucked. */
+    if (c.gregs[SEG_REG_RIP] >= USER_SPACE_END) {
+        klog(LOG_ERROR, "SEGNALI: PID %u, sigreturn to an address outside the "
+             "program", p->pid);
+        proc_esci_segnale(128 + 11, 11);
+    }
+#endif
+
     reg_rimetti(frame, &c);
     seccomp_dopo_ritorno(frame);        /* D42: a TRAP's registers, but the result */
     /* CS, SS and DS are not taken back: ring 3 has only one of each, and a

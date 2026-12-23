@@ -19,7 +19,8 @@
 #      (exit 1, "C'E' DA FARE A MANO");
 #   C. a script changed on the server after verifiche.txt: not run;
 #   D. (netupdate 0.048) a kernel one byte longer on the server: -check
-#      installs it and leaves the checks to after the reboot;
+#      installs it and leaves the checks to after the reboot; app.txt is 5 MB
+#      and app/avvio.txt 2.5 MB (netupdate 0.064, voce 198: it was 2 MB at most);
 #   E. (netupdate 0.049) /boot/netupdate.avvio left by a map that failed:
 #      the next -check rewrites the map first and removes the file, even with
 #      nothing to update.
@@ -96,7 +97,10 @@ for l in open(a).read().split("\n"):
     c = l.split("\t")
     if c[0] == "boot/kernel.bin": c[1] = kb; c[2] = kh; l = "\t".join(c)
     righe.append(l)
-al = "\n".join(righe); nuovo(a, al)
+# netupdate 0.064: a list has no size of its own. It was 2 MB, and one byte more
+# was the last update of that machine: 5 MB here (it grows twice), 2.5 MB there
+riempi = "# " + "x" * 77 + "\n"
+al = riempi * 32768 + "\n".join(righe); nuovo(a, al)
 ap = os.path.join(r, "app.txt"); out = []; blocco = ""
 for l in open(ap).read().split("\n"):
     if l.startswith("["): blocco = l
@@ -105,7 +109,7 @@ for l in open(ap).read().split("\n"):
     if blocco == "[avvio]" and l.startswith("build"):
         l = "build      = " + str(int(l.split("=")[1]) + 1)
     out.append(l)
-apl = "\n".join(out); nuovo(ap, apl)
+apl = riempi * 65536 + "\n".join(out); nuovo(ap, apl)
 v = os.path.join(r, "versione.txt")
 t = re.sub(r"(?m)^app *=.*$", "app       = " + hashlib.sha256(apl.encode()).hexdigest(), open(v).read())
 nuovo(v, t)

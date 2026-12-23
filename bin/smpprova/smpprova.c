@@ -38,7 +38,7 @@
 
 #include "libc.h"
 
-EX_VERSIONE("smpprova", "0.004");
+EX_VERSIONE("smpprova", "0.005");   /* 0.005: the counts come through a pipe */
 
 /* Il lavoro: aritmetica in un ciclo, con l'orologio guardato di rado (ogni
  * chiamata di sistema e' tempo passato nel kernel, che e' di tutti). */
@@ -65,38 +65,46 @@ static unsigned int lavora(unsigned int ms)
 }
 
 /* Lancia n figli, li aspetta, rende la somma dei loro conti. Ogni figlio dice
- * il suo conto col codice d'uscita: su EX-OS e' un intero vero, non gli otto
- * bit di Unix (vedi <sys/wait.h> in libc.h). */
+ * il suo conto in una pipe, che per lui e' il descrittore 1.
+ * ! IT WAS THE EXIT CODE, and since D44 that has eight bits as on Unix: a
+ * child that counted 300 said 44, and the ratios were pure bullshit (8.00
+ * times one processor with two, or 1.11: 23 December 2026). */
 static unsigned int giro(const char *io, int n, unsigned int ms, unsigned int *minimo)
 {
-    int     *pid, k;
+    int     *pid, k, p[2];
     unsigned int somma = 0;
     char     t_ms[16];
+    SpawnRedir r;
 
     *minimo = 0xFFFFFFFFu;
     pid = (int *)malloc((size_t)n * sizeof(int));
     if (pid == NULL) { printf("smpprova: niente memoria per %d figli\n", n); return 0; }
+    if (pipe(p) < 0) { printf("smpprova: pipe: errno %d\n", errno); free(pid); return 0; }
+    r.fd = 1; r.flags = 0; r.percorso = NULL; r.fd_padre = p[1];
     snprintf(t_ms, sizeof(t_ms), "%u", ms);
     for (k = 0; k < n; k++) {
         char *av[4];
 
         av[0] = (char *)io; av[1] = (char *)"-figlio"; av[2] = t_ms; av[3] = 0;
-        pid[k] = spawn(io, av);
+        pid[k] = spawn_ex(io, av, environ, &r, 1);
         if (pid[k] < 0) {
             printf("smpprova: non riesco a lanciare %s\n", io);
             while (--k >= 0) waitpid(pid[k], NULL, 0);
+            close(p[0]); close(p[1]);
             free(pid);
             return 0;
         }
     }
+    close(p[1]);            /* or the read below waits for us */
     for (k = 0; k < n; k++) {
-        int stato = 0;
+        unsigned int c = 0;     /* a child that died says nothing: 0 */
 
-        waitpid(pid[k], &stato, 0);
-        stato = WIFEXITED(stato) ? WEXITSTATUS(stato) : 0;   /* D44 */
-        somma += (unsigned int)stato;
-        if ((unsigned int)stato < *minimo) *minimo = (unsigned int)stato;
+        if (read(p[0], &c, sizeof(c)) != (int)sizeof(c)) c = 0;
+        somma += c;
+        if (c < *minimo) *minimo = c;
     }
+    close(p[0]);
+    for (k = 0; k < n; k++) waitpid(pid[k], NULL, 0);
     free(pid);
     return somma;
 }
@@ -145,7 +153,11 @@ int main(int argc, char **argv)
     int n = 2, fili = 0;
 
     if (argc >= 3 && strcmp(argv[1], "-figlio") == 0)
-        return (int)lavora((unsigned int)atoi(argv[2]));
+    {
+        unsigned int c = lavora((unsigned int)atoi(argv[2]));
+
+        return write(1, &c, sizeof(c)) == (int)sizeof(c) ? 0 : 1;
+    }
     if (argc >= 2 && strcmp(argv[1], "-accendi") == 0) {
         int r = cpu_lavora();
 

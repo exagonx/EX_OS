@@ -56,7 +56,7 @@
 
 #include "ext4.h"
 
-#define EXT4MOD_VERSIONE "0.014"
+#define EXT4MOD_VERSIONE "0.015"
 
 const ModuloKernel    *MK = NULL;
 const Ext2Interfaccia *K  = NULL;

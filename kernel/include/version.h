@@ -1417,7 +1417,11 @@
  * look at every tick stays under it. discoirq = 0 in kernel.cfg: as before.
  * And the idle task gives way at once to whoever an interrupt woke: it went
  * back to sleep until the next tick, for every device. */
-#define EXOS_VERSION    "0.406"
+
+/* 0.407 (23 December 2026, listabug K1 and K2): sigreturn to an address that
+ * is not the program's ends the program and not the machine (64 bit); an ext
+ * directory with an impossible size is refused, it held the VFS for ever. */
+#define EXOS_VERSION    "0.407"
 
 /* Autore e contatto */
 #define EXOS_AUTHOR     "Graziano Falcone"

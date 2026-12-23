@@ -139,6 +139,12 @@ for f in crtbegin.o crtend.o crtbeginS.o crtendS.o crti.o crtn.o libgcc.a; do
     [ -f "$G/$f" ] && cp -p "$G/$f" "$E/lib/"
 done
 cp -rp "$S/include/." "$E/include/"
+# ! NOT EVERYTHING IN THE SYSROOT IS FOR THE USER. Boost's 16623 headers, there
+# to build FileZilla, went along into the compilers' package: its list passed
+# the 2 MB netupdate can hold and no 64-bit machine with gcc could update any
+# more (23 December 2026, seen on a real one). At 32 bit they never travelled.
+rm -rf "$E/include/boost"
+find "$E" -name '*.prima-*' -delete
 if [ -d "$S/include/c++" ]; then :; elif [ -d "$TC64/include/c++" ]; then
     cp -rp "$TC64/include/c++" "$E/include/"
 fi

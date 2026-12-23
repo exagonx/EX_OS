@@ -6,6 +6,7 @@
 
 **Indice**
 
+- [Un programma qualunque non ferma più la macchina a 64 bit; una chiavetta rovinata non blocca più i file; netupdate legge elenchi di ogni dimensione (kernel 0.407, ext4.mod 0.015, netupdate 0.064, voce 198) — testato in QEMU](#un-programma-qualunque-non-ferma-più-la-macchina-a-64-bit-una-chiavetta-rovinata-non-blocca-più-i-file-netupdate-legge-elenchi-di-ogni-dimensione-kernel-0407-ext4mod-0015-netupdate-0064-voce-198--testato-in-qemu)
 - [Chi aspetta il disco dorme, e un interrupt sveglia subito: letture e risposte più rapide a macchina libera (kernel 0.406, voce 194) — testato in QEMU](#chi-aspetta-il-disco-dorme-e-un-interrupt-sveglia-subito-letture-e-risposte-più-rapide-a-macchina-libera-kernel-0406-voce-194--testato-in-qemu)
 - [I programmi PIE partono, i gruppi supplementari degli utenti, chown e gli errori come su Linux (kernel 0.404, voce 189) — testato in QEMU](#i-programmi-pie-partono-i-gruppi-supplementari-degli-utenti-chown-e-gli-errori-come-su-linux-kernel-0404-voce-189--testato-in-qemu)
 - [Le chiavette USB leggono e scrivono molto più in fretta; lo schermo a 640x480 anche senza VESA (kernel 0.403, xhci.drv 0.011, ehci.drv 0.008, ohci.drv 0.015, uhci.drv 0.011, svga.drv 0.009, voci 184 e 196) — testato in QEMU](#le-chiavette-usb-leggono-e-scrivono-molto-più-in-fretta-lo-schermo-a-640x480-anche-senza-vesa-kernel-0403-xhcidrv-0011-ehcidrv-0008-ohcidrv-0015-uhcidrv-0011-svgadrv-0009-voci-184-e-196--testato-in-qemu)
@@ -331,6 +332,21 @@
 
 ---
 
+## Un programma qualunque non ferma più la macchina a 64 bit; una chiavetta rovinata non blocca più i file; netupdate legge elenchi di ogni dimensione (kernel 0.407, ext4.mod 0.015, netupdate 0.064, voce 198) — testato in QEMU
+
+- **! A 64 bit un programma di un utente qualunque poteva fermare la macchina**
+  con un gestore di segnale che tornava a un indirizzo impossibile: panic "#GP".
+  Bastava anche un errore che sporcava la pila dentro il gestore. Ora finisce
+  solo quel programma, con SIGSEGV. A 32 bit non succedeva.
+- **! Una directory ext2, ext3 o ext4 rovinata**, con una dimensione vicina a
+  4 GB, si leggeva all'infinito e nessun altro programma leggeva più file. Ora
+  è rifiutata, e `dmesg` dice quale: quel volume va riparato con `e2fsck` su Linux.
+- **netupdate legge elenchi di ogni dimensione.** Oltre 2 MB si fermava, e quella
+  macchina non poteva più aggiornarsi.
+
+**Testato** in QEMU a 32 e 64 bit (`tools/prova_listabug.sh`,
+`tools/prova_verifiche.sh` con elenchi da 5 e da 2,5 MB).
+
 ## Chi aspetta il disco dorme, e un interrupt sveglia subito: letture e risposte più rapide a macchina libera (kernel 0.406, voce 194) — testato in QEMU
 
 - **Il disco avverte quando ha finito**, con un interrupt (IDE in DMA e AHCI), e
@@ -349,7 +365,8 @@
   kernel torna da solo a guardare a tempo.
 
 **Testato** in QEMU a 32 e 64 bit (`tools/prova_discoirq.sh`,
-`tools/prova_irq_condiviso.sh`). Su macchine vere non ancora.
+`tools/prova_irq_condiviso.sh`) e su un PC vero a 64 bit (AHCI): lettura media
+da 8,1 a 6,4 ms, la peggiore sotto carico da circa 350 a 17-27 ms.
 
 ## I programmi PIE partono, i gruppi supplementari degli utenti, chown e gli errori come su Linux (kernel 0.404, voce 189) — testato in QEMU
 

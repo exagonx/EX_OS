@@ -1388,13 +1388,13 @@ static int dir_aggiungi(Ext2Mount *m, int mnt, uint32_t dir_num,
         if (leggi_blocco(m, blk, b_dati) != 0) return -1;
         if (dir_coda(m, b_dati) != 0) continue;
 
-        while (p < fine) {
+        while (p + 8u <= fine) {
             uint32_t vino = le32(b_dati + p);
             uint32_t rec  = le16(b_dati + p + 4);
             uint32_t vlen = b_dati[p + 6];
             uint32_t usato;
 
-            if (rec < 8u || p + rec > fine) break;
+            if (!voce_intera(b_dati, p, fine)) break;
 
             /* Una voce con inode 0 e' spazio libero per intero; una voce
              * viva occupa solo i propri byte e il resto del suo rec_len e'
@@ -1476,12 +1476,12 @@ static uint32_t dir_rimuovi(Ext2Mount *m, int mnt, uint32_t dir_num,
         if (leggi_blocco(m, blk, b_dati) != 0) return 0;
         if (dir_coda(m, b_dati) != 0) continue;
 
-        while (p < fine) {
+        while (p + 8u <= fine) {
             uint32_t vino = le32(b_dati + p);
             uint32_t rec  = le16(b_dati + p + 4);
             uint32_t vlen = b_dati[p + 6];
 
-            if (rec < 8u || p + rec > fine) break;
+            if (!voce_intera(b_dati, p, fine)) break;
 
             if (vino != 0 && nome_uguale(b_dati + p + 8, vlen, nome, len)) {
                 if (prec == 0xFFFFFFFFu) {
@@ -1514,12 +1514,12 @@ static int dir_vuota(Ext2Mount *m, int mnt, uint8_t *dir_inode)
         if (blk == 0) continue;
         if (leggi_blocco(m, blk, b_dati) != 0) return 0;
 
-        while (p < m->dim_blocco) {
+        while (p + 8u <= m->dim_blocco) {
             uint32_t vino = le32(b_dati + p);
             uint32_t rec  = le16(b_dati + p + 4);
             uint32_t vlen = b_dati[p + 6];
 
-            if (rec < 8u || p + rec > m->dim_blocco) break;
+            if (!voce_intera(b_dati, p, m->dim_blocco)) break;
 
             if (vino != 0 &&
                 !(vlen == 1u && b_dati[p + 8] == '.') &&

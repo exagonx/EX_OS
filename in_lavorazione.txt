@@ -11236,8 +11236,13 @@ tools/netinst/velocita tolto da netinst.
          dei datagrammi della voce 133 (prova_ritardo_rete.sh). Prove: prova_discoirq.sh,
          prova_irq_condiviso.sh, prova_avvii_smp.sh (4 e 8 processori: la
          prima stesura moriva 6 avvii su 8, con 2 non si vedeva); tools/disco-lento.py al posto di
-         throttling.iops-total, che nasconde i ritardi. DA PROVARE SUL
-         FERRO (.253 e portatile);
+         throttling.iops-total, che nasconde i ritardi.
+         SUL .253 (23/12, 0.395 -> 0.406, 4 processori, AHCI MCP73, IRQ5,
+         due riavvii): lettura 8,1 -> 6,4 ms, fsync 109 -> 88-90 ms, la
+         lettura peggiore sotto calcolo 350-362 -> 17-27 ms. Disco, rete e
+         calcolo insieme: sha256 giusti, nessun FAULT. 18 prove del kernel
+         a posto (nx, sola lettura, uid, gruppi, chroot, PIE, seccomp...),
+         netupdate -verifica a posto. RESTA il portatile;
       2. VFS: un lucchetto per driver (ext2, fat, iso, proc), uno corto per
          le tabelle del VFS, uno per la cache di blk. ext2, fat, iso e blk
          hanno buffer globali: finche' ci sono, niente due letture insieme
@@ -11331,6 +11336,19 @@ tools/netinst/velocita tolto da netinst.
       segnale giusto, e il kernel restare in piedi. Per la 194 il punto 4
       serve comunque: con piu' processori nel kernel il programma puo'
       cambiare o togliere la pagina fra il controllo e l'uso.
+
+  198. NETUPDATE TIENE GLI ELENCHI IN 2 MB FISSI (trovato il 23/12/2026 sul
+      .253, 0.395 -> 0.406): app/base.txt a 64 bit era 2192063 byte, per i
+      16623 file di Boost finiti nel pacchetto dei compilatori, e netupdate
+      si fermava li': nessuna macchina a 64 bit con gcc si sarebbe piu'
+      aggiornata. Mai uscito su altervista, solo sul server locale.
+      FATTO: mktools64.sh lascia fuori Boost; mknetinst.sh rifiuta un
+      repository con un elenco oltre i 2 MB.
+      FATTA (netupdate 0.064, 23/12/2026): il buffer raddoppia finche' l'elenco
+      ci sta. tools/prova_verifiche.sh aggiorna con app.txt da 5 MB e
+      app/avvio.txt da 2,5 MB: 28 su 28 a 32 e 64 bit. Una macchina coi
+      compilatori: il .253, 0.395 -> 0.406. ! La guardia di mknetinst.sh
+      resta finche' in giro ci sono netupdate prima della 0.064.
 
   197. IL MAKE RICOMPILA LA LIBC PER OGNI DRIVER (misurato il 22/12/2026: il
       CD a 32 bit da capo, con la macchina carica, oltre un quarto d'ora).
@@ -11555,6 +11573,9 @@ tools/netinst/velocita tolto da netinst.
       - PANIC ALLO SPEGNIMENTO, kernel 0.395 (22/12, 1 su 30): poweroff,
         mentre smonta / (hd0p1), page fault a 0xfffffff0, EIP 0x109d9e. Forse
         lo stesso guasto del caricatore (era un kernel caricato dal vecchio).
+        23/12, kernel 0.406 a 32 bit dal disco installato, con una copia in
+        corso, 1 e 2 processori: 40 spegnimenti su 40 puliti. A 1 su 30
+        poteva sfuggire una volta su quattro: si riguarda se ricompare.
       - PIE: FATTO (kernel 0.404). ET_DYN con un interprete parte da
         0x08000000 (loader/elf.c), ld-exos.so trova lo spostamento da
         AT_PHDR. Senza ASLR. RESTANO: rigenerare le specs dei compilatori
@@ -11779,6 +11800,8 @@ tools/netinst/velocita tolto da netinst.
          FATTO il 23/12/2026 (kernel 0.403): svga = vga, o nessun modo
          VESA trovato. tools/prova_vga16.sh a 32 e 64 bit, anche con due
          processori. RESTA: il ferro.
+         D66, risposta: "scelta 2 se non e' possibile la 640x480 a
+         16colori". E' possibile ed e' fatta: il 360x480 non serve.
       DOMANDA ALL'UTENTE: ordine e quali tappe (consiglio B poi A e C, che
       danno subito il cambio di risoluzione a caldo sulle schede con driver).
       RISPOSTA (16/12): "Si comincia con Wserver e il resto" - B, poi A, C,

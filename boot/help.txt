@@ -1574,6 +1574,13 @@ sistema: `system -unload`, `chkdsk -r`, `system -load` - oppure
 l'avvio, prima di montarla.
 
 [problemi guasti]
+KERNEL PANIC "#GP" A 64 BIT MENTRE GIRA UN PROGRAMMA QUALUNQUE, fino alla
+  0.406: il suo gestore di segnale tornava a un indirizzo impossibile. Dalla
+  0.407 finisce solo il programma. Rimedio: netupdate -check.
+NESSUNO LEGGE PIU' FILE DOPO AVER APERTO UNA CHIAVETTA ext2/3/4, fino alla
+  0.406: una sua directory e' rovinata e la lettura non finiva mai. Riavvia
+  senza la chiavetta e aggiorna. Dalla 0.407 dmesg dice "directory inode N ...
+  damaged" e il resto si legge; da riparare con e2fsck su Linux.
 IL DISCO VA MALE O PIANO DOPO L'AGGIORNAMENTO ALLA 0.406: metti discoirq = 0
   in /boot/kernel.cfg e riavvia, il kernel aspetta il disco come prima. Se
   cosi' va bene, segnalalo con l'uscita di dmesg.

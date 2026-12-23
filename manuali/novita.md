@@ -6,6 +6,7 @@
 
 **Contents**
 
+- [No program stops the machine any more at 64 bit; a damaged stick no longer blocks the files; netupdate reads lists of any size (kernel 0.407, ext4.mod 0.015, netupdate 0.064, voce 198) — tested in QEMU](#no-program-stops-the-machine-any-more-at-64-bit-a-damaged-stick-no-longer-blocks-the-files-netupdate-reads-lists-of-any-size-kernel-0407-ext4mod-0015-netupdate-0064-voce-198--tested-in-qemu)
 - [Whoever waits for the disk sleeps, and an interrupt wakes at once: quicker reads and answers on an idle machine (kernel 0.406, voce 194) — tested in QEMU](#whoever-waits-for-the-disk-sleeps-and-an-interrupt-wakes-at-once-quicker-reads-and-answers-on-an-idle-machine-kernel-0406-voce-194--tested-in-qemu)
 - [PIE programs start, the users' supplementary groups, chown and the errors as on Linux (kernel 0.404, voce 189) — tested in QEMU](#pie-programs-start-the-users-supplementary-groups-chown-and-the-errors-as-on-linux-kernel-0404-voce-189--tested-in-qemu)
 - [USB sticks read and write much faster; the screen at 640x480 without VESA too (kernel 0.403, xhci.drv 0.011, ehci.drv 0.008, ohci.drv 0.015, uhci.drv 0.011, svga.drv 0.009, voci 184 and 196) — tested in QEMU](#usb-sticks-read-and-write-much-faster-the-screen-at-640x480-without-vesa-too-kernel-0403-xhcidrv-0011-ehcidrv-0008-ohcidrv-0015-uhcidrv-0011-svgadrv-0009-voci-184-and-196--tested-in-qemu)
@@ -331,6 +332,21 @@
 
 ---
 
+## No program stops the machine any more at 64 bit; a damaged stick no longer blocks the files; netupdate reads lists of any size (kernel 0.407, ext4.mod 0.015, netupdate 0.064, voce 198) — tested in QEMU
+
+- **! At 64 bit any user's program could stop the machine** with a signal handler
+  that went back to an impossible address: panic "#GP". A mistake that dirtied
+  the stack inside the handler was enough. Now only that program ends, with
+  SIGSEGV. It did not happen at 32 bit.
+- **! A damaged ext2, ext3 or ext4 directory**, with a size close to 4 GB, was
+  read for ever and no other program read files any more. Now it is refused, and
+  `dmesg` says which: that volume needs `e2fsck` on Linux.
+- **netupdate reads lists of any size.** Over 2 MB it stopped, and that machine
+  could not update any more.
+
+**Tested** in QEMU at 32 and 64 bit (`tools/prova_listabug.sh`,
+`tools/prova_verifiche.sh` with lists of 5 and 2.5 MB).
+
 ## Whoever waits for the disk sleeps, and an interrupt wakes at once: quicker reads and answers on an idle machine (kernel 0.406, voce 194) — tested in QEMU
 
 - **The disk tells when it is done**, with an interrupt (IDE in DMA and AHCI),
@@ -349,7 +365,8 @@
   kernel goes back to timed looks by itself.
 
 **Tested** in QEMU at 32 and 64 bit (`tools/prova_discoirq.sh`,
-`tools/prova_irq_condiviso.sh`). Not yet on real machines.
+`tools/prova_irq_condiviso.sh`) and on a real 64-bit PC (AHCI): a read from
+8.1 to 6.4 ms on average, the worst one under load from about 350 to 17-27 ms.
 
 ## PIE programs start, the users' supplementary groups, chown and the errors as on Linux (kernel 0.404, voce 189) — tested in QEMU
 

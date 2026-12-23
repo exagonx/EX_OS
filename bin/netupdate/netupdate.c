@@ -71,7 +71,7 @@
 int fsync(int fd);   /* lib/libc.c; its prototype is in unistd.h, not libc.h */
 
 /* +0.001 a ogni modifica: `netupdate -version` la stampa. Vedi EX_VERSIONE. */
-EX_VERSIONE("netupdate", "0.063");   /* 0.063: the path percent-encoded - mypaint's "8B_Pencil#1.myb" fetched another file, "100%_Opaque.myb" got 400; 0.062: several menu lines per package (ExOffice: one per component in Ufficio), all put in and all taken away; 0.061: -check looks at the cards - sound and network drivers installed, video instructions; -schede (voce 157); 0.060: the new kernel.cfg key acpi = 1 (voce 149, /dev/acpi.mod); 0.059: the width and height of a resolution from the card's list go to the new Stage 2 too; -kernel-precedente [PUNTO] swaps kernel.bin and kernel.bin.old and rewrites the boot map (the .253 frozen with 0.379); 0.058: <root=1> of the system menu into the user's (ExPackage, voce 152) */
+EX_VERSIONE("netupdate", "0.064");   /* 0.064: a list of any size (it was 2 MB); 0.063: the path percent-encoded - mypaint's "8B_Pencil#1.myb" fetched another file, "100%_Opaque.myb" got 400; 0.062: several menu lines per package (ExOffice: one per component in Ufficio), all put in and all taken away; 0.061: -check looks at the cards - sound and network drivers installed, video instructions; -schede (voce 157); 0.060: the new kernel.cfg key acpi = 1 (voce 149, /dev/acpi.mod); 0.059: the width and height of a resolution from the card's list go to the new Stage 2 too; -kernel-precedente [PUNTO] swaps kernel.bin and kernel.bin.old and rewrites the boot map (the .253 frozen with 0.379); 0.058: <root=1> of the system menu into the user's (ExPackage, voce 152) */
 
 /* =============================================================================
  * DUE ARCHITETTURE, DUE REPOSITORY (10 ottobre 2026)
@@ -1422,7 +1422,38 @@ static int comando_registro_crea(const char *albero)
  * un buffer, non su un flusso: un pacchetto piu' grande di questo si scarica
  * file per file, e prova_archivio lo dice. */
 #define BUF_MAX  (2u * 1024 * 1024)
-static unsigned char g_buf[BUF_MAX];
+/* ! THE LISTS HAVE NO SIZE OF THEIR OWN (0.064). With 2 MB fixed a list one
+ * byte longer was the end of every update on that machine, this program's own
+ * cure included: seen on a real PC on 23 December 2026. prendi() doubles the
+ * buffer and asks again. BUF_MAX stays as the first size, and as the archive
+ * that is worth holding in one piece. */
+static unsigned char *g_buf;
+static unsigned int   g_buf_n;
+
+static int buf_cresci(void)
+{
+    unsigned int   n = g_buf_n ? g_buf_n * 2u : BUF_MAX;
+    unsigned char *b;
+
+    if (n < g_buf_n) return -1;
+    free(g_buf);                    /* what is in it is of no use: asked again */
+    g_buf = NULL;
+    b = (unsigned char *)malloc(n);
+    if (b == NULL) { g_buf_n = 0; return -1; }
+    g_buf = b; g_buf_n = n;
+    return 0;
+}
+
+/* One request with the buffer as it is now; no memory is an error like others. */
+static int buf_chiedi(const char *url, ExHttpEsito *e)
+{
+    if (g_buf == NULL && buf_cresci() != 0) {
+        memset(e, 0, sizeof *e);
+        strcpy(e->errore, "non basta la memoria");
+        return 0;
+    }
+    return exhttp_prendi(url, g_buf, g_buf_n, e);
+}
 
 /* ! IL SILENZIO E' UNA MODALITA', NON UN'OPZIONE DI STAMPA. `-auto` gira a
  * OGNI AVVIO, prima che qualcuno abbia chiesto niente: un messaggio a ogni
@@ -1641,8 +1672,12 @@ static void url_componi(char *out, int max, const Config *c, const char *coda)
 static long prendi(const char *url)
 {
     ExHttpEsito e;
+    int         ok;
 
-    if (!exhttp_prendi(url, g_buf, BUF_MAX, &e)) {
+    while ((ok = buf_chiedi(url, &e)) != 0 &&
+           e.codice == 200 && e.troncata && !e.errore[0] && e.byte >= g_buf_n)
+        if (buf_cresci() != 0) goto poca;
+    if (!ok) {
         if (!g_zitto) printf("  ! %s\n", e.errore[0] ? e.errore : "non riuscito");
         return -1;
     }
@@ -1651,16 +1686,17 @@ static long prendi(const char *url)
         return -1;
     }
     if (e.troncata) {
-        /* ! DUE CAUSE, NON UNA: il buffer piccolo (e allora `errore` e' vuoto)
-         * o il server che ha chiuso prima della fine (e allora lo dice lui). */
+        /* il server ha chiuso prima della fine, e lo dice lui: il buffer
+         * piccolo e' gia' cresciuto qui sopra */
         if (!g_zitto) {
-            if (e.errore[0]) printf("  ! %s: %s\n", url, e.errore);
-            else printf("  ! %s: piu' grande di %u byte, non lo posso tenere\n",
-                        url, BUF_MAX);
+            printf("  ! %s: %s\n", url, e.errore[0] ? e.errore : "arrivato a meta'");
         }
         return -1;
     }
     return (long)e.byte;
+poca:
+    if (!g_zitto) printf("  ! %s: non basta la memoria per tenerlo\n", url);
+    return -1;
 }
 
 /* =============================================================================
@@ -3112,7 +3148,7 @@ static int scarica_su_file(Config *c, const char *coda, const char *temp,
 
         g_posa_n = 0;
         exhttp_verso(posa_verso, &q);
-        ok = exhttp_prendi(url, g_buf, BUF_MAX, &e);
+        ok = buf_chiedi(url, &e);
         /* ! SI TOGLIE SUBITO, PRIMA DI QUALUNQUE ALTRA COSA. E' un gancio
          * globale: lasciarlo acceso vuol dire che la richiesta dopo —
          * elenco.txt, una versione, qualunque cosa — finisce dentro questo
@@ -3263,7 +3299,7 @@ static int scarica_a_pezzi(Config *c, const char *coda, const char *temp,
 
             g_posa_n = 0;
         exhttp_verso(posa_verso, &q);
-            ok = exhttp_prendi(url, g_buf, BUF_MAX, &e);
+            ok = buf_chiedi(url, &e);
             exhttp_verso(0, 0);         /* subito: e' un gancio globale */
             gira_fine();
             posa_svuota(&q);

@@ -4,7 +4,7 @@
 
 **Download the ISOs:** <http://exagonx.altervista.org/exos>
 
-**Version:** 0.406
+**Version:** 0.407
 **Author:** Graziano Falcone <exagonx@hotmail.com>
 **License:** GNU General Public License v2 (GPL-2.0)
 **Architecture:** x86 32-bit (Pentium MMX and up) and x86-64, from the same sources
@@ -121,6 +121,7 @@ Inside EX-OS the same manuals are in `/doc/manuali` (from the CD:
 
 ## Latest changes
 
+- [Any program could stop the machine at 64 bit; a damaged stick no longer blocks the files](manuali/novita.md#no-program-stops-the-machine-any-more-at-64-bit-a-damaged-stick-no-longer-blocks-the-files-netupdate-reads-lists-of-any-size-kernel-0407-ext4mod-0015-netupdate-0064-voce-198--tested-in-qemu) — *tested in QEMU*
 - [Whoever waits for the disk sleeps; on an idle machine an interrupt wakes at once, not at the next tick](manuali/novita.md#whoever-waits-for-the-disk-sleeps-and-an-interrupt-wakes-at-once-quicker-reads-and-answers-on-an-idle-machine-kernel-0406-voce-194--tested-in-qemu) — *tested in QEMU*
 - [PIE programs start; supplementary groups; chown with -1 fixed](manuali/novita.md#pie-programs-start-the-users-supplementary-groups-chown-and-the-errors-as-on-linux-kernel-0404-voce-189--tested-in-qemu) — *tested in QEMU*
 - [USB sticks much faster; the screen at 640x480 without VESA too](manuali/novita.md#usb-sticks-read-and-write-much-faster-the-screen-at-640x480-without-vesa-too-kernel-0403-xhcidrv-0011-ehcidrv-0008-ohcidrv-0015-uhcidrv-0011-svgadrv-0009-voci-184-and-196--tested-in-qemu) — *tested in QEMU*
@@ -128,7 +129,6 @@ Inside EX-OS the same manuals are in `/doc/manuali` (from the CD:
 - [GPT disks and sticks are read; install on a USB stick no longer writes to the first disk](manuali/novita.md#gpt-disks-are-read-install-on-a-usb-stick-no-longer-writes-to-the-first-disk-kernel-0400-voce-179--tested-in-qemu) — *tested in QEMU*
 - [64-bit UEFI boot, from CD and stick; keyboard, mouse, sticks and hubs together on USB 3](manuali/novita.md#64-bit-uefi-boot-the-cd-starts-from-bios-and-from-uefi-usb64uefiimg-for-the-sticks-keyboard-mouse-sticks-and-hubs-together-on-usb-3-kernel-0398-xhcidrv-0010-kbddrv-0016-pcidrv-0003-item-192--tested-in-qemu) — *tested in QEMU*
 - [Two games: EXLander, the Moon landing, and EXSnake, the crystal snake](manuali/novita.md#two-new-games-exlander-the-moon-landing-and-exsnake-the-crystal-snake-voce-191--tested-in-qemu) — *tested in QEMU*
-- [vsftpd and FileZilla; the random panic of the 32-bit boot fixed; chroot, effective and saved uids](manuali/novita.md#vsftpd-the-ftp-server-and-filezilla-the-32-bit-boot-that-now-and-then-ended-in-a-panic-fixed-in-the-loader-chroot-effective-and-saved-uids-sockets-sent-to-another-process-kernel-0397-ipdrv-0032-voce-189--tested-in-qemu) — *tested in QEMU*
 
 All the others, newest first: [What's new](manuali/novita.md).
 

@@ -919,6 +919,16 @@ fi
 # and audio.h, and netupdate on the CQ60 said "3 non riusciti". Directories
 # get x, files r, for everybody; nothing gets w.
 chmod -R a+rX "$FUORI"
+# ! WHAT THE NETUPDATE OUT THERE CANNOT HOLD. The installed ones read every
+# list into 2 MB (BUF_MAX): one byte more and that machine does not update any
+# longer, not even to get the netupdate that could.
+GROSSI=$(find "$FUORI" -path "$FUORI/file" -prune -o -name '*.txt' -size +2097151c -print)
+if [ -n "$GROSSI" ]; then
+    echo "mknetinst: ! elenchi oltre i 2 MB, il netupdate installato non li legge:" >&2
+    for g in $GROSSI; do echo "    $g: $(stat -c %s "$g") byte" >&2; done
+    rm -f "$FUORI/versione.txt"
+    exit 1
+fi
 echo ""
 echo "Da pubblicare cosi' com'e': la radice del server e' $FUORI,"
 echo "e netupdate cerchera' versione.txt, app.txt, app/ e file/ (catalogo.txt"

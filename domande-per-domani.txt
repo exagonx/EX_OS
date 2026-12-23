@@ -4,28 +4,7 @@ Rispondi accanto a ogni domanda (basta il numero dell'opzione, o "consiglio").
 Le voci che posso fare da solo sono in fondo, con quello che faro'.
 
 
----------------------------------------------------------------------------
-D66. VOCE 184 TAPPA E (D61 = 1, "minimo 256 colori"): QUALE MODO A 256 COLORI?
-    IL FATTO: con i soli registri VGA (senza BIOS, come chiede il ripiego)
-    a 256 colori esistono solo modi piccoli; 640x480 a 256 colori su una
-    VGA standard non c'e' (lo danno solo le SVGA, col loro BIOS o driver).
-    Con il font 8x16 della console:
-    1) 320x200 (modo 13h, lineare a 0xA0000): 40 colonne x 12 righe.
-       PRO: il piu' semplice, ogni VGA e ogni emulatore lo fa uguale.
-       CONTRO: 12 righe di console sono quasi inusabili; il logo ci sta
-       appena.
-    2) 360x480 "mode X" (a piani, 4 scritture per gruppo di pixel):
-       45 colonne x 30 righe.
-       PRO: una console che si legge, il logo intero. CONTRO: un po' piu'
-       codice (la scrittura a piani), alcuni monitor LCD vecchi non
-       agganciano i 360 pixel di larghezza (allora si ricade sul testo).
-    3) 320x240 "mode X": 40 x 15. Via di mezzo, pixel quadrati.
-    In tutti i casi: il ripiego scatta solo se Stage 2 non trova un modo
-    VESA, piu' "svga = vga" in kernel.cfg per sceglierlo a mano.
-    CONSIGLIO: 2, con la 1 come ripiego se il monitor non aggancia (il
-    kernel non puo' saperlo da solo: la scelta resta in kernel.cfg).
-    Risposta:scelta 2  se non è possibile la 640x480 a 16colori
-    
+(nessuna domanda aperta)
 
 ---------------------------------------------------------------------------
 QUELLO CHE FACCIO DA SOLO (niente domande)

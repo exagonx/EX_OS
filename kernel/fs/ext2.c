@@ -373,6 +373,27 @@ static int leggi_inode(Ext2Mount *m, uint32_t numero, uint8_t *dst)
     if (leggi_blocco(m, blk, b_ino) != 0) return -1;
 
     for (i = 0; i < 128u; i++) dst[i] = b_ino[off + i];
+
+    /* ! A DIRECTORY'S SIZE IS CHECKED HERE, ONCE FOR EVERY LOOP THAT WALKS ONE
+     * (0.407): whole blocks, and no more than the volume has. With 0xFFFFFFFF
+     * on a rotten stick `off` wrapped to zero and the walk went round forever
+     * with the VFS's lock in its pocket: nobody read a file any more. */
+    if ((le16(dst) & MODE_TIPO) == MODE_DIR) {
+        uint32_t dim = le32(dst + 4);
+
+        if ((le32(dst + 32) & INODE_FL_INLINE)
+                ? dim > m->dim_blocco
+                : (dim % m->dim_blocco != 0 || dim / m->dim_blocco > m->n_blocchi)) {
+            static uint32_t detto;
+
+            if (detto != numero) {
+                detto = numero;
+                klog(LOG_ERROR, "EXT2: directory inode %u says %u bytes: damaged, "
+                     "the volume needs e2fsck", numero, dim);
+            }
+            return -1;
+        }
+    }
     return 0;
 }
 
@@ -538,7 +559,7 @@ static uint32_t cerca_voce(Ext2Mount *m, int mnt, const uint8_t *inode_dir,
         if (blk == 0) { off += m->dim_blocco; continue; }
         if (leggi_blocco(m, blk, b_dati) != 0) return 0;
 
-        while (p < m->dim_blocco) {
+        while (p + 8u <= m->dim_blocco) {
             uint32_t ino = le32(b_dati + p);
             uint32_t rec = le16(b_dati + p + 4);
             uint32_t len = b_dati[p + 6];
@@ -547,7 +568,7 @@ static uint32_t cerca_voce(Ext2Mount *m, int mnt, const uint8_t *inode_dir,
              * sempre su una directory corrotta. Fermarsi e' l'unica
              * risposta giusta — un kernel che si pianta leggendo una
              * directory e' peggio di uno che dice "non trovato". */
-            if (rec < 8u || p + rec > m->dim_blocco) break;
+            if (!voce_intera(b_dati, p, m->dim_blocco)) break;
 
             if (ino != 0 && nome_uguale(b_dati + p + 8, len, seg, seg_len))
                 return ino;
@@ -816,8 +837,8 @@ int ext2_mount_come(int blkdev, int ro_chiesto)
 
     log_bs = le32(sb + 24);
     if (log_bs > 2u) {
-        klog(LOG_ERROR, "EXT2: blocchi da %u byte: oltre il massimo di %u",
-             1024u << log_bs, BLOCCO_MAX);
+        klog(LOG_ERROR, "EXT2: blocchi da 2^%u KB: oltre il massimo di %u byte",
+             log_bs, BLOCCO_MAX);
         return -1;
     }
 
@@ -1181,13 +1202,13 @@ int ext2_readdir(int mnt, const char *percorso, Ext2DirEntry *out,
         if (blk == 0) { off += m->dim_blocco; continue; }
         if (leggi_blocco(m, blk, b_dati) != 0) return -1;
 
-        while (p < m->dim_blocco && scritti < max) {
+        while (p + 8u <= m->dim_blocco && scritti < max) {
             uint32_t vino = le32(b_dati + p);
             uint32_t rec  = le16(b_dati + p + 4);
             uint32_t len  = b_dati[p + 6];
             uint32_t tipo = b_dati[p + 7];
 
-            if (rec < 8u || p + rec > m->dim_blocco) break;
+            if (!voce_intera(b_dati, p, m->dim_blocco)) break;
 
             /* Le voci con inode 0 sono spazio libero dentro la directory,
              * non file cancellati da mostrare. */

@@ -136,6 +136,19 @@ static inline uint32_t le32(const uint8_t *p)
          | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
 }
 
+/* ! A DIRECTORY'S ENTRY AT p, WHOLE BEFORE THE BLOCK'S END (0.407)? Header,
+ * rec_len and, when it is alive, its name: a damaged one had the driver read
+ * past the block. No, and the walk of this block ends there. */
+static inline int voce_intera(const uint8_t *b, uint32_t p, uint32_t fine)
+{
+    uint32_t rec;
+
+    if (p + 8u > fine) return 0;
+    rec = le16(b + p + 4);
+    if (rec < 8u || p + rec > fine) return 0;
+    return le32(b + p) == 0 || 8u + b[p + 6] <= rec;
+}
+
 static inline void p16(uint8_t *p, uint32_t v)
 {
     p[0] = (uint8_t)v; p[1] = (uint8_t)(v >> 8);
