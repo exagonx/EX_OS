@@ -59,10 +59,10 @@ static int elf_verify_header(const ElfHeader *hdr)
         return -1;
     }
 
-    /* Tipo: eseguibile */
-    if (hdr->e_type != ET_EXEC) {
-        klog(LOG_ERROR, "ELF: tipo non supportato (type=%u, atteso ET_EXEC=%u)",
-             hdr->e_type, ET_EXEC);
+    /* ET_EXEC, or ET_DYN: a PIE, moved by elf_sposta_pie (0.404) */
+    if (hdr->e_type != ET_EXEC && hdr->e_type != ET_DYN) {
+        klog(LOG_ERROR, "ELF: tipo non supportato (type=%u, attesi %u o %u)",
+             hdr->e_type, ET_EXEC, ET_DYN);
         return -1;
     }
 
@@ -78,18 +78,59 @@ static int elf_verify_header(const ElfHeader *hdr)
         return -1;
     }
 
-    /* Entry point nel range utente */
-    if (hdr->e_entry < USER_SPACE_BASE || hdr->e_entry >= USER_SPACE_END) {
-        klog(LOG_ERROR, "ELF: entry point fuori spazio utente: 0x%08x", hdr->e_entry);
-        return -1;
-    }
-
     /* Program headers presenti */
     if (hdr->e_phnum == 0 || hdr->e_phoff == 0) {
         klog(LOG_ERROR, "ELF: nessun program header");
         return -1;
     }
 
+    return 0;
+}
+
+/* The entry inside the user's space: asked after a PIE has been moved. */
+static int elf_verify_entry(const ElfHeader *hdr)
+{
+    if (hdr->e_entry >= USER_SPACE_BASE && hdr->e_entry < USER_SPACE_END) return 0;
+    klog(LOG_ERROR, "ELF: entry point fuori spazio utente: 0x%08x", (uint32_t)hdr->e_entry);
+    return -1;
+}
+
+/* =============================================================================
+ * elf_sposta_pie - a program linked as PIE (kernel 0.404, voce 189)
+ *
+ * An ET_DYN has its addresses from 0: here they become the ones of PIE_BASE,
+ * in the headers just read, and the rest of the loader sees a program like
+ * the others. The relocations are ld-exos.so's (lib/libc_ld.c finds the
+ * shift from AT_PHDR and PT_PHDR). ! WITHOUT PT_INTERP NOBODY WOULD RELOCATE
+ * IT: a library started by mistake is ENOEXEC, not a jump into the void.
+ * The same base every time: moving it at random (ASLR) is another job.
+ * ============================================================================= */
+#define PIE_BASE    0x08000000u     /* where the toolchains link an ET_EXEC */
+
+static int elf_sposta_pie(ElfHeader *hdr, ElfPhdr *ph)
+{
+    uint32_t  i, interprete = 0;
+    uintptr_t lo = ~(uintptr_t)0, alto = 0, su;
+
+    for (i = 0; i < hdr->e_phnum; i++) {
+        if (ph[i].p_type == PT_INTERP) interprete = 1;
+        if (ph[i].p_type != PT_LOAD || ph[i].p_memsz == 0) continue;
+        if (ph[i].p_vaddr < lo) lo = ph[i].p_vaddr;
+        /* ! CHECKED BEFORE THE SHIFT: after it a wild vaddr could wrap back
+         * into the good range */
+        if (ph[i].p_vaddr >= USER_SPACE_END || ph[i].p_memsz >= USER_SPACE_END) return -1;
+        if (ph[i].p_vaddr + ph[i].p_memsz > alto) alto = ph[i].p_vaddr + ph[i].p_memsz;
+    }
+    if (!interprete || alto == 0) {
+        klog(LOG_ERROR, "ELF: ET_DYN senza interprete: una libreria, non un programma");
+        return -1;
+    }
+    lo &= ~(uintptr_t)(PAGE_SIZE - 1);
+    if (hdr->e_entry < lo || hdr->e_entry >= alto || alto - lo > USER_SPACE_END - PIE_BASE) return -1;
+    su = (uintptr_t)PIE_BASE - lo;
+    for (i = 0; i < hdr->e_phnum; i++) ph[i].p_vaddr += su;
+    hdr->e_entry += su;
+    klog(LOG_INFO, "ELF: PIE spostato a 0x%08x", PIE_BASE);
     return 0;
 }
 
@@ -357,6 +398,9 @@ klog(LOG_INFO, "ELF: header valido, entry=0x%08x, phnum=%u",
         klog(LOG_ERROR, "ELF: impossibile leggere program headers");
         goto cleanup;
     }
+
+    if (hdr.e_type == ET_DYN && elf_sposta_pie(&hdr, phdrs) != 0) goto cleanup;
+    if (elf_verify_entry(&hdr) != 0) goto cleanup;
 
     /* (0.350) PT_INTERP: the path, read now, before the old image goes */
     for (i = 0; i < hdr.e_phnum; i++) {

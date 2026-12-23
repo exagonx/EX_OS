@@ -707,6 +707,13 @@ _start:
     mov  byte [svgamodo], 2
     or   byte [lgstato], 2
 .vscelta:
+    ; ! 5 = "vga": NO VESA ASKED, the kernel does 640x480 in 16 colours by
+    ; registers (voce 184 step E). Bit 2 of lg_stato tells it.
+    cmp  byte [svgamodo], 5
+    jne  .vnoreg
+    mov  byte [svgamodo], 0
+    or   byte [lgstato], 4
+.vnoreg:
     push es
     mov  ax, BINFO >> 4
     mov  es, ax
@@ -937,6 +944,11 @@ _start:
     ; framebuffer lineare, e li' il rimedio e' un'altra risoluzione ancora.
     cmp  byte [svgamodo], 0
     je   .vfine                   ; nessuno aveva chiesto la grafica
+    push es                       ; asked and not there: the same way out
+    mov  ax, BINFO >> 4
+    mov  es, ax
+    or   byte [es:74], 4
+    pop  es
     test byte [lgstato], 2
     jnz  .vfine                   ; only the logo asked: it says nothing
 

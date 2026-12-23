@@ -550,7 +550,7 @@ int32_t sys_seg_azione(InterruptFrame *frame)
     if (sig <= 0 || sig >= 32) return ERR(EINVAL);
     if (nuova != NULL && !syscall_verify_ptr(nuova, sizeof(SegAzione)))
         return ERR(EFAULT);
-    if (prima != NULL && !syscall_verify_ptr(prima, sizeof(SegAzione)))
+    if (prima != NULL && !syscall_verify_scrivi(prima, sizeof(SegAzione)))
         return ERR(EFAULT);
 
     if (prima != NULL) {
@@ -588,7 +588,7 @@ int32_t sys_seg_maschera(InterruptFrame *frame)
     if (p == NULL) return ERR(ESRCH);
     if (nuova != NULL && !syscall_verify_ptr(nuova, sizeof(uint32_t)))
         return ERR(EFAULT);
-    if (prima != NULL && !syscall_verify_ptr(prima, sizeof(uint32_t)))
+    if (prima != NULL && !syscall_verify_scrivi(prima, sizeof(uint32_t)))
         return ERR(EFAULT);
 
     /* (0.373) sigpending: the thread's pending signals and the process's
@@ -654,7 +654,7 @@ int32_t sys_seg_pila(InterruptFrame *frame)
     if (p == NULL) return ERR(ESRCH);
     if (nuova != NULL && !syscall_verify_ptr(nuova, sizeof(SegPila)))
         return ERR(EFAULT);
-    if (prima != NULL && !syscall_verify_ptr(prima, sizeof(SegPila)))
+    if (prima != NULL && !syscall_verify_scrivi(prima, sizeof(SegPila)))
         return ERR(EFAULT);
 
     sopra = p->seg_pila_base != 0 &&
@@ -669,7 +669,7 @@ int32_t sys_seg_pila(InterruptFrame *frame)
         if (n.flag & ~(int32_t)SS_DISABLE) return ERR(EINVAL);
         if (!(n.flag & SS_DISABLE)) {
             if (n.dim < MINSIGSTKSZ) return ERR(ENOMEM);
-            if (!syscall_verify_ptr((void *)(uintptr_t)n.sp, n.dim)) return ERR(EFAULT);
+            if (!syscall_verify_zona((void *)(uintptr_t)n.sp, n.dim)) return ERR(EFAULT);
         }
         if (prima != NULL) {
             prima->sp   = p->seg_pila_base;
@@ -913,7 +913,7 @@ int32_t sys_allarme(InterruptFrame *frame)
     uint32_t  vecchio[2] = { 0, 0 };
 
     if (capo == NULL) return ERR(ESRCH);
-    if (prima != NULL && !syscall_verify_ptr(prima, sizeof(vecchio))) return ERR(EFAULT);
+    if (prima != NULL && !syscall_verify_scrivi(prima, sizeof(vecchio))) return ERR(EFAULT);
 
     interrupts_disable();
     if (capo->allarme_tick != 0) {
@@ -1164,7 +1164,7 @@ int32_t sys_timer(InterruptFrame *frame)
     int32_t       r;
 
     if (capo == NULL) return ERR(ESRCH);
-    if (op != TIMER_CANCELLA && op != TIMER_ATTENDI && !syscall_verify_ptr(c, sizeof(TimerChiesta)))
+    if (op != TIMER_CANCELLA && op != TIMER_ATTENDI && !syscall_verify_scrivi(c, sizeof(TimerChiesta)))
         return ERR(EFAULT);
 
     switch (op) {
@@ -1601,7 +1601,7 @@ int32_t sys_seg_attendi(InterruptFrame *frame)
     SegDato  d;
     int32_t  r;
 
-    if (preso != NULL && !syscall_verify_ptr(preso, sizeof(int32_t))) return ERR(EFAULT);
+    if (preso != NULL && !syscall_verify_scrivi(preso, sizeof(int32_t))) return ERR(EFAULT);
     r = attendi((const uint32_t *)FR_A1(frame), FR_A2(frame), &d);
     if (r < 0) return r;
     if (preso != NULL) *preso = r;
@@ -1616,7 +1616,7 @@ int32_t sys_seg_attendi_info(InterruptFrame *frame)
     SegDato  d;
     int32_t  r;
 
-    if (info != NULL && !syscall_verify_ptr(info, sizeof(SegInfo))) return ERR(EFAULT);
+    if (info != NULL && !syscall_verify_scrivi(info, sizeof(SegInfo))) return ERR(EFAULT);
     r = attendi((const uint32_t *)FR_A1(frame), FR_A2(frame), &d);
     if (r < 0 || info == NULL) return r;
     __builtin_memset(&k, 0, sizeof(k));

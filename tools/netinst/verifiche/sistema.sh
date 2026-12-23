@@ -109,13 +109,17 @@ fi
 # EXLANDER AND EXSNAKE (voce 191, 22 December 2026): the two games that move.
 # They ask libexwin.so for the keys held down (0.395 brought it).
 if [ -f /exwin/bin/exklondike ]; then
-    for g in exlander exsnake; do
-        if [ ! -f /exwin/bin/$g ]; then
-            echo "  - Manca /exwin/bin/$g (gioco nuovo): netupdate -check -yes."
-        elif [ ! -f /exwin/lib/libexwin.so ]; then
-            echo "  ! $g non parte senza /exwin/lib/libexwin.so: netupdate -check -yes."
-        fi
-    done
+    # ! no "for": the shell of EX-OS has none, and said "comando non trovato"
+    if [ ! -f /exwin/bin/exlander ]; then
+        echo "  - Manca /exwin/bin/exlander (gioco nuovo): netupdate -check -yes."
+    elif [ ! -f /exwin/lib/libexwin.so ]; then
+        echo "  ! exlander non parte senza /exwin/lib/libexwin.so: netupdate -check -yes."
+    fi
+    if [ ! -f /exwin/bin/exsnake ]; then
+        echo "  - Manca /exwin/bin/exsnake (gioco nuovo): netupdate -check -yes."
+    elif [ ! -f /exwin/lib/libexwin.so ]; then
+        echo "  ! exsnake non parte senza /exwin/lib/libexwin.so: netupdate -check -yes."
+    fi
 fi
 # ! EXCELL AND THE CELEBRATIONS (voce 147, 2 December 2026): FreeCell
 # joins the card games, and a won game ends with roses (EXKlondike), a
@@ -965,15 +969,22 @@ fi
 # key hook of exwin.so 0.048. Without the library they do not start; with an
 # older exwin.so neither does the library.
 if [ -f /bin/grep ] && [ -f /exwin/lib/exwin.so ]; then
-    for p in /exwin/bin/exeditor /exwin/bin/exide; do
-        [ -f $p ] || continue
-        grep "excodice.so" $p > /dev/null
+    if [ -f /exwin/bin/exeditor ]; then
+        grep "excodice.so" /exwin/bin/exeditor > /dev/null
         if [ $? = 0 ]; then
             if [ ! -f /exwin/lib/excodice.so ]; then
-                echo "  - manca /exwin/lib/excodice.so: $p non parte. netupdate -check -yes"
+                echo "  - manca /exwin/lib/excodice.so: /exwin/bin/exeditor non parte. netupdate -check -yes"
             fi
         fi
-    done
+    fi
+    if [ -f /exwin/bin/exide ]; then
+        grep "excodice.so" /exwin/bin/exide > /dev/null
+        if [ $? = 0 ]; then
+            if [ ! -f /exwin/lib/excodice.so ]; then
+                echo "  - manca /exwin/lib/excodice.so: /exwin/bin/exide non parte. netupdate -check -yes"
+            fi
+        fi
+    fi
     if [ -f /exwin/lib/excodice.so ]; then
         grep "ex_textarea_set_key_hook" /exwin/lib/exwin.so > /dev/null
         if [ $? != 0 ]; then
@@ -1331,6 +1342,15 @@ if [ -f /bin/dmesg ]; then
     if [ $? = 0 ]; then
         echo "  - NX e' spento: il codice messo nei dati puo' essere eseguito. Se la"
         echo "    CPU e' recente accendilo nel BIOS (Execute Disable, XD o NX)."
+    fi
+fi
+# voce 194: the disk's interrupt line closed because of another card (0.406)
+if [ -f /bin/dmesg ]; then
+    /bin/dmesg | grep "suona a vuoto" > /dev/null
+    if [ $? = 0 ]; then
+        echo "  - Una scheda senza driver tiene occupato l'interrupt del disco: il"
+        echo "    disco va lo stesso, un po' piu' piano. Guarda con hwinfo quali"
+        echo "    schede non hanno il driver e installalo."
     fi
 fi
 if [ "$NETUPDATE_SCHEDE" != 1 ]; then

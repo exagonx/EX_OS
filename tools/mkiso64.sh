@@ -149,6 +149,8 @@ if [ "$QUALE" = "intero" ]; then
         if [ -f ${EXOS_FUORI}/cross_build/cxx-exos64/exos/lib/$f ]; then
             mkdir -p "$RADICE/lib"
             cp ${EXOS_FUORI}/cross_build/cxx-exos64/exos/lib/$f "$RADICE/lib/"
+        else
+            echo "  ! CD senza $f: serve solo ai pacchetti in C++ (tools/exilla/gcc-fili.sh, poi tools/librerie-exos/cxx-condivise.sh 64)"
         fi
     done
     # the shared objects (exjs.so, quickjs.so): ELF libraries for dlopen

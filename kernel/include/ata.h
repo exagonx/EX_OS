@@ -100,6 +100,7 @@ int  ata_init(void);
 
 /* Numero di slot esaminati (sempre ATA_MAX_DEVICES) e accesso ai dati. */
 const AtaDevice *ata_get_device(int indice);
+void ata_irq_prepara(void);     /* voce 194: its lines, for discoirq.c */
 
 /* Legge/scrive `n` settori a partire da `lba`. Ritorna 0, <0 su errore.
  * Sceglie da solo LBA28 o LBA48 in base a cosa serve e a cosa il disco

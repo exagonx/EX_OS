@@ -32,6 +32,7 @@
 
 [BITS 64]
 extern isr64_gestisci
+extern g_smap                    ; SMAP on (fpu.c)
 extern bkl_entra
 extern irq_prima                ; 0.324, isr.c
 extern bkl_esci
@@ -49,6 +50,15 @@ global isr64_%1
 isr64_%1:
     push qword %1
     jmp  comune
+%endmacro
+
+; ! AC IS THE PROGRAM'S TO SET (popf in ring 3): without this it would walk in
+; with SMAP already open. iret gives it back its own flags.
+%macro CHIUDI_UTENTE 0
+    cmp  byte [rel g_smap], 0
+    je   %%no
+    clac
+%%no:
 %endmacro
 
 section .text
@@ -80,6 +90,7 @@ comune:
     push r14
     push r15
     cld                         ; il C vuole DF a zero, chi e' stato interrotto no
+    CHIUDI_UTENTE
     ; What does not wait for the lock, for a hardware interrupt (vectors
     ; 32-47, the PIC's): the instant, the end of interrupt, an edge into its
     ; ring (0.324, irq_prima in isr.c). 1 = this entry interrupted bkl_entra
@@ -136,6 +147,7 @@ isr64_tlb:
     push r10
     push r11
     cld
+    CHIUDI_UTENTE
     call smp_tlb_ricevi
     pop  r11
     pop  r10

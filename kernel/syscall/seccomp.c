@@ -637,7 +637,7 @@ int32_t sys_seccomp(InterruptFrame *frame)
         uint16_t *m = arg;
 
         if (flag != 0) return ERR(EINVAL);
-        if (!syscall_verify_ptr(arg, 3 * sizeof(uint16_t))) return ERR(EFAULT);
+        if (!syscall_verify_scrivi(arg, 3 * sizeof(uint16_t))) return ERR(EFAULT);
         m[0] = 80; m[1] = 24; m[2] = sizeof(SeccompDati);   /* notif, resp, data: Linux's */
         return 0;
     }

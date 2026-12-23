@@ -1291,10 +1291,13 @@ static DlModulo *dl_carica(const char *nome, const char *runpath, const char *or
  * pointer from both sides is the only thing that differs from Linux. */
 #ifdef EXOS_LIBC_ELF
 static const DlDin *g_ld_prog_din;        /* the program's, from its PT_DYNAMIC */
+static uintptr_t    g_ld_prog_base;       /* 0, or how far the kernel moved a PIE */
 #define DL_PROG_DIN g_ld_prog_din
+#define DL_PROG_BASE g_ld_prog_base
 #else
 extern const DlDin _DYNAMIC[] __attribute__((weak));
 #define DL_PROG_DIN _DYNAMIC
+#define DL_PROG_BASE ((uintptr_t)0)
 #endif
 
 static void dl_muori(const char *argv0)
@@ -1327,22 +1330,22 @@ void __exos_dl_avvio_programma(const char *argv0)
     m->percorso = strdup(argv0);
     origine = strdup(argv0);
     if (!m->percorso || !origine) { dl_dici("out of memory", argv0); dl_muori(argv0); }
-    m->base = 0;                                 /* ET_EXEC: addresses are absolute */
+    m->base = DL_PROG_BASE;                      /* ET_EXEC: 0, addresses are absolute */
     m->din = DL_PROG_DIN;
     m->conta = 1 << 30;                          /* never closed */
     for (d = m->din; d->d_tag; d++) {
         switch (d->d_tag) {
-        case 5:  m->str = (const char *)d->d_val; break;
-        case 6:  m->sim = (const DlSim *)d->d_val; break;
-        case DL_DT_REL:   rel = d->d_val; break;
+        case 5:  m->str = (const char *)(m->base + d->d_val); break;
+        case 6:  m->sim = (const DlSim *)(m->base + d->d_val); break;
+        case DL_DT_REL:   rel = m->base + d->d_val; break;
         case DL_DT_RELSZ: reln = d->d_val / sizeof(DlRel); break;
-        case 23: jmp = d->d_val; break;
+        case 23: jmp = m->base + d->d_val; break;
         case 2:  jmpn = d->d_val / sizeof(DlRel); break;
         }
     }
     for (d = m->din; d->d_tag; d++)
         if ((d->d_tag == 29 || d->d_tag == 15) && m->str) runpath = m->str + d->d_val;
-    dl_tabelle(m, m->din, 0);
+    dl_tabelle(m, m->din, m->base);
     if (!m->sim || !m->str) { dl_dici("no dynamic symbol table", argv0); dl_muori(argv0); }
     if (dl_tab_metti(&g_dlm_tab, 0, m) != 0) { dl_dici("out of memory", argv0); dl_muori(argv0); }
 #ifdef EXOS_LIBC_ELF
@@ -1351,8 +1354,8 @@ void __exos_dl_avvio_programma(const char *argv0)
         int i;
         for (i = 0; i < g_ld_phnum; i++)
             if (g_ld_phdr[i].p_type == 1 && g_ld_phdr[i].p_memsz) {
-                uintptr_t a = (uintptr_t)g_ld_phdr[i].p_vaddr & ~(uintptr_t)4095;
-                uintptr_t z = (uintptr_t)(g_ld_phdr[i].p_vaddr + g_ld_phdr[i].p_memsz);
+                uintptr_t a = (m->base + (uintptr_t)g_ld_phdr[i].p_vaddr) & ~(uintptr_t)4095;
+                uintptr_t z = m->base + (uintptr_t)(g_ld_phdr[i].p_vaddr + g_ld_phdr[i].p_memsz);
                 if (!m->mappa || a < (uintptr_t)m->mappa) {
                     m->misura += m->mappa ? (uintptr_t)m->mappa - a : 0;
                     m->mappa = (void *)a;
@@ -1497,7 +1500,7 @@ static int dl_addr_elf(const void *a, DlInfo *info)
 
 /* dl_iterate_phdr (D29: HotSpot lists the loaded libraries with it, Gecko's
  * memory reports, libgcc's unwinder): the program first with an empty name
- * and address 0 (ET_EXEC), then every module loaded, as glibc; under the
+ * and address 0 (a PIE: how far it was moved), then every module loaded, as glibc; under the
  * dlopen lock, which is recursive, so the function may dlopen. dlpi_adds and
  * dlpi_subs count the loads and unloads. */
 typedef struct {
@@ -1540,6 +1543,7 @@ int dl_iterate_phdr(int (*fn)(DlPhdrInfo *, size_t, void *), void *dato)
     if (f) {
         uintptr_t dim = dl_tls_programma();
 
+        info.dlpi_addr  = DL_PROG_BASE;
         info.dlpi_name  = "";
         info.dlpi_phdr  = f;
         info.dlpi_phnum = (unsigned short)n;

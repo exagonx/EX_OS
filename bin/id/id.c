@@ -29,7 +29,7 @@
 #include "libc.h"
 
 /* +0.001 a ogni modifica: `id -version` la stampa. Vedi EX_VERSIONE in libc.h. */
-EX_VERSIONE("id", "0.001");
+EX_VERSIONE("id", "0.002");
 
 /* ! LA TRADUZIONE uid -> NOME E' PASSATA NELLA libc il 19 agosto, quando gli
  * utenti sono diventati due: la vuole anche `ls -l`. Stava qui, ed era giusto
@@ -69,7 +69,16 @@ int main(int argc, char **argv)
         return 0;
     }
 
-    printf("uid=%u(%s) gid=%u\n", uid, nome, gid);
+    printf("uid=%u(%s) gid=%u", uid, nome, gid);
+    {   /* the supplementary groups, if any (kernel 0.404) */
+        int    n = getgroups(0, 0), i;
+        gid_t *g = n > 0 ? (gid_t *)malloc((size_t)n * sizeof(gid_t)) : 0;
+
+        if (g) n = getgroups(n, g);
+        for (i = 0; g && i < n; i++) printf("%s%u", i ? "," : " groups=", (unsigned int)g[i]);
+        free(g);
+    }
+    printf("\n");
 
     /* ! SI DICE ANCHE COSA NE PENSA L'AMBIENTE, e solo quando NON coincide.
      * Stamparlo sempre sarebbe rumore; stamparlo quando diverge e' l'unico

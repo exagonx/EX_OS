@@ -2336,9 +2336,9 @@ exjs_so: dirs $(EXJS_SO)
 # identico e chi le apre non sa quale delle due ha davanti.
 #
 # ! I SORGENTI DI QUICKJS NON STANNO NEL REPOSITORY. Vale la regola di GCC e
-# della userland: /quickjs/ e' in .gitignore. Questa regola non e' fra le
-# dipendenze dell'ISO apposta — chi non ha l'albero costruisce tutto il resto
-# senza accorgersene, e chi ce l'ha lancia `make quickjs_so` e basta.
+# della userland: /quickjs/ e' in .gitignore. Dal 23 dicembre 2026
+# (voce 195) la regola E' fra le dipendenze dell'ISO: ambiente.sh scarica
+# l'albero da se', e senza la dipendenza il CD usciva senza, in silenzio.
 #
 # ! E VUOLE openlibm E QUATTRO NOMI DI libgcc, che i programmi di EX-OS non
 # hanno mai chiesto: le funzioni trigonometriche per Math, e la divisione a 64
@@ -2651,12 +2651,14 @@ exzip_so: dirs $(EXZIP_SO)
 # tools/mariadb-connector-c-exos/costruisci.sh).
 EXDB_SRC   := lib/exdb/exdb.c
 EXDB_HDR   := lib/exdb/exdb.h
-EXDB_MYSQL := $(EXOS_FUORI)/cross_build/mariadb-connector-c-exos32/exos/include/mysql
+# (the port's, or on a fresh clone the bare headers of intestazioni.sh)
+EXDB_MYSQL := $(firstword $(dir $(wildcard $(EXOS_FUORI)/cross_build/mariadb-connector-c-exos32/exos/include/mysql/mysql.h \
+              $(EXOS_FUORI)/cross_build/intestazioni/mysql/mysql.h)) $(EXOS_FUORI)/cross_build/intestazioni/mysql)
 
 $(EXDB_SO): $(EXDB_SRC) $(EXDB_HDR) lib/exdb/exdb.ver $(EXWIN_SO) $(EXWIN_HDR) \
             $(LIBC_HDR) $(LD_EXOS_SO) $(SEGNO_FLAG)
 	@echo "=== Compilazione libreria condivisa /exwin/lib/exdb.so ==="
-	@[ -f $(EXDB_MYSQL)/mysql.h ] || { echo "manca $(EXDB_MYSQL)/mysql.h: bash tools/mariadb-connector-c-exos/costruisci.sh 32"; exit 1; }
+	@[ -f $(EXDB_MYSQL)/mysql.h ] || { echo "manca $(EXDB_MYSQL)/mysql.h: bash tools/mariadb-connector-c-exos/intestazioni.sh"; exit 1; }
 	@mkdir -p $(BUILD_EXWIN_LIB) $(BUILD_OBJ)
 	$(CC) $(CFLAGS_SO) -I lib/include -I lib/exdb -I lib/exwin -I drivers/wserver -I drivers/kbd -I $(EXDB_MYSQL) -c $(EXDB_SRC) -o $(BUILD_OBJ)/sodb_main.o
 	$(LD) -m $(CROSS_LD_EMU) $(LD_SO) -soname exdb.so --version-script lib/exdb/exdb.ver \
@@ -3508,7 +3510,7 @@ TERM_SRC := exwin/bin/term/term.c
 TERM_BIN := $(BUILD_EXWIN_BIN)/term
 TERM_LD  := exwin/bin/term/term.ld
 
-$(TERM_BIN): $(EXINFO_SRC) $(EXINFO_HDR) $(TERM_SRC) $(TERM_LD) $(EXWIN_SO) $(EXLIB_HDR) \
+$(TERM_BIN): $(EXDLG_SO) $(EXINFO_SRC) $(EXINFO_HDR) $(TERM_SRC) $(TERM_LD) $(EXWIN_SO) $(EXLIB_HDR) \
              $(EXWIN_HDR) $(WIN_PROTO) $(LIBC_HDR) $(LIBC_DIN) $(LIBC_START) $(SEGNO_FLAG)
 	@echo "=== Compilazione /exwin/bin/term ==="
 	@mkdir -p $(BUILD_EXWIN_BIN) $(BUILD_OBJ)
@@ -3534,7 +3536,7 @@ FONTPROVA_SRC := exwin/bin/fontprova/fontprova.c
 FONTPROVA_BIN := $(BUILD_EXWIN_BIN)/fontprova
 FONTPROVA_LD  := exwin/bin/fontprova/fontprova.ld
 
-$(FONTPROVA_BIN): $(EXINFO_SRC) $(EXINFO_HDR) $(FONTPROVA_SRC) $(FONTPROVA_LD) $(EXWIN_SO) \
+$(FONTPROVA_BIN): $(EXDLG_SO) $(EXINFO_SRC) $(EXINFO_HDR) $(FONTPROVA_SRC) $(FONTPROVA_LD) $(EXWIN_SO) \
              $(EXLIB_HDR) $(EXWIN_HDR) $(WIN_PROTO) $(LIBC_HDR) $(LIBC_DIN) \
  $(LIBC_START) $(SEGNO_FLAG)
 	@echo "=== Compilazione /exwin/bin/fontprova ==="
@@ -3581,7 +3583,7 @@ OROLOGIO_SRC := exwin/bin/orologio/orologio.c
 OROLOGIO_BIN := $(BUILD_EXWIN_BIN)/orologio
 OROLOGIO_LD  := exwin/bin/orologio/orologio.ld
 
-$(OROLOGIO_BIN): $(EXINFO_SRC) $(EXINFO_HDR) $(OROLOGIO_SRC) $(OROLOGIO_LD) $(EXWIN_SO) \
+$(OROLOGIO_BIN): $(EXDLG_SO) $(EXINFO_SRC) $(EXINFO_HDR) $(OROLOGIO_SRC) $(OROLOGIO_LD) $(EXWIN_SO) \
              $(EXLIB_HDR) $(EXWIN_HDR) $(WIN_PROTO) $(LIBC_HDR) $(LIBC_DIN) \
  $(LIBC_START) $(SEGNO_FLAG)
 	@echo "=== Compilazione /exwin/bin/orologio ==="
@@ -3736,7 +3738,7 @@ $(PSL_DIR)/browser_media_js.h: exwin/bin/exbrowser/browser_media.js tools/js-in-
 .PHONY: psl-tabella
 psl-tabella: $(PSL_H) $(BROWSER_JS_H)
 
-$(BROWSER_BIN): $(EXINFO_SRC) $(EXINFO_HDR) $(BROWSER_SRC) $(BROWSER_LD) \
+$(BROWSER_BIN): $(EXHTTP_SO) $(EXINFO_SRC) $(EXINFO_HDR) $(BROWSER_SRC) $(BROWSER_LD) \
              $(BROWSER_IMP) $(BROWSER_PRIV) \
              $(BROWSER_EST) $(BROWSER_ESTH) $(BROWSER_VISTA) $(BROWSER_PRE) \
              $(BROWSER_CAR) $(BROWSER_DIS) $(BROWSER_CRI) $(BROWSER_WS) $(BROWSER_LAV) $(BROWSER_IDB) $(BROWSER_INTL) $(BROWSER_WASM) $(BROWSER_MEDIA) $(BROWSER_JS_H) $(BROWSER_BIS) $(BROWSER_BISH) $(EXWIN_SO) \
@@ -3821,7 +3823,7 @@ EXWIN_OUT := $(PM_BIN) $(FILEMGR_BIN) $(EDIT_BIN) $(TERM_BIN) $(FONTPROVA_BIN) $
              $(EXHTTP_SO) \
              $(EXWIN_SO) $(EXDLG_SO) $(EXZIP_SO) $(EXSUONO_SO) $(EXDB_SO) \
              $(EXTTF_SO) $(LIBEXWIN_SO) \
-             $(EXIMG_SO)
+             $(EXIMG_SO) $(EXIRC_BIN) $(RISORSE_BIN) $(EXQJS_SO)
 
 # --- /bin/testo: rimette lo schermo, si digita alla cieca --------------------
 #
@@ -6359,6 +6361,8 @@ MOD_EXT4_OUT  := $(BUILD_MODULI)/ext4.mod
 MOD_CFLAGS    := -ffreestanding -fno-builtin -fno-stack-protector -fPIC -fvisibility=hidden \
                  -fno-tree-loop-distribute-patterns -fno-asynchronous-unwind-tables \
                  -Wall -Wextra -O2 -std=c11 -I kernel/include -I lib/include
+# at 64 bit each segment on its own pages: they get different rights (0.402)
+MOD_LD64      := -z separate-code -z max-page-size=4096
 MOD_LDFLAGS   := -shared -Bsymbolic --no-undefined -z text -z norelro -z noseparate-code \
                  -z max-page-size=16 -z noexecstack --hash-style=sysv --build-id=none -s \
                  -e modulo_ingresso -nostdlib
@@ -6473,6 +6477,7 @@ KERNEL_C_SRC   := $(KERNEL_DIR)/arch/x86/gdt.c \
                   $(KERNEL_DIR)/mm/zone.c \
                   $(KERNEL_DIR)/mm/filemap.c \
                   $(KERNEL_DIR)/sched/sched.c \
+                  $(KERNEL_DIR)/sched/gruppi.c \
                   $(KERNEL_DIR)/sched/segnali.c \
                   $(KERNEL_DIR)/ipc/ipc.c \
                   $(KERNEL_DIR)/ipc/pipe.c \
@@ -6482,6 +6487,7 @@ KERNEL_C_SRC   := $(KERNEL_DIR)/arch/x86/gdt.c \
                   $(KERNEL_DIR)/ipc/biglietto.c \
                   $(KERNEL_DIR)/ipc/pty.c \
                   $(KERNEL_DIR)/syscall/syscall.c \
+                  $(KERNEL_DIR)/syscall/utente.c \
                   $(KERNEL_DIR)/syscall/syscall_impl.c \
                   $(KERNEL_DIR)/syscall/seccomp.c \
                   $(KERNEL_DIR)/syscall/seccomp_linux.c \
@@ -6496,6 +6502,7 @@ KERNEL_C_SRC   := $(KERNEL_DIR)/arch/x86/gdt.c \
                   $(KERNEL_DIR)/boot/rdlz4.c \
                   $(KERNEL_DIR)/block/ata.c \
                   $(KERNEL_DIR)/block/ahci.c \
+                  $(KERNEL_DIR)/block/discoirq.c \
                   $(KERNEL_DIR)/block/atapi.c \
                   $(KERNEL_DIR)/block/mbr.c \
                   $(KERNEL_DIR)/block/gpt.c \
@@ -6620,7 +6627,7 @@ kernel64:
 	    gcc -m64 -mno-red-zone -mgeneral-regs-only -mcmodel=small $(MOD_CFLAGS) \
 	        -c $$f -o $(K64_OUT)/moduli/ext4/$$(basename $$f .c).o || exit 1; \
 	done
-	ld -m elf_x86_64 $(MOD_LDFLAGS) $(K64_OUT)/moduli/ext4/*.o -o $(K64_OUT)/moduli/ext4/ext4.so
+	ld -m elf_x86_64 $(MOD_LDFLAGS) $(MOD_LD64) $(K64_OUT)/moduli/ext4/*.o -o $(K64_OUT)/moduli/ext4/ext4.so
 	@strip -R .comment $(K64_OUT)/moduli/ext4/ext4.so
 	@python3 tools/modulo-coda.py $(K64_OUT)/moduli/ext4/ext4.so $(K64_OUT)/moduli/ext4.mod $(MOD_VERSIONE) x86_64
 	@# ACPICA (voce 149), rebuilt only when its sources or the version change
@@ -9076,7 +9083,8 @@ $(ISOX_IMG): Makefile $(FLOPPY_IMG) $(FLOPPY_SERIE) $(RDBOOT_LZ4) $(MOD_EXT4_OUT
 	@cp $(EXOS_FUORI)/cross_build/libm-exos32/exos/lib/libm.so.4 $(ISOX_ROOT)/lib/ 2>/dev/null || true
 	@# libstdc++.so.6, libgcc_s.so.1: the C++ runtime of what is not -static
 	@# (voce 85, tools/librerie-exos/cxx-condivise.sh), in /lib like libm.
-	@cp $(EXOS_FUORI)/cross_build/cxx-exos32/exos/lib/libstdc++.so.6 $(EXOS_FUORI)/cross_build/cxx-exos32/exos/lib/libgcc_s.so.1 $(ISOX_ROOT)/lib/ 2>/dev/null || true
+	@cp $(EXOS_FUORI)/cross_build/cxx-exos32/exos/lib/libstdc++.so.6 $(EXOS_FUORI)/cross_build/cxx-exos32/exos/lib/libgcc_s.so.1 $(ISOX_ROOT)/lib/ 2>/dev/null || \
+	    echo "  ! CD senza libstdc++.so.6 e libgcc_s.so.1: servono solo ai pacchetti in C++ (tools/exilla/gcc-fili.sh, poi tools/librerie-exos/cxx-condivise.sh 32)"
 	@cp $(BUILD_DRIVERS)/*.drv $(ISOX_ROOT)/dev/ 2>/dev/null || true
 	@# il modulo che scrive ext2/3/4: senza, la radice di un disco installato
 	@# da qui partirebbe in sola lettura (kernel 0.263)
@@ -9089,7 +9097,10 @@ $(ISOX_IMG): Makefile $(FLOPPY_IMG) $(FLOPPY_SERIE) $(RDBOOT_LZ4) $(MOD_EXT4_OUT
 	@# /exwin: le applicazioni grafiche, con il loro elenco. Separate da
 	@# /bin perche' vogliono il server a finestre — vedi il blocco /exwin.
 	@mkdir -p $(ISOX_ROOT)/exwin/bin $(ISOX_ROOT)/exwin/lib $(ISOX_ROOT)/exwin/dev
-	@cp $(BUILD_EXWIN_BIN)/* $(ISOX_ROOT)/exwin/bin/ 2>/dev/null || true
+	@# by name, not "whatever is in there": a dead program (edit) travelled
+	@# for three months, and a first build left three out without a word
+	@rm -f $(ISOX_ROOT)/exwin/bin/*
+	@cp $(filter $(BUILD_EXWIN_BIN)/%,$(EXWIN_OUT) $(WSERVER_OUT)) $(ISOX_ROOT)/exwin/bin/
 	@cp $(EXWIN_APPLIST) $(ISOX_ROOT)/exwin/lib/ 2>/dev/null || true
 	@cp $(EXWIN_TIPI) $(ISOX_ROOT)/exwin/lib/ 2>/dev/null || true
 	@# ! LE ICONE, E CON IL PERCORSO CHE HANNO QUI. applicazioni.txt le

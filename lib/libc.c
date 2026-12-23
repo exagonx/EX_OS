@@ -6350,7 +6350,8 @@ int chdir(const char *path)
 char *getcwd(char *buf, size_t size)
 {
     int r = _syscall2(SYS_GETCWD, (uintptr_t)buf, size);
-    return (r >= 0) ? buf : NULL;
+    if (r < 0) { errno = -r; return NULL; }     /* unset until 0.400: a stale errno said why */
+    return buf;
 }
 
 /* =============================================================================
@@ -10370,6 +10371,8 @@ int usleep(unsigned int us)
 #define SYS_GETRESUID_ 322
 #define SYS_SETRESGID_ 323
 #define SYS_GETRESGID_ 324
+#define SYS_SETGROUPS_ 327
+#define SYS_GETGROUPS_ 328
 
 static int ids_leggi(int gruppi, uint32_t v[3])
 {
@@ -10505,10 +10508,15 @@ int setgid(unsigned int gid)
     return setresgid((gid_t)-1, gid, (gid_t)-1);
 }
 
+/* a kernel before 0.404 has no list to set: what the libc always said */
 int setgroups(size_t n, const unsigned int *gruppi)
 {
-    (void)n; (void)gruppi;
-    if (getuid() != 0) { errno = EPERM; return -1; }
+    int32_t r;
+
+    if (n > 65536) { errno = EINVAL; return -1; }
+    r = _syscall2(SYS_SETGROUPS_, (uint32_t)n, (uintptr_t)gruppi);
+    if (r == -ENOSYS) r = geteuid() == 0 ? 0 : -EPERM;
+    if (r < 0) { errno = -r; return -1; }
     return 0;
 }
 
@@ -10527,10 +10535,22 @@ static int re_a_res(int gruppi, uint32_t reale, uint32_t effettivo)
 int setreuid(uid_t reale, uid_t effettivo) { return re_a_res(0, reale, effettivo); }
 int setregid(gid_t reale, gid_t effettivo) { return re_a_res(1, reale, effettivo); }
 
+int getgrouplist(const char *utente, gid_t gruppo, gid_t *gruppi, int *quanti);
+
+/* the user's groups and `gid`, as getgrouplist lists them */
 int initgroups(const char *utente, unsigned int gid)
 {
-    (void)utente; (void)gid;
-    return setgroups(0, 0);
+    gid_t pochi[16], *v = pochi;
+    int   n = 16, r;
+
+    if (getgrouplist(utente, (gid_t)gid, v, &n) < 0) {
+        v = (gid_t *)malloc((size_t)n * sizeof(gid_t));
+        if (!v) { errno = ENOMEM; return -1; }
+        getgrouplist(utente, (gid_t)gid, v, &n);
+    }
+    r = setgroups((size_t)n, (const unsigned int *)v);
+    if (v != pochi) free(v);
+    return r;
 }
 
 int getlogin_r(char *buf, size_t dim)
@@ -11254,6 +11274,8 @@ int ipc_recv(IpcMessage *out_meta, void *buf, unsigned int buf_len)
                            (uintptr_t)buf, buf_len);
 }
 
+static int c_e_posta(void);
+
 int ipc_recv_timeout(IpcMessage *out_meta, void *buf, unsigned int buf_len,
                      unsigned int timeout_ms)
 {
@@ -11262,6 +11284,13 @@ int ipc_recv_timeout(IpcMessage *out_meta, void *buf, unsigned int buf_len,
     /* ! CIO' CHE E' GIA' SULLO SCAFFALE NON FA ASPETTARE, nemmeno con una
      * scadenza lunga: e' gia' arrivato. */
     if (r >= 0) return r;
+    /* ! IPC_SUBITO IS A REAL "NOW" (voce 196). The kernel rounded it up, over
+     * the top of 32 bits, to one tick: 10 ms for every look at an empty box,
+     * and xhci.drv looks once per sector of a stick. */
+    if (timeout_ms == IPC_SUBITO) {
+        if (!c_e_posta()) return -ETIMEDOUT;
+        timeout_ms = 1;
+    }
     return (int)_syscall4(SYS_IPC_RECV_TMO, (uintptr_t)out_meta,
                            (uintptr_t)buf, buf_len, timeout_ms);
 }
@@ -13843,7 +13872,7 @@ static void dl_di_catena(void)
     DlLink *prima = &g_dl_lm_programma;
     int     i, j;
 
-    g_dl_lm_programma.l_addr = 0;
+    g_dl_lm_programma.l_addr = DL_PROG_BASE;
     g_dl_lm_programma.l_name = (char *)"";
     g_dl_lm_programma.l_ld   = (void *)DL_PROG_DIN;
     g_dl_lm_programma.l_prev = 0;
@@ -18962,8 +18991,14 @@ int getgrouplist(const char *utente, gid_t gruppo, gid_t *gruppi, int *quanti)
     return n > i ? -1 : n;
 }
 
-/* Nessun gruppo supplementare. */
-int getgroups(int dim, gid_t elenco[]) { (void)dim; (void)elenco; return 0; }
+int getgroups(int dim, gid_t elenco[])
+{
+    int32_t r = _syscall2(SYS_GETGROUPS_, (uint32_t)dim, (uintptr_t)elenco);
+
+    if (r == -ENOSYS) return 0;
+    if (r < 0) { errno = -r; return -1; }
+    return r;
+}
 
 /* ftello, fseeko — ftell e fseek con off_t. Qui off_t e' un long come la
  * posizione di ftell, quindi sono la stessa cosa; il codice di terzi (llama.cpp

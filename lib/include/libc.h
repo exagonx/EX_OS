@@ -1240,10 +1240,11 @@ int        setuid(unsigned int uid);
 /* setgid: the group as the kernel keeps it (25 October 2026, MariaDB's
  * --user). Asking for the group one already has succeeds for anybody; another
  * group only for root, with SYS_SETUID, which keeps the uid. setgroups and
- * initgroups have no supplementary groups to set: they succeed for root (the
- * list is empty anyway) and give EPERM otherwise, like Linux. */
+ * initgroups set the supplementary groups since kernel 0.404 (before, they
+ * succeeded and changed nothing); EPERM for anyone but root, like Linux. */
 int        setgid(unsigned int gid);
 int        setgroups(size_t n, const unsigned int *gruppi);
+int        getgroups(int dim, gid_t elenco[]);    /* here for <unistd.h>, as POSIX */
 /* POSIX's real, effective and saved ids (kernel 0.397, vsftpd): -1 leaves
  * one as it is; root sets any, anyone else only to an id it holds (EPERM).
  * setreuid/setregid as Linux (the saved id follows a new effective one). */

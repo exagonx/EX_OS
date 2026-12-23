@@ -18,6 +18,8 @@
 #include "paging.h"
 #include "idt.h"
 #include "sched.h"
+#include "utente.h"     /* utente_ripara: a bad pointer of a program */
+#include "fpu.h"        /* g_smap */
 #include "smp.h"        /* cpu_n: CR0.WP is per processor */
 #include "kmalloc.h"    /* g_wp_spento, one per processor (0.319) */
 #include "blk.h"        /* blk_cache_cedi */
@@ -2358,6 +2360,14 @@ static int pf_copia_su_scrittura(Process *p, vaddr_t addr, uintptr_t ip, int fro
         return 0;
     }
     if (from_user) return 0;
+    /* utente.c asks if the page may be written: the answer is no (179 B) */
+    if (utente_ripara(ip)) return 0;
+#if defined(__x86_64__)
+    /* ! THE KERNEL'S OWN READ-ONLY PAGES ARE NOT FORGIVEN (0.402): its code
+     * and constants, seen from anywhere. Turning WP off here would make the
+     * whole W^X a painted door. It ends in the panic below. */
+    if (addr < USER_SPACE_BASE || addr >= USER_SPACE_END) return 0;
+#endif
 
     /* ring 0, not copy-on-write: as before WP (see above) */
     if (g_wp_detti < 8) {
@@ -2534,6 +2544,14 @@ void page_fault_handler(InterruptFrame *frame)
      * un errore, e per entrambi i livelli: un fault ring0 su un buffer
      * utente non ancora impegnato e' legittimo quanto uno ring3. Vedi
      * pf_cresci_stack, che ritorna 0 in ogni caso dubbio. */
+    /* ! SMAP: the kernel touched a program's page without opening it. The page
+     * is there and allowed, so everything below would say "already fine" and
+     * the damn instruction would fault again for ever: straight to the end. */
+    if (g_smap && !from_user && (err & 0x1) && fault_addr >= USER_SPACE_BASE &&
+        fault_addr < USER_SPACE_END && !(FR_FLAGS(frame) & 0x40000u))
+        kpanic("SMAP: il kernel tocca la memoria di un programma a 0x%08x fuori da utente.c "
+               "(EIP=0x%08x)", (uint32_t)fault_addr, (uint32_t)FR_IP(frame));
+    utente_apri();      /* the frame of a signal, the map of who dies; iret puts AC back */
     {
         Process *p = proc_get_current();
 
@@ -2585,6 +2603,13 @@ void page_fault_handler(InterruptFrame *frame)
         if (!(err & 0x1) && zona_carica(p, fault_addr)) {
             return;
         }
+    }
+
+    /* the kernel touching a program's memory through utente.c: -EFAULT */
+    if (!from_user && fault_addr >= USER_SPACE_BASE && fault_addr < USER_SPACE_END) {
+        uintptr_t vai = utente_ripara((uintptr_t)FR_IP(frame));
+
+        if (vai != 0) { FR_IP(frame) = vai; return; }
     }
 
     /* A handler for SIGSEGV runs instead of the obituary below. SEGV_ACCERR
@@ -2802,6 +2827,7 @@ void page_fault_handler(InterruptFrame *frame)
             klog(LOG_ERROR, "PF: PID %u '%s' passed a bad pointer 0x%08x to the kernel "
                  "(EIP 0x%08x, %s): killed", cur->pid, cur->name, (uint32_t)fault_addr,
                  (uint32_t)FR_IP(frame), reason);
+            g_console_scrive = 0;   /* dead halfway through a character: nobody would switch again */
             proc_esci_segnale(-14, 11);     /* SIGSEGV */
             /* never reached */
         }

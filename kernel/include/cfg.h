@@ -99,6 +99,10 @@ typedef struct {
      * kernel legge le tabelle e non scrive in nessun registro. */
     uint32_t    smp;
 
+    /* `discoirq` (voce 194): 1 (default) = the disk's interrupt wakes who
+     * waits for it, 0 = the registers are looked at, as before. */
+    uint32_t    disco_irq;
+
     /* ahci: 1 = i dischi che un controller offre sia dai registri IDE sia
      * dall'AHCI passano all'AHCI dopo l'avvio (vedi ata_passa_ad_ahci in
      * kernel/block/ata.c). 0, il predefinito, li lascia dove sono: e' una

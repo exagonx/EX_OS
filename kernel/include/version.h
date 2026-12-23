@@ -1381,7 +1381,43 @@
  * EFER.NXE, PTE_NX - so stack, heap, data, TLS, shared and device memory run
  * no code, mmap and mprotect obey PROT_EXEC, the ELF loader obeys PF_X and
  * PT_GNU_STACK (missing: an executable stack, as Linux). */
-#define EXOS_VERSION    "0.400"
+/* 0.401 (22 December 2026, voce 179 points A, B, C): a program's memory is
+ * touched through kernel/syscall/utente.c - a bad pointer is -EFAULT and no
+ * longer the end of the program, a read-only page is not written, a size_t
+ * is not cut to 32 bits, paths and argv are copied once (spawn and exec read
+ * argv twice, and a thread could make the child get kernel memory).
+ * kmalloc counts the region's header: a request as big as its pages gave
+ * birth to a fake 4 GB block (panic "heap corrotto"). */
+/* 0.402 (23 December 2026, voce 193 point 3): the kernel's own W^X at 64 bit.
+ * Code runs and is read-only, constants are read-only, everything else does
+ * not run: heap, stacks, the direct map, the framebuffer, device registers.
+ * Modules live in pages of their own (codice_prendi, paging64.c) with each
+ * segment's rights; page 0x8000 runs only while the other processors start. */
+/* 0.403 (23 December 2026, voci 184 E and 196): the console in 640x480, 16
+ * colours, by the VGA's registers (svga = vga, or no VESA mode found), logo
+ * included; nobody switches in the middle of a character. fat_write sends
+ * whole sectors in runs straight from the caller's buffer, up to 64 KB a
+ * command: a stick got one command per sector. recvmsg on a Unix socket
+ * asks for writable pages, not readable ones. */
+
+/* 0.404 (23 December 2026, what voce 189 left): a program linked as PIE
+ * starts (ET_DYN with an interpreter, loader/elf.c; ld-exos.so finds how far
+ * it was moved); supplementary groups, SYS_SETGROUPS and SYS_GETGROUPS
+ * (sched/gruppi.c), read by every check on files, shared zones and ptys, and
+ * the owner of a file may give it to a group of theirs; ENOTDIR for a path
+ * that goes through a file. */
+/* 0.405 (23 December 2026, voce 193 point 4, first step): SMAP, at 32 and 64
+ * bit, on the processors that have it. The kernel does not see a program's
+ * memory unless it opens it: utente.c, and the system calls not converted
+ * yet (all but g_chiuse in syscall.c). AC is shut at every entry: a program
+ * can set it by itself. An access outside is a panic with the address. */
+
+/* 0.406 (23 December 2026, voce 194 step 1): whoever waits for the disk sleeps
+ * and the disk's interrupt wakes them, IDE and AHCI (block/discoirq.c); the
+ * look at every tick stays under it. discoirq = 0 in kernel.cfg: as before.
+ * And the idle task gives way at once to whoever an interrupt woke: it went
+ * back to sleep until the next tick, for every device. */
+#define EXOS_VERSION    "0.406"
 
 /* Autore e contatto */
 #define EXOS_AUTHOR     "Graziano Falcone"

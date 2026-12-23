@@ -69,7 +69,8 @@
 
 /* +0.001 a ogni modifica: `svga.drv -version` la stampa. Vedi
  * EX_VERSIONE in libc.h. */
-EX_VERSIONE("svga.drv", "0.008");   /* 0.008: -servizio, the VBE modes changed live through the video BIOS in x86emu, -ferma, -install LxA (voce 184 step D); 0.007: "testo" turns the boot logo's graphics off too (LOGOMODE, voce 150) */
+EX_VERSIONE("svga.drv", "0.009");   /* 0.009: vga, 640x480 in 16 colours by registers (voce 184 E);
+                                     * 0.008: -servizio, the VBE modes changed live through the video BIOS in x86emu, -ferma, -install LxA (voce 184 step D); 0.007: "testo" turns the boot logo's graphics off too (LOGOMODE, voce 150) */
 
 #define PERC_MAX  256
 #define S2_MAX    65536
@@ -88,6 +89,10 @@ static const char *dice_modo[4] = {
     "100x37 caratteri",
     "128x48 caratteri"
 };
+
+/* (0.009, voce 184 step E) "vga": no VESA at all, the kernel does 640x480 in
+ * 16 colours by registers. 5 in Stage 2's byte; an older Stage 2 stays in text. */
+#define MODO_VGA 5
 
 /* Dove puo' stare l'immagine di Stage 2. Non e' un elenco di configurazioni:
  * e' un elenco di posti dove guardare, come un PATH.
@@ -416,6 +421,7 @@ static unsigned int cust_h(void)
 static const char *nome_di(int modo)
 {
     if (modo >= 0 && modo <= 3) return nome_modo[modo];
+    if (modo == MODO_VGA) return "vga";
     if (modo == 4) {
         snprintf(g_nome_cust, sizeof(g_nome_cust), "%ux%u", cust_w(), cust_h());
         return g_nome_cust;
@@ -541,6 +547,7 @@ static int modo_da_nome(const char *s)
     for (i = 0; i < 4; i++) if (strcmp(s, nome_modo[i]) == 0) return i;
     /* Sinonimi comodi: chi scrive "80x25" intende il modo testo. */
     if (strcmp(s, "80x25") == 0 || strcmp(s, "text") == 0) return 0;
+    if (strcmp(s, "vga") == 0) return MODO_VGA;
     {
         unsigned int w, h;
 
@@ -560,12 +567,13 @@ static void mostra(void)
 
     /* ! THE BIT 7 (-16) IS MASKED before looking at the mode: until 0.002 a
      * console set with -16 was reported as "valore non valido". */
-    if (bl < 0 || bl > 4 || (bl == 4 && !ha_cust())) {
+    if (bl < 0 || bl > MODO_VGA || (bl == 4 && !ha_cust())) {
         printf("  bootloader   valore %d non valido in %s\n", grezzo, g_s2);
         printf("               (si rimette con `/dev/svga.drv testo`)\n");
     } else {
         printf("  bootloader   %-9s  %s%s\n", nome_di(bl),
-               bl <= 3 ? dice_modo[bl] : "scelta dalla lista della scheda",
+               bl <= 3 ? dice_modo[bl] : bl == MODO_VGA ? "80x30 caratteri, 640x480 a 16 colori senza VESA"
+                                                        : "scelta dalla lista della scheda",
                (grezzo & 0x80) ? ", 16 bit" : "");
         printf("               in %s\n", g_s2);
     }
@@ -578,7 +586,7 @@ static void mostra(void)
      * vorrebbe dire scegliere quale delle due ha ragione, e non si puo'
      * saperlo: una macchina il cui bootloader e' stato aggiornato e una a
      * cui qualcuno ha modificato kernel.cfg a mano si presentano identiche. */
-    if (ok_cfg && bl >= 0 && bl <= 4 && strcmp(in_cfg, nome_di(bl)) != 0) {
+    if (ok_cfg && bl >= 0 && bl <= MODO_VGA && strcmp(in_cfg, nome_di(bl)) != 0) {
         printf("\n  !  I due non dicono la stessa cosa. Comanda il\n");
         printf("      bootloader: il kernel non puo' impostare una\n");
         printf("      modalita' grafica, quella porta si chiude prima che\n");
@@ -589,7 +597,7 @@ static void mostra(void)
         printf("\n  !  Un modo e' IN PROVA: senza conferma torna quello di prima\n"
                "     (`/dev/svga.drv -conferma` lo tiene).\n");
 
-    printf("\n  disponibili  testo  640x480  800x600  1024x768%s\n",
+    printf("\n  disponibili  testo  vga  640x480  800x600  1024x768%s\n",
            ha_cust() ? ", e ogni modo di `/dev/svga.drv -lista`" : "");
     /* ! IL NOME PER INTERO, E NON «svga». Questo programma sta in /dev con
      * l'estensione .drv — cosi' entra nel catalogo dei driver — quindi in
@@ -855,6 +863,8 @@ static void uso(void)
     printf("com'e' configurata adesso.\n\n");
     printf("  testo      console di testo 80x25\n");
     printf("  640x480    80x30 caratteri\n");
+    printf("  vga        80x30, 640x480 a 16 colori senza VESA: per le schede\n");
+    printf("             che non ce l'hanno; la scrivania non parte\n");
     printf("  800x600    100x37 caratteri\n");
     printf("  1024x768   128x48 caratteri\n");
     printf("  LxA        un altro modo della scheda: `-lista` li dice\n\n");
@@ -875,8 +885,7 @@ static void uso(void)
     printf("risoluzione viene impostata, prima del modo protetto, perche'\n");
     printf("dopo il BIOS non e' piu' raggiungibile.\n\n");
     printf("SERVE UN RIAVVIO perche' abbia effetto. Se la scheda non offre\n");
-    printf("la risoluzione chiesta, Stage 2 ripiega sul testo invece di\n");
-    printf("lasciare uno schermo nero.\n");
+    printf("la risoluzione chiesta si va a 640x480 a 16 colori, come vga.\n");
     printf("  -install    dice chi lo accende all'avvio\n");
 }
 
@@ -1154,7 +1163,7 @@ int main(int argc, char **argv)
     modo = modo_da_nome(voluto);
     if (modo < 0) {
         printf("svga: '%s' non e' una risoluzione che conosco.\n", voluto);
-        printf("      Sono: testo, 640x480, 800x600, 1024x768, o LARGHEZZAxALTEZZA\n");
+        printf("      Sono: testo, vga, 640x480, 800x600, 1024x768, o LARGHEZZAxALTEZZA\n");
         printf("      fra quelle di `/dev/svga.drv -lista`.\n");
         return 1;
     }
@@ -1166,7 +1175,7 @@ int main(int argc, char **argv)
             return 1;
         }
     }
-    if (modo > 0) {
+    if (modo > 0 && modo != MODO_VGA) {
         unsigned int lw = modo == 4 ? w : (unsigned int)atoi(nome_modo[modo]);
         unsigned int lh = modo == 4 ? h : (unsigned int)atoi(strchr(nome_modo[modo], 'x') + 1);
         int          o  = offerto(lw, lh, opt_16);
@@ -1182,8 +1191,9 @@ int main(int argc, char **argv)
     }
     if (modo == 4) snprintf(g_nome_cust, sizeof(g_nome_cust), "%ux%u", w, h);
 
-    printf("Risoluzione: %s%s%s\n\n", modo == 4 ? g_nome_cust : nome_modo[modo],
-           modo > 0 && modo < 4 ? "" : "", opt_16 ? ", 16 bit" : "");
+    voluto = modo == 4 ? g_nome_cust : nome_di(modo);
+    if (modo == MODO_VGA) opt_16 = 0;
+    printf("Risoluzione: %s%s\n\n", voluto, opt_16 ? ", 16 bit" : "");
     printf("  %s        voce svga\n", g_cfg);
     printf("  %s        byte alla firma 'SVGAMODE' (offset %ld)\n",
            g_s2, pos_firma + OFF_MODO);
@@ -1201,10 +1211,10 @@ int main(int argc, char **argv)
     }
 
     if (prova) {
-        if (prova_scrivi(modo == 4 ? g_nome_cust : nome_modo[modo]) != 0) return 1;
+        if (prova_scrivi(voluto) != 0) return 1;
         guardia_in_avvio();
     }
-    if (scrivi_modo(modo, w, h, opt_16, modo == 4 ? g_nome_cust : nome_modo[modo]) != 0) {
+    if (scrivi_modo(modo, w, h, opt_16, voluto) != 0) {
         if (prova) unlink(PROVA_F);
         return 1;
     }

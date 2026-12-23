@@ -143,6 +143,17 @@ static const void *interfaccia(const char *nome, uint32_t abi)
 }
 
 static void *mod_kmalloc(size_t n) { return kmalloc(n); }
+
+/* where the image goes: at 64 bit pages with rights of their own (paging64.c),
+ * at 32 the heap, where every page runs */
+#if defined(__x86_64__)
+#include "paging.h"
+#define MOD_PRENDI(n)     codice_prendi((uint32_t)(n))
+#define MOD_RENDI(p, n)   codice_rendi((p), (uint32_t)(n))
+#else
+#define MOD_PRENDI(n)     kmalloc_aligned((size_t)(n), 4096)
+#define MOD_RENDI(p, n)   kfree_aligned(p)
+#endif
 static void  mod_kfree(void *p)    { kfree(p); }
 
 static const ModuloKernel g_tabella = {
@@ -285,7 +296,7 @@ static uint8_t *carica_elf(const char *nome, const uint8_t *f, uint32_t dim,
     if (e->e_entry >= fine) RIFIUTA("MODULO: %s: entry point outside the image", nome);
 
     fine = (fine + 4095u) & ~(uint64_t)4095u;
-    img  = (uint8_t *)kmalloc_aligned((size_t)fine, 4096);
+    img  = (uint8_t *)MOD_PRENDI(fine);
     if (img == NULL) RIFIUTA("MODULO: %s: no memory for %u bytes", nome, (uint32_t)fine);
     memset(img, 0, (size_t)fine);
 
@@ -294,7 +305,7 @@ static uint8_t *carica_elf(const char *nome, const uint8_t *f, uint32_t dim,
             memcpy(img + ph[i].p_vaddr, f + ph[i].p_offset, (size_t)ph[i].p_filesz);
 
 #undef RIFIUTA
-#define RIFIUTA(...) do { klog(LOG_ERROR, __VA_ARGS__); kfree_aligned(img); return NULL; } while (0)
+#define RIFIUTA(...) do { klog(LOG_ERROR, __VA_ARGS__); MOD_RENDI(img, fine); return NULL; } while (0)
 
     /* The dynamic section, read from the image (it is inside a PT_LOAD). */
     if (n_dyn != 0) {
@@ -351,6 +362,26 @@ static uint8_t *carica_elf(const char *nome, const uint8_t *f, uint32_t dim,
         }
     }
 #undef RIFIUTA
+
+#if defined(__x86_64__)
+    /* The rights, now that nobody writes the code any more (0.402). Page by
+     * page: a page two segments share gets the rights of both, and we say so. */
+    {
+        uint64_t p;
+
+        for (p = 0; p < fine; p += 4096u) {
+            uint32_t dir = 0;
+
+            for (i = 0; i < e->e_phnum; i++)
+                if (ph[i].p_type == PT_LOAD && ph[i].p_memsz != 0 &&
+                    (uint64_t)ph[i].p_vaddr < p + 4096u &&
+                    (uint64_t)ph[i].p_vaddr + ph[i].p_memsz > p) dir |= ph[i].p_flags;
+            if ((dir & 3u) == 3u)
+                klog(LOG_WARN, "MODULO: %s: page 0x%x is writable and runs", nome, (uint32_t)p);
+            codice_diritti(img + p, 4096u, (dir & 2u) != 0, (dir & 1u) != 0);
+        }
+    }
+#endif
 
     *dim_img  = (uint32_t)fine;
     *ingresso = (ModuloIngresso)(uintptr_t)(img + e->e_entry);
@@ -410,7 +441,7 @@ int modulo_carica(const char *percorso, int forza)
     r = ingresso(&g_tabella);
     if (r != 0) {
         klog(LOG_ERROR, "MODULO: %s refused to start (%d)", nome, r);
-        kfree_aligned(img);
+        MOD_RENDI(img, dim_img);
         return -MODULO_E_NON_MOD;
     }
 

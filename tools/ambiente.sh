@@ -138,6 +138,10 @@ voce "$H" obbl "all iso iso-exos iso64 kernel64 usb usb64 usb64uefi netinst neti
     "c nasm" "sudo apt install nasm"
 voce "$H" obbl "all iso iso-exos iso64 utente64 kernel64 tools64 usb usb64 usb64uefi netinst netinst64 prove toolchain" "python3" \
     "c python3" "sudo apt install python3"
+voce "$H" obbl "all iso iso-exos iso64 usb usb64 usb64uefi netinst netinst64" "Pillow per python3 (disegna il logo dell'avvio)" \
+    "python3 -c 'import PIL.Image, PIL.ImageDraw, PIL.ImageFont'" "sudo apt install python3-pil"
+voce "$H" fac "netinst netinst64" "cryptography per python3 (firma l'albero degli aggiornamenti)" \
+    "python3 -c 'from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey'" "sudo apt install python3-cryptography"
 voce "$H" obbl "all iso iso-exos iso64 utente64 kernel64 usb usb64 usb64uefi netinst netinst64" "binutils (ld, objcopy)" \
     "c ld && c objcopy" "sudo apt install binutils"
 voce "$H" obbl "all iso iso-exos iso64 usb usb64 usb64uefi netinst netinst64" "mtools (mcopy, mformat: dischetti e chiavette)" \
@@ -192,6 +196,9 @@ voce "$S" obbl "all iso iso-exos iso64 utente64 netinst netinst64" "QuickJS adat
     "grep -q __EXOS__ quickjs/cutils.h 2>/dev/null" \
     "make quickjs-prendi   (oppure: python3 tools/quickjs-exos/applica.py quickjs)" \
     "QUICKJS_SI=1 bash tools/quickjs-exos/prendi.sh quickjs"
+voce "$S" obbl "all iso iso-exos iso64 utente64 netinst netinst64" "intestazioni di MariaDB (exdb.so, le tabelle di ExWin)" \
+    "[ -f ${EXOS_FUORI}/cross_build/mariadb-connector-c-exos32/exos/include/mysql/mysql.h ] || [ -f ${EXOS_FUORI}/cross_build/intestazioni/mysql/mysql.h ]" \
+    "tools/mariadb-connector-c-exos/intestazioni.sh" "bash tools/mariadb-connector-c-exos/intestazioni.sh" "1,5 MB"
 # the git clones at the root (tools/cloni.txt): from a bare clone of EX-OS
 # they are fetched again, after MEGA their links, modes and .git come back
 voce "$S" fac "iso iso64 tools64" "cloni git dei sorgenti di terzi (mesa, php-src, httpd... in tools/cloni.txt)" \
@@ -209,7 +216,7 @@ voce "$S" fac "iso toolchain" "albero di FreeBASIC 1.10.1" \
 T="toolchain i386-exos (32 bit)"
 voce "$T" obbl "all iso iso-exos netinst" "compilatore incrociato i386-exos ($C32)" \
     "[ -x $C32/bin/i386-exos-gcc ]" \
-    "TC32=$C32 tools/gcc-exos/cross32.sh" "RIPRENDI=1 TC32=$C32 sh tools/gcc-exos/cross32.sh" "250 MB da scaricare, 6 GB di disco, da mezz'ora in su"
+    "TC32=$C32 tools/gcc-exos/cross32.sh" "RIPRENDI=1 TC32=$C32 sh tools/gcc-exos/cross32.sh" "250 MB da scaricare, 3 GB di disco, un'ora circa"
 voce "$T" obbl "all iso iso-exos netinst" "libgcc di i386-exos" \
     "libgcc $C32 i386-exos" "tools/ricostruisci-bersaglio.sh libgcc" "RIPRENDI=1 TC32=$C32 sh tools/gcc-exos/cross32.sh"
 voce "$T" obbl "all iso iso-exos netinst" "openlibm per i386-exos (libm.a)" \
@@ -246,10 +253,10 @@ voce "$T" fac "iso" "VLC per i386-exos (bin/vlc)" \
 Q="toolchain x86_64-exos (64 bit)"
 voce "$Q" obbl "tools64" "compilatore incrociato x86_64-exos ($C64)" \
     "[ -x $C64/bin/x86_64-exos-gcc ]" "tools/gcc-exos/cross64.sh   (piu' di un'ora)" \
-    "RIPRENDI=1 sh tools/gcc-exos/cross64.sh binutils sysroot gcc libm cxx specs" "6 GB di disco, da mezz'ora in su"
+    "RIPRENDI=1 sh tools/gcc-exos/cross64.sh binutils sysroot gcc libm cxx specs" "6 GB di disco, 40 minuti circa"
 voce "$Q" fac "utente64 iso64 netinst64" "libgcc e libm di x86_64-exos (per quickjs.so)" \
     "libgcc $C64 x86_64-exos && [ -f $C64/x86_64-exos/lib/libm.a ]" "tools/gcc-exos/cross64.sh" \
-    "RIPRENDI=1 sh tools/gcc-exos/cross64.sh binutils sysroot gcc libm cxx specs" "6 GB di disco, da mezz'ora in su"
+    "RIPRENDI=1 sh tools/gcc-exos/cross64.sh binutils sysroot gcc libm cxx specs" "6 GB di disco, 40 minuti circa"
 voce "$Q" fac "utente64 iso64 netinst64 tools64" "openlibm condivisa per x86_64-exos (libm.so.4)" \
     "[ -f $C64/x86_64-exos/lib/libm.so.4 ]" "tools/librerie-exos/libm.sh 64"
 voce "$Q" fac "tools64" "GCC, binutils, make e nasm nativi a 64 bit ($N64)" \
@@ -318,6 +325,10 @@ pacchetti() {
             pacman:gcc-multilib) p="lib32-glibc lib32-gcc-libs" ;;      # [multilib] in pacman.conf
             pacman:g++) p=gcc ;;
             pacman:python3) p=python ;;
+            dnf:python3-pil) p=python3-pillow ;;
+            pacman:python3-pil) p=python-pillow ;;
+            pacman:python3-cryptography) p=python-cryptography ;;
+            zypper:python3-pil) p=python3-Pillow ;;
             pacman:libgmp-dev) p=gmp ;;
             pacman:libmpfr-dev) p=mpfr ;;
             pacman:libmpc-dev) p=libmpc ;;

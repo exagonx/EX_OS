@@ -39,14 +39,9 @@
 #define USB_REQ_CLEAR_FEATURE 0x01
 #define USB_FEAT_EP_HALT      0x00
 
-/* Quanti settori al massimo in un comando solo. ! DEVE BASTARE A UNA
- * RICHIESTA INTERA dello strato a blocchi (BLKR3_SETTORI_RICHIESTA): spezzare
- * qui una richiesta gia' spezzata dal kernel raddoppierebbe i giri senza
- * guadagnare niente. */
-#define MASSA_SETT_MAX        8
-#define MASSA_BUF_BYTE        (MASSA_SETT_MAX * 512)
-
-static unsigned char g_buf[MASSA_BUF_BYTE];
+/* Quanti settori al massimo in un comando solo: MASSA_BYTE_MAX (voce 196),
+ * the area asked to the kernel in usb_massa_attendi(). It was 8. */
+#define MASSA_SETT_MAX        (MASSA_BYTE_MAX / 512)
 
 /* -----------------------------------------------------------------------------
  * Byte, nei due ordini
@@ -405,22 +400,20 @@ static int leggi_scrivi(UsbMassa *m, unsigned int lba, unsigned int n,
     cmd[7] = (unsigned char)(quanti >> 8);
     cmd[8] = (unsigned char)(quanti);
 
-    if (scrittura) memcpy(g_buf, buf, byte);
     /* a future bug of the same kind gives zeros, not another file's sectors */
-    else           memset(g_buf, 0, byte);
+    if (!scrittura) memset(buf, 0, byte);
 
-    if (comando(m, cmd, 10, g_buf, byte, scrittura ? 0 : 1, NULL) != 0) {
+    if (comando(m, cmd, 10, buf, byte, scrittura ? 0 : 1, NULL) != 0) {
         chiedi_motivo(m);
         /* one more try after the reset: a stick that answers short once
          * usually answers right the second time */
-        if (!scrittura) memset(g_buf, 0, byte);
-        if (comando(m, cmd, 10, g_buf, byte, scrittura ? 0 : 1, NULL) != 0) {
+        if (!scrittura) memset(buf, 0, byte);
+        if (comando(m, cmd, 10, buf, byte, scrittura ? 0 : 1, NULL) != 0) {
             chiedi_motivo(m);
             return -1;
         }
     }
 
-    if (!scrittura) memcpy(buf, g_buf, byte);
     return 0;
 }
 
@@ -490,6 +483,29 @@ int usb_massa_offri(UsbMassa *m, const char *nome, char *preso, unsigned int max
     return rc;
 }
 
+/* blk_attendi() with the device's area (voce 196): requests of up to
+ * MASSA_BYTE_MAX, read and written in place. A kernel before 0.393 has no
+ * areas and answers -EFAULT: then our own 4 KB, as it always was. */
+int usb_massa_attendi(BlkRichiesta *r, unsigned int ms)
+{
+    static unsigned char  buf[BLKR3_SETTORI_RICHIESTA * 512];
+    static void          *area;         /* kept between calls: see libc.h */
+    static int            senza;
+    int                   rc;
+
+    if (!senza) {
+        r->dati     = area;
+        r->dati_max = BLKR3_AREA | MASSA_BYTE_MAX;
+        rc = blk_attendi(r, ms);
+        if (rc == 0) area = r->dati;
+        if (rc != -EFAULT) return rc;
+        senza = 1;
+    }
+    r->dati     = buf;
+    r->dati_max = sizeof(buf);
+    return blk_attendi(r, ms);
+}
+
 /* One request, from blk_attendi to blk_risposta */
 void usb_massa_richiesta(UsbMassa *m, BlkRichiesta *r)
 {
@@ -519,7 +535,6 @@ void usb_massa_richiesta(UsbMassa *m, BlkRichiesta *r)
 
 int usb_massa_servi(UsbMassa *m, const char *nome)
 {
-    static unsigned char buf[BLKR3_SETTORI_RICHIESTA * 512];
     char         preso[12];
     BlkRichiesta r;
     int          rc;
@@ -527,14 +542,11 @@ int usb_massa_servi(UsbMassa *m, const char *nome)
     if (usb_massa_offri(m, nome, preso, sizeof(preso)) < 0) return 0;
     nome = preso;
 
-    r.dati     = buf;
-    r.dati_max = sizeof(buf);
-
     for (;;) {
         /* ! UN SECONDO, NON PER SEMPRE: mentre serve la chiavetta il driver
          * deve poter rispondere a `usb -status`, e la sua casella si guarda
          * solo fra una richiesta e l'altra. */
-        rc = blk_attendi(&r, 1000);
+        rc = usb_massa_attendi(&r, 1000);
         if (rc == -ETIMEDOUT) { usb_sportello_guarda(IPC_SUBITO); continue; }
         if (rc == -EINTR) continue;
 

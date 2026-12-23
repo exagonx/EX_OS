@@ -6,7 +6,10 @@
 
 **Indice**
 
-- [Il codice messo nei dati non si esegue più; un programma qualunque poteva fermare la macchina con una read() (kernel 0.399 e 0.400, voce 193) — testato in QEMU](#il-codice-messo-nei-dati-non-si-esegue-più-un-programma-qualunque-poteva-fermare-la-macchina-con-una-read-kernel-0399-e-0400-voce-193--testato-in-qemu)
+- [Chi aspetta il disco dorme, e un interrupt sveglia subito: letture e risposte più rapide a macchina libera (kernel 0.406, voce 194) — testato in QEMU](#chi-aspetta-il-disco-dorme-e-un-interrupt-sveglia-subito-letture-e-risposte-più-rapide-a-macchina-libera-kernel-0406-voce-194--testato-in-qemu)
+- [I programmi PIE partono, i gruppi supplementari degli utenti, chown e gli errori come su Linux (kernel 0.404, voce 189) — testato in QEMU](#i-programmi-pie-partono-i-gruppi-supplementari-degli-utenti-chown-e-gli-errori-come-su-linux-kernel-0404-voce-189--testato-in-qemu)
+- [Le chiavette USB leggono e scrivono molto più in fretta; lo schermo a 640x480 anche senza VESA (kernel 0.403, xhci.drv 0.011, ehci.drv 0.008, ohci.drv 0.015, uhci.drv 0.011, svga.drv 0.009, voci 184 e 196) — testato in QEMU](#le-chiavette-usb-leggono-e-scrivono-molto-più-in-fretta-lo-schermo-a-640x480-anche-senza-vesa-kernel-0403-xhcidrv-0011-ehcidrv-0008-ohcidrv-0015-uhcidrv-0011-svgadrv-0009-voci-184-e-196--testato-in-qemu)
+- [Il codice messo nei dati non si esegue più; un programma qualunque poteva fermare la macchina con una read() (kernel 0.399-0.402, voci 179 e 193) — testato in QEMU](#il-codice-messo-nei-dati-non-si-esegue-più-un-programma-qualunque-poteva-fermare-la-macchina-con-una-read-kernel-0399-0402-voci-179-e-193--testato-in-qemu)
 - [I dischi GPT si leggono; install su una chiavetta non scrive più sul primo disco (kernel 0.400, voce 179) — testato in QEMU](#i-dischi-gpt-si-leggono-install-su-una-chiavetta-non-scrive-più-sul-primo-disco-kernel-0400-voce-179--testato-in-qemu)
 - [L'avvio UEFI a 64 bit: il CD parte da BIOS e da UEFI, usb64uefi.img per le chiavette; tastiera, mouse, chiavette e hub insieme sull'USB 3 (kernel 0.398, xhci.drv 0.010, kbd.drv 0.016, pci.drv 0.003, voce 192) — testato in QEMU](#lavvio-uefi-a-64-bit-il-cd-parte-da-bios-e-da-uefi-usb64uefiimg-per-le-chiavette-tastiera-mouse-chiavette-e-hub-insieme-sullusb-3-kernel-0398-xhcidrv-0010-kbddrv-0016-pcidrv-0003-voce-192--testato-in-qemu)
 - [Due giochi nuovi: EXLander, l'allunaggio, ed EXSnake, il serpente di cristallo (voce 191) — testato in QEMU](#due-giochi-nuovi-exlander-lallunaggio-ed-exsnake-il-serpente-di-cristallo-voce-191--testato-in-qemu)
@@ -328,7 +331,70 @@
 
 ---
 
-## Il codice messo nei dati non si esegue più; un programma qualunque poteva fermare la macchina con una read() (kernel 0.399 e 0.400, voce 193) — testato in QEMU
+## Chi aspetta il disco dorme, e un interrupt sveglia subito: letture e risposte più rapide a macchina libera (kernel 0.406, voce 194) — testato in QEMU
+
+- **Il disco avverte quando ha finito**, con un interrupt (IDE in DMA e AHCI), e
+  il programma che aspetta dorme invece di guardare i registri di continuo.
+  Misurato in QEMU, un processore, disco da 2 ms per richiesta: mentre si
+  aspetta il processore resta libero per circa l'85% del tempo invece del 25%;
+  una lettura costa in media 2,6 ms invece di 2,8.
+- **! Con la macchina libera chi veniva svegliato da un interrupt poteva
+  aspettare fino a 10 ms** prima di ripartire: disco, rete, tastiera. Il
+  processore in ozio si riaddormentava senza guardare. Ora riparte subito. In
+  QEMU con la ne2k un datagramma su tre arrivava dopo quasi mezzo secondo; con
+  la 0.406 tutti entro 30 ms (un giro di 16 per parte, a 32 e a 64 bit).
+- `discoirq = 0` in `/boot/kernel.cfg` torna al modo di prima, se una macchina
+  leggesse il disco male. `cat /proc/interrupts` conta gli interrupt del disco.
+- Se l'interrupt non arriva, o un'altra scheda tiene occupata la linea, il
+  kernel torna da solo a guardare a tempo.
+
+**Testato** in QEMU a 32 e 64 bit (`tools/prova_discoirq.sh`,
+`tools/prova_irq_condiviso.sh`). Su macchine vere non ancora.
+
+## I programmi PIE partono, i gruppi supplementari degli utenti, chown e gli errori come su Linux (kernel 0.404, voce 189) — testato in QEMU
+
+- **I programmi PIE** (`gcc -pie`, quello che gcc fa da solo su ogni Linux di
+  oggi) partono a 32 e a 64 bit. Prima il kernel li rifiutava e ogni porting
+  andava compilato con `-no-pie`. Partono sempre dallo stesso indirizzo: gli
+  indirizzi a caso (ASLR) non ci sono ancora.
+- **I gruppi supplementari**: `setgroups`, `getgroups` e `initgroups` valgono
+  davvero, fino a 65536 per processo. I permessi del gruppo su file, memoria
+  condivisa e terminali li guardano, i figli li ereditano, `id` li elenca e
+  `/proc/PID/status` ha la riga `Groups:`. Prima `setgroups` rispondeva di sì e
+  non faceva niente.
+- **Il proprietario di un file può darlo a un gruppo di cui fa parte**; prima
+  `chown` era solo di root.
+- **! `chown(file, -1, gruppo)` scriveva -1 come proprietario** invece di
+  lasciare quello che c'era (`fchown` era giusto). Un file rimasto con un
+  proprietario assurdo si ripara da root con `chown`.
+- **`file/x` dove `file` non è una cartella** risponde ENOTDIR, e creare un file
+  in una cartella che manca ENOENT. Prima il primo era ENOENT, e creando
+  usciva "errore di I/O" con il disco sano.
+
+**Testato** in QEMU a 32 e 64 bit (`tools/prova_pie.sh`). Su macchine vere non
+ancora.
+
+## Le chiavette USB leggono e scrivono molto più in fretta; lo schermo a 640x480 anche senza VESA (kernel 0.403, xhci.drv 0.011, ehci.drv 0.008, ohci.drv 0.015, uhci.drv 0.011, svga.drv 0.009, voci 184 e 196) — testato in QEMU
+
+- **Le chiavette**: un trasferimento aspettava almeno 10 ms ogni volta, e una
+  lettura ne fa tre, di 4 KB: circa 65 KB al secondo su ogni controller. Ora i
+  comandi sono da 64 KB e l'attesa finisce quando i dati arrivano.
+- Su FAT e FAT32 i settori interi di una `write()` grande partono insieme: prima
+  ognuno era un comando a sé.
+- **Lo schermo**: se la scheda non ha la risoluzione scelta, o con
+  `svga = vga` in `/boot/kernel.cfg`, la console passa a 640x480 a 16 colori,
+  80 colonne per 30 righe, col logo d'avvio. Basta una VGA qualunque. La scrivania
+  in quel modo non parte: vuole un modo VESA o il driver della scheda.
+- Due programmi che scrivono insieme sulla console non si mescolano più a metà di
+  un carattere: uno scorrimento interrotto lasciava pezzi di righe vecchie.
+
+**Testato** in QEMU a 32 e 64 bit: `tools/prova_usbdati.sh` (4 MB letti e scritti,
+200 scritture di lunghezza qualunque e `fsck` su ogni controller; letture a 24 MB/s
+con EHCI, 21 con xHCI, 10 con OHCI, 0,9 con UHCI), `tools/prova_usb.sh`,
+`tools/prova_gpt.sh`, `tools/prova_vga16.sh` (anche con due processori). Le
+velocità sono di QEMU: su chiavette e schede vere non ancora provato.
+
+## Il codice messo nei dati non si esegue più; un programma qualunque poteva fermare la macchina con una read() (kernel 0.399-0.402, voci 179 e 193) — testato in QEMU
 
 - **Pila, heap, dati e memoria di mmap non si eseguono più** (NX, a 64 bit): un
   programma attaccato che salta dentro i propri dati muore con SIGSEGV invece
@@ -346,6 +412,18 @@
 - A 32 bit NX non c'è: vuole tabelle di pagina diverse (PAE).
 - **! Un programma qualunque poteva fermare tutta la macchina** con una read()
   dentro una pagina di sola lettura, dal kernel 0.313. Corretto nella 0.399.
+- **! Un altro modo di fermare la macchina, da qualunque utente**: un argomento
+  di lunghezza scelta apposta rovinava la memoria del kernel (panic «heap
+  corrotto»). Corretto nella 0.401.
+- **Un puntatore sbagliato dato a una chiamata di sistema dà EFAULT**, come su
+  Linux: prima il programma veniva ucciso.
+- **Anche il kernel separa codice e dati** (a 64 bit): il suo codice non si
+  scrive e i suoi dati non si eseguono, moduli compresi. Se il kernel scrive
+  sul proprio codice si ferma subito, invece di andare avanti rovinato.
+- **SMAP, a 32 e 64 bit** (0.405, sui processori che lo hanno): il kernel non
+  vede la memoria di un programma se non la apre apposta. Aperto di proposito
+  per le chiamate non ancora convertite, chiuso per le altre, per gli
+  interrupt e per i driver del kernel. `/proc/cpuinfo` dice `smap`.
 - **O_APPEND**: più programmi che scrivono in coda allo stesso file di registro
   non perdono più righe.
 - access() vede di nuovo i dispositivi (`/dev/null`, `/dev/urandom`...): non li

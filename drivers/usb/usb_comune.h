@@ -91,6 +91,29 @@ typedef int (*UsbControllo)(unsigned int dev, unsigned int rt, unsigned int req,
                             unsigned int val, unsigned int idx,
                             void *dati, unsigned int len, int in);
 
+/* -----------------------------------------------------------------------------
+ * The wait between two looks at a transfer (voce 196)
+ *
+ * usleep() sleeps a whole tick, 10 ms, and a sector read is three transfers of
+ * a few microseconds each: a stick gave 65 KB/s. So for the first
+ * USB_ATTESA_GIRA ms we look again at once; past them it is a slow thing, and
+ * we sleep. 64 KB on USB 2.0 are 2 ms.
+ * ! `ms` IS TIME, read on the clock: counted in rounds, 5000 of them made 50 s.
+ * --------------------------------------------------------------------------- */
+#define USB_ATTESA_GIRA     4
+typedef struct {
+    long long    da;            /* microseconds */
+    unsigned int ms;
+} UsbAttesa;
+
+void usb_attesa(UsbAttesa *a, unsigned int ms);     /* from now, for ms */
+int  usb_aspetta(UsbAttesa *a);                     /* a pause; 0 = time over */
+
+/* How long: a control request may take 5 s (USB 2.0, 9.2.6.1), a disk that
+ * wakes up or a stick that cleans its cells much more. */
+#define USB_MS_CONTROLLO    5000
+#define USB_MS_BULK         30000
+
 /* Cio' che si sa di un dispositivo dopo averlo interrogato. */
 typedef struct {
     unsigned int maxp0;         /* pacchetto massimo dell'endpoint 0 */

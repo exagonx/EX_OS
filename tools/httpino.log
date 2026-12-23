@@ -550427,3 +550427,657 @@
   finito /netinst_64/app/avvio.txt: 278 byte
 /netinst_64/app/sistema.txt
   finito /netinst_64/app/sistema.txt: 40198 byte
+/netinst/versione.txt
+  finito /netinst/versione.txt: 657 byte
+/netinst/app.txt
+  finito /netinst/app.txt: 95316 byte
+/netinst/app/avvio.txt
+  finito /netinst/app/avvio.txt: 278 byte
+/netinst/app/sistema.txt
+  finito /netinst/app/sistema.txt: 41131 byte
+/netinst/verifiche.txt
+  finito /netinst/verifiche.txt: 800 byte
+/netinst/verifiche/sistema.sh
+  finito /netinst/verifiche/sistema.sh: 62546 byte
+/netinst_64/versione.txt
+  finito /netinst_64/versione.txt: 659 byte
+/netinst_64/app.txt
+  finito /netinst_64/app.txt: 95179 byte
+/netinst_64/app/avvio.txt
+  finito /netinst_64/app/avvio.txt: 278 byte
+/netinst_64/app/sistema.txt
+  finito /netinst_64/app/sistema.txt: 41059 byte
+/netinst_64/verifiche.txt
+  finito /netinst_64/verifiche.txt: 800 byte
+/netinst_64/verifiche/sistema.sh
+  finito /netinst_64/verifiche/sistema.sh: 62546 byte
+/netinst/versione.txt
+  finito /netinst/versione.txt: 657 byte
+/netinst/app.txt
+  finito /netinst/app.txt: 95316 byte
+/netinst/app/avvio.txt
+  finito /netinst/app/avvio.txt: 278 byte
+/netinst/app/sistema.txt
+  finito /netinst/app/sistema.txt: 41131 byte
+/netinst/verifiche.txt
+  finito /netinst/verifiche.txt: 800 byte
+/netinst/verifiche/sistema.sh
+  finito /netinst/verifiche/sistema.sh: 62546 byte
+/netinst_64/versione.txt
+  finito /netinst_64/versione.txt: 659 byte
+/netinst_64/app.txt
+  finito /netinst_64/app.txt: 95179 byte
+/netinst_64/app/avvio.txt
+  finito /netinst_64/app/avvio.txt: 278 byte
+/netinst_64/app/sistema.txt
+  finito /netinst_64/app/sistema.txt: 41059 byte
+/netinst_64/verifiche.txt
+  finito /netinst_64/verifiche.txt: 800 byte
+/netinst_64/verifiche/sistema.sh
+  finito /netinst_64/verifiche/sistema.sh: 62546 byte
+/netinst/versione.txt
+  finito /netinst/versione.txt: 657 byte
+/netinst/app.txt
+  finito /netinst/app.txt: 95316 byte
+/netinst/app/avvio.txt
+  finito /netinst/app/avvio.txt: 278 byte
+/netinst/app/sistema.txt
+  finito /netinst/app/sistema.txt: 41131 byte
+/netinst/verifiche.txt
+  finito /netinst/verifiche.txt: 800 byte
+/netinst/verifiche/sistema.sh
+  finito /netinst/verifiche/sistema.sh: 63148 byte
+/netinst_64/versione.txt
+  finito /netinst_64/versione.txt: 659 byte
+/netinst_64/app.txt
+  finito /netinst_64/app.txt: 95179 byte
+/netinst_64/app/avvio.txt
+  finito /netinst_64/app/avvio.txt: 278 byte
+/netinst_64/app/sistema.txt
+  finito /netinst_64/app/sistema.txt: 41059 byte
+/netinst_64/verifiche.txt
+  finito /netinst_64/verifiche.txt: 800 byte
+/netinst_64/verifiche/sistema.sh
+  finito /netinst_64/verifiche/sistema.sh: 63148 byte
+/netinst/versione.txt
+  finito /netinst/versione.txt: 657 byte
+/netinst/app.txt
+  finito /netinst/app.txt: 95316 byte
+/netinst/app/avvio.txt
+  finito /netinst/app/avvio.txt: 278 byte
+/netinst/app/sistema.txt
+  finito /netinst/app/sistema.txt: 41131 byte
+/netinst/app/valkey.txt
+  finito /netinst/app/valkey.txt: 1591 byte
+/netinst/file/exos/src/valkey/comune.sh
+  finito /netinst/file/exos/src/valkey/comune.sh: 16270 byte
+/netinst/file/exos/src/valkey/costruisci.sh
+  finito /netinst/file/exos/src/valkey/costruisci.sh: 4297 byte
+/netinst/file/exos/src/valkey/valkey-9.1.3.tar_gz
+  finito /netinst/file/exos/src/valkey/valkey-9.1.3.tar_gz: 4440532 byte
+/netinst_64/versione.txt
+  finito /netinst_64/versione.txt: 659 byte
+/netinst_64/app.txt
+  finito /netinst_64/app.txt: 95179 byte
+/netinst_64/app/avvio.txt
+  finito /netinst_64/app/avvio.txt: 278 byte
+/netinst_64/app/sistema.txt
+  finito /netinst_64/app/sistema.txt: 41059 byte
+/netinst_64/app/valkey.txt
+  finito /netinst_64/app/valkey.txt: 1591 byte
+/netinst/file/exos/src/valkey/valkey-9.1.3.tar_gz.sha256
+  finito /netinst/file/exos/src/valkey/valkey-9.1.3.tar_gz.sha256: 86 byte
+/netinst/file/exos/valkey/COPYING
+  finito /netinst/file/exos/valkey/COPYING: 3091 byte
+/netinst/file/exos/valkey/bin/valkey-benchmark
+  finito /netinst/file/exos/valkey/bin/valkey-benchmark: 579608 byte
+/netinst/file/exos/valkey/bin/valkey-check-aof
+  finito /netinst/file/exos/valkey/bin/valkey-check-aof: 2646104 byte
+/netinst_64/file/exos/src/valkey/comune.sh
+  finito /netinst_64/file/exos/src/valkey/comune.sh: 16270 byte
+/netinst_64/file/exos/src/valkey/costruisci.sh
+  finito /netinst_64/file/exos/src/valkey/costruisci.sh: 4297 byte
+/netinst_64/file/exos/src/valkey/valkey-9.1.3.tar_gz
+  finito /netinst_64/file/exos/src/valkey/valkey-9.1.3.tar_gz: 4440532 byte
+/netinst/file/exos/valkey/bin/valkey-check-rdb
+  finito /netinst/file/exos/valkey/bin/valkey-check-rdb: 2646104 byte
+/netinst/file/exos/valkey/bin/valkey-cli
+  finito /netinst/file/exos/valkey/bin/valkey-cli: 715884 byte
+/netinst/file/exos/valkey/bin/valkey-sentinel
+  finito /netinst/file/exos/valkey/bin/valkey-sentinel: 2646104 byte
+/netinst_64/file/exos/src/valkey/valkey-9.1.3.tar_gz.sha256
+  finito /netinst_64/file/exos/src/valkey/valkey-9.1.3.tar_gz.sha256: 86 byte
+/netinst_64/file/exos/valkey/COPYING
+  finito /netinst_64/file/exos/valkey/COPYING: 3091 byte
+/netinst_64/file/exos/valkey/bin/valkey-benchmark
+  finito /netinst_64/file/exos/valkey/bin/valkey-benchmark: 654160 byte
+/netinst_64/file/exos/valkey/bin/valkey-check-aof
+  finito /netinst_64/file/exos/valkey/bin/valkey-check-aof: 2993040 byte
+/netinst/file/exos/valkey/bin/valkey-server
+  finito /netinst/file/exos/valkey/bin/valkey-server: 2646104 byte
+/netinst_64/file/exos/valkey/bin/valkey-check-rdb
+  finito /netinst_64/file/exos/valkey/bin/valkey-check-rdb: 2993040 byte
+/netinst/file/exos/valkey/dati/.tieni
+  finito /netinst/file/exos/valkey/dati/.tieni: 0 byte
+/netinst/file/exos/valkey/etc/sentinel.conf
+  finito /netinst/file/exos/valkey/etc/sentinel.conf: 14699 byte
+/netinst/file/exos/valkey/etc/valkey.conf
+  finito /netinst/file/exos/valkey/etc/valkey.conf: 129445 byte
+/netinst_64/file/exos/valkey/bin/valkey-cli
+  finito /netinst_64/file/exos/valkey/bin/valkey-cli: 850920 byte
+/netinst_64/file/exos/valkey/bin/valkey-sentinel
+  finito /netinst_64/file/exos/valkey/bin/valkey-sentinel: 2993040 byte
+/netinst/verifiche.txt
+  finito /netinst/verifiche.txt: 800 byte
+/netinst/verifiche/valkey.sh
+  finito /netinst/verifiche/valkey.sh: 1532 byte
+/netinst_64/file/exos/valkey/bin/valkey-server
+  finito /netinst_64/file/exos/valkey/bin/valkey-server: 2993040 byte
+/netinst_64/file/exos/valkey/dati/.tieni
+  finito /netinst_64/file/exos/valkey/dati/.tieni: 0 byte
+/netinst_64/file/exos/valkey/etc/sentinel.conf
+  finito /netinst_64/file/exos/valkey/etc/sentinel.conf: 14699 byte
+/netinst_64/file/exos/valkey/etc/valkey.conf
+  finito /netinst_64/file/exos/valkey/etc/valkey.conf: 129445 byte
+/netinst_64/verifiche.txt
+  finito /netinst_64/verifiche.txt: 800 byte
+/netinst_64/verifiche/valkey.sh
+  finito /netinst_64/verifiche/valkey.sh: 1532 byte
+/netinst/versione.txt
+  finito /netinst/versione.txt: 657 byte
+/netinst/app.txt
+  finito /netinst/app.txt: 95316 byte
+/netinst/app/avvio.txt
+  finito /netinst/app/avvio.txt: 278 byte
+/netinst/app/sistema.txt
+  finito /netinst/app/sistema.txt: 41131 byte
+/netinst/verifiche.txt
+  finito /netinst/verifiche.txt: 800 byte
+/netinst/verifiche/valkey.sh
+  finito /netinst/verifiche/valkey.sh: 1532 byte
+/netinst_64/versione.txt
+  finito /netinst_64/versione.txt: 659 byte
+/netinst_64/app.txt
+  finito /netinst_64/app.txt: 95179 byte
+/netinst_64/app/avvio.txt
+  finito /netinst_64/app/avvio.txt: 278 byte
+/netinst_64/app/sistema.txt
+  finito /netinst_64/app/sistema.txt: 41059 byte
+/netinst_64/verifiche.txt
+  finito /netinst_64/verifiche.txt: 800 byte
+/netinst_64/verifiche/valkey.sh
+  finito /netinst_64/verifiche/valkey.sh: 1532 byte
+/netinst/versione.txt
+  finito /netinst/versione.txt: 657 byte
+/netinst/app.txt
+  finito /netinst/app.txt: 95316 byte
+/netinst/app/avvio.txt
+  finito /netinst/app/avvio.txt: 278 byte
+/netinst/app/sistema.txt
+  finito /netinst/app/sistema.txt: 41131 byte
+/netinst_64/versione.txt
+  finito /netinst_64/versione.txt: 659 byte
+/netinst_64/app.txt
+  finito /netinst_64/app.txt: 95179 byte
+/netinst_64/app/avvio.txt
+  finito /netinst_64/app/avvio.txt: 278 byte
+/netinst_64/app/sistema.txt
+  finito /netinst_64/app/sistema.txt: 41059 byte
+/netinst/versione.txt
+  finito /netinst/versione.txt: 657 byte
+/netinst/app.txt
+  finito /netinst/app.txt: 95316 byte
+/netinst/app/avvio.txt
+  finito /netinst/app/avvio.txt: 278 byte
+/netinst/app/sistema.txt
+  finito /netinst/app/sistema.txt: 41131 byte
+/netinst/verifiche.txt
+  finito /netinst/verifiche.txt: 800 byte
+/netinst/verifiche/sistema.sh
+  finito /netinst/verifiche/sistema.sh: 63148 byte
+/netinst/verifiche/valkey.sh
+  finito /netinst/verifiche/valkey.sh: 1532 byte
+/netinst_64/versione.txt
+  finito /netinst_64/versione.txt: 659 byte
+/netinst_64/app.txt
+  finito /netinst_64/app.txt: 95179 byte
+/netinst_64/app/avvio.txt
+  finito /netinst_64/app/avvio.txt: 278 byte
+/netinst_64/app/sistema.txt
+  finito /netinst_64/app/sistema.txt: 41059 byte
+/netinst_64/verifiche.txt
+  finito /netinst_64/verifiche.txt: 800 byte
+/netinst_64/verifiche/sistema.sh
+  finito /netinst_64/verifiche/sistema.sh: 63148 byte
+/netinst_64/verifiche/valkey.sh
+  finito /netinst_64/verifiche/valkey.sh: 1532 byte
+/netinst/versione.txt
+  finito /netinst/versione.txt: 657 byte
+/netinst/app.txt
+  finito /netinst/app.txt: 95316 byte
+/netinst/app/avvio.txt
+  finito /netinst/app/avvio.txt: 278 byte
+/netinst/app/sistema.txt
+  finito /netinst/app/sistema.txt: 41131 byte
+/netinst/verifiche.txt
+  finito /netinst/verifiche.txt: 800 byte
+/netinst/verifiche/sistema.sh
+  finito /netinst/verifiche/sistema.sh: 63175 byte
+/netinst/verifiche/valkey.sh
+  finito /netinst/verifiche/valkey.sh: 1532 byte
+/netinst_64/versione.txt
+  finito /netinst_64/versione.txt: 659 byte
+/netinst_64/app.txt
+  finito /netinst_64/app.txt: 95179 byte
+/netinst_64/app/avvio.txt
+  finito /netinst_64/app/avvio.txt: 278 byte
+/netinst_64/app/sistema.txt
+  finito /netinst_64/app/sistema.txt: 41059 byte
+/netinst_64/verifiche.txt
+  finito /netinst_64/verifiche.txt: 800 byte
+/netinst_64/verifiche/sistema.sh
+  finito /netinst_64/verifiche/sistema.sh: 63175 byte
+/netinst_64/verifiche/valkey.sh
+  finito /netinst_64/verifiche/valkey.sh: 1532 byte
+/netinst/versione.txt
+  finito /netinst/versione.txt: 657 byte
+/netinst/app.txt
+  finito /netinst/app.txt: 95316 byte
+/netinst/app/avvio.txt
+  finito /netinst/app/avvio.txt: 278 byte
+/netinst/app/sistema.txt
+  finito /netinst/app/sistema.txt: 41131 byte
+/netinst/file/boot/kernel.bin
+  finito /netinst/file/boot/kernel.bin: 606673 byte
+/netinst/file/boot/help.txt
+  finito /netinst/file/boot/help.txt: 167838 byte
+/netinst/file/boot/kernel.txt
+  finito /netinst/file/boot/kernel.txt: 31987 byte
+/netinst/file/boot/minimale.txt
+  finito /netinst/file/boot/minimale.txt: 605 byte
+/netinst/file/boot/rdboot.lz4
+  finito /netinst/file/boot/rdboot.lz4: 1094221 byte
+/netinst/file/dev/ac97.drv
+  finito /netinst/file/dev/ac97.drv: 64664 byte
+/netinst/file/dev/acpi.mod
+  finito /netinst/file/dev/acpi.mod: 233156 byte
+/netinst/file/dev/ar5k.drv
+  finito /netinst/file/dev/ar5k.drv: 195436 byte
+/netinst/file/dev/cardbus.drv
+  finito /netinst/file/dev/cardbus.drv: 58564 byte
+/netinst_64/versione.txt
+  finito /netinst_64/versione.txt: 659 byte
+/netinst/file/dev/cpufreq.drv
+  finito /netinst/file/dev/cpufreq.drv: 49912 byte
+/netinst_64/app.txt
+  finito /netinst_64/app.txt: 95179 byte
+/netinst/file/dev/es1371.drv
+  finito /netinst/file/dev/es1371.drv: 68712 byte
+/netinst_64/app/avvio.txt
+  finito /netinst_64/app/avvio.txt: 278 byte
+/netinst/file/dev/fetta.drv
+  finito /netinst/file/dev/fetta.drv: 41160 byte
+/netinst_64/app/sistema.txt
+  finito /netinst_64/app/sistema.txt: 41059 byte
+/netinst/file/dev/floppy.drv
+  finito /netinst/file/dev/floppy.drv: 14284 byte
+/netinst/file/dev/hdaudio.drv
+  finito /netinst/file/dev/hdaudio.drv: 77676 byte
+/netinst/file/dev/mappa.drv
+  finito /netinst/file/dev/mappa.drv: 54080 byte
+/netinst/file/dev/nv40.drv
+  finito /netinst/file/dev/nv40.drv: 89340 byte
+/netinst/file/dev/nv50.drv
+/netinst_64/file/boot/kernel.bin
+  finito /netinst_64/file/boot/kernel.bin: 643889 byte
+  finito /netinst/file/dev/nv50.drv: 88776 byte
+/netinst/file/dev/ramdisk.drv
+  finito /netinst/file/dev/ramdisk.drv: 59460 byte
+/netinst/file/dev/sb.drv
+/netinst_64/file/boot/help.txt
+  finito /netinst_64/file/boot/help.txt: 167838 byte
+/netinst_64/file/boot/kernel.txt
+  finito /netinst_64/file/boot/kernel.txt: 31987 byte
+/netinst_64/file/boot/minimale.txt
+  finito /netinst_64/file/boot/minimale.txt: 605 byte
+/netinst_64/file/boot/rdboot.lz4
+  finito /netinst_64/file/boot/rdboot.lz4: 1182717 byte
+  finito /netinst/file/dev/sb.drv: 69172 byte
+/netinst/file/dev/sis.drv
+  finito /netinst/file/dev/sis.drv: 101068 byte
+/netinst/file/dev/sonda.drv
+  finito /netinst/file/dev/sonda.drv: 67444 byte
+/netinst_64/file/dev/ac97.drv
+  finito /netinst_64/file/dev/ac97.drv: 75656 byte
+/netinst/file/dev/vgaprova.drv
+  finito /netinst/file/dev/vgaprova.drv: 32132 byte
+/netinst_64/file/dev/acpi.mod
+  finito /netinst_64/file/dev/acpi.mod: 235336 byte
+/netinst/file/dev/vmsvga.drv
+  finito /netinst/file/dev/vmsvga.drv: 67860 byte
+/netinst_64/file/dev/ar5k.drv
+  finito /netinst_64/file/dev/ar5k.drv: 212496 byte
+/netinst/file/dev/wifisim.drv
+  finito /netinst/file/dev/wifisim.drv: 37188 byte
+/netinst/file/drivers/ac97.drv
+/netinst_64/file/dev/cardbus.drv
+  finito /netinst_64/file/dev/cardbus.drv: 64816 byte
+  finito /netinst/file/drivers/ac97.drv: 64664 byte
+/netinst_64/file/dev/cpufreq.drv
+  finito /netinst_64/file/dev/cpufreq.drv: 60128 byte
+/netinst/file/drivers/ar5k.drv
+  finito /netinst/file/drivers/ar5k.drv: 195436 byte
+/netinst_64/file/dev/es1371.drv
+  finito /netinst_64/file/dev/es1371.drv: 75584 byte
+/netinst_64/file/dev/fetta.drv
+  finito /netinst_64/file/dev/fetta.drv: 42496 byte
+/netinst/file/drivers/bga.drv
+  finito /netinst/file/drivers/bga.drv: 58864 byte
+/netinst_64/file/dev/hdaudio.drv
+  finito /netinst_64/file/dev/hdaudio.drv: 84816 byte
+/netinst/file/drivers/cardbus.drv
+  finito /netinst/file/drivers/cardbus.drv: 58564 byte
+/netinst_64/file/dev/mappa.drv
+  finito /netinst_64/file/dev/mappa.drv: 60232 byte
+/netinst/file/drivers/cpufreq.drv
+  finito /netinst/file/drivers/cpufreq.drv: 49912 byte
+/netinst_64/file/dev/nv40.drv
+  finito /netinst_64/file/dev/nv40.drv: 96288 byte
+/netinst/file/drivers/dpms.drv
+  finito /netinst/file/drivers/dpms.drv: 58996 byte
+/netinst_64/file/dev/nv50.drv
+  finito /netinst_64/file/dev/nv50.drv: 99672 byte
+/netinst_64/file/dev/ramdisk.drv
+  finito /netinst_64/file/dev/ramdisk.drv: 66024 byte
+/netinst/file/drivers/e1000.drv
+/netinst_64/file/dev/sb.drv
+  finito /netinst_64/file/dev/sb.drv: 80328 byte
+/netinst_64/file/dev/sis.drv
+  finito /netinst_64/file/dev/sis.drv: 111928 byte
+  finito /netinst/file/drivers/e1000.drv: 67804 byte
+/netinst_64/file/dev/sonda.drv
+  finito /netinst_64/file/dev/sonda.drv: 73872 byte
+/netinst_64/file/dev/vgaprova.drv
+  finito /netinst_64/file/dev/vgaprova.drv: 37792 byte
+/netinst/file/drivers/ehci.drv
+  finito /netinst/file/drivers/ehci.drv: 68972 byte
+/netinst_64/file/dev/vmsvga.drv
+  finito /netinst_64/file/dev/vmsvga.drv: 78584 byte
+/netinst_64/file/dev/wifisim.drv
+  finito /netinst_64/file/dev/wifisim.drv: 47280 byte
+/netinst/file/drivers/es1371.drv
+  finito /netinst/file/drivers/es1371.drv: 68712 byte
+/netinst_64/file/drivers/ac97.drv
+  finito /netinst_64/file/drivers/ac97.drv: 75656 byte
+/netinst/file/drivers/fetta.drv
+  finito /netinst/file/drivers/fetta.drv: 41160 byte
+/netinst_64/file/drivers/ar5k.drv
+  finito /netinst_64/file/drivers/ar5k.drv: 212496 byte
+/netinst/file/drivers/floppy.drv
+  finito /netinst/file/drivers/floppy.drv: 14284 byte
+/netinst/file/drivers/hdaudio.drv
+/netinst_64/file/drivers/bga.drv
+  finito /netinst_64/file/drivers/bga.drv: 65240 byte
+  finito /netinst/file/drivers/hdaudio.drv: 77676 byte
+/netinst_64/file/drivers/cardbus.drv
+  finito /netinst_64/file/drivers/cardbus.drv: 64816 byte
+/netinst/file/drivers/ip.drv
+/netinst_64/file/drivers/cpufreq.drv
+  finito /netinst_64/file/drivers/cpufreq.drv: 60128 byte
+/netinst_64/file/drivers/dpms.drv
+  finito /netinst_64/file/drivers/dpms.drv: 65408 byte
+/netinst_64/file/drivers/e1000.drv
+  finito /netinst_64/file/drivers/e1000.drv: 74392 byte
+/netinst_64/file/drivers/ehci.drv
+  finito /netinst_64/file/drivers/ehci.drv: 79976 byte
+/netinst_64/file/drivers/es1371.drv
+  finito /netinst_64/file/drivers/es1371.drv: 75584 byte
+  finito /netinst/file/drivers/ip.drv: 81460 byte
+/netinst_64/file/drivers/fetta.drv
+  finito /netinst_64/file/drivers/fetta.drv: 42496 byte
+/netinst/file/drivers/kbd.drv
+  finito /netinst/file/drivers/kbd.drv: 63744 byte
+/netinst_64/file/drivers/hdaudio.drv
+  finito /netinst_64/file/drivers/hdaudio.drv: 84816 byte
+/netinst/file/drivers/lpt.drv
+  finito /netinst/file/drivers/lpt.drv: 76684 byte
+/netinst_64/file/drivers/ip.drv
+  finito /netinst_64/file/drivers/ip.drv: 88400 byte
+/netinst/file/drivers/mappa.drv
+  finito /netinst/file/drivers/mappa.drv: 54080 byte
+/netinst_64/file/drivers/kbd.drv
+  finito /netinst_64/file/drivers/kbd.drv: 74344 byte
+/netinst/file/drivers/mouseser.drv
+  finito /netinst/file/drivers/mouseser.drv: 54436 byte
+/netinst_64/file/drivers/lpt.drv
+  finito /netinst_64/file/drivers/lpt.drv: 87624 byte
+/netinst/file/drivers/ne2k.drv
+  finito /netinst/file/drivers/ne2k.drv: 67716 byte
+/netinst_64/file/drivers/mappa.drv
+  finito /netinst_64/file/drivers/mappa.drv: 60232 byte
+/netinst_64/file/drivers/mouseser.drv
+  finito /netinst_64/file/drivers/mouseser.drv: 60696 byte
+/netinst/file/drivers/nforce.drv
+/netinst_64/file/drivers/ne2k.drv
+  finito /netinst_64/file/drivers/ne2k.drv: 74288 byte
+  finito /netinst/file/drivers/nforce.drv: 81228 byte
+/netinst_64/file/drivers/nforce.drv
+  finito /netinst_64/file/drivers/nforce.drv: 88152 byte
+/netinst/file/drivers/nv40.drv
+/netinst_64/file/drivers/nv40.drv
+  finito /netinst_64/file/drivers/nv40.drv: 96288 byte
+/netinst_64/file/drivers/nv50.drv
+  finito /netinst_64/file/drivers/nv50.drv: 99672 byte
+/netinst_64/file/drivers/ohci.drv
+  finito /netinst_64/file/drivers/ohci.drv: 84912 byte
+/netinst_64/file/drivers/pci.drv
+  finito /netinst_64/file/drivers/pci.drv: 37920 byte
+/netinst_64/file/drivers/pcnet.drv
+  finito /netinst_64/file/drivers/pcnet.drv: 78760 byte
+/netinst_64/file/drivers/ramdisk.drv
+  finito /netinst_64/file/drivers/ramdisk.drv: 66024 byte
+/netinst_64/file/drivers/rtl8169.drv
+  finito /netinst_64/file/drivers/rtl8169.drv: 78840 byte
+/netinst_64/file/drivers/sb.drv
+  finito /netinst_64/file/drivers/sb.drv: 80328 byte
+  finito /netinst/file/drivers/nv40.drv: 89340 byte
+/netinst_64/file/drivers/sis.drv
+  finito /netinst_64/file/drivers/sis.drv: 111928 byte
+/netinst/file/drivers/nv50.drv
+/netinst_64/file/drivers/sis900.drv
+  finito /netinst_64/file/drivers/sis900.drv: 108272 byte
+/netinst_64/file/drivers/sonda.drv
+  finito /netinst_64/file/drivers/sonda.drv: 73872 byte
+  finito /netinst/file/drivers/nv50.drv: 88776 byte
+/netinst/file/drivers/ohci.drv
+  finito /netinst/file/drivers/ohci.drv: 77828 byte
+/netinst/file/drivers/pci.drv
+  finito /netinst/file/drivers/pci.drv: 32208 byte
+/netinst/file/drivers/pcnet.drv
+/netinst_64/file/drivers/svga.drv
+  finito /netinst_64/file/drivers/svga.drv: 197736 byte
+/netinst_64/file/drivers/uhci.drv
+  finito /netinst_64/file/drivers/uhci.drv: 85048 byte
+/netinst_64/file/drivers/vgaprova.drv
+  finito /netinst_64/file/drivers/vgaprova.drv: 37792 byte
+  finito /netinst/file/drivers/pcnet.drv: 68020 byte
+/netinst_64/file/drivers/vmsvga.drv
+  finito /netinst_64/file/drivers/vmsvga.drv: 78584 byte
+/netinst/file/drivers/ramdisk.drv
+  finito /netinst/file/drivers/ramdisk.drv: 59460 byte
+/netinst_64/file/drivers/wifisim.drv
+  finito /netinst_64/file/drivers/wifisim.drv: 47280 byte
+/netinst/file/drivers/rtl8169.drv
+/netinst_64/file/drivers/wserver.drv
+  finito /netinst_64/file/drivers/wserver.drv: 310080 byte
+  finito /netinst/file/drivers/rtl8169.drv: 72188 byte
+/netinst/file/drivers/sb.drv
+  finito /netinst/file/drivers/sb.drv: 69172 byte
+/netinst_64/file/drivers/xhci.drv
+  finito /netinst_64/file/drivers/xhci.drv: 98176 byte
+/netinst/file/drivers/sis.drv
+  finito /netinst/file/drivers/sis.drv: 101068 byte
+/netinst_64/file/exwin/font/AUTHORS
+  finito /netinst_64/file/exwin/font/AUTHORS: 379 byte
+/netinst/file/drivers/sis900.drv
+/netinst_64/file/exwin/font/LICENSE
+  finito /netinst_64/file/exwin/font/LICENSE: 4414 byte
+  finito /netinst/file/drivers/sis900.drv: 101444 byte
+/netinst/file/drivers/sonda.drv
+  finito /netinst/file/drivers/sonda.drv: 67444 byte
+/netinst/file/drivers/svga.drv
+  finito /netinst/file/drivers/svga.drv: 184820 byte
+/netinst/file/drivers/uhci.drv
+  finito /netinst/file/drivers/uhci.drv: 73824 byte
+/netinst/file/drivers/vgaprova.drv
+  finito /netinst/file/drivers/vgaprova.drv: 32132 byte
+/netinst/file/drivers/vmsvga.drv
+  finito /netinst/file/drivers/vmsvga.drv: 67860 byte
+/netinst/file/drivers/wifisim.drv
+  finito /netinst/file/drivers/wifisim.drv: 37188 byte
+/netinst/file/drivers/xhci.drv
+  finito /netinst/file/drivers/xhci.drv: 86792 byte
+/netinst/file/exwin/font/AUTHORS
+  finito /netinst/file/exwin/font/AUTHORS: 379 byte
+/netinst/file/exwin/font/LICENSE
+  finito /netinst/file/exwin/font/LICENSE: 4414 byte
+/netinst_64/versione.txt
+  finito /netinst_64/versione.txt: 659 byte
+/netinst_64/app.txt
+  finito /netinst_64/app.txt: 95179 byte
+/netinst_64/app/avvio.txt
+  finito /netinst_64/app/avvio.txt: 278 byte
+/netinst_64/app/sistema.txt
+  finito /netinst_64/app/sistema.txt: 41059 byte
+/netinst_64/verifiche.txt
+  finito /netinst_64/verifiche.txt: 800 byte
+/netinst_64/verifiche/sistema.sh
+  finito /netinst_64/verifiche/sistema.sh: 63148 byte
+/netinst_64/verifiche/valkey.sh
+  finito /netinst_64/verifiche/valkey.sh: 1532 byte
+/netinst/versione.txt
+  finito /netinst/versione.txt: 657 byte
+/netinst/app.txt
+  finito /netinst/app.txt: 95316 byte
+/netinst/app/avvio.txt
+  finito /netinst/app/avvio.txt: 278 byte
+/netinst/app/sistema.txt
+  finito /netinst/app/sistema.txt: 41131 byte
+/netinst/verifiche.txt
+  finito /netinst/verifiche.txt: 800 byte
+/netinst/verifiche/sistema.sh
+  finito /netinst/verifiche/sistema.sh: 63148 byte
+/netinst/verifiche/valkey.sh
+  finito /netinst/verifiche/valkey.sh: 1532 byte
+/netinst_64/versione.txt
+  finito /netinst_64/versione.txt: 518 byte
+/netinst/versione.txt
+  finito /netinst/versione.txt: 516 byte
+/netinst_64/versione.txt
+  finito /netinst_64/versione.txt: 518 byte
+/netinst_64/app.txt
+  finito /netinst_64/app.txt: 95179 byte
+/netinst_64/app/avvio.txt
+  finito /netinst_64/app/avvio.txt: 278 byte
+/netinst_64/app/sistema.txt
+  finito /netinst_64/app/sistema.txt: 41059 byte
+/netinst_64/verifiche.txt
+  finito /netinst_64/verifiche.txt: 800 byte
+/netinst_64/verifiche/sistema.sh
+  finito /netinst_64/verifiche/sistema.sh: 63148 byte
+/netinst_64/verifiche/valkey.sh
+  finito /netinst_64/verifiche/valkey.sh: 1532 byte
+/netinst/versione.txt
+  finito /netinst/versione.txt: 516 byte
+/netinst/app.txt
+  finito /netinst/app.txt: 95316 byte
+/netinst/app/avvio.txt
+  finito /netinst/app/avvio.txt: 278 byte
+/netinst/app/sistema.txt
+  finito /netinst/app/sistema.txt: 41131 byte
+/netinst/verifiche.txt
+  finito /netinst/verifiche.txt: 800 byte
+/netinst/verifiche/sistema.sh
+  finito /netinst/verifiche/sistema.sh: 63148 byte
+/netinst/verifiche/valkey.sh
+  finito /netinst/verifiche/valkey.sh: 1532 byte
+/netinst_64/versione.txt
+  finito /netinst_64/versione.txt: 660 byte
+/netinst/versione.txt
+  finito /netinst/versione.txt: 658 byte
+/netinst_64/versione.txt
+  finito /netinst_64/versione.txt: 659 byte
+/netinst/versione.txt
+  finito /netinst/versione.txt: 657 byte
+/netinst_64/versione.txt
+  finito /netinst_64/versione.txt: 659 byte
+/netinst/versione.txt
+  finito /netinst/versione.txt: 657 byte
+/netinst_64/versione.txt
+  finito /netinst_64/versione.txt: 659 byte
+/netinst_64/app.txt
+  finito /netinst_64/app.txt: 95179 byte
+/netinst_64/app/avvio.txt
+  finito /netinst_64/app/avvio.txt: 278 byte
+/netinst_64/app/sistema.txt
+  finito /netinst_64/app/sistema.txt: 41059 byte
+/netinst_64/verifiche.txt
+  finito /netinst_64/verifiche.txt: 800 byte
+/netinst_64/verifiche/sistema.sh
+  finito /netinst_64/verifiche/sistema.sh: 63148 byte
+/netinst_64/verifiche/valkey.sh
+  finito /netinst_64/verifiche/valkey.sh: 1532 byte
+/netinst/versione.txt
+  finito /netinst/versione.txt: 657 byte
+/netinst/app.txt
+  finito /netinst/app.txt: 95316 byte
+/netinst/app/avvio.txt
+  finito /netinst/app/avvio.txt: 278 byte
+/netinst/app/sistema.txt
+  finito /netinst/app/sistema.txt: 41131 byte
+/netinst/verifiche.txt
+  finito /netinst/verifiche.txt: 800 byte
+/netinst/verifiche/sistema.sh
+  finito /netinst/verifiche/sistema.sh: 63148 byte
+/netinst/verifiche/valkey.sh
+  finito /netinst/verifiche/valkey.sh: 1532 byte
+/netinst_64/altra.pub
+  finito /netinst_64/altra.pub: 32 byte
+/netinst/altra.pub
+  finito /netinst/altra.pub: 32 byte
+/netinst_64/versione.txt
+  finito /netinst_64/versione.txt: 659 byte
+/netinst/versione.txt
+  finito /netinst/versione.txt: 657 byte
+/netinst_64/giusta.pub
+  finito /netinst_64/giusta.pub: 32 byte
+/netinst/giusta.pub
+  finito /netinst/giusta.pub: 32 byte
+/netinst_64/versione.txt
+  finito /netinst_64/versione.txt: 659 byte
+/netinst_64/app.txt
+  finito /netinst_64/app.txt: 95179 byte
+/netinst_64/app/avvio.txt
+  finito /netinst_64/app/avvio.txt: 278 byte
+/netinst_64/app/sistema.txt
+  finito /netinst_64/app/sistema.txt: 41059 byte
+/netinst_64/verifiche.txt
+  finito /netinst_64/verifiche.txt: 800 byte
+/netinst_64/verifiche/sistema.sh
+  finito /netinst_64/verifiche/sistema.sh: 63148 byte
+/netinst_64/verifiche/valkey.sh
+  finito /netinst_64/verifiche/valkey.sh: 1532 byte
+/netinst/versione.txt
+  finito /netinst/versione.txt: 657 byte
+/netinst/app.txt
+  finito /netinst/app.txt: 95316 byte
+/netinst/app/avvio.txt
+  finito /netinst/app/avvio.txt: 278 byte
+/netinst/app/sistema.txt
+  finito /netinst/app/sistema.txt: 41131 byte
+/netinst/verifiche.txt
+  finito /netinst/verifiche.txt: 800 byte
+/netinst/verifiche/sistema.sh
+  finito /netinst/verifiche/sistema.sh: 63148 byte
+/netinst/verifiche/valkey.sh
+  finito /netinst/verifiche/valkey.sh: 1532 byte

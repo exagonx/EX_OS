@@ -57,6 +57,10 @@
  * dentro questo file, che e' esattamente cio' che si sta evitando. */
 #define USB_MASSA_STALLO   (-2)
 
+/* The biggest transfer a driver's UsbBulk must take (voce 196): 64 KB, one
+ * command instead of sixteen. A multiple of every packet size there is. */
+#define MASSA_BYTE_MAX     65536u
+
 typedef int (*UsbBulk)(unsigned int dev, unsigned int ep, void *dati,
                        unsigned int len, int in);
 
@@ -121,6 +125,7 @@ int usb_massa_servi(UsbMassa *m, const char *nome);
  * keyboard to listen to as well (xhci.drv, voce 192). */
 int  usb_massa_c_e(const char *nome);
 int  usb_massa_offri(UsbMassa *m, const char *nome, char *preso, unsigned int max);
+int  usb_massa_attendi(BlkRichiesta *r, unsigned int ms);     /* blk_attendi, with the area */
 void usb_massa_richiesta(UsbMassa *m, BlkRichiesta *r);
 
 #endif /* USB_MASSA_H */

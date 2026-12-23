@@ -13,6 +13,7 @@
 #include "filemap.h"     /* fm_periodica (0.388) */
 #include "idt.h"
 #include "syscall.h"
+#include "utente.h"
 #include "extaskbar_abi.h"
 #include "sched.h"
 #include "seccomp.h"
@@ -22,30 +23,40 @@
 
 static SyscallFn syscall_table[SYSCALL_COUNT];
 
-int syscall_verify_ptr(const void *ptr, uint32_t size)
+/* SMAP (193.4): calls that never use a program's pointer directly, only
+ * through utente.c or not at all. They run with the program's memory shut.
+ * ! READ THE WHOLE CALL BEFORE ADDING ONE: a miss is a panic. */
+static const uint8_t g_chiuse[SYSCALL_COUNT] = {
+    [SYS_EXIT] = 1, [SYS_CLOSE] = 1, [SYS_DUP] = 1, [SYS_DUP2] = 1,
+    [SYS_GETPID] = 1, [SYS_GETPPID] = 1, [SYS_SCHED_YIELD] = 1,
+    [SYS_SLEEP] = 1, [SYS_UPTIME] = 1, [SYS_SYNC] = 1, [SYS_SEG_MANDA] = 1,
+    [SYS_PRIORITA] = 1, [SYS_TRACCIA] = 1, [SYS_PRESA] = 1, [SYS_TCB] = 1,
+    [SYS_ATTIVITA] = 1, [SYS_EVENTFD] = 1, [SYS_INOTIFY_CREA] = 1,
+    [SYS_LOGO] = 1, [SYS_GETUID] = 1, [SYS_SETUID] = 1, [SYS_FCHMOD] = 1,
+    [SYS_FCHOWN] = 1, [SYS_FSYNC] = 1, [SYS_FTRUNCATE] = 1, [SYS_LSEEK] = 1,
+    [SYS_UMASK] = 1, [SYS_SETGROUPS] = 1, [SYS_GETGROUPS] = 1,
+};
+
+int syscall_verify_zona(const void *ptr, uintptr_t size)
 {
-    uintptr_t addr = (uintptr_t)ptr;
-    if (ptr == NULL)                  return 0;
-    /* ! BELOW 64 MB IS THE KERNEL (analisi_kernel voce 4): identity-mapped
-     * in every directory, and the old "< 0x1000" let write(1, 0x100000, n)
-     * dump the kernel and read() overwrite it. Nothing of a program lives
-     * there: executables from USER_SPACE_BASE, libraries from DL_LIBS_BASE. */
-    if (addr < USER_SPACE_BASE)       return 0;
-    if (addr >= USER_SPACE_END)       return 0;
-    if (addr + size < addr)           return 0;
-    if (addr + size > USER_SPACE_END) return 0;
-    return 1;
+    return utente_intervallo((uintptr_t)ptr, size);
+}
+
+/* ! THE PAGES TOO, NOT ONLY THE RANGE (0.401, voce 179 A): a pointer into a
+ * hole passed the check, and the program died inside the kernel. */
+int syscall_verify_ptr(const void *ptr, uintptr_t size)
+{
+    return utente_intervallo((uintptr_t)ptr, size) && utente_fin_dove(ptr, size, 0) == size;
+}
+
+int syscall_verify_scrivi(void *ptr, uintptr_t size)
+{
+    return utente_intervallo((uintptr_t)ptr, size) && utente_fin_dove(ptr, size, 1) == size;
 }
 
 int syscall_verify_str(const char *str, uint32_t max_len)
 {
-    uint32_t i;
-    if (!syscall_verify_ptr(str, 1)) return 0;
-    for (i = 0; i < max_len; i++) {
-        if ((uintptr_t)(str + i) >= USER_SPACE_END) return 0;
-        if (str[i] == '\0') return 1;
-    }
-    return 0;
+    return stringa_da_utente(NULL, str, max_len) >= 0;
 }
 
 /* ---- SYS_TRACCIA's lines (0.382): the serial line only, no console ---- */
@@ -104,6 +115,7 @@ void syscall_handler(InterruptFrame *frame)
     uint32_t num   = FR_RET(frame);
     uint32_t punto = num & SYS_PUNTO;      /* a cancellation point (0.349) */
     int32_t  ret;
+    uintptr_t ac;
 
     num &= ~SYS_PUNTO;
     /* ! OFF IN THE FRAME TOO: handlers read the number there (ipc_recv_tmo
@@ -113,7 +125,11 @@ void syscall_handler(InterruptFrame *frame)
     if (proc_get_current() != NULL) proc_get_current()->sc_ultima = num;
     /* D42: the filters first, before even "not implemented", as Linux */
     if (proc_get_current() != NULL && proc_get_current()->sc_modo) {
-        int esito = seccomp_controlla(frame, num, &ret);
+        int esito;
+
+        ac = utente_apri();
+        esito = seccomp_controlla(frame, num, &ret);
+        utente_chiudi(ac);
 
         if (esito == 0) { FR_RET(frame) = (uint32_t)ret; goto uscita; }
         if (esito < 0) goto uscita;     /* TRAP: the frame holds the Linux view */
@@ -137,14 +153,19 @@ void syscall_handler(InterruptFrame *frame)
         ret = ERR(EINTR);
     } else {
         if (punto && proc_get_current() != NULL) proc_get_current()->in_punto = 1;
+        ac = g_chiuse[num] ? 0x40000u : utente_apri();
         ret = syscall_table[num](frame);
+        utente_chiudi(ac);
         if (proc_get_current() != NULL) proc_get_current()->in_punto = 0;
     }
     {
         Process *p = proc_get_current();
 
-        if (p != NULL && p->traccia && (ret < 0 || p->traccia == 2) && num != SYS_TRACCIA)
+        if (p != NULL && p->traccia && (ret < 0 || p->traccia == 2) && num != SYS_TRACCIA) {
+            ac = utente_apri();
             tr_riga(p, num, frame, ret);
+            utente_chiudi(ac);
+        }
     }
 #if defined(__x86_64__)
     /* @EXOS-64: il ritorno da un segnale ha gia' rimesso TUTTI i registri del
@@ -198,12 +219,14 @@ uscita:
 
         if (p != NULL && (frame->cs & 3) == 3 &&
             (p->seg_pendenti & ~p->seg_bloccati) != 0) {
+            ac = utente_apri();
             if (ret == ERR(EINTR)) {
                 segnali_riavvia(frame, num);  /* SA_RESTART */
                 /* restarted: still a cancellation point the second time */
                 if (FR_NUM(frame) == num) FR_NUM(frame) = num | punto;
             }
             segnali_consegna(frame);
+            utente_chiudi(ac);
         }
     }
 }
@@ -398,6 +421,8 @@ void syscall_init(void)
     syscall_table[SYS_GETRESUID]      = sys_getresuid;
     syscall_table[SYS_SETRESGID]      = sys_setresgid;
     syscall_table[SYS_GETRESGID]      = sys_getresgid;
+    syscall_table[SYS_SETGROUPS]      = sys_setgroups;      /* 0.404, supplementary groups */
+    syscall_table[SYS_GETGROUPS]      = sys_getgroups;
     syscall_table[SYS_MMIO_MAP64]     = sys_mmio_map64_gruppo; /* 0.398 */
     syscall_table[SYS_BIGLIETTO]      = sys_biglietto;      /* 0.397, sockets over SCM_RIGHTS */
     syscall_table[SYS_IOPERM]         = sys_ioperm;         /* 0.389, voce 173 */

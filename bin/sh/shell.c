@@ -120,6 +120,7 @@ typedef __INTPTR_TYPE__  intptr_t;
  *
  * Senza la seconda, un binario corrotto veniva annunciato come assente. */
 #define SH_ENOENT       2
+#define SH_ENOTDIR     20      /* /a/file/x: the kernel says it since 0.404 */
 #define SH_ENOEXEC      8
 /* ! SERVE DA QUANDO ESISTONO I PERMESSI (17 agosto 2026). Senza, un programma
  * rifiutato per mancanza del bit x veniva annunciato come «non e' un programma
@@ -1169,7 +1170,7 @@ static void verbose_init(void)
  * supera i 256. Un nome che si puo' creare ed elencare ma non digitare e'
  * un nome irraggiungibile per meta'. */
 /* +0.001 a ogni modifica: `sh -version` la stampa. Vedi EX_VERSIONE in libc.h. */
-#define SH_VERSIONE  "0.021"   /* 0.021: '#' at a word start comments to the end of the line; 0.020: from the CD, with the boot logo, the desktop as root after avvio.sh (voce 150); 0.019: cat prints every file it is given; 0.018: HOME = / becomes /root for root, bare cd goes to HOME (voce 132); 0.017: history and editing on a pty */
+#define SH_VERSIONE  "0.022"   /* 0.022: a/file/x is "not found", not an error of its own (ENOTDIR, kernel 0.404); 0.021: '#' at a word start comments to the end of the line; 0.020: from the CD, with the boot logo, the desktop as root after avvio.sh (voce 150); 0.019: cat prints every file it is given; 0.018: HOME = / becomes /root for root, bare cd goes to HOME (voce 132); 0.017: history and editing on a pty */
 
 
 /* ! LA RIGA DI `sh -c` NON E' UNA RIGA DIGITATA, e non puo' avere lo
@@ -2037,7 +2038,7 @@ static int classe_elf(const char *path)
 
 static void spiega_avvio_fallito(const char *path, int err)
 {
-    if (err == -SH_ENOENT) {
+    if (err == -SH_ENOENT || err == -SH_ENOTDIR) {
         print("exec: comando non trovato: ");
         printerr(path);
         g_ultimo_stato = 127;

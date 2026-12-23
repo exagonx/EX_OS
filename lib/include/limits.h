@@ -41,8 +41,8 @@
 #define SYMLINK_MAX       0     /* nessun collegamento simbolico */
 #define HOST_NAME_MAX    64
 /* NGROUPS_MAX (22 December 2026, libfilezilla): how many supplementary groups
- * setgroups takes. Linux's value: EX-OS has none yet (getgroups gives 0, voce
- * 189), and when it has them they grow as asked, with no smaller ceiling. */
+ * setgroups takes. Linux's value, and the kernel's since 0.404 (GRUPPI_MAX):
+ * the list is as long as asked, up to here. */
 #define NGROUPS_MAX   65536
 #define _POSIX_NGROUPS_MAX 8
 #define _POSIX_PATH_MAX 256     /* the POSIX minimum, not PATH_MAX (MariaDB) */

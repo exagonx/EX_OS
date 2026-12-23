@@ -88,6 +88,7 @@
 #include "syscall.h"
 #include "posti.h"
 #include "sched.h"    /* proc_get_current, sched_yield: il lucchetto del VFS */
+#include "gruppi.h"
 #include "kmalloc.h"
 #include "rtc.h"      /* rtc_utc_da_locale: FAT dates are local (0.340) */
 #include "tsc.h"      /* how long the lock is held, to the ms (0.364) */
@@ -1702,6 +1703,13 @@ static int nascondi_aperto(int im, const char *interno)
 #define P_SCRIVI    2u
 #define P_ESEGUI    1u
 
+/* the group's bits are for the supplementary groups too (0.404) */
+static int gruppo_mio(uint32_t gid)
+{
+    Process *p = proc_get_current();
+    return p ? gruppi_dentro(p, gid) : gid == 0;
+}
+
 static int vfs_permesso(const VfsStat *st, uint32_t voluto)
 {
     uint32_t uid = vfs_uid_corrente();
@@ -1711,7 +1719,7 @@ static int vfs_permesso(const VfsStat *st, uint32_t voluto)
     if (st->modo == 0) return 1;
 
     if (st->uid == uid)                     bit = ((uint32_t)st->modo >> 6) & 7u;
-    else if (st->gid == vfs_gid_corrente()) bit = ((uint32_t)st->modo >> 3) & 7u;
+    else if (gruppo_mio(st->gid))           bit = ((uint32_t)st->modo >> 3) & 7u;
     else                                    bit = (uint32_t)st->modo & 7u;
 
     return (bit & voluto) == voluto;
@@ -1759,6 +1767,41 @@ static int cammino_ok(const char *abs)
         if (!vfs_permesso(&st, P_ESEGUI)) return 0;
     }
     return 1;
+}
+
+/* ENOENT or ENOTDIR (0.404)? For a name that is not there: "file/x" goes
+ * through something that is not a folder, and POSIX wants it said. From the
+ * nearest folder up, so the usual case is one look. */
+static int manca_nl(const char *abs)
+{
+    char    p[VFS_PATH_MAX];
+    VfsStat st;
+    int     i;
+
+    if (abs == NULL || abs[0] != '/' || !cammino_ok(abs)) return ERR(ENOENT);
+    v_copia(p, abs, VFS_PATH_MAX);
+    for (i = (int)v_len(p); i > 1; ) {
+        while (i > 1 && p[i - 1] != '/') i--;
+        if (i > 1) i--;                         /* the slash itself */
+        if (i <= 1) break;                      /* "/": a folder for sure */
+        p[i] = '\0';
+        if (vfs_stat_nl(p, &st) == 0) return st.is_dir ? ERR(ENOENT) : ERR(ENOTDIR);
+    }
+    return ERR(ENOENT);
+}
+
+static void padre_di(const char *abs, char *p);
+
+/* A file that could not be made: EIO only when its folder is there. "file/x"
+ * and a missing folder were "I/O error" too, and people checked the disk. */
+static int crea_errore(const char *abs)
+{
+    char    p[VFS_PATH_MAX];
+    VfsStat st;
+
+    padre_di(abs, p);
+    if (vfs_stat_nl(p, &st) == 0) return st.is_dir ? ERR(EIO) : ERR(ENOTDIR);
+    return manca_nl(abs);
 }
 
 static int permesso_su(const char *abs, uint32_t voluto)
@@ -1968,7 +2011,7 @@ static int apri_nl(const char *abs, uint32_t flags, int autorita)
                 int r = ext2_create(g_posto[im]->m.mnt, interno,
                                     vfs_uid_corrente(), vfs_gid_corrente(), g_modo_crea);
                 if (r == -2) return apri_fallito(slot, ERR(EEXIST));
-                if (r != 0)  return apri_fallito(slot, ERR(EIO));
+                if (r != 0)  return apri_fallito(slot, crea_errore(abs));
                 g_file_(slot).nuovo = 1;
             }
             if (ext2_stat(g_posto[im]->m.mnt, interno, &e) != 0)
@@ -1997,7 +2040,7 @@ static int apri_nl(const char *abs, uint32_t flags, int autorita)
             {
                 int r = fat_create(g_posto[im]->m.mnt, interno);
                 if (r == -2) return apri_fallito(slot, ERR(EEXIST));
-                if (r != 0)  return apri_fallito(slot, ERR(EIO));
+                if (r != 0)  return apri_fallito(slot, crea_errore(abs));
                 g_file_(slot).nuovo = 1;
             }
             if (fat_stat(g_posto[im]->m.mnt, interno, &e) != 0)
@@ -2797,7 +2840,7 @@ static int modifica_segui_m(const char *abs, int quale, const char *chi, uint32_
     fs_prendi_n(chi);
     g_modo_crea = modo;
     r = segui_nl(abs, vero, 0);
-    if (r == 0) r = modifica(vero, quale);
+    if (r == 0 && (r = modifica(vero, quale)) == ERR(ENOENT)) r = manca_nl(vero);
     fs_rilascia();
     if (r == 0) inotify_avvisa(vero, ev);
     return r;
@@ -3322,7 +3365,23 @@ static int vfs_chown_corpo(const char *abs, uint32_t uid, uint32_t gid)
     int  im, r;
 
     if (abs == NULL) return ERR(EINVAL);
-    if (vfs_uid_corrente() != 0) return ERR(EPERM);
+    if (uid == 0xFFFFFFFFu || gid == 0xFFFFFFFFu) {
+        /* -1 = leave it (0.404): only fchown knew, here it went to the disk
+         * as an owner */
+        VfsStat st;
+
+        if ((r = vfs_stat_utente(abs, &st)) != 0) return r;
+        if (uid == 0xFFFFFFFFu) uid = st.uid;
+        if (gid == 0xFFFFFFFFu) gid = st.gid;
+    }
+    if (vfs_uid_corrente() != 0) {
+        /* POSIX (0.404): the owner may hand the file to a group they are in,
+         * and to nobody else */
+        VfsStat st;
+
+        if ((r = vfs_stat_utente(abs, &st)) != 0) return r;
+        if (st.uid != vfs_uid_corrente() || uid != st.uid || !gruppo_mio(gid)) return ERR(EPERM);
+    }
 
     fs_prendi_n("chown");
 
@@ -3643,7 +3702,8 @@ static int apri_segui(const char *abs, uint32_t flags, int autorita, uint32_t mo
     r = segui_nl(abs, vero, ultimo);
     if (r == 0 && !ultimo && vfs_stat_nl(vero, &st) == 0 && (st.modo & 0xF000u) == 0xA000u)
         r = (flags & O_NOFOLLOW) ? ERR(ELOOP) : ERR(EEXIST);
-    if (r == 0) r = apri_nl(vero, flags & ~(uint32_t)O_NOFOLLOW, autorita);
+    if (r == 0 && (r = apri_nl(vero, flags & ~(uint32_t)O_NOFOLLOW, autorita)) == ERR(ENOENT))
+        r = manca_nl(vero);
     fs_rilascia();
     return avvisa_aperto(r, vero);
 }
@@ -3840,6 +3900,7 @@ static int stat_utente(const char *abs0, VfsStat *st, int ultimo)
     fs_prendi_n("stat");
     r = segui_nl(abs0, abs, ultimo);
     if (r == 0) r = cammino_ok(abs) ? vfs_stat_nl(abs, st) : ERR(EACCES);
+    if (r == ERR(ENOENT)) r = manca_nl(abs);
     fs_rilascia();
     return r;
 }
@@ -3881,7 +3942,7 @@ int vfs_accesso(const char *abs0, uint32_t voluto)
     fs_prendi_n("accesso");
     r = segui_nl(abs0, abs, 1);
     if (r == 0 && !cammino_ok(abs))              r = ERR(EACCES);
-    if (r == 0 && vfs_stat_nl(abs, &st) != 0)    r = ERR(ENOENT);
+    if (r == 0 && vfs_stat_nl(abs, &st) != 0)    r = manca_nl(abs);
     if (r == 0 && (voluto & P_SCRIVI)) {
         im = instrada(abs, interno, sizeof(interno));
         if (im >= 0 && (g_posto[im]->m.sola_lettura || g_posto[im]->m.tipo == VFS_FS_ISO ||
@@ -3914,6 +3975,7 @@ int vfs_readlink(const char *abs0, char *buf, uint32_t max)
             VfsStat st;
             r = vfs_stat_nl(abs, &st) == 0 ? ERR(EINVAL) : ERR(ENOENT);
         } else r = ext2_readlink(g_posto[im]->m.mnt, interno, buf, max);
+        if (r == ERR(ENOENT)) r = manca_nl(abs);
     }
     fs_rilascia();
     return r;
@@ -3938,7 +4000,7 @@ static int nuovo_nome_nl(const char *abs, int *im_out, char *interno)
     if (i > 1) i--;
     if (i == 0) i = 1;
     padre[i] = '\0';
-    if (vfs_stat_nl(padre, &st) != 0) return ERR(ENOENT);
+    if (vfs_stat_nl(padre, &st) != 0) return manca_nl(abs);
     if (!st.is_dir) return ERR(ENOTDIR);
     if (!permesso_sul_padre(abs, P_SCRIVI | P_ESEGUI)) return ERR(EACCES);
     *im_out = im;

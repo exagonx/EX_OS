@@ -704,3 +704,32 @@ int usb_chiacchiera(unsigned int verboso)
     if (vb < 0) vb = verboseboot();
     return vb;
 }
+
+/* -----------------------------------------------------------------------------
+ * The wait between two looks at a transfer: see usb_comune.h
+ * --------------------------------------------------------------------------- */
+static long long adesso_us(void)
+{
+    struct timespec t;
+
+    if (clock_gettime(CLOCK_MONOTONIC, &t) != 0) return (long long)uptime_ms() * 1000;
+    return (long long)t.tv_sec * 1000000 + t.tv_nsec / 1000;
+}
+
+void usb_attesa(UsbAttesa *a, unsigned int ms)
+{
+    a->da = adesso_us();
+    a->ms = ms;
+}
+
+int usb_aspetta(UsbAttesa *a)
+{
+    long long p = adesso_us() - a->da;
+
+    if (p >= (long long)a->ms * 1000) return 0;
+    /* ! NOT sched_yield(): with nobody else ready it goes to the idle task and
+     * comes back at the next tick, the very 10 ms we are running from. The
+     * clock's system call lets interrupts and the other processors in. */
+    if (p >= USB_ATTESA_GIRA * 1000) usleep(1000);
+    return 1;
+}

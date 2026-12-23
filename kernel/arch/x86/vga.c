@@ -439,6 +439,10 @@ static uint32_t  g_fb_h     = 0;
 static uint32_t  g_cur_cella = 0;    /* dove sta disegnato il cursore */
 static uint8_t   g_cur_disegnato = 0;
 static int  g_logo_on;           /* the boot logo: see vga_logo_inizia() */
+/* 1 = mode 12h (voce 184 step E): g_fb is the VGA's window at 0xA0000, four
+ * planes, one bit per pixel in each. ! ONLY THE CONSOLE KNOWS: to programs
+ * this is text mode (vga_fb_fisico 0), there is nothing linear to map. */
+static int  g_piani = 0;
 static void logo_tutto(void);
 
 
@@ -469,6 +473,62 @@ static inline void pixel(uint32_t x, uint32_t y, uint32_t rgb)
     }
 }
 
+/* =============================================================================
+ * THE FOUR PLANES. A byte written goes to the planes of the sequencer's map
+ * mask, so what is drawn is a plane at a time, and nothing is ever read back.
+ *
+ * ! WITH INTERRUPTS OFF, each of them: the map mask is one for the whole card,
+ * and a system call can be preempted by another program that prints. Half of
+ * its letters would land in the planes of ours.
+ * ========================================================================== */
+#define PIANI_APRI(f)   do { __asm__ volatile ("pushf; pop %0; cli" : "=r"(f)); } while (0)
+#define PIANI_CHIUDI(f) do { piani(0x0F); if ((f) & 0x200) __asm__ volatile ("sti"); } while (0)
+
+static inline void piani(uint32_t maschera)
+{
+    port_outw(0x3C4, (uint16_t)(0x02 | (maschera << 8)));
+}
+
+/* A cell: one byte wide, sixteen rows. Planes with the same pattern go in one
+ * writing: grey on black is two, whatever the letter. */
+static void piani_cella(uint32_t i, const uint8_t *g, uint32_t fg, uint32_t bg)
+{
+    volatile uint8_t *p = g_fb + (i / g_cols) * CELLA_H * g_fb_pitch + i % g_cols;
+    uint32_t  r, k;
+    uintptr_t f;
+
+    PIANI_APRI(f);
+    for (k = 0; k < 4; k++) {           /* bit 0 of k: the ink's, bit 1: the paper's */
+        uint32_t m = ((k & 1) ? fg : ~fg) & ((k & 2) ? bg : ~bg) & 0x0F;
+
+        if (m == 0) continue;
+        piani(m);
+        for (r = 0; r < CELLA_H; r++)
+            p[r * g_fb_pitch] = k == 0 ? 0x00 : k == 1 ? g[r] : k == 2 ? (uint8_t)~g[r] : 0xFF;
+    }
+    PIANI_CHIUDI(f);
+}
+
+/* A row of colours 0-15; x and w are multiples of 8. */
+static void piani_riga(uint32_t x, uint32_t y, const uint8_t *c, uint32_t w)
+{
+    volatile uint8_t *p = g_fb + y * g_fb_pitch + x / 8;
+    uint32_t  k, i, b;
+    uintptr_t f;
+
+    PIANI_APRI(f);
+    for (k = 0; k < 4; k++) {
+        piani(1u << k);
+        for (i = 0; i < w / 8; i++) {
+            uint32_t v = 0;
+
+            for (b = 0; b < 8; b++) v = (v << 1) | ((c[i * 8 + b] >> k) & 1u);
+            p[i] = (uint8_t)v;
+        }
+    }
+    PIANI_CHIUDI(f);
+}
+
 static void disegna_cella(uint32_t i, uint16_t cella)
 {
     uint32_t x0 = (i % g_cols) * CELLA_W;
@@ -483,6 +543,7 @@ static void disegna_cella(uint32_t i, uint16_t cella)
                                       : &font8x16[(uint32_t)ch * CELLA_H];
     uint32_t r, b;
 
+    if (g_piani) { piani_cella(i, g, attr & 0x0F, (attr >> 4) & 0x0F); return; }
     for (r = 0; r < CELLA_H; r++) {
         uint8_t riga = g[r];
         for (b = 0; b < CELLA_W; b++)
@@ -509,6 +570,17 @@ static void disegna_cursore(const Console *c, int acceso)
     g_cur_cella = (uint32_t)c->row * g_cols + c->col;
     if (g_cur_cella >= g_totale) return;
 
+    if (g_piani) {      /* the cell again, its last two rows all ink */
+        uint16_t cella = c->cella[g_cur_cella];
+        uint8_t  g[CELLA_H], ch = (uint8_t)cella;
+        const uint8_t *da = cp437_dove[ch] ? &cp437_glifi[(uint32_t)(cp437_dove[ch] - 1) * CELLA_H]
+                                           : &font8x16[(uint32_t)ch * CELLA_H];
+
+        for (r = 0; r < CELLA_H; r++) g[r] = r < CELLA_H - 2 ? da[r] : 0xFF;
+        piani_cella(g_cur_cella, g, (cella >> 8) & 0x0F, (cella >> 12) & 0x0F);
+        g_cur_disegnato = 1;
+        return;
+    }
     colore = vga_rgb[c->cella[g_cur_cella] >> 8 & 0x0F];
     x0 = (g_cur_cella % g_cols) * CELLA_W;
     y0 = (g_cur_cella / g_cols) * CELLA_H;
@@ -610,11 +682,46 @@ static uint32_t  g_lx, g_ly, g_lw, g_lh, g_bx, g_by, g_bw, g_bh;
 #define LOGO_PIENO1 0x2A6CE8   /* the filling, from deep blue ... */
 #define LOGO_PIENO2 0x7FE6FF   /* ... to the light at its tip */
 
+/* The logo on four planes: a colour becomes one of the sixteen blues by its
+ * brightness, and between two of them the 4x4 grid says which one here. */
+static uint8_t g_logo_riga[640];
+
+static uint8_t logo_blu(uint32_t x, uint32_t y, uint32_t r, uint32_t g, uint32_t b)
+{
+    static const uint8_t griglia[16] = { 0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5 };
+    uint32_t l = (r * 77 + g * 150 + b * 29) >> 8, k = 0, a, z;
+
+    while (k < VGA_LOGO_LIVELLI - 1) {      /* the two steps l is between */
+        z = (vga_logo_rampa[k + 1][0] * 77u + vga_logo_rampa[k + 1][1] * 150u +
+             vga_logo_rampa[k + 1][2] * 29u) >> 6;
+        if (l < z) break;
+        k++;
+    }
+    if (k == VGA_LOGO_LIVELLI - 1) return (uint8_t)k;
+    a = (vga_logo_rampa[k][0] * 77u + vga_logo_rampa[k][1] * 150u + vga_logo_rampa[k][2] * 29u) >> 6;
+    if (l > a && (l - a) * 16 > (z - a) * griglia[(y & 3) * 4 + (x & 3)] + (z - a) / 2) k++;
+    return (uint8_t)k;
+}
+
+/* A flat rectangle; x and w multiples of 8, as logo_misura leaves them: other
+ * edges would need the pixels next to them, and nothing is read back. */
+static void piani_rett(uint32_t x, uint32_t y, uint32_t w, uint32_t h, uint32_t rgb)
+{
+    uint32_t i, j;
+
+    for (j = y; j < y + h && j < g_fb_h; j++) {
+        for (i = 0; i < w && x + i < g_fb_w; i++)
+            g_logo_riga[i] = rgb ? logo_blu(x + i, j, rgb >> 16, (rgb >> 8) & 0xFF, rgb & 0xFF) : 0;
+        piani_riga(x, j, g_logo_riga, w);
+    }
+}
+
 static void logo_rett(uint32_t x, uint32_t y, uint32_t w, uint32_t h, uint32_t rgb)
 {
     uint32_t i, j;
 
     if (!g_fb) return;
+    if (g_piani) { piani_rett(x, y, w, h, rgb); return; }
     for (j = y; j < y + h && j < g_fb_h; j++)
         for (i = x; i < x + w && i < g_fb_w; i++) pixel(i, j, rgb);
 }
@@ -637,6 +744,9 @@ static void logo_misura(void)
     g_bx = (g_fb_w - g_bw) / 2;
     g_by = g_lh ? g_ly + g_lh + 28 : g_fb_h * 2 / 3;
     if (g_by + g_bh >= g_fb_h) g_by = g_fb_h - g_bh - 1;
+    if (g_piani) {                  /* everything starts and ends on a byte */
+        g_lx &= ~7u; g_lw &= ~7u; g_bx &= ~7u; g_bw &= ~7u;
+    }
 }
 
 /* The picture, reduced by averaging the source pixels that fall in each
@@ -662,8 +772,10 @@ static void logo_immagine(void)
                     c = g_logo_tav[g_logo_ix[j * g_logo_w + i]];
                     r += c >> 16; g += (c >> 8) & 0xFF; b += c & 0xFF; n++;
                 }
-            pixel(g_lx + x, g_ly + y, ((r / n) << 16) | ((g / n) << 8) | (b / n));
+            if (g_piani) g_logo_riga[x] = logo_blu(x, y, r / n, g / n, b / n);
+            else pixel(g_lx + x, g_ly + y, ((r / n) << 16) | ((g / n) << 8) | (b / n));
         }
+        if (g_piani) piani_riga(g_lx, g_ly + y, g_logo_riga, g_lw);
     }
 }
 
@@ -672,10 +784,15 @@ static void logo_barra(void)
     uint32_t pieno, i, j, t, rgb;
 
     if (!g_fb || !g_bw) return;
+    if (g_piani) {                  /* the frame: above and below, no sides */
+        logo_rett(g_bx, g_by - 2, g_bw, 1, LOGO_BORDO);
+        logo_rett(g_bx, g_by + g_bh + 1, g_bw, 1, LOGO_BORDO);
+    } else {
     logo_rett(g_bx - 2, g_by - 2, g_bw + 4, 1, LOGO_BORDO);
     logo_rett(g_bx - 2, g_by + g_bh + 1, g_bw + 4, 1, LOGO_BORDO);
     logo_rett(g_bx - 2, g_by - 1, 1, g_bh + 2, LOGO_BORDO);
     logo_rett(g_bx + g_bw + 1, g_by - 1, 1, g_bh + 2, LOGO_BORDO);
+    }
     pieno = g_bw * (g_logo_perm > 1000 ? 1000 : g_logo_perm) / 1000;
     for (i = 0; i < g_bw; i++) {
         if (i < pieno) {
@@ -687,13 +804,16 @@ static void logo_barra(void)
         } else {
             rgb = LOGO_VUOTO;
         }
+        if (g_piani) { g_logo_riga[i] = logo_blu(0, 0, rgb >> 16, (rgb >> 8) & 0xFF, rgb & 0xFF); continue; }
         for (j = 0; j < g_bh; j++) pixel(g_bx + i, g_by + j, rgb);
     }
+    if (g_piani) for (j = 0; j < g_bh; j++) piani_riga(g_bx, g_by + j, g_logo_riga, g_bw);
 }
 
 static void logo_tutto(void)
 {
     logo_misura();
+    if (g_piani) vga_hw_tavolozza(1);
     logo_rett(0, 0, g_fb_w, g_fb_h, g_logo_fondo);
     logo_immagine();
     logo_barra();
@@ -799,6 +919,7 @@ void vga_logo_fine(int testo)
 {
     if (!g_logo_on) return;
     g_logo_on = 0;
+    if (g_piani) vga_hw_tavolozza(0);
     if (g_logo_ix) { kfree(g_logo_ix); g_logo_ix = 0; }
     /* on the serial: the tests wait for it (tools/qemu_drive.py, Esc) */
     logo_seriale(testo ? "LOGO: tolto (testo)\n" : "LOGO: tolto (grafica)\n");
@@ -812,7 +933,7 @@ void vga_logo_fine(int testo)
  * the screen, bit 2 the screen is in graphics (a desktop can start). */
 uint32_t vga_logo_stato(void)
 {
-    return (g_logo_voluto ? 1u : 0u) | (g_logo_on ? 2u : 0u) | (g_fb ? 4u : 0u);
+    return (g_logo_voluto ? 1u : 0u) | (g_logo_on ? 2u : 0u) | (g_fb && !g_piani ? 4u : 0u);
 }
 
 /* =============================================================================
@@ -1328,7 +1449,23 @@ static void ansi_apply_csi(Console *c, char finale)
 /* =============================================================================
  * putchar_su — il vero motore di scrittura, su una console qualunque
  * ============================================================================= */
+/* ! NOBODY SWITCHES IN THE MIDDLE OF A CHARACTER. Row, column, cells and pixels
+ * belong to all the programs of that console, and the kernel is preemptible:
+ * a scroll cut in two by another program's scroll left pieces of old lines on
+ * the screen for good. sched_battito_comune() waits for the next tick while
+ * this is not zero. Interrupts stay on: a scroll can take a while. */
+volatile uint32_t g_console_scrive;
+
+static void putchar_dentro(Console *c, char ch);
+
 static void putchar_su(Console *c, char ch)
+{
+    g_console_scrive++;
+    putchar_dentro(c, ch);
+    g_console_scrive--;
+}
+
+static void putchar_dentro(Console *c, char ch)
 {
     /* Parser sequenze ANSI: intercetta i caratteri della sequenza prima
      * che finiscano stampati come testo letterale (era il bug per cui il
@@ -1544,6 +1681,51 @@ void vga_init(void)
  * registers would show nothing (voce 192) */
 static int g_fb_uefi = 0;
 
+/* The consoles start again blank: their cells were laid out for another row
+ * length. The boot's log is on the serial port all the same. */
+static void console_da_capo(void)
+{
+    uint32_t n, i;
+
+    for (n = 0; n < VGA_N_CONSOLE; n++) {
+        Console *c = &g_console[n];
+
+        for (i = 0; i < g_totale; i++) c->cella[i] = vga_make_entry(' ', c->colore);
+        c->row = 0;
+        c->col = 0;
+        c->alt_on = 0;              /* the saved screen had the old geometry */
+        c->reg_alto = c->reg_basso = 0;
+    }
+}
+
+/* Mode 12h (voce 184 step E). 0, or -1 with no VGA: text stays. */
+static int vga_init_piani(void)
+{
+    uintptr_t f;
+
+    __asm__ volatile ("pushf; pop %0; cli" : "=r"(f));
+    if (vga_hw_modo12() != 0) {
+        if (f & 0x200) __asm__ volatile ("sti");
+        klog(LOG_WARN, "VGA: nessuna VGA risponde ai registri: niente 640x480");
+        return -1;
+    }
+    g_fb       = (uint8_t *)0xA0000;
+    g_piani    = 1;
+    g_fb_pitch = 80;
+    g_fb_bpp   = 4;
+    g_fb_w     = 640;
+    g_fb_h     = 480;
+    g_cols     = 80;
+    g_righe    = 30;
+    g_totale   = 80 * 30;
+    g_cur_disegnato = 0;
+    console_da_capo();
+    riversa_tutto(cons(g_visibile));
+    if (f & 0x200) __asm__ volatile ("sti");
+    klog(LOG_INFO, "VGA: console 80x30 (640x480 a 16 colori, per registri)");
+    return 0;
+}
+
 void vga_init_grafica(const BootInfo *info)
 {
     uint32_t righe, colonne, byte_tot, a;
@@ -1551,6 +1733,11 @@ void vga_init_grafica(const BootInfo *info)
 
     if (info == NULL) return;
     fis = (paddr_t)info->fb_addr;
+    if (fis == 0 && info->lg_firma == LG_FIRMA && (info->lg_stato & 4) &&
+        info->ue_firma != UE_FIRMA) {
+        (void)vga_init_piani();
+        return;
+    }
 #if defined(__x86_64__)
     if (info->ue_firma == UE_FIRMA) fis |= (paddr_t)info->ue_fb_alto << 32;
 #endif
@@ -1579,6 +1766,7 @@ void vga_init_grafica(const BootInfo *info)
     (void)a;
 
     g_fb       = (uint8_t *)paging_framebuffer_virt(fis);
+    g_piani    = 0;
     if (info->ue_firma == UE_FIRMA) g_fb_uefi = 1;
     g_fb_pitch = info->fb_pitch;
     g_fb_bpp   = info->fb_bpp;
@@ -1591,20 +1779,7 @@ void vga_init_grafica(const BootInfo *info)
     /* Le console erano state riempite a 80x25: le loro celle stanno ancora
      * dove le ha messe il vecchio passo di riga, che ora e' diverso. Si
      * riparte pulito — il log di avvio resta comunque sulla seriale. */
-    {
-        uint32_t n, i;
-
-        for (n = 0; n < VGA_N_CONSOLE; n++) {
-            Console *c = &g_console[n];
-
-            for (i = 0; i < g_totale; i++)
-                c->cella[i] = vga_make_entry(' ', c->colore);
-            c->row = 0;
-            c->col = 0;
-            c->alt_on = 0;          /* the saved screen had the old geometry */
-            c->reg_alto = c->reg_basso = 0;
-        }
-    }
+    console_da_capo();
 
     riversa_tutto(SISTEMA);
     if (g_logo_on) logo_tutto();    /* a driver changed the mode under the logo */
@@ -1773,6 +1948,7 @@ void vga_ripristina_testo(void)
      * 0xB8000 — cioe' la cosa giusta, magari un po' presto: riversa_tutto()
      * qui sotto ridisegna comunque tutto. */
     g_fb       = 0;             /* da qui in poi si scrive a 0xB8000 */
+    g_piani    = 0;
     g_fb_pitch = 0;
     g_fb_w     = 0;
     g_fb_h     = 0;
@@ -1816,8 +1992,10 @@ void vga_putchar(char c)
     /* Lo specchio seriale segue la console di SISTEMA e non quella
      * visibile: serve ad avere il log di boot completo, e il log di boot
      * è quello che passa di qui. */
+    g_console_scrive++;         /* serial and screen in the same order */
     serial_putchar(c);
     putchar_su(SISTEMA, c);
+    g_console_scrive--;
 }
 
 /* Solo sulla seriale, senza toccare nessuna console: vedi sys_log. */
@@ -1830,9 +2008,11 @@ void vga_putchar_su(uint32_t n, char c)
 {
     Console *cs = cons(n);
 
+    g_console_scrive++;
     if (cs == SISTEMA) serial_putchar(c);
     if ((int32_t)n == console_grafica_attuale()) reg_metti(c);
     putchar_su(cs, c);
+    g_console_scrive--;
 }
 
 void vga_puts(const char *s)
@@ -2042,10 +2222,12 @@ void vga_modi_copia(void *dst, uint32_t n)
  * ============================================================================= */
 static uint32_t g_av_fb, g_av_pitch, g_av_w, g_av_h, g_av_bpp;
 static paddr_t  g_av_fis;       /* the whole address: g_av_fb is what programs see */
+static int      g_av_piani;     /* it was mode 12h: all the rest is zero */
 
 void vga_avvio_ricorda(void)
 {
-    if (g_fb_w == 0) return;                /* text: all zero */
+    g_av_piani = g_piani;
+    if (g_fb_w == 0 || g_piani) return;     /* text: all zero */
     vga_info_fb(&g_av_fb, &g_av_pitch, &g_av_w, &g_av_h, &g_av_bpp);
     g_av_fis = vga_fb_fisico();
 }
@@ -2068,6 +2250,7 @@ int vga_rendi_avvio(void)
 
     if (g_av_fb == 0) {
         g_fb_del_driver = 0;
+        if (g_av_piani && vga_init_piani() == 0) return 0;
         vga_ripristina_testo();
         return 0;
     }
@@ -2079,7 +2262,7 @@ int vga_rendi_avvio(void)
 /* the framebuffer's physical address, 0 = text */
 paddr_t vga_fb_fisico(void)
 {
-    if (g_fb == NULL) return 0;
+    if (g_fb == NULL || g_piani) return 0;
     return (paddr_t)((uintptr_t)g_fb - (uintptr_t)paging_framebuffer_virt(0));
 }
 
@@ -2093,10 +2276,10 @@ void vga_info_fb(uint32_t *addr, uint32_t *pitch, uint32_t *w, uint32_t *h,
     paddr_t f = vga_fb_fisico();
 
     if (addr)  *addr  = f == (paddr_t)(uint32_t)f ? (uint32_t)f : VGA_FB_ALTO;
-    if (pitch) *pitch = g_fb_pitch;
-    if (w)     *w     = g_fb_w;
-    if (h)     *h     = g_fb_h;
-    if (bpp)   *bpp   = g_fb_bpp;
+    if (pitch) *pitch = g_piani ? 0 : g_fb_pitch;
+    if (w)     *w     = g_piani ? 0 : g_fb_w;
+    if (h)     *h     = g_piani ? 0 : g_fb_h;
+    if (bpp)   *bpp   = g_piani ? 0 : g_fb_bpp;
 }
 
 /* =============================================================================
@@ -2144,3 +2327,4 @@ void vga_barra(const uint16_t *celle, uint32_t n)
 }
 
 int vga_barra_accesa(void) { return g_barra_on; }
+int vga_a_piani(void)      { return g_piani; }

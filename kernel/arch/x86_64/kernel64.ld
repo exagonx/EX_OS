@@ -21,8 +21,9 @@ SECTIONS
         *(.text .text.*)
         _testo_fine = .;
     }
-    .rodata : { *(.rodata .rodata.*) }
-    .data   : { *(.data .data.*) }
+    /* each on its own pages: they get different rights (0.402) */
+    .rodata ALIGN(4096) : { _rodata_inizio = .; *(.rodata .rodata.*) }
+    .data   ALIGN(4096) : { _dati_inizio = .; *(.data .data.*) }
 
     . = ALIGN(4096);
     __bss_inizio = .;

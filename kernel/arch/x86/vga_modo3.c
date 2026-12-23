@@ -361,3 +361,92 @@ void vga_hw_modo3(void)
     (void)port_inb(VGA_STATO);
     port_outb(VGA_AC_IDX, 0x20);
 }
+
+/* =============================================================================
+ * MODE 12h, 640x480 IN 16 COLOURS (voce 184 step E, D66): the fallback when
+ * Stage 2 finds no VESA mode, and svga = vga. Every VGA since 1987 has it by
+ * registers alone; 640x480 in 256 colours is not a VGA mode.
+ *
+ * Same rules as mode 3 above: the canonical values, the CRTC's lock taken off
+ * first, the sequencer in reset while the clock changes.
+ * ========================================================================== */
+static const uint8_t m12_seq[5] = { 0x03, 0x01, 0x0F, 0x00, 0x06 };
+static const uint8_t m12_crtc[25] = {
+    0x5F, 0x4F, 0x50, 0x82, 0x54, 0x80, 0x0B, 0x3E,
+    0x00, 0x40, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0xEA, 0x8C, 0xDF, 0x28, 0x00, 0xE7, 0x04, 0xE3,
+    0xFF
+};
+static const uint8_t m12_gc[9] = {
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x05, 0x0F, 0xFF
+};
+#define M12_MISC 0xE3
+
+/* The logo is all blues: sixteen steps from its night to its light, in 6-bit
+ * DAC values. The text's 16 colours have three blues, and it came out as mud. */
+const uint8_t vga_logo_rampa[VGA_LOGO_LIVELLI][3] = {
+    {  1,  2,  6 }, {  2,  4, 11 }, {  4,  8, 19 }, {  6, 12, 29 },
+    {  8, 17, 39 }, {  9, 22, 50 }, { 10, 27, 58 }, { 13, 31, 59 },
+    { 17, 36, 60 }, { 21, 42, 61 }, { 25, 48, 62 }, { 29, 54, 63 },
+    { 34, 58, 63 }, { 43, 60, 63 }, { 53, 61, 63 }, { 63, 63, 63 }
+};
+
+void vga_hw_tavolozza(int logo)
+{
+    uint32_t i;
+
+    if (!logo) { tavolozza_ricarica(); return; }
+    for (i = 0; i < 16; i++) {
+        port_outb(VGA_DAC_WIDX, m3_ac[i]);
+        port_outb(VGA_DAC_DATA, vga_logo_rampa[i][0]);
+        port_outb(VGA_DAC_DATA, vga_logo_rampa[i][1]);
+        port_outb(VGA_DAC_DATA, vga_logo_rampa[i][2]);
+    }
+}
+
+int vga_hw_modo12(void)
+{
+    volatile uint8_t *mem = (volatile uint8_t *)0xA0000;
+    uint32_t i;
+    uint8_t  a, b;
+
+    /* ! IS THERE A VGA AT ALL: the bit mask register keeps what is written. A
+     * machine without a card answers 0xFF to everything. */
+    port_outb(VGA_GC_IDX, 0x08); port_outb(VGA_GC_DAT, 0x5A); a = port_inb(VGA_GC_DAT);
+    port_outb(VGA_GC_DAT, 0xA5); b = port_inb(VGA_GC_DAT);
+    port_outb(VGA_GC_DAT, 0xFF);
+    if (a != 0x5A || b != 0xA5) return -1;
+
+    vbe_spegni();
+
+    port_outb(VGA_SEQ_IDX, 0x00); port_outb(VGA_SEQ_DAT, 0x01);
+    port_outb(VGA_MISC_W, M12_MISC);
+    for (i = 1; i < 5; i++) {
+        port_outb(VGA_SEQ_IDX, (uint8_t)i);
+        port_outb(VGA_SEQ_DAT, m12_seq[i]);
+    }
+    port_outb(VGA_SEQ_IDX, 0x00); port_outb(VGA_SEQ_DAT, m12_seq[0]);
+
+    port_outb(VGA_CRTC_IDX, 0x11);
+    port_outb(VGA_CRTC_DAT, (uint8_t)(port_inb(VGA_CRTC_DAT) & 0x7F));
+    for (i = 0; i < 25; i++) {
+        port_outb(VGA_CRTC_IDX, (uint8_t)i);
+        port_outb(VGA_CRTC_DAT, m12_crtc[i]);
+    }
+    for (i = 0; i < 9; i++) {
+        port_outb(VGA_GC_IDX, (uint8_t)i);
+        port_outb(VGA_GC_DAT, m12_gc[i]);
+    }
+    for (i = 0; i < 21; i++) {
+        (void)port_inb(VGA_STATO);
+        port_outb(VGA_AC_IDX, (uint8_t)i);
+        port_outb(VGA_AC_IDX, i < 16 ? m3_ac[i] : i == 16 ? 0x01 : i == 18 ? 0x0F : 0x00);
+    }
+    tavolozza_ricarica();
+
+    /* the font and the text of mode 3 are in there: black, then light */
+    for (i = 0; i < 80u * 480u; i++) mem[i] = 0;
+    (void)port_inb(VGA_STATO);
+    port_outb(VGA_AC_IDX, 0x20);
+    return 0;
+}

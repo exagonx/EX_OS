@@ -13,6 +13,7 @@
 #include "vga.h"
 #include "idt.h"
 #include "isr.h"
+#include "discoirq.h"
 #include "entropia.h"
 #include "ipc.h"
 #include "syscall.h"
@@ -354,7 +355,7 @@ int32_t irq_unbind_uno(uint8_t irq, uint32_t pid)
      * sempre — com'era quando i proprietari erano uno solo — vorrebbe dire
      * che un driver che restituisce una linea presa in prestito per una sonda
      * spegne l'hardware di qualcun altro. */
-    if (irq_ripulisci(irq) == 0) pic_mask_irq(irq);
+    if (irq_ripulisci(irq) == 0 && !disco_irq_linea(irq)) pic_mask_irq(irq);
     else if (irq_pendenti[irq] == 0) pic_unmask_irq(irq);
     return 0;
 }
@@ -570,7 +571,7 @@ int32_t irq_fronti(uint32_t op, uint8_t irq, uintptr_t a, uint32_t b, uint32_t p
         IrqFrontiStato c;
         uintptr_t      flag;
 
-        if (!syscall_verify_ptr(s, sizeof(*s))) return ERR(EFAULT);
+        if (!syscall_verify_scrivi(s, sizeof(*s))) return ERR(EFAULT);
         __builtin_memset(&c, 0, sizeof(c));
         c.hz  = orologio_fine_hz();
         c.tsc = tsc_c_e() ? 1u : 0u;
@@ -600,7 +601,7 @@ int32_t irq_fronti(uint32_t op, uint8_t irq, uintptr_t a, uint32_t b, uint32_t p
         uint32_t  cap = (uint32_t)a;
 
         /* ! ONLY ALONE ON THE LINE: see the head of this part. */
-        if (altri) return ERR(EBUSY);
+        if (altri || disco_irq_linea(irq)) return ERR(EBUSY);
         /* the size is the driver's; the bound only keeps cap * 8 in 32 bits */
         if (cap < 2 || cap > (1u << 26)) return ERR(EINVAL);
         anello = (uint64_t *)kmalloc(cap * sizeof(uint64_t));
@@ -624,7 +625,7 @@ int32_t irq_fronti(uint32_t op, uint8_t irq, uintptr_t a, uint32_t b, uint32_t p
         uintptr_t flag;
 
         if (b == 0) return 0;
-        if (!syscall_verify_ptr(fuori, b * sizeof(uint64_t))) return ERR(EFAULT);
+        if (!syscall_verify_scrivi(fuori, b * sizeof(uint64_t))) return ERR(EFAULT);
         /* ! Into the user's memory a few at a time, never under the rings'
          * lock: a page fault there would wait for the disk with the boot
          * processor's edges locked out. */
@@ -674,7 +675,7 @@ void irq_unbind_process(uint32_t pid)
          * l'hardware del vicino — ed e' esattamente cio' che succedeva
          * quando i proprietari erano uno solo e questa funzione mascherava
          * sempre. */
-        if (irq_ripulisci((uint8_t)i) == 0) pic_mask_irq((uint8_t)i);
+        if (irq_ripulisci((uint8_t)i) == 0 && !disco_irq_linea((uint8_t)i)) pic_mask_irq((uint8_t)i);
         else if (irq_pendenti[i] == 0) pic_unmask_irq((uint8_t)i);
     }
 }
@@ -914,6 +915,9 @@ void irq_handler(InterruptFrame *frame)
         fronti_avvisa(irq);
         return;
     }
+
+    /* the disk's (voce 194): served here, whoever waited is awake */
+    if (disco_irq_arrivato(irq)) return;
 
     /* Chiama handler registrato se presente, altrimenti notifica il
      * driver ring3 che ha rivendicato questo IRQ (se esiste) */

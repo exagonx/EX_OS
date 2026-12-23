@@ -36,6 +36,9 @@ if [ "$ARCH" = x86_64 ]; then
 else
     M="-m32 -march=pentium-mmx -mtune=pentium-mmx"; EMU=elf_i386
 fi
+# at 64 bit each segment on its own pages, with rights of its own (0.402)
+SEPARA="-z noseparate-code -z max-page-size=16"
+[ "$ARCH" = x86_64 ] && SEPARA="-z separate-code -z max-page-size=4096"
 COMUNI="-ffreestanding -fno-builtin -fno-stack-protector -fPIC -fvisibility=hidden \
  -fno-tree-loop-distribute-patterns -fno-asynchronous-unwind-tables -O2"
 ACPICA_FL="$M $COMUNI -std=gnu11 -D_EXOS -I kernel/moduli/acpi -I acpica/source/include"
@@ -53,8 +56,8 @@ xargs -P "$N" -I F sh -c 'gcc '"$ACPICA_FL"' -w -c F -o '"$DIR"'/$(basename F .c
 gcc $ACPICA_FL -Wall -Wextra -Wno-unused-parameter -c kernel/moduli/acpi/osexos.c -o "$DIR/osexos.o"
 gcc $M $COMUNI -std=c11 -Wall -Wextra -I kernel/include -I lib/include \
     -c kernel/moduli/acpi/ingresso.c -o "$DIR/ingresso.o"
-ld -m $EMU -shared -Bsymbolic --no-undefined -z text -z norelro -z noseparate-code \
-   -z max-page-size=16 -z noexecstack --hash-style=sysv --build-id=none -s \
+ld -m $EMU -shared -Bsymbolic --no-undefined -z text -z norelro $SEPARA \
+   -z noexecstack --hash-style=sysv --build-id=none -s \
    -e modulo_ingresso -nostdlib "$DIR"/*.o -o "$DIR/acpi.so"
 strip -R .comment "$DIR/acpi.so"
 python3 tools/modulo-coda.py "$DIR/acpi.so" "$OUT" "$VER" "$ARCH"

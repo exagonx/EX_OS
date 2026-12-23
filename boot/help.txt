@@ -1170,6 +1170,8 @@ la risoluzione delle schede senza un driver loro, col BIOS della scheda (VESA)
 
   svga.drv              come e' configurata
   svga.drv 1024x768     il modo a ogni avvio (lo mette Stage 2, serve un riavvio)
+  svga.drv vga          640x480 a 16 colori senza VESA (console, niente scrivania):
+                        ci si va da soli se la scheda non ha il modo scelto
   svga.drv -lista       i modi che la scheda offre (letti all'avvio)
   svga.drv -servizio &  i modi senza riavvio: il BIOS della scheda gira
                         dentro un emulatore (x86emu di X.Org, kernel 0.393)
@@ -1572,6 +1574,36 @@ sistema: `system -unload`, `chkdsk -r`, `system -load` - oppure
 l'avvio, prima di montarla.
 
 [problemi guasti]
+IL DISCO VA MALE O PIANO DOPO L'AGGIORNAMENTO ALLA 0.406: metti discoirq = 0
+  in /boot/kernel.cfg e riavvia, il kernel aspetta il disco come prima. Se
+  cosi' va bene, segnalalo con l'uscita di dmesg.
+"DISCO: IRQ.. suona a vuoto" in dmesg (dalla 0.406): un'altra scheda, senza
+  driver, tiene occupata la linea del disco. Il disco va lo stesso, un po'
+  piu' piano: installa il driver di quella scheda (hwinfo le elenca).
+NETUPDATE SI FERMA SU "-- sistema.sh (sistema)" DOPO "comando non trovato:
+  for" (dal 17 al 23 dicembre 2026): una verifica scritta male aspettava la
+  tastiera. L'aggiornamento era gia' finito. Rimedio: Ctrl+C e riavvia; con
+  netupdate -check -yes -noverifica non succede, e col server aggiornato lo
+  script arriva corretto da solo.
+UN FILE HA UN PROPRIETARIO ASSURDO (4294967295 o 65535), fino alla 0.403: un
+  programma ha chiamato chown con -1, che vuol dire "lascialo com'e'", e il
+  numero e' finito sul disco. Rimedio, da root: chown utente:gruppo file.
+"ERRORE DI I/O" CREANDO UN FILE CON IL DISCO SANO, fino alla 0.403: la
+  cartella mancava, o al suo posto c'era un file. Dalla 0.404 lo dice.
+HAI INSTALLATO SU UNA CHIAVETTA USB E IL PRIMO DISCO NON PARTE PIU' (fino
+  alla 0.399): install su una partizione di una chiavetta poteva scrivere
+  il codice d'avvio e la partizione attiva sul primo disco, hd0. I dati di
+  hd0 non sono toccati. Rimedio: avvia dal CD, guarda con disk qual era la
+  partizione d'avvio di hd0, rimettila attiva con fdisk, e rifai l'avvio
+  del sistema che c'era: EX-OS con install su quella partizione, un altro
+  sistema col suo strumento. Dalla 0.400 install si rifiuta prima.
+UN PROGRAMMA MUORE CON "page fault ... esecuzione" (dalla 0.400, 64 bit):
+  ha provato a eseguire codice in una zona di dati. Un programma che genera
+  codice deve chiedere la memoria con PROT_EXEC (mmap, mprotect). Se succede
+  a un programma che andava, e' un guasto da segnalare; un programma non tuo
+  che lo fa di colpo puo' essere sotto attacco.
+KERNEL PANIC "heap corrotto" lanciando un programma con argomenti molto
+  lunghi: corretto con la 0.401. Rimedio: netupdate -check -yes e riavvio.
 xhci.drv SERVE UN SOLO DISPOSITIVO (fino alla 0.009): con una chiavetta
   infilata la tastiera o il mouse USB 3 non rispondevano, e un dispositivo
   che rifiutava un comando restava muto per sempre. Corretto con la 0.010
@@ -2949,6 +2981,22 @@ force_local_logins_ssl=YES e force_local_data_ssl=YES. Modo passivo sulle
 porte 40000-40999: dietro un router vanno aperte con la 21. Registro in
 /var/log/vsftpd.log; cio' che vsftpd stampa in /var/log/vsftpd.out.
 Dopo una modifica di /etc/vsftpd.conf: vsftpd-svc -ferma e -avvia.
+
+[setgroups getgroups initgroups gruppi supplementari id]
+Gruppi supplementari (kernel 0.404)
+
+Un processo ha il suo gid e altri gruppi, fino a 65536. Il permesso "gruppo"
+di un file vale se il gruppo del file e' uno di questi. Solo root li cambia
+(setgroups); i figli li ereditano. Li elencano id e la riga Groups di
+/proc/PID/status. Il proprietario di un file puo' darlo con chown a un
+gruppo di cui fa parte.
+
+[pie programmi pie gcc -pie]
+Programmi PIE (kernel 0.404)
+
+gcc -pie fa un programma che il kernel mette dove vuole: parte a 32 e 64
+bit, sempre da 0x08000000. Un kernel di prima lo rifiuta: netupdate -check
+-yes e riavvio, o si ricompila con -no-pie.
 
 [setuid seteuid setresuid uid effettivo salvato]
 uid reale, effettivo e salvato (kernel 0.397)

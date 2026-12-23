@@ -27,7 +27,8 @@ comando si vede prima che `sudo` chieda la password), scarica i sorgenti di
 GCC e binutils dai siti ufficiali controllandone l'impronta, costruisce i
 compilatori per EX-OS e finisce il lavoro chiesto.
 
-- I compilatori vogliono circa @DISCO@ di disco e @TEMPO@ di lavoro.
+- I compilatori vogliono circa 9 GB di disco e un'ora e mezza di lavoro
+  (misurato su una Debian 13 appena installata, con 4 processori).
 - Se si interrompe, lo stesso `make` riprende dai pezzi già finiti.
 - I registri, uno per pezzo, sono in `~/ex_os/registri/ambiente`.
 - Senza terminale non chiede e non tocca niente: `AMBIENTE_SI=1 make iso64`

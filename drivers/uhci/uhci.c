@@ -56,7 +56,7 @@
 
 /* +0.001 a ogni modifica: `uhci.drv -version` la stampa. Vedi
  * EX_VERSIONE in libc.h. */
-EX_VERSIONE("uhci.drv", "0.010");   /* 0.010: shared USB code of xhci 0.010 (voce 192); 0.009: one mouse sum and wait per reader (voce 173, gpm) */
+EX_VERSIONE("uhci.drv", "0.011");   /* 0.011: 64 KB a command, no 10 ms naps (voce 196); 0.010: shared USB code of xhci 0.010 (voce 192); 0.009: one mouse sum and wait per reader (voce 173, gpm) */
 
 /* --- Registri UHCI, spiazzamenti dalla base I/O --------------------------- */
 #define R_CMD       0x00    /* USBCMD  (16 bit) */
@@ -113,7 +113,7 @@ static unsigned int g_verboso = 0;
 static unsigned int g_rumore = 0;
 
 static unsigned int g_dma_virt = 0, g_dma_fis = 0;
-#define DMA_BYTE    (8u * 4096u)
+#define DMA_BYTE    (OFF_BUFB + BULKB_MAX)
 
 /* Disposizione dentro la zona DMA. La lista dei frame per prima perche' vuole
  * i 4096 di allineamento, che qui sono gratis. */
@@ -140,9 +140,9 @@ static unsigned int g_dma_virt = 0, g_dma_fis = 0;
  * troncare — un trasferimento troncato in silenzio e' un settore sbagliato. */
 #define OFF_QHB     0x1090      /* la QH del bulk */
 #define OFF_TDB     0x4000      /* i suoi TD: 72 da 32 byte */
-#define OFF_BUFB    0x5000      /* i dati di un trasferimento bulk */
-#define TDB_MAX     72
-#define BULKB_MAX   4096
+#define OFF_BUFB    0x24000     /* i dati di un trasferimento bulk, l'ultima cosa */
+#define TDB_MAX     4096        /* 64 KB in pacchetti da 16; di solito 1024 da 64 */
+#define BULKB_MAX   MASSA_BYTE_MAX
 
 #define TD_SPD      0x20000000u /* «fermati se il pacchetto e' corto» */
 
@@ -230,11 +230,14 @@ static unsigned int token(unsigned int pid, unsigned int addr, unsigned int ep,
  * esattamente come deve. Trattarlo come un guasto, e per giunta dopo
  * un'attesa di due secondi, faceva perdere un movimento su due — il ciclo
  * restava fermo dentro l'attesa mentre il mouse si muoveva. */
+static void qh_posa(volatile unsigned int *qh);
+
 static int esegui(unsigned int n_td, unsigned int ms)
 {
     volatile unsigned int *qh = VIRT(OFF_QH);
     volatile unsigned int *fl = VIRT(OFF_FRAME);
-    unsigned int i, giri;
+    unsigned int i;
+    UsbAttesa    att;
 
     qh[0] = TD_TERM;                    /* nessuna QH dopo di noi */
     qh[1] = FIS(OFF_TD);                /* il primo TD */
@@ -244,16 +247,19 @@ static int esegui(unsigned int n_td, unsigned int ms)
      * vorrebbe dire sperare di indovinare quale sara' fra un istante. */
     for (i = 0; i < 1024; i++) fl[i] = FIS(OFF_QH) | TD_QH;
 
-    for (giri = 0; giri < ms; giri++) {
+    usb_attesa(&att, ms);
+    do {
         volatile unsigned int *ultimo = VIRT(OFF_TD + (n_td - 1) * 32);
 
         if (!(ultimo[1] & TD_ACTIVE)) break;
-        usleep(1000);
-    }
+        for (i = 0; i < n_td && !(VIRT(OFF_TD + i * 32)[1] & (TD_ACTIVE | TD_STALLED)); i++) ;
+        if (i < n_td && (VIRT(OFF_TD + i * 32)[1] & TD_STALLED)) break;    /* it said no */
+    } while (usb_aspetta(&att));
 
     /* Si toglie la QH dalla lista PRIMA di guardare l'esito: se si lasciasse
      * li', il controller ripercorrerebbe TD gia' consumati a ogni frame. */
     for (i = 0; i < 1024; i++) fl[i] = TD_TERM;
+    qh_posa(qh);
 
     for (i = 0; i < n_td; i++) {
         volatile unsigned int *td = VIRT(OFF_TD + i * 32);
@@ -296,22 +302,37 @@ static unsigned int tdb_avuti(unsigned int i)
     return (a == 0x7FF) ? 0 : (a + 1);
 }
 
+/* ! THE CONTROLLER MAY STILL BE IN THE QUEUE: it writes the TD first and the
+ * QH's element after, and ours for the next transfer would be covered (seen on
+ * OHCI, voce 196). Done to the end, the element says so; stopped halfway, the
+ * frame that was being served must pass. Called with the queue out of the list. */
+static void qh_posa(volatile unsigned int *qh)
+{
+    unsigned int f = r16(R_FRNUM);
+    UsbAttesa    att;
+
+    usb_attesa(&att, 20);
+    while (!(qh[1] & TD_TERM) && ((r16(R_FRNUM) - f) & 0x7FF) < 2 && usb_aspetta(&att)) ;
+}
+
 /* Mette la coda del bulk in lista e aspetta. Rende 0, USB_MASSA_STALLO, o -1;
  * in `avuti` quanti byte sono passati. */
 static int esegui_bulk(unsigned int n_td, unsigned int ms, unsigned int atteso,
-                       unsigned int maxp, unsigned int *avuti)
+                       unsigned int maxp, unsigned int *avuti, unsigned int *serviti)
 {
     volatile unsigned int *qh = VIRT(OFF_QHB);
     volatile unsigned int *fl = VIRT(OFF_FRAME);
-    unsigned int i, giri, tot = 0;
+    unsigned int i, visti = 0, tot = 0;
     int corto = 0;
+    UsbAttesa att;
 
     qh[0] = TD_TERM;
     qh[1] = FIS(OFF_TDB);
 
     for (i = 0; i < 1024; i++) fl[i] = FIS(OFF_QHB) | TD_QH;
 
-    for (giri = 0; giri < ms; giri++) {
+    usb_attesa(&att, ms);
+    do {
         volatile unsigned int *ultimo = VIRT(OFF_TDB + (n_td - 1) * 32);
 
         if (!(ultimo[1] & TD_ACTIVE)) break;
@@ -319,17 +340,16 @@ static int esegui_bulk(unsigned int n_td, unsigned int ms, unsigned int atteso,
         /* Un pacchetto corto ha gia' chiuso il discorso: SPD ha saltato il
          * resto della coda, e aspettare l'ultimo TD vorrebbe dire aspettare
          * una cosa che non succedera'. */
-        for (i = 0; i < n_td; i++) {
-            volatile unsigned int *td = VIRT(OFF_TDB + i * 32);
+        for (; visti < n_td; visti++) {         /* from where we had got to */
+            volatile unsigned int *td = VIRT(OFF_TDB + visti * 32);
             if (td[1] & TD_ACTIVE) break;
-            if (tdb_avuti(i) < maxp) { corto = 1; break; }
+            if ((td[1] & TD_STALLED) || tdb_avuti(visti) < maxp) { corto = 1; break; }
         }
         if (corto) break;
-
-        usleep(1000);
-    }
+    } while (usb_aspetta(&att));
 
     for (i = 0; i < 1024; i++) fl[i] = TD_TERM;
+    qh_posa(qh);
 
     for (i = 0; i < n_td; i++) {
         volatile unsigned int *td = VIRT(OFF_TDB + i * 32);
@@ -345,6 +365,7 @@ static int esegui_bulk(unsigned int n_td, unsigned int ms, unsigned int atteso,
 
         q = tdb_avuti(i);
         tot += q;
+        ++*serviti;
         if (q < maxp) break;            /* corto: il discorso finisce qui */
     }
 
@@ -361,7 +382,7 @@ static int bulk_uhci(unsigned int dev, unsigned int ep, void *dati,
 {
     unsigned int maxp = in ? g_dev.ep_in_maxp : g_dev.ep_out_maxp;
     unsigned int *tog = in ? &g_tog_in : &g_tog_out;
-    unsigned int fatti = 0, n = 0, avuti = 0;
+    unsigned int fatti = 0, n = 0, avuti = 0, prima = *tog, serviti = 0;
     int rc;
 
     (void)dev;
@@ -406,7 +427,10 @@ static int bulk_uhci(unsigned int dev, unsigned int ep, void *dati,
 
     if (!in && len > 0) memcpy((void *)(g_dma_virt + OFF_BUFB), dati, len);
 
-    rc = esegui_bulk(n, 5000, len, maxp, &avuti);
+    rc = esegui_bulk(n, USB_MS_BULK, len, maxp, &avuti, &serviti);
+    /* ! THE TOGGLE GOES ON BY THE PACKETS THAT PASSED, not by those put in the
+     * row: after a short answer the two are not the same number. */
+    *tog = (prima + serviti) & 1;
     if (rc == USB_MASSA_STALLO) return USB_MASSA_STALLO;
     if (rc != 0) return -1;
 
@@ -468,7 +492,7 @@ static int controllo(unsigned int addr, unsigned int rt, unsigned int req,
               token(in ? PID_OUT : PID_IN, addr, 0, 1, 0), 0);
     n++;
 
-    if (esegui(n, 1000) != 0) return -1;   /* un controllo deve finire */
+    if (esegui(n, USB_MS_CONTROLLO) != 0) return -1;   /* un controllo deve finire */
 
     if (in && len > 0) memcpy(dati, (const void *)buf, len);
     return 0;

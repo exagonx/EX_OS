@@ -88,11 +88,16 @@ def link(v):
     # a program: static only with -static; otherwise ld links the .so it
     # finds, and with none it still makes a static program
     v = v.replace("-static", "%{static:-static} %{!static:-dynamic-linker /lib/ld-exos.so}")
+    # -pie (kernel 0.404): from address 0, the kernel moves it
+    v = re.sub(r"(-Ttext-segment=\S+)", r"%{!pie:\1}", v)
     rl = (" -rpath-link " + sys.argv[2] + " --sysroot=" + sys.argv[2].rsplit("/", 1)[0]) if sys.argv[2] else ""
     return "%{shared:" + emu + " -shared" + rl + "} %{!shared:" + v.strip() + rl + "}"
 sezione("link", link)
-sezione("startfile", lambda v: "%{shared:crtbeginS.o%s} %{!shared:" + v + "}")
-sezione("endfile", lambda v: "%{shared:crtendS.o%s} %{!shared:" + v + "}")
+# a PIE takes the PIC pair, as on Linux: crtbegin.o has absolute addresses
+def pie(v):
+    return re.sub(r"crt(begin|end)%O%s", r"%{pie:crt\1S.o%s;:crt\1%O%s}", v)
+sezione("startfile", lambda v: "%{shared:crtbeginS.o%s} %{!shared:" + pie(v) + "}")
+sezione("endfile", lambda v: "%{shared:crtendS.o%s} %{!shared:" + pie(v) + "}")
 sezione("lib", lambda v: "%{shared:-lc} %{!shared:" + v + "}")
 # the shared unwinder (tools/librerie-exos/cxx-condivise.sh), where the
 # sysroot has it: not with -static or -static-libgcc; --as-needed, so a

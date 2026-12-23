@@ -107,9 +107,10 @@ righe — e quando invece le tocca **lo dice**, invece di applicarsi a metà.
 
 Cosa mette in un posto solo `exos.h`, che oggi ogni programma di `/bin`
 rifà a mano nel proprio linker script: indirizzo di caricamento
-`0x08000000`, ingresso `_start`, binario statico, **niente PIE** (il
-caricatore ELF del kernel non riloca i programmi normali: un binario PIE
-salterebbe nel vuoto), niente `.eh_frame`, e `crt0.o` più `-lc` aggiunti
+`0x08000000`, ingresso `_start`, binario statico, **niente PIE se non lo si
+chiede** (con `-pie`, e le specs di `specs-condivise.sh`, il programma parte
+dal kernel 0.404 in poi: solo collegato alla libc condivisa, perché è
+`ld-exos.so` a rilocarlo), niente `.eh_frame`, e `crt0.o` più `-lc` aggiunti
 da soli al link.
 
 Il risultato è che `i386-exos-gcc programma.c -o programma` basta: niente

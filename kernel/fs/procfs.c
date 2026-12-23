@@ -38,6 +38,8 @@
 #include "vfs.h"
 #include "procfs.h"
 #include "sched.h"
+#include "discoirq.h"
+#include "gruppi.h"
 #include "syscall.h"
 #include "pmm.h"
 #include "swap.h"
@@ -323,6 +325,7 @@ static void f_cpuinfo(Usc *u)
         for (k = 0; k < sizeof(fc) / sizeof(fc[0]); k++)
             if (ecx1 >> fc[k].bit & 1u) { metti(u, ' '); testo(u, fc[k].n); }
         if (cpu_capacita()->smep) testo(u, " smep");
+        if (cpu_capacita()->smap) testo(u, " smap");
         if (cpu_capacita()->umip) testo(u, " umip");
         testo(u, "\n\n");
     }
@@ -388,7 +391,8 @@ static void f_interrupts(Usc *u)
     uint32_t i;
 
     for (i = 0; i < 16u; i++) {
-        uint32_t n = irq_notifiche_di((uint8_t)i), c = irq_cadute_di((uint8_t)i);
+        uint32_t n = irq_notifiche_di((uint8_t)i) + disco_irq_conto((uint8_t)i);
+        uint32_t c = irq_cadute_di((uint8_t)i);
 
         if (n == 0 && c == 0) continue;
         voce(u, "", i, ": ");
@@ -620,6 +624,13 @@ static void f_p_status(Usc *u, const Process *p)
     voce(u, "Gid:\t", p->rgid, "\t"); voce(u, "", p->gid, "\t");
     voce(u, "", p->sgid, "\t"); voce(u, "", p->gid, "\n");
     voce(u, "FDSize:\t", p->fdt ? (uint32_t)FD_N(p) : 0u, "\n");
+    {   /* 0.404 */
+        uint32_t i, g;
+
+        testo(u, "Groups:\t");
+        for (i = 0; gruppi_n(p, i, &g); i++) voce(u, "", g, " ");
+        metti(u, '\n');
+    }
     voce(u, "Threads:\t", n_fili(p->tgid), "\n");
     {   /* 0.385 (voce 143): as Linux, in kB */
         uint32_t ram = 0, disco = 0;

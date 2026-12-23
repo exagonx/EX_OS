@@ -92,6 +92,39 @@ static uint64_t k_pt_bassa[2][VOCI] ALIGNED(4096);  /* i primi 4 MB, a 4 KB */
 
 static PDE *g_corrente = NULL;
 
+/* =============================================================================
+ * THE KERNEL'S OWN W^X (0.402, voce 193 point 3)
+ *
+ * Every page of the kernel was writable AND executable: one wild pointer and
+ * the code was toast, one overflow and the shit in the heap ran in ring 0.
+ * Now (with NX; without it only the read-only half):
+ *
+ *   code                   read, run
+ *   constants              read
+ *   everything else        read, write: data, heap, stacks, the direct map,
+ *                          the framebuffer, device registers
+ *   page 0x8000            runs only while the other processors start (smp.c)
+ *   modules                in a window of their own (codice_*), segment by
+ *                          segment
+ *
+ * The direct map shows the same frames a second time: its copy of the code
+ * and the constants is read-only too, or the lock would be on one door of two.
+ * CR0.WP makes read-only true for ring 0, from paging_wp_accendi on.
+ * ============================================================================= */
+extern char _kernel_start[], _testo_fine[], _rodata_inizio[], _dati_inizio[];
+#define NX_K            (g_nx ? PTE_NX : 0ull)
+#define TRAMPOLINO      0x8000ull       /* TRAMP_BASE in smp.c */
+
+/* the rights of a frame of the first 4 MB */
+static uint64_t diritti_bassi(uint64_t f)
+{
+    if (f >= (uint64_t)(uintptr_t)_kernel_start && f < (uint64_t)(uintptr_t)_testo_fine)
+        return PG_PRESENT;
+    if (f >= (uint64_t)(uintptr_t)_rodata_inizio && f < (uint64_t)(uintptr_t)_dati_inizio)
+        return PG_PRESENT | NX_K;
+    return PG_PRESENT | PG_WRITABLE | NX_K;
+}
+
 /* EFER.NXE (0.400): the other processors copy this EFER in the trampoline */
 int g_nx = 0;
 
@@ -139,7 +172,8 @@ uint64_t g_mappa_diretta = 0;
  * every level: until 0.315 mapping a kernel stack set PG_USER on the upper
  * entries of the window (the PTE without it kept programs out). */
 #define E_UTENTE(v)     ((v) >= USER_SPACE_BASE && (uint64_t)(v) < ((uint64_t)1 << 39))
-#define PILE_BYTE       ((uint64_t)1 << 39)
+#define PILE_BYTE       ((uint64_t)1 << 38)     /* half: the modules have the rest */
+#define CODICE_BASE     (PILE_BASE + PILE_BYTE)
 
 static inline uint64_t cr3_leggi(void)
 {
@@ -184,7 +218,7 @@ void *paging_finestra_apri(paddr_t phys)
     g_finestra_aperta = 1;
     g_finestra_flag   = flag;
 
-    *voce_bassa(PAGING_FINESTRA_VIRT) = PG_ADDR(phys) | PG_PRESENT | PG_WRITABLE;
+    *voce_bassa(PAGING_FINESTRA_VIRT) = PG_ADDR(phys) | PG_PRESENT | PG_WRITABLE | NX_K;
     tlb_via(PAGING_FINESTRA_VIRT);
 
     return (void *)(uintptr_t)(PAGING_FINESTRA_VIRT + (phys & 0xFFF));
@@ -204,7 +238,7 @@ void paging_finestra_chiudi(void)
 void *paging_mappa_apic(paddr_t phys)
 {
     *voce_bassa(PAGING_APIC_VIRT) =
-        PG_ADDR(phys) | PG_PRESENT | PG_WRITABLE | PG_CACHE_DIS | PG_WRITE_THRU;
+        PG_ADDR(phys) | PG_PRESENT | PG_WRITABLE | PG_CACHE_DIS | PG_WRITE_THRU | NX_K;
     tlb_via(PAGING_APIC_VIRT);
     return (void *)(uintptr_t)(PAGING_APIC_VIRT + (phys & 0xFFF));
 }
@@ -218,7 +252,7 @@ void *paging_mappa_mmio_basso(vaddr_t virt, paddr_t phys, uint32_t pagine)
 
         if (v >= 2 * MB2) return NULL;          /* «basso» vuol dire nei primi 4 MB */
         *voce_bassa(v) = PG_ADDR(phys + (paddr_t)i * PAGE_SIZE) | PG_PRESENT |
-                         PG_WRITABLE | PG_CACHE_DIS | PG_WRITE_THRU;
+                         PG_WRITABLE | PG_CACHE_DIS | PG_WRITE_THRU | NX_K;
         tlb_via(v);
     }
     return (void *)(uintptr_t)(virt + (phys & 0xFFF));
@@ -319,7 +353,7 @@ static uint64_t *voce_pd(PDE *pml4, vaddr_t virt, int crea)
 static int spezza_2mb(uint64_t *v2)
 {
     uint64_t  base = PG_ADDR_2MB(*v2);
-    uint64_t  flag = (*v2 & 0xFFFu) & ~(uint64_t)PG_HUGE;
+    uint64_t  flag = (*v2 & (0xFFFu | PTE_NX)) & ~(uint64_t)PG_HUGE;
     paddr_t   t    = tabella_prendi();
     uint64_t *pt;
     uint32_t  i;
@@ -405,7 +439,8 @@ int paging_map_page(PDE *pd, vaddr_t virt, paddr_t phys, uint32_t flags)
     {
         uint64_t prima = TAB(*v2)[I1(virt)];
 
-        TAB(*v2)[I1(virt)] = PG_ADDR(phys) | (flags & 0xFFF) | PG_PRESENT | NX_DI(flags);
+        TAB(*v2)[I1(virt)] = PG_ADDR(phys) | (flags & 0xFFF) | PG_PRESENT |
+                             ((flags & PG_USER) ? NX_DI(flags) : NX_K);   /* the kernel maps no code here */
         tlb_via(virt & ~(vaddr_t)0xFFF);
         /* over a page that was there: the other processors too (0.321) */
         if (prima & PG_PRESENT) paging_tlb_altrove(pd);
@@ -548,10 +583,24 @@ static void mappa_diretta_crea(uint64_t fine_bassa)
             gb++;
         }
         pd = TAB(pdpt[a >> 30]);
-        pd[(a >> 21) & 511] = a | PG_PRESENT | PG_WRITABLE | PG_HUGE;
+        pd[(a >> 21) & 511] = a | PG_PRESENT | PG_WRITABLE | PG_HUGE | NX_K;
         blocchi++;
     }
     k_pml4[DM_SLOT] = t | PG_PRESENT | PG_WRITABLE;
+    tlb_tutto();
+    /* the kernel's image, seen from here: read-only, and never code */
+    pd = TAB(pdpt[0]);
+    for (a = 0; a < 2; a++) {
+        uint32_t k;
+
+        if (!(pd[a] & PG_HUGE) || spezza_2mb(&pd[a]) != 0) continue;
+        for (k = 0; k < VOCI; k++) {
+            uint64_t f = a * MB2 + (uint64_t)k * PAGE_SIZE;
+
+            if (!(diritti_bassi(f) & PG_WRITABLE))
+                TAB(pd[a])[k] = f | PG_PRESENT | NX_K;
+        }
+    }
     tlb_tutto();
     g_mappa_diretta = MAPPA_DIRETTA_BASE;
 
@@ -607,7 +656,8 @@ void paging_init(void)
 
     /* i primi 4 MB, una pagina alla volta */
     for (i = 0; i < 2 * VOCI; i++) {
-        ((uint64_t *)k_pt_bassa)[i] = ((uint64_t)i * PAGE_SIZE) | PG_PRESENT | PG_WRITABLE;
+        ((uint64_t *)k_pt_bassa)[i] = ((uint64_t)i * PAGE_SIZE) |
+                                      diritti_bassi((uint64_t)i * PAGE_SIZE);
     }
     k_pd[0][0] = IN_NUMERO(k_pt_bassa[0]) | PG_PRESENT | PG_WRITABLE;
     k_pd[0][1] = IN_NUMERO(k_pt_bassa[1]) | PG_PRESENT | PG_WRITABLE;
@@ -621,7 +671,7 @@ void paging_init(void)
     if (fine > GB4)             fine = GB4;
 
     for (a = 2 * MB2; a < fine; a += MB2) {
-        K_PD(a / MB2) = a | PG_PRESENT | PG_WRITABLE | PG_HUGE;
+        K_PD(a / MB2) = a | PG_PRESENT | PG_WRITABLE | PG_HUGE | NX_K;
         blocchi++;
     }
 
@@ -706,6 +756,65 @@ uint32_t paging_pile_posti(void)
     uint64_t n = PILE_BYTE / (KERNEL_STACK_SIZE + PAGE_SIZE);
 
     return n > 0xFFFFFFFFull ? 0xFFFFFFFFu : (uint32_t)n;
+}
+
+/* Memory for a module: whole pages, zeroed, writable, not executable, in the
+ * upper half of the stacks' window (every space shares it). codice_diritti
+ * gives each segment its own rights once the relocations are done. Addresses
+ * are not used twice: 256 GB of them, and a module is loaded once. */
+static uint64_t g_codice_prossimo = CODICE_BASE;
+
+void codice_rendi(void *base, uint32_t byte)
+{
+    vaddr_t v = (vaddr_t)(uintptr_t)base, a;
+
+    for (a = v; a < v + byte; a += PAGE_SIZE) {
+        paddr_t f = paging_pila_smappa(a);
+
+        if (f) pmm_free_page(f);
+    }
+}
+
+void *codice_prendi(uint32_t byte)
+{
+    vaddr_t  v = (vaddr_t)g_codice_prossimo;
+    uint32_t n = ALIGN_UP(byte, PAGE_SIZE) / PAGE_SIZE, i;
+
+    if (!(k_pml4[PILE_SLOT] & PG_PRESENT)) return NULL;
+    g_codice_prossimo += ((uint64_t)n + 1u) * PAGE_SIZE;        /* and a guard page */
+    for (i = 0; i < n; i++) {
+        paddr_t f = pmm_alloc_page_utente();
+
+        if (f != 0) paging_azzera_fisica(f);
+        if (f == 0 || paging_pila_mappa(v + (vaddr_t)i * PAGE_SIZE, f) != 0) {
+            if (f) pmm_free_page(f);
+            codice_rendi((void *)(uintptr_t)v, i * PAGE_SIZE);
+            return NULL;
+        }
+    }
+    return (void *)(uintptr_t)v;
+}
+
+void codice_diritti(void *base, uint32_t byte, int scrive, int esegue)
+{
+    vaddr_t a = (vaddr_t)(uintptr_t)base & ~(vaddr_t)0xFFF, z = (vaddr_t)(uintptr_t)base + byte;
+
+    for (; a < z; a += PAGE_SIZE) {
+        PTE *p = paging64_pte(k_pml4, a);
+
+        if (p == NULL) continue;
+        *p = PG_ADDR(*p) | PG_PRESENT | (scrive ? PG_WRITABLE : 0) | (esegue ? 0 : NX_K);
+        tlb_via(a);
+    }
+    paging_tlb_altrove(k_pml4);
+}
+
+/* smp.c opens the page before waking the others and shuts it after */
+void paging_trampolino(int esegue)
+{
+    ((uint64_t *)k_pt_bassa)[TRAMPOLINO / PAGE_SIZE] =
+        TRAMPOLINO | PG_PRESENT | PG_WRITABLE | (esegue ? 0 : NX_K);
+    tlb_tutto();
 }
 
 /* In the kernel's own tables, which every space shares under PILE_SLOT. */

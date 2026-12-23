@@ -27,7 +27,8 @@ dnf, pacman or zypper, and the command is shown before `sudo` asks for the
 password), downloads the sources of GCC and binutils from their official sites
 checking their fingerprint, builds the compilers for EX-OS and finishes the job.
 
-- The compilers want about @DISCO@ of disk and @TEMPOEN@ of work.
+- The compilers want about 9 GB of disk and an hour and a half of work
+  (measured on a freshly installed Debian 13 with 4 processors).
 - If it is interrupted, the same `make` goes on from the finished pieces.
 - The logs, one per piece, are in `~/ex_os/registri/ambiente`.
 - Without a terminal it does not ask and touches nothing: `AMBIENTE_SI=1 make

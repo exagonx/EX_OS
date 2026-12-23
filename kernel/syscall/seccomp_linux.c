@@ -81,6 +81,8 @@ static int32_t numero(uint32_t num)
     case SYS_GETRESUID:   return LNR_getresuid;
     case SYS_SETRESGID:   return LNR_setresgid;
     case SYS_GETRESGID:   return LNR_getresgid;
+    case SYS_SETGROUPS:   return LNR_setgroups;     /* (n, list), 0.404 */
+    case SYS_GETGROUPS:   return LNR_getgroups;
     case SYS_CHOWN:       return LNR_chown;         /* (path, uid, gid) */
     case SYS_FCHOWN:      return LNR_fchown;
 #else
@@ -96,6 +98,8 @@ static int32_t numero(uint32_t num)
     case SYS_GETRESUID:   return LNR_getresuid32;
     case SYS_SETRESGID:   return LNR_setresgid32;
     case SYS_GETRESGID:   return LNR_getresgid32;
+    case SYS_SETGROUPS:   return LNR_setgroups32;
+    case SYS_GETGROUPS:   return LNR_getgroups32;
     case SYS_CHOWN:       return LNR_chown32;
     case SYS_FCHOWN:      return LNR_fchown32;
 #endif

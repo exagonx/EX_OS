@@ -16,10 +16,12 @@
 #include "idt.h"
 #include "ext2_xattr.h"   /* XA_NOME_MAX (0.388) */
 #include "syscall.h"
+#include "utente.h"
 #include "entropia.h"
 #include "sha256.h"
 #include "tsc.h"     /* SYS_MONOTONO (voce 182) */
 #include "sched.h"
+#include "gruppi.h"
 #include "seccomp.h"
 #include "gdt.h"         /* the TSS I/O bitmap, SYS_IOPORT_DIRETTO (0.324) */
 #include "pmm.h"
@@ -352,6 +354,39 @@ static int32_t resolve_path(const char *in, char *out, uint32_t max)
     return 0;
 }
 
+/* resolve_path for a path that is still the program's: copied ONCE, straight
+ * into `out`, and never read again. ! Checked first and read later (until
+ * 0.400) another thread could swap it in between: the kernel verified one
+ * path and opened another bloody one (voce 179 A, TOCTOU). */
+static int32_t risolvi_utente(const char *u, char *out, uint32_t max)
+{
+    const char *rad = radice_corrente();
+    const char *cwd;
+    char        primo;
+    uint32_t    i = 0;
+    int         n;
+
+    if (max < 2 || copia_da_utente(&primo, u, 1) != 0) return ERR(EFAULT);
+    if (primo == '/') {
+        if (rad[0] == '/' && rad[1] != '\0') while (*rad && i < max - 1) out[i++] = *rad++;
+        if (*rad && i >= max - 1) return ERR(ENAMETOOLONG);
+    } else {
+        cwd = cwd_corrente();
+        while (*cwd && i < max - 1) out[i++] = *cwd++;
+        if (i > 0 && out[i - 1] != '/' && i < max - 1) out[i++] = '/';
+    }
+    /* the first byte stays the one that chose the way above: read again, a
+     * '/' gone in between would glue the name to the chroot's root */
+    if (i + 2u > max) return ERR(ENAMETOOLONG);
+    out[i] = primo;
+    if (primo != '\0') {
+        n = stringa_da_utente(out + i + 1, u + 1, max - i - 1);
+        if (n < 0) return (int32_t)n;
+    }
+    path_normalizza_in(out, radice_corrente());
+    return 0;
+}
+
 /* =============================================================================
  * SYS_EXIT (1) -- Termina il processo corrente
  *
@@ -561,15 +596,33 @@ static void fd_posizione_lascia(FileDescriptor *d, int era_mio)
 
 static void unix_orfani_via(void);     /* SCM_RIGHTS, see UnixAllegato */
 
+/* The count of a read or a write, cut where the program's memory ends: as
+ * Linux, what fits goes through, and -EFAULT (0 here) only if nothing does. */
+static int conto_utente(const void *buf, uint32_t *count, int scrivi)
+{
+    uint32_t n;
+
+    if (!utente_intervallo((uintptr_t)buf, *count)) {
+        /* a count past the end of the space is not a bad pointer yet */
+        if (!utente_intervallo((uintptr_t)buf, 0)) return 0;
+        *count = (uint32_t)(USER_SPACE_END - (uintptr_t)buf);
+    }
+    if (*count == 0) return 1;
+    n = (uint32_t)utente_fin_dove(buf, *count, scrivi);
+    if (n == 0) return 0;
+    *count = n;
+    return 1;
+}
+
 int32_t sys_read(InterruptFrame *frame)
 {
     int32_t   fd    = (int32_t)FR_A1(frame);
     char     *buf   = (char *)FR_A2(frame);
-    uint32_t  count = FR_A3(frame);
+    uint32_t  count = UT_CONTO(FR_A3(frame));
     Process  *proc  = proc_get_current();
 
     if (fd < 0 || fd >= FD_N(proc))                     return ERR(EBADF);
-    if (!syscall_verify_ptr(buf, count))                 return ERR(EFAULT);
+    if (!conto_utente(buf, &count, 1))                   return ERR(EFAULT);
     if (FDV(proc, fd).type == FD_UNUSED)                return ERR(EBADF);
     if (FDV(proc, fd).type == FD_NULL) {
         if (FDV(proc, fd).inode == DEVN_ZERO) {
@@ -824,7 +877,7 @@ int32_t sys_extaskbar(InterruptFrame *frame)
         uint32_t dati = 0, vn;
 
         if (g_extb_pid != self->pid) return ERR(EPERM);
-        if (!syscall_verify_ptr(dst, a3)) return ERR(EFAULT);
+        if (!syscall_verify_scrivi(dst, a3)) return ERR(EFAULT);
         /* ! COPIED WITH INTERRUPTS ON into a kernel bounce, never straight
          * from the ring while it may move: here the ring is only read and
          * shifted with interrupts off, record by record. */
@@ -852,7 +905,7 @@ int32_t sys_extaskbar(InterruptFrame *frame)
 
         if (self->uid != 0) return ERR(EPERM);
         if (a3 > 80) a3 = 80;
-        if (a3 && !syscall_verify_ptr((const void *)a2, a3 * 2)) return ERR(EFAULT);
+        if (a3 && !syscall_verify_ptr((const void *)a2, (uintptr_t)a3 * 2)) return ERR(EFAULT);
         for (k = 0; k < a3; k++) celle[k] = ((const uint16_t *)a2)[k];
         vga_barra(celle, a3);
         return 0;
@@ -895,12 +948,12 @@ int32_t sys_write(InterruptFrame *frame)
 {
     int32_t        fd    = (int32_t)FR_A1(frame);
     const char    *buf   = (const char *)FR_A2(frame);
-    uint32_t       count = FR_A3(frame);
+    uint32_t       count = UT_CONTO(FR_A3(frame));
     Process       *proc  = proc_get_current();
     uint32_t       i;
 
     if (fd < 0 || fd >= FD_N(proc))          return ERR(EBADF);
-    if (!syscall_verify_ptr(buf, count))      return ERR(EFAULT);
+    if (!conto_utente(buf, &count, 0))      return ERR(EFAULT);
     if (FDV(proc, fd).type == FD_UNUSED)     return ERR(EBADF);
     if (FDV(proc, fd).type == FD_NULL) {
         /* what is written to the random device is stirred into the pool,
@@ -1027,8 +1080,6 @@ int32_t sys_open(InterruptFrame *frame)
     int         free_fd;
     int         inode;
 
-    if (!syscall_verify_str(path, PERCORSO_MAX)) return ERR(EFAULT);
-
     free_fd = find_free_fd(proc);
     if (free_fd < 0) return ERR(EMFILE);
 
@@ -1050,10 +1101,12 @@ int32_t sys_open(InterruptFrame *frame)
     /* Risolvi eventuali percorsi relativi contro la directory corrente */
     {
         char abs[PERCORSO_MAX];
-        if (resolve_path(path, abs, sizeof(abs)) != 0) {
+        int32_t e = risolvi_utente(path, abs, sizeof(abs));
+
+        if (e != 0) {
             FDV(proc, free_fd).type = FD_UNUSED;
             fd_rilasciato(proc, free_fd);
-            return ERR(EINVAL);
+            return e;
         }
         /* ! /dev/tty (0.389, voce 173): the controlling terminal, by the
          * rule /proc's tty_nr uses - a pty's slave among fds 0-2, else the
@@ -1492,7 +1545,7 @@ int32_t sys_pipe(InterruptFrame *frame)
     Process *proc = proc_get_current();
     int      h, r = -1, w = -1;
 
-    if (!syscall_verify_ptr(ufd, 2 * sizeof(int32_t))) return ERR(EFAULT);
+    if (!syscall_verify_scrivi(ufd, 2 * sizeof(int32_t))) return ERR(EFAULT);
 
     h = pipe_crea();
     if (h < 0) return (int32_t)h;
@@ -1548,7 +1601,7 @@ int32_t sys_socketpair(InterruptFrame *frame)
     Process *proc = proc_get_current();
     int      ab, ba, a, b;
 
-    if (!syscall_verify_ptr(ufd, 2 * sizeof(int32_t))) return ERR(EFAULT);
+    if (!syscall_verify_scrivi(ufd, 2 * sizeof(int32_t))) return ERR(EFAULT);
 
     ab = pipe_crea();
     if (ab < 0) return (int32_t)ab;
@@ -1681,7 +1734,7 @@ int32_t sys_unix_presa(InterruptFrame *frame)
         if (FDV(proc, fd).type == FD_UNIX) return 0;    /* an end: unnamed */
         if (FDV(proc, fd).type != FD_UNIX_PRESA) return ERR(ENOTSOCK);
         if (room > 108u) room = 108u;
-        if (room && !syscall_verify_ptr(buf, room)) return ERR(EFAULT);
+        if (room && !syscall_verify_scrivi(buf, room)) return ERR(EFAULT);
         r = (int32_t)unixn_nome((int)FDV(proc, fd).inode, chiave, room);
         { int32_t i; for (i = 0; i < r; i++) buf[i] = chiave[i]; }
         return r;
@@ -1837,8 +1890,11 @@ int32_t sys_inotify_guarda(InterruptFrame *frame)
     int32_t     h = inotify_di(proc, (int32_t)FR_A1(frame)), r;
 
     if (h < 0) return h;
-    if (!syscall_verify_str(path, PERCORSO_MAX)) return ERR(EFAULT);
-    if (resolve_path(path, abs, sizeof(abs)) != 0) return ERR(EINVAL);
+    {
+        int32_t e_ = risolvi_utente(path, abs, sizeof(abs));
+
+        if (e_ != 0) return e_;
+    }
     if ((r = vfs_stat_utente(abs, &st)) != 0) return r;
     if ((mask & IN_ONLYDIR) && !st.is_dir) return ERR(ENOTDIR);
     if ((r = vfs_puo(abs, 4)) != 0) return r;              /* read, as Linux */
@@ -1963,8 +2019,12 @@ int32_t sys_unix_ricevi(InterruptFrame *frame)
     int32_t         r  = unix_msg_prendi(frame, &m, &d);
 
     if (r < 0) return r;
+    /* recvmsg writes in both: "readable" is not enough, the damn message
+     * landed in read-only pages (0.403) */
+    if (!syscall_verify_scrivi(um, sizeof(UnixMsg)) ||
+        (m.lung && !syscall_verify_scrivi((void *)(uintptr_t)m.buf, m.lung))) return ERR(EFAULT);
     if (m.nfds > UNIX_FDS_MAX) m.nfds = UNIX_FDS_MAX;
-    if (m.nfds && !syscall_verify_ptr((void *)(uintptr_t)m.fds, m.nfds * sizeof(int32_t)))
+    if (m.nfds && !syscall_verify_scrivi((void *)(uintptr_t)m.fds, m.nfds * sizeof(int32_t)))
         return ERR(EFAULT);
     r = pipe_leggi_con((int)d->inode, (void *)(uintptr_t)m.buf, m.lung,
                        (m.flags & UNIX_NONBLOCCA) || (d->flags & O_NONBLOCK), &pa);
@@ -2019,7 +2079,7 @@ int32_t sys_biglietto(InterruptFrame *frame)
         dati = (void *)FR_A3(frame);
         n    = FR_A4(frame);
         if (n > BIGLIETTO_DATI_MAX) n = BIGLIETTO_DATI_MAX;
-        if (n && !syscall_verify_ptr(dati, n)) return ERR(EFAULT);
+        if (n && !syscall_verify_scrivi(dati, n)) return ERR(EFAULT);
         if (fd < 0 || fd >= FD_N(proc) || FDV(proc, fd).type != FD_SERVIZIO ||
             FDV(proc, fd).inode == 0) return ERR(EBADF);
         return bigl_leggi(FDV(proc, fd).inode, dati, n);
@@ -2089,7 +2149,7 @@ int32_t sys_fd_limite(InterruptFrame *frame)
     FdTabella *t    = proc->fdt;
     FdLimite   l;
 
-    if (!syscall_verify_ptr(u, sizeof(FdLimite))) return ERR(EFAULT);
+    if (!syscall_verify_scrivi(u, sizeof(FdLimite))) return ERR(EFAULT);
     if (op == 0) {
         u->cur = t->limite;
         u->max = t->limite_max;
@@ -2127,8 +2187,11 @@ int32_t sys_tempi(InterruptFrame *frame)
     if (!syscall_verify_ptr(u, sizeof(VfsTempi))) return ERR(EFAULT);
     t = *u;
     if (path != NULL) {
-        if (!syscall_verify_str(path, PERCORSO_MAX)) return ERR(EFAULT);
-        if (resolve_path(path, abs, sizeof(abs)) != 0) return ERR(EINVAL);
+        {
+            int32_t e_ = risolvi_utente(path, abs, sizeof(abs));
+
+            if (e_ != 0) return e_;
+        }
         return vfs_tempi(abs, -1, &t);
     }
     if (fd < 0 || fd >= FD_N(proc) || FDV(proc, fd).type == FD_UNUSED) return ERR(EBADF);
@@ -2173,10 +2236,13 @@ int32_t sys_statfs(InterruptFrame *frame)
     char        abs[PERCORSO_MAX];
     int         r;
 
-    if (!syscall_verify_ptr(u, dim)) return ERR(EFAULT);
+    if (!syscall_verify_scrivi(u, dim)) return ERR(EFAULT);
     if (path != NULL) {
-        if (!syscall_verify_str(path, PERCORSO_MAX)) return ERR(EFAULT);
-        if (resolve_path(path, abs, sizeof(abs)) != 0) return ERR(EINVAL);
+        {
+            int32_t e_ = risolvi_utente(path, abs, sizeof(abs));
+
+            if (e_ != 0) return e_;
+        }
         r = vfs_statfs(abs, &s);
     } else {
         if (fd < 0 || fd >= FD_N(proc) || FDV(proc, fd).type == FD_UNUSED) return ERR(EBADF);
@@ -2240,7 +2306,7 @@ static int32_t fd_lucchetto(Process *p, int fd, uint32_t cmd, KFlock *u)
     uint64_t da, a;
     int      tipo, h, r;
 
-    if (!syscall_verify_ptr(u, sizeof(KFlock))) return ERR(EFAULT);
+    if (!(cmd == F_GETLK ? syscall_verify_scrivi(u, sizeof(KFlock)) : syscall_verify_ptr(u, sizeof(KFlock)))) return ERR(EFAULT);
     k = *u;
     tipo = k.tipo;
     if (tipo != F_RDLCK && tipo != F_WRLCK && tipo != F_UNLCK) return ERR(EINVAL);
@@ -2341,7 +2407,7 @@ int32_t sys_fcntl(InterruptFrame *frame)
     case F_GETOWN_EX: {
         int32_t *u = (int32_t *)(uintptr_t)FR_A3(frame);
         int32_t  v;
-        if (!syscall_verify_ptr(u, 2 * sizeof(int32_t))) return ERR(EFAULT);
+        if (!(cmd == F_GETOWN_EX ? syscall_verify_scrivi(u, 8) : syscall_verify_ptr(u, 8))) return ERR(EFAULT);
         if (cmd == F_SETOWN_EX) {
             if (u[0] < 0 || u[0] > 2 || u[1] < 0) return ERR(EINVAL);
             return asinc_padrone(proc, fd, u[0] == 2 ? -u[1] : u[1]);
@@ -2405,7 +2471,7 @@ static int32_t attendi_figlio(InterruptFrame *frame, int unix_)
     Process  *current  = proc_get_current();
     uint32_t  i;
 
-    if (status && !syscall_verify_ptr(status, sizeof(int32_t)))
+    if (status && !syscall_verify_scrivi(status, sizeof(int32_t)))
         return ERR(EFAULT);
 
     /* Cerca un figlio ZOMBIE */
@@ -2590,6 +2656,7 @@ int32_t sys_fork(InterruptFrame *frame)
     figlio->gid        = capo->gid;
     figlio->ruid = capo->ruid; figlio->suid = capo->suid;   /* POSIX ids (0.397) */
     figlio->rgid = capo->rgid; figlio->sgid = capo->sgid;
+    gruppi_eredita(figlio, capo);
     figlio->console    = io->console;
     figlio->sottofondo = io->sottofondo;
     kstrcpy(figlio->cwd, capo->cwdt ? capo->cwdt : capo->cwd, sizeof(figlio->cwd));
@@ -2766,7 +2833,7 @@ int32_t sys_thread_attendi(InterruptFrame *frame)
     Process  *self   = proc_get_current();
     uint32_t  i;
 
-    if (codice && !syscall_verify_ptr(codice, sizeof(int32_t)))
+    if (codice && !syscall_verify_scrivi(codice, sizeof(int32_t)))
         return ERR(EFAULT);
     if (tid == self->pid) return ERR(EINVAL);   /* aspettare se stessi: mai */
 
@@ -3015,7 +3082,7 @@ int32_t sys_thread_pila(InterruptFrame *frame)
     Process  *self = proc_get_current();
     Process  *p;
 
-    if (!syscall_verify_ptr(out, 2 * sizeof(uint32_t))) return ERR(EFAULT);
+    if (!syscall_verify_scrivi(out, 2 * sizeof(uint32_t))) return ERR(EFAULT);
     p = tid ? proc_get_by_pid(tid) : self;
     if (p == NULL || p->state == PROC_ZOMBIE) return ERR(ESRCH);
     if (p->tgid != self->tgid)                return ERR(ESRCH);
@@ -3232,7 +3299,7 @@ int32_t sys_console_testo(InterruptFrame *frame)
     Process  *chi;
 
     if (max == 0) return 0;
-    if (!syscall_verify_ptr(buf, max)) return ERR(EFAULT);
+    if (!syscall_verify_scrivi(buf, max)) return ERR(EFAULT);
 
     if (g_console_grafica < 0 || g_console_grafica_pid == 0) return -1;
     chi = proc_get_by_pid(g_console_grafica_pid);
@@ -3251,7 +3318,7 @@ int32_t sys_console_registro(InterruptFrame *frame)
     Process  *chi;
 
     if (max == 0) return 0;
-    if (!syscall_verify_ptr(buf, max)) return ERR(EFAULT);
+    if (!syscall_verify_scrivi(buf, max)) return ERR(EFAULT);
 
     if (g_console_grafica < 0 || g_console_grafica_pid == 0) return -1;
     chi = proc_get_by_pid(g_console_grafica_pid);
@@ -3733,7 +3800,9 @@ int32_t sys_ioctl(InterruptFrame *frame)
                 return (int32_t)((FDV(proc, fd).inode << 1) |
                                  (FDV(proc, fd).type == FD_PTY_M ? 1u : 0u));
         }
-        if (dim && !syscall_verify_ptr((void *)arg, dim)) return ERR(EFAULT);
+        if (dim && !(request == PTY_TCGETS || request == PTY_TIOCGWINSZ || request == PTY_TIOCGPTN
+                     ? syscall_verify_scrivi((void *)arg, dim)
+                     : syscall_verify_ptr((void *)arg, dim))) return ERR(EFAULT);
         return pty_ioctl((int)FDV(proc, fd).inode, request, arg);
     }
 
@@ -3744,7 +3813,7 @@ int32_t sys_ioctl(InterruptFrame *frame)
          FDV(proc, fd).type == FD_UNIX)) {
         uint32_t quanti = 0;
 
-        if (!syscall_verify_ptr((void *)arg, sizeof(int32_t))) return ERR(EFAULT);
+        if (!syscall_verify_scrivi((void *)arg, sizeof(int32_t))) return ERR(EFAULT);
         if (FDV(proc, fd).type == FD_INOTIFY) quanti = inotify_byte((int)FDV(proc, fd).inode);
         else {
             interrupts_disable();
@@ -3772,7 +3841,7 @@ int32_t sys_ioctl(InterruptFrame *frame)
      * kbd.drv (the line discipline) and the VGA (ONLCR). See tty.c. */
     switch (request) {
         case PTY_TCGETS:
-            if (!syscall_verify_ptr((void *)arg, sizeof(PtyTermios))) return ERR(EFAULT);
+            if (!syscall_verify_scrivi((void *)arg, sizeof(PtyTermios))) return ERR(EFAULT);
             tty_termios_leggi(proc->console, (PtyTermios *)arg);
             return 0;
         case PTY_TCSETS: case PTY_TCSETSW: case PTY_TCSETSF:
@@ -3795,7 +3864,7 @@ int32_t sys_ioctl(InterruptFrame *frame)
      * ===================================================================== */
     switch (request) {
         case 0x4B44:                                    /* KDGKBMODE */
-            if (!syscall_verify_ptr((void *)arg, sizeof(int32_t))) return ERR(EFAULT);
+            if (!syscall_verify_scrivi((void *)arg, sizeof(int32_t))) return ERR(EFAULT);
             *(int32_t *)arg = (int32_t)tty_kbmodo(proc->console);
             return 0;
         case 0x4B45: {                                  /* KDSKBMODE */
@@ -3807,7 +3876,7 @@ int32_t sys_ioctl(InterruptFrame *frame)
             uint32_t v, l;
             int      r;
 
-            if (!syscall_verify_ptr(e, 4)) return ERR(EFAULT);
+            if (!syscall_verify_scrivi(e, 4)) return ERR(EFAULT);
             r = tty_kbd_voce(e[0], e[1], &v, &l);
             if (r < 0) return ERR(EINVAL);
             *(uint16_t *)(e + 2) = (uint16_t)v;
@@ -3817,13 +3886,13 @@ int32_t sys_ioctl(InterruptFrame *frame)
         case 0x4B64: {                                  /* KDGKBLED: the flags follow the lights */
             uint32_t l;
 
-            if (!syscall_verify_ptr((void *)arg, 1)) return ERR(EFAULT);
+            if (!syscall_verify_scrivi((void *)arg, 1)) return ERR(EFAULT);
             if (tty_kbd_voce(0, 0, NULL, &l) < 0) return ERR(EINVAL);
             *(uint8_t *)arg = (uint8_t)(request == 0x4B64 ? (l | (l << 4)) : l);
             return 0;
         }
         case 0x4B33:                                    /* KDGKBTYPE: KB_101 */
-            if (!syscall_verify_ptr((void *)arg, 1)) return ERR(EFAULT);
+            if (!syscall_verify_scrivi((void *)arg, 1)) return ERR(EFAULT);
             *(uint8_t *)arg = 0x02;
             return 0;
         case 0x4B3A: {                                  /* KDSETMODE */
@@ -3831,14 +3900,14 @@ int32_t sys_ioctl(InterruptFrame *frame)
             return r < 0 ? r : 0;
         }
         case 0x4B3B:                                    /* KDGETMODE */
-            if (!syscall_verify_ptr((void *)arg, sizeof(int32_t))) return ERR(EFAULT);
+            if (!syscall_verify_scrivi((void *)arg, sizeof(int32_t))) return ERR(EFAULT);
             *(int32_t *)arg = (int32_t)tty_kdmodo(proc->console);
             return 0;
         case 0x5603: {                                  /* VT_GETSTATE */
             uint16_t *st = (uint16_t *)arg;             /* v_active, v_signal, v_state */
             uint32_t  i;
 
-            if (!syscall_verify_ptr(st, 3 * sizeof(uint16_t))) return ERR(EFAULT);
+            if (!syscall_verify_scrivi(st, 3 * sizeof(uint16_t))) return ERR(EFAULT);
             st[0] = (uint16_t)(vga_visible_console() + 1u);
             st[1] = 0;
             st[2] = 0;
@@ -3865,7 +3934,7 @@ int32_t sys_ioctl(InterruptFrame *frame)
      * is the same answer as TTY_IOCTL_GETSIZE below, which asks the VGA;
      * the two structures have the same four fields in the same order. */
     if (request == 0x5413) {
-        if (!syscall_verify_ptr((void *)arg, sizeof(TtyWinSize))) return ERR(EFAULT);
+        if (!syscall_verify_scrivi((void *)arg, sizeof(TtyWinSize))) return ERR(EFAULT);
         return drv_ioctl(TTY_IOCTL_GETSIZE, (void *)arg) == 0 ? 0 : ERR(EINVAL);
     }
 
@@ -3885,7 +3954,7 @@ int32_t sys_ioctl(InterruptFrame *frame)
      * ===================================================================== */
     switch (request) {
         case TTY_IOCTL_GETSIZE:
-            if (!syscall_verify_ptr((void *)arg, sizeof(TtyWinSize)))
+            if (!syscall_verify_scrivi((void *)arg, sizeof(TtyWinSize)))
                 return ERR(EFAULT);
             return drv_ioctl((int)request, (void *)arg) == 0 ? 0 : ERR(EINVAL);
 
@@ -3989,7 +4058,7 @@ int32_t sys_console_info(InterruptFrame *frame)
     ConsoleInfo *out  = (ConsoleInfo *)FR_A1(frame);
     Process     *proc = proc_get_current();
 
-    if (!syscall_verify_ptr(out, sizeof(ConsoleInfo))) return ERR(EFAULT);
+    if (!syscall_verify_scrivi(out, sizeof(ConsoleInfo))) return ERR(EFAULT);
 
     out->totale   = VGA_N_CONSOLE;
     out->mia      = proc->console;
@@ -4017,25 +4086,12 @@ int32_t sys_exec(InterruptFrame *frame)
     const char  *path = (const char *)FR_A1(frame);
     char         kpath[PERCORSO_MAX];
 
-    if (!syscall_verify_str(path, PERCORSO_MAX)) return ERR(EFAULT);
-
-    /* Copia il path in un buffer kernel PRIMA di cambiare CR3: il
-     * puntatore originale vive nello user stack del chiamante (vecchia
-     * PD), che la nuova PD (quasi vuota) non mappa. Senza questa copia,
-     * qualunque dereferenziazione successiva di 'path' (incluso il klog
-     * di errore in elf_load se il file non esiste) causa un page fault. */
+    /* the path is the caller's and goes away with its directory: copied, and
+     * made absolute (`exec prog` in /bin is /bin/prog) */
     {
-        uint32_t pi;
-        for (pi = 0; pi < sizeof(kpath) - 1 && path[pi]; pi++) kpath[pi] = path[pi];
-        kpath[pi] = '\0';
-    }
+        int32_t e_ = risolvi_utente(path, kpath, sizeof(kpath));
 
-    /* Risolvi contro la directory corrente: `exec prog` dentro /bin deve
-     * funzionare come `exec /bin/prog`. */
-    {
-        char abs[PERCORSO_MAX];
-        if (resolve_path(kpath, abs, sizeof(abs)) != 0) return ERR(EINVAL);
-        kstrcpy(kpath, abs, sizeof(kpath));
+        if (e_ != 0) return e_;
     }
 
     return exec_con_argv(kpath, (char **)FR_A2(frame), (char **)FR_A3(frame));
@@ -4137,10 +4193,6 @@ int32_t sys_exec(InterruptFrame *frame)
  * superare lo spazio che li tiene tutti, quindi legarlo a un secondo numero
  * piu' piccolo aggiungeva un modo di fallire e nessuna protezione.
  * ============================================================================= */
-/* how far syscall_verify_str looks for the end of one string: the end of
- * user space stops it first */
-#define MAX_ARG_LEN    0x7FFFFFFFu
-
 /* Le stringhe di argv e dell'ambiente stanno in un'ARENA sullo heap, non
  * sullo stack del kernel.
  *
@@ -4230,6 +4282,39 @@ static uint32_t spawn_lungo(const char *s, uint32_t gia)
     return len + 1u;
 }
 
+/* argv[i] or envp[i] of the program: how many bytes with its NUL in *l.
+ * 1 = the NULL at the end, 0 = measured, <0 = the error. */
+static int32_t spawn_misura(char **posto, uint32_t gia, uint32_t *l)
+{
+    const char *u;
+    int         n;
+
+    if (copia_da_utente(&u, posto, sizeof(u)) != 0) return ERR(EFAULT);
+    if (u == NULL) return 1;
+    n = stringa_da_utente(NULL, u, 0x3FFFFFFFu - gia);
+    if (n == -ENAMETOOLONG) return ERR(E2BIG);
+    if (n < 0) return ERR(EFAULT);
+    *l = (uint32_t)n + 1u;
+    return 0;
+}
+
+/* The copy of what spawn_misura measured. ! The pointer is read again and may
+ * be another one by now: until 0.400 a thread put a kernel address there
+ * after the check, and the child got the kernel's own shit as an argument.
+ * Whatever it is now, it goes through the checks again. NULL = no. */
+static char *spawn_arena_utente(SpawnBuf *sb, uint32_t *uso, char **posto)
+{
+    const char *u;
+    char       *dst = sb->arena + *uso;
+    int         n;
+
+    if (copia_da_utente(&u, posto, sizeof(u)) != 0 || u == NULL) return NULL;
+    n = stringa_da_utente(dst, u, sb->arena_dim - *uso);
+    if (n < 0) return NULL;
+    *uso += (uint32_t)n + 1u;
+    return dst;
+}
+
 /* Copia `s` nell'arena e ne ritorna il puntatore, o NULL se non ci sta piu'
  * (the string grew between the measure and the copy: another thread). */
 static char *spawn_arena_dup(SpawnBuf *sb, uint32_t *uso, const char *s)
@@ -4304,13 +4389,10 @@ static int32_t exec_con_argv(const char *kpath, char **uargv, char **uenvp)
      * (it ends at the first unreadable entry), as before */
     if (uargv != NULL) {
         for (;;) {
-            const char *ua;
+            int32_t e = spawn_misura(&uargv[argc], byte, &l);
 
-            if (!syscall_verify_ptr(&uargv[argc], sizeof(char *))) return ERR(EFAULT);
-            ua = uargv[argc];
-            if (ua == NULL) break;
-            if (!syscall_verify_str(ua, MAX_ARG_LEN)) return ERR(EFAULT);
-            if ((l = spawn_lungo(ua, byte)) == 0) return ERR(E2BIG);
+            if (e < 0) return e;
+            if (e == 1) break;
             byte += l;
             argc++;
         }
@@ -4322,12 +4404,10 @@ static int32_t exec_con_argv(const char *kpath, char **uargv, char **uenvp)
     }
     if (uenvp != NULL) {
         for (;;) {
-            const char *ue;
+            int32_t e = spawn_misura(&uenvp[n_env], byte, &l);
 
-            if (!syscall_verify_ptr(&uenvp[n_env], sizeof(char *))) break;
-            ue = uenvp[n_env];
-            if (ue == NULL || !syscall_verify_str(ue, MAX_ARG_LEN)) break;
-            if ((l = spawn_lungo(ue, byte)) == 0) return ERR(E2BIG);
+            if (e == ERR(E2BIG)) return e;
+            if (e != 0) break;
             byte += l;
             n_env++;
         }
@@ -4336,7 +4416,7 @@ static int32_t exec_con_argv(const char *kpath, char **uargv, char **uenvp)
     if (sb == NULL) return ERR(ENOMEM);
 
     for (i = 0; i < argc; i++) {
-        sb->kargv[i] = spawn_arena_dup(sb, &uso, uargv[i]);
+        sb->kargv[i] = spawn_arena_utente(sb, &uso, &uargv[i]);
         if (sb->kargv[i] == NULL) { kfree(sb); return ERR(E2BIG); }
     }
     if (argc == 0) {
@@ -4346,7 +4426,7 @@ static int32_t exec_con_argv(const char *kpath, char **uargv, char **uenvp)
     }
     sb->kargv[argc] = NULL;
     for (envc = 0; envc < n_env; envc++) {
-        sb->kenvp[envc] = spawn_arena_dup(sb, &uso, uenvp[envc]);
+        sb->kenvp[envc] = spawn_arena_utente(sb, &uso, &uenvp[envc]);
         if (sb->kenvp[envc] == NULL) break;
     }
     sb->kenvp[envc] = NULL;
@@ -4372,6 +4452,7 @@ static int32_t exec_con_argv(const char *kpath, char **uargv, char **uenvp)
         klog(rc_elf == ERR(ENOENT) ? LOG_INFO : LOG_ERROR,
              "SYSCALL exec: ELF load fallito per '%s' (err=%d)", kpath, rc_elf);
         if (rc_elf == ERR(ENOENT)) return ERR(ENOENT);
+        if (rc_elf == ERR(ENOTDIR)) return ERR(ENOTDIR);
         if (rc_elf == ERR(EACCES)) return ERR(EACCES);
         return ERR(ENOEXEC);
     }
@@ -4533,13 +4614,12 @@ int32_t sys_spawn(InterruptFrame *frame)
     ElfLoadResult res;
     char kpath[PERCORSO_MAX];
 
-    if (!syscall_verify_str(path, PERCORSO_MAX)) return ERR(EFAULT);
-    { uint32_t pi; for (pi = 0; pi < 255 && path[pi]; pi++) kpath[pi] = path[pi]; kpath[pi] = '\0'; }
+    /* ! 255 bytes until 0.400: a longer path was cut, and another one ran */
+    {
+        int32_t e_ = risolvi_utente(path, kpath, sizeof(kpath));
 
-    /* Percorso relativo -> assoluto usando la directory corrente. */
-    { char abs[PERCORSO_MAX];
-      if (resolve_path(kpath, abs, sizeof(abs)) != 0) return ERR(EINVAL);
-      kstrcpy(kpath, abs, sizeof(kpath)); }
+        if (e_ != 0) return e_;
+    }
 
     /* --- argv: measured here, copied below with the environment ---------
      * ! 0.347: one allocation sized on both, so the environment (read from
@@ -4552,20 +4632,22 @@ int32_t sys_spawn(InterruptFrame *frame)
 
     if (uargv && argc > 0) {
         for (i = 0; i < argc; i++) {
+            int32_t e;
+
             if (!syscall_verify_ptr(&uargv[i], sizeof(char*))) break;
-            const char *ua = uargv[i];
+            e = spawn_misura(&uargv[i], byte, &l);
 
             /* Un argomento illeggibile FERMA lo spawn. Prima si usciva dal
              * ciclo e il programma partiva con gli argomenti raccolti fin
              * li': `cp lungo dest` diventava `cp`, che stampa il proprio uso
              * — e l'utente conclude che il file non esiste. Un errore
              * esplicito dice cosa e' successo. */
-            if (!ua || !syscall_verify_str(ua, MAX_ARG_LEN)) {
+            if (e == 1 || e == ERR(EFAULT)) {
                 klog(LOG_ERROR, "SYSCALL spawn('%s'): argomento %u illeggibile",
                      kpath, i);
                 return ERR(EINVAL);
             }
-            if ((l = spawn_lungo(ua, byte)) == 0) {
+            if (e != 0) {
                 klog(LOG_ERROR, "SYSCALL spawn('%s'): riga di comando oltre 1 GB "
                                 "all'argomento %u", kpath, i);
                 return ERR(E2BIG);
@@ -4596,9 +4678,11 @@ int32_t sys_spawn(InterruptFrame *frame)
      * ridosso della fine di una pagina: un difetto che si vede una volta ogni
      * mille, sul programma sbagliato. */
     if (uex != NULL && syscall_verify_ptr(uex, sizeof(uint32_t))) {
-        uint32_t magia  = uex->magia;
+        uint32_t magia  = 0;
         uint32_t quanti = 0;      /* byte che quella forma dichiara */
         uint32_t noti   = 0;      /* bit di `flag` che quella forma conosceva */
+
+        if (copia_da_utente(&magia, uex, sizeof(magia)) != 0) magia = 0;
 
         /* ! OGNI FORMA MAI PUBBLICATA SI CONTINUA A CAPIRE. Il perche' sta in
          * lib/include/spawn_abi.h: un blocco ignorato e' un programma senza
@@ -4615,16 +4699,14 @@ int32_t sys_spawn(InterruptFrame *frame)
             noti   = SPAWN_F_V1;
         }
 
-        if (quanti != 0 && syscall_verify_ptr(uex, quanti)) {
+        if (quanti != 0 && copia_da_utente(&kex, uex, quanti) == 0) {
             uint32_t bi;
-            const uint8_t *src = (const uint8_t *)uex;
             uint8_t       *dst = (uint8_t *)&kex;
 
             /* Cio' che quella forma ha, e ZERO per tutto il resto: un campo
              * che non esisteva vale zero, che e' esattamente «non l'ho
              * chiesto». */
-            for (bi = 0; bi < quanti; bi++)              dst[bi] = src[bi];
-            for (     ; bi < sizeof(SpawnExtra); bi++)   dst[bi] = 0;
+            for (bi = quanti; bi < sizeof(SpawnExtra); bi++) dst[bi] = 0;
 
             /* ! E I BIT CHE QUELLA FORMA NON CONOSCEVA SI SPENGONO. Un
              * programma vecchio non poteva chiedere SPAWN_F_UTENTE, e trovarlo
@@ -4664,17 +4746,17 @@ int32_t sys_spawn(InterruptFrame *frame)
 
     if (ha_extra && kex.envp != NULL) {
         for (;;) {
-            const char *uv;
+            int32_t e;
 
             if (!syscall_verify_ptr(&kex.envp[n_env], sizeof(char *))) break;
-            uv = kex.envp[n_env];
-            if (uv == NULL) break;
-            if (!syscall_verify_str(uv, MAX_ARG_LEN)) {
+            e = spawn_misura(&kex.envp[n_env], byte, &l);
+            if (e == 1) break;
+            if (e == ERR(EFAULT)) {
                 klog(LOG_ERROR, "SYSCALL spawn('%s'): variabile d'ambiente %u "
                                 "illeggibile", kpath, n_env);
                 return ERR(EINVAL);
             }
-            if ((l = spawn_lungo(uv, byte)) == 0) {
+            if (e != 0) {
                 klog(LOG_ERROR, "SYSCALL spawn('%s'): ambiente oltre 1 GB "
                                 "alla variabile %u", kpath, n_env);
                 return ERR(E2BIG);
@@ -4693,7 +4775,7 @@ int32_t sys_spawn(InterruptFrame *frame)
     kargv = sb->kargv;
     kenvp = sb->kenvp;
     for (i = 0; i < real_argc; i++) {
-        kargv[i] = spawn_arena_dup(sb, &arena_uso, uargv[i]);
+        kargv[i] = spawn_arena_utente(sb, &arena_uso, &uargv[i]);
         if (kargv[i] == NULL) { kfree(sb); return ERR(E2BIG); }
     }
     if (real_argc == 0) {
@@ -4703,7 +4785,7 @@ int32_t sys_spawn(InterruptFrame *frame)
     }
     kargv[real_argc] = NULL;
     for (real_envc = 0; real_envc < n_env; real_envc++) {
-        kenvp[real_envc] = spawn_arena_dup(sb, &arena_uso, kex.envp[real_envc]);
+        kenvp[real_envc] = spawn_arena_utente(sb, &arena_uso, &kex.envp[real_envc]);
         if (kenvp[real_envc] == NULL) break;
     }
     kenvp[real_envc] = NULL;
@@ -4748,6 +4830,7 @@ return ERR(ENOMEM); }
     /* a new program: the saved ids are the effective ones (POSIX exec) */
     child->ruid = parent->ruid; child->suid = parent->uid;
     child->rgid = parent->rgid; child->sgid = parent->gid;
+    gruppi_eredita(child, parent);
     child->umask = umask_di(parent);                /* (0.388) */
     child->traccia = parent->traccia;               /* SYS_TRACCIA (0.382) */
     seccomp_eredita(child, parent);                 /* D42: the filters */
@@ -4756,6 +4839,7 @@ return ERR(ENOMEM); }
     if (ha_extra && (kex.flag & SPAWN_F_UTENTE) != 0) {
         child->uid = child->ruid = child->suid = kex.uid;
         child->gid = child->rgid = child->sgid = kex.gid;
+        gruppi_libera(child);           /* ! root's groups stay with root */
         klog(LOG_INFO, "SYSCALL spawn: '%s' nasce come uid %u gid %u "
                        "(chiesto dal PID %u)", kpath, child->uid, child->gid,
              parent->pid);
@@ -4940,6 +5024,7 @@ if (rc_elf != 0) {
          * nei permessi. E' lo stesso errore che questo commento
          * denunciava, un caso piu' in la'. */
         if (rc_elf == ERR(ENOENT)) return ERR(ENOENT);
+        if (rc_elf == ERR(ENOTDIR)) return ERR(ENOTDIR);
         if (rc_elf == ERR(EACCES)) return ERR(EACCES);
         return ERR(ENOEXEC);
     }
@@ -5401,7 +5486,7 @@ int32_t sys_getcwd(InterruptFrame *frame)
     uint32_t size = FR_A2(frame);
     uint32_t len;
 
-    if (!syscall_verify_ptr(buf, size)) return ERR(EFAULT);
+    if (!syscall_verify_scrivi(buf, size)) return ERR(EFAULT);
     if (size == 0)                       return ERR(EINVAL);
 
     {
@@ -5427,13 +5512,12 @@ int32_t sys_chdir(InterruptFrame *frame)
 {
     const char *path = (const char *)FR_A1(frame);
 
-    if (!syscall_verify_str(path, PERCORSO_MAX)) return ERR(EFAULT);
-
     {
         char     abs[PERCORSO_MAX];
         VfsStat  st;
+        int32_t  e = risolvi_utente(path, abs, sizeof(abs));
 
-        if (resolve_path(path, abs, sizeof(abs)) != 0) return ERR(EINVAL);
+        if (e != 0) return e;
 
         /* VERIFICA AGGIUNTA (luglio 2026): prima chdir() accettava
          * qualunque stringa senza controllare nulla — `cd /inesistente`
@@ -5502,12 +5586,13 @@ int32_t sys_chroot(InterruptFrame *frame)
     char        abs[PERCORSO_MAX];
     VfsStat     st;
     int         r;
+    char        primo;
 
-    if (!syscall_verify_str(path, PERCORSO_MAX)) return ERR(EFAULT);
+    if (copia_da_utente(&primo, path, 1) != 0)   return ERR(EFAULT);
     if (p == NULL || p->radicet == NULL)         return ERR(ESRCH);
     if (p->uid != 0)                             return ERR(EPERM);
-    if (path[0] == '\0')                         return ERR(ENOENT);
-    if (resolve_path(path, abs, sizeof(abs)) != 0) return ERR(ENAMETOOLONG);
+    if (primo == '\0')                           return ERR(ENOENT);
+    if ((r = risolvi_utente(path, abs, sizeof(abs))) != 0) return r;
     r = vfs_stat_utente(abs, &st);
     if (r == ERR(EACCES)) return r;
     if (r != 0)           return ERR(ENOENT);
@@ -5537,7 +5622,7 @@ static int32_t accesso_dispositivo(const char *abs, uint32_t modo)
 
     if (p == NULL || p->uid == 0) bit = 6u;          /* root: no x to be had */
     else if (p->uid == u)         bit = (m >> 6) & 7u;
-    else if (p->gid == g)         bit = (m >> 3) & 7u;
+    else if (gruppi_dentro(p, g)) bit = (m >> 3) & 7u;
     else                          bit = m & 7u;
     return (bit & modo) == modo ? 0 : ERR(EACCES);
 }
@@ -5546,14 +5631,15 @@ int32_t sys_access(InterruptFrame *frame)
 {
     const char *path = (const char *)FR_A1(frame);
     uint32_t    modo = (uint32_t)FR_A2(frame);
-    char        abs[PERCORSO_MAX];
+    char        abs[PERCORSO_MAX], primo;
+    int32_t     r;
 
-    if (!syscall_verify_str(path, PERCORSO_MAX)) return ERR(EFAULT);
+    if (copia_da_utente(&primo, path, 1) != 0)   return ERR(EFAULT);
     if (modo & ~7u)                              return ERR(EINVAL);
-    if (path[0] == '\0')                         return ERR(ENOENT);
-    if (resolve_path(path, abs, sizeof(abs)) != 0) return ERR(ENAMETOOLONG);
+    if (primo == '\0')                           return ERR(ENOENT);
+    if ((r = risolvi_utente(path, abs, sizeof(abs))) != 0) return r;
     {
-        int32_t r = accesso_dispositivo(abs, modo);
+        r = accesso_dispositivo(abs, modo);
 
         if (r != 1) return r;
     }
@@ -5630,11 +5716,11 @@ int32_t sys_stat(InterruptFrame *frame)
     const char *path = (const char *)FR_A1(frame);
     Stat       *st   = (Stat *)FR_A2(frame);
     char        abs[PERCORSO_MAX];
+    int32_t     r;
 
-    if (!syscall_verify_str(path, PERCORSO_MAX)) return ERR(EFAULT);
-    if (!syscall_verify_ptr(st, sizeof(Stat)))   return ERR(EFAULT);
+    if (!syscall_verify_scrivi(st, sizeof(Stat)))   return ERR(EFAULT);
 
-    if (resolve_path(path, abs, sizeof(abs)) != 0) return ERR(EINVAL);
+    if ((r = risolvi_utente(path, abs, sizeof(abs))) != 0) return r;
     return stat_assoluto(abs, st);
 }
 
@@ -5750,7 +5836,7 @@ int32_t sys_fstat(InterruptFrame *frame)
 {
     Stat *st = (Stat *)FR_A2(frame);
 
-    if (!syscall_verify_ptr(st, sizeof(Stat)))  return ERR(EFAULT);
+    if (!syscall_verify_scrivi(st, sizeof(Stat)))  return ERR(EFAULT);
     return stat_fd(proc_get_current(), (int32_t)FR_A1(frame), st);
 }
 
@@ -5908,12 +5994,13 @@ static int32_t percorso_at(int32_t dirfd, const char *path, char *abs, uint32_t 
 {
     Process *proc = proc_get_current();
     VfsStat  vs;
-    char    *base, *t;
-    uint32_t lb, lp;
+    char    *base, primo;
+    uint32_t lb;
     int32_t  r;
 
-    if (path[0] == '/' || dirfd == -100)
-        return resolve_path(path, abs, max) != 0 ? ERR(ENAMETOOLONG) : 0;
+    /* `path` is the program's (risolvi_utente says why it is read once) */
+    if (copia_da_utente(&primo, path, 1) != 0) return ERR(EFAULT);
+    if (primo == '/' || dirfd == -100) return risolvi_utente(path, abs, max);
     if (dirfd < 0 || dirfd >= FD_N(proc) || FDV(proc, dirfd).type == FD_UNUSED) return ERR(EBADF);
     if (FDV(proc, dirfd).type != FD_FILE) return ERR(ENOTDIR);
     r = vfs_fstat((int)FDV(proc, dirfd).inode, &vs);
@@ -5921,21 +6008,16 @@ static int32_t percorso_at(int32_t dirfd, const char *path, char *abs, uint32_t 
     if (!vs.is_dir) return ERR(ENOTDIR);
     if ((base = vfs_percorso_h((int)FDV(proc, dirfd).inode)) == NULL) return ERR(ENOENT);
     lb = kstrlen(base);
-    lp = kstrlen(path);
-    if (lb + lp + 2u > max || (t = (char *)kmalloc(lb + lp + 2u)) == NULL) {
-        kfree(base);
-        return ERR(ENAMETOOLONG);
-    }
-    kstrcpy(t, base, lb + 1u);
-    if (lb == 0 || t[lb - 1] != '/') t[lb++] = '/';
-    kstrcpy(t + lb, path, lp + 1u);
+    if (lb + 2u > max) { kfree(base); return ERR(ENAMETOOLONG); }
     /* ! a REAL path already (vfs_percorso_h): resolve_path would put the
      * chroot's root in front of it a second time (0.397) */
-    kstrcpy(abs, t, max);
+    kstrcpy(abs, base, max);
+    kfree(base);
+    if (lb == 0 || abs[lb - 1] != '/') abs[lb++] = '/';
+    r = stringa_da_utente(abs + lb, path, max - lb);
+    if (r < 0) return r;
     path_normalizza_in(abs, radice_corrente());
     r = 0;
-    kfree(t);
-    kfree(base);
     return r;
 }
 
@@ -5946,16 +6028,16 @@ int32_t sys_statat(InterruptFrame *frame)
     void       *ust   = (void *)FR_A3(frame);
     uint32_t    fl    = (uint32_t)FR_A4(frame);
     uint32_t    dim   = (uint32_t)FR_A5(frame);
-    char        abs[PERCORSO_MAX];
+    char        abs[PERCORSO_MAX], primo;
     Stat        g;
     int32_t     r;
 
     if (dim != 100 && dim != 104 && dim != 120)                  return ERR(EINVAL);
     if (fl & ~(STATAT_NOFOLLOW | STATAT_NOAUTO | STATAT_VUOTO)) return ERR(EINVAL);
-    if (!syscall_verify_ptr(ust, dim))                           return ERR(EFAULT);
-    if (!syscall_verify_str(path, PERCORSO_MAX))                 return ERR(EFAULT);
+    if (!syscall_verify_scrivi(ust, dim))                           return ERR(EFAULT);
+    if (copia_da_utente(&primo, path, 1) != 0)                   return ERR(EFAULT);
 
-    if (path[0] == '\0') {
+    if (primo == '\0') {
         if (!(fl & STATAT_VUOTO)) return ERR(ENOENT);
         if (dirfd == -100) {
             if (resolve_path(".", abs, sizeof(abs)) != 0) return ERR(ENAMETOOLONG);
@@ -5999,7 +6081,7 @@ int32_t sys_getdents64(InterruptFrame *frame)
 
     if (fd < 0 || fd >= FD_N(proc) || FDV(proc, fd).type == FD_UNUSED) return ERR(EBADF);
     if (FDV(proc, fd).type != FD_FILE) return ERR(ENOTDIR);
-    if (!syscall_verify_ptr(buf, n))   return ERR(EFAULT);
+    if (!syscall_verify_scrivi(buf, n))   return ERR(EFAULT);
     h = (int)FDV(proc, fd).inode;
     if ((r = vfs_fstat(h, &vs)) != 0)  return r;
     if (!vs.is_dir)                    return ERR(ENOTDIR);
@@ -6155,12 +6237,12 @@ static int32_t a_posizione(InterruptFrame *frame, int scrivi)
 {
     int32_t   fd    = (int32_t)FR_A1(frame);
     void     *buf   = (void *)FR_A2(frame);
-    uint32_t  count = FR_A3(frame);
+    uint32_t  count = UT_CONTO(FR_A3(frame));
     uint32_t  pos   = (uint32_t)FR_A4(frame);
     Process  *proc  = proc_get_current();
 
     if (fd < 0 || fd >= FD_N(proc))          return ERR(EBADF);
-    if (!syscall_verify_ptr(buf, count))      return ERR(EFAULT);
+    if (!conto_utente(buf, &count, !scrivi))  return ERR(EFAULT);
     if (FDV(proc, fd).type == FD_UNUSED)     return ERR(EBADF);
     if (FDV(proc, fd).type != FD_FILE && FDV(proc, fd).type != FD_SHM) return ERR(ESPIPE);
     if ((FDV(proc, fd).flags & 3u) == (scrivi ? O_RDONLY : O_WRONLY)) return ERR(EBADF);
@@ -6215,20 +6297,21 @@ int32_t sys_readdir(InterruptFrame *frame)
     VfsDirEntry ventries[READDIR_MAX_BATCH];
     uint32_t    fcount, cap, i;
 
-    if (path && !syscall_verify_str(path, PERCORSO_MAX)) return ERR(EFAULT);
     if (max_entries == 0) return ERR(EINVAL);
 
     cap = max_entries;
     if (cap > READDIR_MAX_BATCH) cap = READDIR_MAX_BATCH;
 
-    if (!syscall_verify_ptr(user_buf, sizeof(DirEntry) * cap)) return ERR(EFAULT);
+    if (!syscall_verify_scrivi(user_buf, sizeof(DirEntry) * cap)) return ERR(EFAULT);
 
     /* path == NULL significa "la directory corrente". Prima finiva a
      * fat12_readdir_path(NULL), che intendeva la root: con il VFS un
      * percorso vuoto non individuerebbe alcun montaggio, quindi la cwd
      * va resa esplicita qui. */
     if (path) {
-        if (resolve_path(path, kpath, sizeof(kpath)) != 0) return ERR(EINVAL);
+        int32_t e = risolvi_utente(path, kpath, sizeof(kpath));
+
+        if (e != 0) return e;
     } else {
         if (resolve_path(".", kpath, sizeof(kpath)) != 0) return ERR(EINVAL);
     }
@@ -6292,7 +6375,7 @@ int32_t sys_getenv(InterruptFrame *frame)
     uint32_t    len;
 
     if (!syscall_verify_str(key, CFG_NAME_LEN)) return ERR(EFAULT);
-    if (!syscall_verify_ptr(buf, size))          return ERR(EFAULT);
+    if (!syscall_verify_scrivi(buf, size))          return ERR(EFAULT);
     if (size == 0)                                return ERR(EINVAL);
 
     val = cfg_getenv(key);
@@ -6323,8 +6406,11 @@ int32_t sys_mkdir(InterruptFrame *frame)
     char        abs[PERCORSO_MAX];
     int         r;
 
-    if (!syscall_verify_str(path, PERCORSO_MAX)) return ERR(EFAULT);
-    if (resolve_path(path, abs, sizeof(abs)) != 0) return ERR(EINVAL);
+    {
+        int32_t e_ = risolvi_utente(path, abs, sizeof(abs));
+
+        if (e_ != 0) return e_;
+    }
 
     {
         uint32_t m = FR_A2(frame);              /* the mode, with EXOS_MODO_DATO (0.388) */
@@ -6383,8 +6469,11 @@ int32_t sys_mknod(InterruptFrame *frame)
     char        abs[PERCORSO_MAX];
     int         r;
 
-    if (!syscall_verify_str(path, PERCORSO_MAX)) return ERR(EFAULT);
-    if (resolve_path(path, abs, sizeof(abs)) != 0) return ERR(EINVAL);
+    {
+        int32_t e_ = risolvi_utente(path, abs, sizeof(abs));
+
+        if (e_ != 0) return e_;
+    }
     if (dev_speciale(abs) >= 0) return ERR(EEXIST);
     perm &= ~umask_di(proc_get_current());      /* the kernel takes it away (0.388) */
     switch (tipo) {
@@ -6447,14 +6536,18 @@ int32_t sys_xattr(InterruptFrame *frame)
     if (c.fd == -1) {
         const char *path = (const char *)(uintptr_t)c.percorso;
 
-        if (!syscall_verify_str(path, PERCORSO_MAX)) return ERR(EFAULT);
-        if (resolve_path(path, abs, sizeof(abs)) != 0) return ERR(EINVAL);
+        {
+            int32_t e_ = risolvi_utente(path, abs, sizeof(abs));
+
+            if (e_ != 0) return e_;
+        }
     } else {
         if (c.fd < 0 || c.fd >= FD_N(proc) || FDV(proc, c.fd).type == FD_UNUSED) return ERR(EBADF);
         if (FDV(proc, c.fd).type != FD_FILE) return ERR(EOPNOTSUPP);   /* pipes, ttys: as Linux */
         h = (int)FDV(proc, c.fd).inode;
     }
-    if (dim && !syscall_verify_ptr((const void *)(uintptr_t)c.buf, dim)) return ERR(EFAULT);
+    if (dim && !(c.op == 1u ? syscall_verify_ptr((const void *)(uintptr_t)c.buf, dim)
+                            : syscall_verify_scrivi((void *)(uintptr_t)c.buf, dim))) return ERR(EFAULT);
 
     kb = (uint8_t *)kmalloc(dim ? dim : 1u);
     if (kb == NULL) return ERR(ENOMEM);
@@ -6475,8 +6568,11 @@ int32_t sys_rmdir(InterruptFrame *frame)
     char        abs[PERCORSO_MAX];
     int         r;
 
-    if (!syscall_verify_str(path, PERCORSO_MAX)) return ERR(EFAULT);
-    if (resolve_path(path, abs, sizeof(abs)) != 0) return ERR(EINVAL);
+    {
+        int32_t e_ = risolvi_utente(path, abs, sizeof(abs));
+
+        if (e_ != 0) return e_;
+    }
 
     r = vfs_rmdir(abs);
     klog(LOG_INFO, "SYSCALL rmdir('%s') -> %d", abs, r);
@@ -6500,8 +6596,11 @@ int32_t sys_unlink(InterruptFrame *frame)
     char        abs[PERCORSO_MAX];
     int         r;
 
-    if (!syscall_verify_str(path, PERCORSO_MAX)) return ERR(EFAULT);
-    if (resolve_path(path, abs, sizeof(abs)) != 0) return ERR(EINVAL);
+    {
+        int32_t e_ = risolvi_utente(path, abs, sizeof(abs));
+
+        if (e_ != 0) return e_;
+    }
 
     r = vfs_unlink(abs);
     klog(LOG_INFO, "SYSCALL unlink('%s') -> %d", abs, r);
@@ -6529,10 +6628,8 @@ int32_t sys_rename(InterruptFrame *frame)
     char        abs_da[PERCORSO_MAX], abs_a[PERCORSO_MAX];
     int         r;
 
-    if (!syscall_verify_str(u_da, PERCORSO_MAX)) return ERR(EFAULT);
-    if (!syscall_verify_str(u_a,  PERCORSO_MAX)) return ERR(EFAULT);
-    if (resolve_path(u_da, abs_da, sizeof(abs_da)) != 0) return ERR(EINVAL);
-    if (resolve_path(u_a,  abs_a,  sizeof(abs_a))  != 0) return ERR(EINVAL);
+    if ((r = risolvi_utente(u_da, abs_da, sizeof(abs_da))) != 0) return r;
+    if ((r = risolvi_utente(u_a,  abs_a,  sizeof(abs_a)))  != 0) return r;
 
     r = vfs_rename(abs_da, abs_a);
     klog(LOG_INFO, "SYSCALL rename('%s' -> '%s') -> %d", abs_da, abs_a, r);
@@ -6559,7 +6656,7 @@ int32_t sys_version(InterruptFrame *frame)
     uint32_t size = FR_A2(frame);
     uint32_t len;
 
-    if (!syscall_verify_ptr(buf, size)) return ERR(EFAULT);
+    if (!syscall_verify_scrivi(buf, size)) return ERR(EFAULT);
     if (size == 0)                       return ERR(EINVAL);
 
     len = kstrlen(g_os_version);
@@ -6644,7 +6741,7 @@ int32_t sys_cpu_info(InterruptFrame *frame)
 
     if (size < SMP_TESTA_BYTE || (size - SMP_TESTA_BYTE) % sizeof(SmpCpu) != 0)
         return ERR(EINVAL);
-    if (!syscall_verify_ptr(dst, size)) return ERR(EFAULT);
+    if (!syscall_verify_scrivi(dst, size)) return ERR(EFAULT);
 
     voci   = (size - SMP_TESTA_BYTE) / sizeof(SmpCpu);
     dentro = voci < si->n ? voci : si->n;
@@ -6689,7 +6786,7 @@ int32_t sys_cpufreq(InterruptFrame *frame)
         uint32_t     size = (uint32_t)FR_A3(frame);
 
         if (size != sizeof(CpuFreqInfo))   return ERR(EINVAL);
-        if (!syscall_verify_ptr(dst, size)) return ERR(EFAULT);
+        if (!syscall_verify_scrivi(dst, size)) return ERR(EFAULT);
         return (int32_t)cpufreq_info(dst);
     }
     if (op == CPUFREQ_OP_MODO) {
@@ -6704,7 +6801,7 @@ int32_t sys_cpufreq(InterruptFrame *frame)
         uint32_t    quanti = (uint32_t)FR_A3(frame);
 
         if (quanti > 0x10000u) return ERR(EINVAL);
-        if (quanti > 0 && !syscall_verify_ptr(dst, quanti * sizeof(CpuFreqCpu)))
+        if (quanti > 0 && !syscall_verify_scrivi(dst, quanti * sizeof(CpuFreqCpu)))
             return ERR(EFAULT);
         return (int32_t)cpufreq_cpu(dst, quanti);
     }
@@ -6744,7 +6841,8 @@ int32_t sys_cpu_affinita(InterruptFrame *frame)
     case AFF_SCRIVI:
     case AFF_RISERVE:
         if (n == 0 || n > 0x10000u) return ERR(EINVAL);
-        if (!syscall_verify_ptr(u, n * sizeof(uint32_t))) return ERR(EFAULT);
+        if (!(op == AFF_SCRIVI ? syscall_verify_ptr(u, n * sizeof(uint32_t))
+                               : syscall_verify_scrivi(u, n * sizeof(uint32_t)))) return ERR(EFAULT);
         k = (uint32_t *)kmalloc(n * sizeof(uint32_t));
         if (k == NULL) return ERR(ENOMEM);
         if (op == AFF_SCRIVI) {
@@ -6821,7 +6919,7 @@ int32_t sys_klog(InterruptFrame *frame)
     if (self != NULL && !console_ammette(self->uid)) return ERR(EPERM);
     if (size == 0 || size > 65536u)     return ERR(EINVAL);
     if (FR_A3(frame) > 1u)                return ERR(EINVAL);
-    if (!syscall_verify_ptr(dst, size)) return ERR(EFAULT);
+    if (!syscall_verify_scrivi(dst, size)) return ERR(EFAULT);
     return (int32_t)klog_copia(dst, size, (int)FR_A3(frame));
 }
 
@@ -6834,7 +6932,7 @@ int32_t sys_meminfo(InterruptFrame *frame)
     uint32_t  ext_pagine, ext_max;
 
     if (size != sizeof(MemInfo) && size != MEMINFO_SIZE_V1) return ERR(EINVAL);
-    if (!syscall_verify_ptr(dst, size))   return ERR(EFAULT);
+    if (!syscall_verify_scrivi(dst, size))   return ERR(EFAULT);
 
     /* Convenzionale: 0x00000-0x9FFFF (640 KB) */
     pmm_region_stat(0x00000000, 0xA0000, &tot, &libere);
@@ -6935,7 +7033,7 @@ int32_t sys_procinfo(InterruptFrame *frame)
     cap = max;
     if (cap > PROCINFO_MAX_BATCH) cap = PROCINFO_MAX_BATCH;
 
-    if (!syscall_verify_ptr(user_buf, sizeof(ProcInfo) * cap)) return ERR(EFAULT);
+    if (!syscall_verify_scrivi(user_buf, sizeof(ProcInfo) * cap)) return ERR(EFAULT);
 
     for (i = 0; i < g_proc_posti && scritti < cap; i++) {
         Process  *p = PROC_POSTO(i);
@@ -7022,7 +7120,7 @@ int32_t sys_proc_uso(InterruptFrame *frame)
 
     cap = max;
     if (cap > PROCINFO_MAX_BATCH) cap = PROCINFO_MAX_BATCH;
-    if (!syscall_verify_ptr(user_buf, sizeof(ProcUso) * cap)) return ERR(EFAULT);
+    if (!syscall_verify_scrivi(user_buf, sizeof(ProcUso) * cap)) return ERR(EFAULT);
 
     for (i = 0; i < g_proc_posti && scritti < cap; i++) {
         Process  *p = PROC_POSTO(i);
@@ -7336,6 +7434,7 @@ int32_t sys_su(InterruptFrame *frame)
     {
         self->uid = self->ruid = self->suid = 0;
         self->gid = self->rgid = self->sgid = 0;
+        gruppi_libera(self);
 
         klog(LOG_INFO, "SYSCALL su: PID %u e' diventato root provando di essere "
              "'%s'", self->pid, nome);
@@ -7361,10 +7460,9 @@ int32_t sys_statperm(InterruptFrame *frame)
      * di una copia della struttura andata fuori sincrono fra kernel e libc,
      * invece di scriverne un pezzo a caso nello spazio utente. */
     if (size != sizeof(StatPerm))                   return ERR(EINVAL);
-    if (!syscall_verify_str(path, PERCORSO_MAX))    return ERR(EFAULT);
-    if (!syscall_verify_ptr(out, sizeof(StatPerm))) return ERR(EFAULT);
+    if (!syscall_verify_scrivi(out, sizeof(StatPerm))) return ERR(EFAULT);
 
-    if (resolve_path(path, abs, sizeof(abs)) != 0) return ERR(EINVAL);
+    if ((rc = risolvi_utente(path, abs, sizeof(abs))) != 0) return rc;
 
     rc = vfs_stat_utente(abs, &vs);
     if (rc != 0) return rc;
@@ -7404,7 +7502,7 @@ int32_t sys_diskinfo(InterruptFrame *frame)
 
     if (size != sizeof(DiskInfo))       return ERR(EINVAL);
     if (idx >= ATA_MAX_DEVICES)         return ERR(EINVAL);
-    if (!syscall_verify_ptr(dst, size)) return ERR(EFAULT);
+    if (!syscall_verify_scrivi(dst, size)) return ERR(EFAULT);
 
     /* Si compila una copia locale e la si consegna alla fine: una
      * struttura utente riempita a meta' in caso di errore sarebbe peggio
@@ -7517,7 +7615,7 @@ int32_t sys_blkinfo(InterruptFrame *frame)
     cap = max;
     if (cap > 8) cap = 8;
 
-    if (!syscall_verify_ptr(user_buf, sizeof(BlkInfo) * cap)) return ERR(EFAULT);
+    if (!syscall_verify_scrivi(user_buf, sizeof(BlkInfo) * cap)) return ERR(EFAULT);
 
     tot = blk_conta();
 
@@ -7644,7 +7742,7 @@ int32_t sys_mountinfo(InterruptFrame *frame)
     cap = max;
     if (cap > 4) cap = 4;
 
-    if (!syscall_verify_ptr(user_buf, sizeof(MountInfo) * cap)) return ERR(EFAULT);
+    if (!syscall_verify_scrivi(user_buf, sizeof(MountInfo) * cap)) return ERR(EFAULT);
 
     tot = vfs_conta();
 
@@ -7702,7 +7800,7 @@ int32_t sys_bootinstall(InterruptFrame *frame)
 
     if (size != sizeof(BootInstallInfo)) return ERR(EINVAL);
     if (!syscall_verify_str(punto, MOUNTINFO_PUNTO_MAX)) return ERR(EFAULT);
-    if (!syscall_verify_ptr(uinfo, sizeof(BootInstallInfo))) return ERR(EFAULT);
+    if (!syscall_verify_scrivi(uinfo, sizeof(BootInstallInfo))) return ERR(EFAULT);
 
     kstrcpy(kpunto, punto, sizeof(kpunto));
 
@@ -7786,7 +7884,7 @@ int32_t sys_partwrite(InterruptFrame *frame)
 
     if (size != sizeof(PartTabella))          return ERR(EINVAL);
     if (disco >= ATA_MAX_DEVICES)             return ERR(EINVAL);
-    if (!syscall_verify_ptr(utab, size))      return ERR(EFAULT);
+    if (!syscall_verify_scrivi(utab, size))   return ERR(EFAULT);
 
     ktab = *utab;               /* la copia: vedi sopra */
 
@@ -7831,7 +7929,7 @@ static int32_t blkio_apri(const char *unome, uint32_t lba, uint32_t n,
 
     if (n == 0 || n > BLKIO_MAX_SETT)                     return ERR(EINVAL);
     if (!syscall_verify_str(unome, BLKINFO_NOME_MAX))     return ERR(EFAULT);
-    if (!syscall_verify_ptr(ubuf, n * 512u))              return ERR(EFAULT);
+    if (!(per_scrittura ? syscall_verify_ptr(ubuf, n * 512u) : syscall_verify_scrivi((void *)ubuf, n * 512u))) return ERR(EFAULT);
 
     kstrcpy(knome, unome, sizeof(knome));
 
@@ -7966,8 +8064,11 @@ int32_t sys_truncate(InterruptFrame *frame)
     char        abs[PERCORSO_MAX];
     int         r;
 
-    if (!syscall_verify_str(path, PERCORSO_MAX)) return ERR(EFAULT);
-    if (resolve_path(path, abs, sizeof(abs)) != 0) return ERR(EINVAL);
+    {
+        int32_t e_ = risolvi_utente(path, abs, sizeof(abs));
+
+        if (e_ != 0) return e_;
+    }
 
     r = vfs_truncate(abs, dim);
     klog(LOG_INFO, "SYSCALL truncate('%s', %u) -> %d", abs, dim, r);
@@ -8247,10 +8348,10 @@ int32_t sys_ipc_recv(InterruptFrame *frame)
      * ========================================================================= */
     const uint32_t META_LEN = 3 * sizeof(uint32_t);
 
-    if (out_meta != NULL && !syscall_verify_ptr(out_meta, META_LEN)) {
+    if (out_meta != NULL && !syscall_verify_scrivi(out_meta, META_LEN)) {
         return ERR(EFAULT);
     }
-    if (buf != NULL && buf_len > 0 && !syscall_verify_ptr(buf, buf_len)) {
+    if (buf != NULL && buf_len > 0 && !syscall_verify_scrivi(buf, buf_len)) {
         return ERR(EFAULT);
     }
 
@@ -8287,10 +8388,10 @@ int32_t sys_ipc_recv_tmo(InterruptFrame *frame)
     /* Solo l'intestazione, come in sys_ipc_recv: il perché è là. */
     const uint32_t META_LEN = 3 * sizeof(uint32_t);
 
-    if (out_meta != NULL && !syscall_verify_ptr(out_meta, META_LEN)) {
+    if (out_meta != NULL && !syscall_verify_scrivi(out_meta, META_LEN)) {
         return ERR(EFAULT);
     }
-    if (buf != NULL && buf_len > 0 && !syscall_verify_ptr(buf, buf_len)) {
+    if (buf != NULL && buf_len > 0 && !syscall_verify_scrivi(buf, buf_len)) {
         return ERR(EFAULT);
     }
 
@@ -8321,8 +8422,8 @@ int32_t sys_ipc_recv_chi(InterruptFrame *frame)
     uint32_t    timeout_ms = FR_A4(frame);
     const uint32_t CHI_LEN = 5 * sizeof(uint32_t);
 
-    if (out != NULL && !syscall_verify_ptr(out, CHI_LEN)) return ERR(EFAULT);
-    if (buf != NULL && buf_len > 0 && !syscall_verify_ptr(buf, buf_len)) return ERR(EFAULT);
+    if (out != NULL && !syscall_verify_scrivi(out, CHI_LEN)) return ERR(EFAULT);
+    if (buf != NULL && buf_len > 0 && !syscall_verify_scrivi(buf, buf_len)) return ERR(EFAULT);
 
     IpcMessage kmeta;
     int32_t ret = ipc_recv_timeout(&kmeta, buf, buf_len, timeout_ms);
@@ -8348,7 +8449,7 @@ int32_t sys_time(InterruptFrame *frame)
 {
     RtcTime *out = (RtcTime *)FR_A1(frame);
 
-    if (!syscall_verify_ptr(out, sizeof(RtcTime))) return ERR(EFAULT);
+    if (!syscall_verify_scrivi(out, sizeof(RtcTime))) return ERR(EFAULT);
 
     RtcTime t;
     if (rtc_read(&t) != 0) return ERR(ENODEV);
@@ -8405,7 +8506,7 @@ int32_t sys_fuso(InterruptFrame *frame)
 {
     int32_t *out = (int32_t *)FR_A1(frame);
 
-    if (!syscall_verify_ptr(out, 2 * sizeof(int32_t))) return ERR(EFAULT);
+    if (!syscall_verify_scrivi(out, 2 * sizeof(int32_t))) return ERR(EFAULT);
     rtc_fuso(&out[0], &out[1]);
     return 0;
 }
@@ -9076,7 +9177,7 @@ int32_t sys_ioport_in32(InterruptFrame *frame)
     int32_t   err  = ioport_prepara(port, 4, "ioport_in32");
 
     if (err != 0) return err;
-    if (!syscall_verify_ptr(dst, sizeof(uint32_t))) return ERR(EFAULT);
+    if (!syscall_verify_scrivi(dst, sizeof(uint32_t))) return ERR(EFAULT);
 
     *dst = port_inl((uint16_t)port);
     return 0;
@@ -9133,7 +9234,7 @@ int32_t sys_fdprova(InterruptFrame *frame)
          * e' meta' del valore, e chi la lancia a mano puo' non volere il log. */
         if (out != 0) {
             if (max == 0 || max > 64) return ERR(EINVAL);
-            if (!syscall_verify_ptr(out, max * sizeof(FdPasso))) return ERR(EFAULT);
+            if (!syscall_verify_scrivi(out, max * sizeof(FdPasso))) return ERR(EFAULT);
         }
 
         return (int32_t)fat12_diagnostica(out, max);
@@ -9156,7 +9257,7 @@ int32_t sys_kbprova(InterruptFrame *frame)
 
     if (out != 0) {
         if (max == 0 || max > 64) return ERR(EINVAL);
-        if (!syscall_verify_ptr(out, max * sizeof(FdPasso))) return ERR(EFAULT);
+        if (!syscall_verify_scrivi(out, max * sizeof(FdPasso))) return ERR(EFAULT);
     }
 
         if (FR_A3(frame) == KBP_STATO) return (int32_t)kbd_stato(out, max);
@@ -9199,7 +9300,7 @@ int32_t sys_random(InterruptFrame *frame)
      * dentro l'intervallo gia' controllato qui: ricontrollarlo a ogni
      * giro non aggiungerebbe sicurezza, e dimenticarsene una volta la
      * toglierebbe tutta. */
-    if (!syscall_verify_ptr(buf, len)) return ERR(EFAULT);
+    if (!syscall_verify_scrivi(buf, len)) return ERR(EFAULT);
 
     while (fatti < len) {
         uint32_t chiedo = len - fatti;
@@ -9235,7 +9336,7 @@ int32_t sys_dma_alloc(InterruptFrame *frame)
     Process  *proc = proc_get_current();
     uint32_t  pagine, fisico, vaddr, i, isa;
 
-    if (!syscall_verify_ptr(z, sizeof(DmaZona))) return ERR(EFAULT);
+    if (!syscall_verify_scrivi(z, sizeof(DmaZona))) return ERR(EFAULT);
     isa = z->byte & DMA_ISA;
     if ((z->byte & ~DMA_ISA) == 0) return ERR(EINVAL);
 
@@ -9348,7 +9449,7 @@ int32_t sys_pty_apri(InterruptFrame *frame)
     int      h, hs, m = -1, sl = -1;
     int32_t  r;
 
-    if (!syscall_verify_ptr(ufd, 2 * sizeof(int32_t))) return ERR(EFAULT);
+    if (!syscall_verify_scrivi(ufd, 2 * sizeof(int32_t))) return ERR(EFAULT);
 
     r = pty_apri(&h, &hs);
     if (r < 0) return r;
@@ -9594,7 +9695,7 @@ int32_t sys_video_info(InterruptFrame *frame)
     VideoInfo *u = (VideoInfo *)FR_A1(frame);
     VideoInfo  v;
 
-    if (!syscall_verify_ptr(u, sizeof(VideoInfo))) return ERR(EFAULT);
+    if (!syscall_verify_scrivi(u, sizeof(VideoInfo))) return ERR(EFAULT);
 
     vga_info_fb(&v.fisico, &v.passo, &v.larghezza, &v.altezza, &v.bit);
 
@@ -9608,7 +9709,7 @@ int32_t sys_video_avvio(InterruptFrame *frame)
     VideoInfo *u = (VideoInfo *)FR_A1(frame);
     VideoInfo  v;
 
-    if (!syscall_verify_ptr(u, sizeof(VideoInfo))) return ERR(EFAULT);
+    if (!syscall_verify_scrivi(u, sizeof(VideoInfo))) return ERR(EFAULT);
     vga_info_avvio(&v.fisico, &v.passo, &v.larghezza, &v.altezza, &v.bit);
     *u = v;
     return 0;
@@ -9625,7 +9726,7 @@ int32_t sys_bios_bassa(InterruptFrame *frame)
 
     if (proc == NULL) return ERR(ESRCH);
     if (proc->uid != 0 || !e_un_driver(proc, "bios_bassa")) return ERR(EPERM);
-    if (!syscall_verify_ptr(u, BIOS_BASSA_BYTE)) return ERR(EFAULT);
+    if (!syscall_verify_scrivi(u, BIOS_BASSA_BYTE)) return ERR(EFAULT);
     for (i = 0; i < BIOS_BASSA_BYTE; i++) u[i] = g_bios_bassa[i];
     return 0;
 }
@@ -9648,7 +9749,7 @@ int32_t sys_monotono(InterruptFrame *frame)
     uint32_t *u = (uint32_t *)FR_A1(frame);
     uint32_t  t = g_ticks, sec, ns;
 
-    if (!syscall_verify_ptr(u, 2 * sizeof(uint32_t))) return ERR(EFAULT);
+    if (!syscall_verify_scrivi(u, 2 * sizeof(uint32_t))) return ERR(EFAULT);
     /* ! ALL IN 32 BITS (no __udivdi3 at 32): seconds from the ticks, the
      * rest under one second - 99 ticks and 9999 us stay below 10^9 ns */
     sec = t / 100u;
@@ -9751,7 +9852,7 @@ int32_t sys_video_modi(InterruptFrame *frame)
 
     if (max > n) max = n;
     if (max > 0) {
-        if (!syscall_verify_ptr(u, max * sizeof(VideoModo))) return ERR(EFAULT);
+        if (!syscall_verify_scrivi(u, max * sizeof(VideoModo))) return ERR(EFAULT);
         vga_modi_copia(u, max);
     }
     return (int32_t)n;
@@ -9766,7 +9867,7 @@ int32_t sys_video_scheda(InterruptFrame *frame)
     VideoScheda  k;
 
     if (!vga_scheda_copia(&k)) return 0;
-    if (!syscall_verify_ptr(u, sizeof(*u))) return ERR(EFAULT);
+    if (!syscall_verify_scrivi(u, sizeof(*u))) return ERR(EFAULT);
     *u = k;
     return 1;
 }
@@ -9834,7 +9935,7 @@ int32_t sys_modulo(InterruptFrame *frame)
 
         if (max > sizeof(buf)) max = sizeof(buf);
         if (max == 0) return ERR(EINVAL);
-        if (!syscall_verify_ptr(u, max)) return ERR(EFAULT);
+        if (!syscall_verify_scrivi(u, max)) return ERR(EFAULT);
         n = modulo_elenco(buf, max);
         if (n < 0) return n;
         for (i = 0; i < max; i++) { u[i] = buf[i]; if (buf[i] == '\0') break; }
@@ -9846,8 +9947,11 @@ int32_t sys_modulo(InterruptFrame *frame)
         char        abs[PERCORSO_MAX];
 
         if (self == NULL || self->uid != 0) return ERR(EPERM);
-        if (!syscall_verify_str(path, PERCORSO_MAX)) return ERR(EFAULT);
-        if (resolve_path(path, abs, sizeof(abs)) != 0) return ERR(EINVAL);
+        {
+            int32_t e_ = risolvi_utente(path, abs, sizeof(abs));
+
+            if (e_ != 0) return e_;
+        }
         return modulo_carica(abs, FR_A3(frame) != 0);
     }
 
@@ -10030,8 +10134,8 @@ static int32_t leggi_res(InterruptFrame *frame, int gruppi)
     uint32_t *ps = (uint32_t *)FR_A3(frame);
 
     if (self == NULL) return ERR(ESRCH);
-    if ((pr && !syscall_verify_ptr(pr, 4)) || (pe && !syscall_verify_ptr(pe, 4)) ||
-        (ps && !syscall_verify_ptr(ps, 4)))
+    if ((pr && !syscall_verify_scrivi(pr, 4)) || (pe && !syscall_verify_scrivi(pe, 4)) ||
+        (ps && !syscall_verify_scrivi(ps, 4)))
         return ERR(EFAULT);
     if (pr) *pr = gruppi ? self->rgid : self->ruid;
     if (pe) *pe = gruppi ? self->gid  : self->uid;
@@ -10044,6 +10148,12 @@ int32_t sys_getresuid(InterruptFrame *frame) { return leggi_res(frame, 0); }
 int32_t sys_setresgid(InterruptFrame *frame) { return imposta_res(frame, 1); }
 int32_t sys_getresgid(InterruptFrame *frame) { return leggi_res(frame, 1); }
 
+/* SYS_SETGROUPS (327), SYS_GETGROUPS (328): kernel/sched/gruppi.c (0.404) */
+int32_t sys_setgroups(InterruptFrame *frame)
+{ return gruppi_imposta((const uint32_t *)FR_A2(frame), (uint32_t)FR_A1(frame)); }
+int32_t sys_getgroups(InterruptFrame *frame)
+{ return gruppi_leggi((uint32_t *)FR_A2(frame), (uint32_t)FR_A1(frame)); }
+
 /* =============================================================================
  * SYS_CHOWN (182) — consegnare un file a un altro utente
  *
@@ -10054,8 +10164,11 @@ int32_t sys_chown(InterruptFrame *frame)
     const char *path = (const char *)FR_A1(frame);
     char        abs[PERCORSO_MAX];
 
-    if (!syscall_verify_str(path, PERCORSO_MAX)) return ERR(EFAULT);
-    if (resolve_path(path, abs, sizeof(abs)) != 0) return ERR(EINVAL);
+    {
+        int32_t e_ = risolvi_utente(path, abs, sizeof(abs));
+
+        if (e_ != 0) return e_;
+    }
 
     return (int32_t)vfs_chown(abs, FR_A2(frame), FR_A3(frame));
 }
@@ -10102,8 +10215,11 @@ int32_t sys_chmod(InterruptFrame *frame)
     const char *path = (const char *)FR_A1(frame);
     char        abs[PERCORSO_MAX];
 
-    if (!syscall_verify_str(path, PERCORSO_MAX)) return ERR(EFAULT);
-    if (resolve_path(path, abs, sizeof(abs)) != 0) return ERR(EINVAL);
+    {
+        int32_t e_ = risolvi_utente(path, abs, sizeof(abs));
+
+        if (e_ != 0) return e_;
+    }
 
     return (int32_t)vfs_chmod(abs, FR_A2(frame));
 }
@@ -10362,12 +10478,12 @@ int32_t sys_poll(InterruptFrame *frame)
     if (n > POLL_MAX) {
         if (self == NULL || self->fdt == NULL || n > self->fdt->limite + 1u)
             return ERR(EINVAL);
-        if (!syscall_verify_ptr(u, n * sizeof(struct pollfd))) return ERR(EFAULT);
+        if (!syscall_verify_scrivi(u, n * sizeof(struct pollfd))) return ERR(EFAULT);
         k = (struct pollfd *)kmalloc(n * sizeof(struct pollfd));
         if (k == NULL) return ERR(ENOMEM);
     }
     if (n > 0) {
-        if (!syscall_verify_ptr(u, n * sizeof(struct pollfd))) return ERR(EFAULT);
+        if (!syscall_verify_scrivi(u, n * sizeof(struct pollfd))) return ERR(EFAULT);
         for (i = 0; i < n; i++) {
             k[i].fd      = u[i].fd;
             k[i].events  = u[i].events;
@@ -10478,7 +10594,7 @@ int32_t sys_shm_apri(InterruptFrame *frame)
     uint32_t i;
     int32_t  rc;
 
-    if (!syscall_verify_ptr(u, sizeof(ShmZona))) return ERR(EFAULT);
+    if (!syscall_verify_scrivi(u, sizeof(ShmZona))) return ERR(EFAULT);
 
     /* ! IL NOME SI COPIA PRIMA DI USARLO, e la terminazione la mettiamo noi.
      * Lasciarlo nello spazio utente vorrebbe dire che il processo puo'
@@ -10626,7 +10742,7 @@ int32_t sys_mmio_map(InterruptFrame *frame)
     uint32_t  virt;
     int32_t   rc;
 
-    if (!syscall_verify_ptr(z, sizeof(MmioZona))) return ERR(EFAULT);
+    if (!syscall_verify_scrivi(z, sizeof(MmioZona))) return ERR(EFAULT);
     rc = mmio_finestra(z->fisico, z->byte, &virt);
     if (rc == 0) z->virt = virt;
     return rc;
@@ -10639,7 +10755,7 @@ static int32_t sys_mmio_map64(InterruptFrame *frame)
     uint32_t    virt;
     int32_t     rc;
 
-    if (!syscall_verify_ptr(z, sizeof(MmioZona64))) return ERR(EFAULT);
+    if (!syscall_verify_scrivi(z, sizeof(MmioZona64))) return ERR(EFAULT);
     if ((uint64_t)(paddr_t)z->fisico != z->fisico) return ERR(EINVAL);  /* 32-bit kernel */
     rc = mmio_finestra((paddr_t)z->fisico, z->byte, &virt);
     if (rc == 0) z->virt = virt;
@@ -10697,7 +10813,7 @@ int32_t sys_blk_attendi(InterruptFrame *frame)
     int32_t       rc;
 
     if (!e_un_driver(self, "blk_attendi")) return ERR(EPERM);
-    if (!syscall_verify_ptr(u, sizeof(BlkRichiesta))) return ERR(EFAULT);
+    if (!syscall_verify_scrivi(u, sizeof(BlkRichiesta))) return ERR(EFAULT);
 
     dati = u->dati;
     max  = u->dati_max;
@@ -10705,7 +10821,7 @@ int32_t sys_blk_attendi(InterruptFrame *frame)
     /* Il buffer del servente si controlla PRIMA di dormire: scoprire che non
      * e' valido dopo aver preso una richiesta vorrebbe dire lasciarla in mano
      * a nessuno, con il chiamante che aspetta. An area is the kernel's. */
-    if (!(max & BLKR3_AREA) && max > 0 && !syscall_verify_ptr(dati, max)) return ERR(EFAULT);
+    if (!(max & BLKR3_AREA) && max > 0 && !syscall_verify_scrivi(dati, max)) return ERR(EFAULT);
 
     rc = blkr3_attendi(self->pid, &op, &lba, &n, &quale, ms);
     if (rc != 0) return rc;
@@ -10959,7 +11075,7 @@ static int32_t sys_residenti(InterruptFrame *frame)
     if (pages == 0) return 0;
     if (addr < USER_SPACE_BASE || addr >= USER_SPACE_END ||
         pages > (USER_SPACE_END - addr) / PAGE_SIZE) return ERR(ENOMEM);
-    if (!syscall_verify_ptr(vec, pages)) return ERR(EFAULT);
+    if (!syscall_verify_scrivi(vec, pages)) return ERR(EFAULT);
     for (i = 0; i < pages; i++) {
         vaddr_t   va  = addr + i * PAGE_SIZE;
         uintptr_t pte = paging_pte_leggi(proc->page_directory, va);
@@ -10989,7 +11105,7 @@ int32_t sys_tempo_cpu(InterruptFrame *frame)
     uint64_t  t = 0;
     uint32_t  i, capo, hi, lo, r;
 
-    if (!syscall_verify_ptr(out, 2 * sizeof(uint32_t))) return ERR(EFAULT);
+    if (!syscall_verify_scrivi(out, 2 * sizeof(uint32_t))) return ERR(EFAULT);
     if (p == NULL) return ERR(ESRCH);
     if (!gruppo) t = p->ticks_total;
     else {
@@ -11032,7 +11148,7 @@ static int32_t sys_so_mappa(InterruptFrame *frame)
     SoEsito     e;
     int32_t     rc;
 
-    if (!syscall_verify_ptr(dove, sizeof(SoEsito))) return ERR(EFAULT);
+    if (!syscall_verify_scrivi(dove, sizeof(SoEsito))) return ERR(EFAULT);
     if (nome != NULL && !syscall_verify_str(nome, PERCORSO_MAX)) nome = NULL;
     if (fd < 0 || fd >= FD_N(proc) || FDV(proc, fd).type != FD_FILE) return ERR(EBADF);
     rc = so_mappa((int)FDV(proc, fd).inode, nome, proc, 0, &e);
@@ -11225,8 +11341,6 @@ int32_t sys_collegamento(InterruptFrame *frame)
     char        a1[PERCORSO_MAX], a2[PERCORSO_MAX];
     int32_t     r;
 
-    if (!syscall_verify_str(p1, PERCORSO_MAX)) return ERR(EFAULT);
-
     switch (op) {
     case COLL_READLINK: {
         char    *buf = (char *)FR_A3(frame);
@@ -11235,8 +11349,8 @@ int32_t sys_collegamento(InterruptFrame *frame)
         uint32_t k;
 
         if (n == 0) return ERR(EINVAL);
-        if (!syscall_verify_ptr(buf, n)) return ERR(EFAULT);
-        if (resolve_path(p1, a1, sizeof(a1)) != 0) return ERR(ENAMETOOLONG);
+        if (!syscall_verify_scrivi(buf, n)) return ERR(EFAULT);
+        if ((r = risolvi_utente(p1, a1, sizeof(a1))) != 0) return r;
         r = vfs_readlink(a1, t, sizeof(t));
         if (r < 0) return r;
         if ((uint32_t)r > n) r = (int32_t)n;          /* POSIX: cut, no NUL */
@@ -11245,35 +11359,27 @@ int32_t sys_collegamento(InterruptFrame *frame)
     }
     case COLL_SYMLINK: {
         const char *p2 = (const char *)FR_A3(frame);
-        uint32_t    k;
 
-        if (!syscall_verify_str(p2, PERCORSO_MAX)) return ERR(EFAULT);
         /* the target is TEXT, kept as written: relative stays relative */
-        for (k = 0; p1[k]; k++) { if (k >= PERCORSO_MAX - 1) return ERR(ENAMETOOLONG); a1[k] = p1[k]; }
-        a1[k] = '\0';
-        if (resolve_path(p2, a2, sizeof(a2)) != 0) return ERR(ENAMETOOLONG);
+        if ((r = stringa_da_utente(a1, p1, sizeof(a1))) < 0) return r;
+        if ((r = risolvi_utente(p2, a2, sizeof(a2))) != 0) return r;
         return vfs_symlink(a1, a2);
     }
     case COLL_LINK: {
         const char *p2 = (const char *)FR_A3(frame);
 
-        if (!syscall_verify_str(p2, PERCORSO_MAX)) return ERR(EFAULT);
-        if (resolve_path(p1, a1, sizeof(a1)) != 0) return ERR(ENAMETOOLONG);
-        if (resolve_path(p2, a2, sizeof(a2)) != 0) return ERR(ENAMETOOLONG);
+        if ((r = risolvi_utente(p1, a1, sizeof(a1))) != 0) return r;
+        if ((r = risolvi_utente(p2, a2, sizeof(a2))) != 0) return r;
         return vfs_link(a1, a2);
     }
     case COLL_LSTAT: {
         Stat   *st = (Stat *)FR_A3(frame);
         VfsStat vs;
 
-        if (!syscall_verify_ptr(st, sizeof(Stat))) return ERR(EFAULT);
-        if (resolve_path(p1, a1, sizeof(a1)) != 0) return ERR(ENAMETOOLONG);
+        if (!syscall_verify_scrivi(st, sizeof(Stat))) return ERR(EFAULT);
+        if ((r = risolvi_utente(p1, a1, sizeof(a1))) != 0) return r;
         /* the devices and the ptys have no links: stat says it all */
-        if (dev_speciale(a1) >= 0 || dev_pty_nome(a1) != -2) {
-            FR_A1(frame) = (uint32_t)(uintptr_t)p1;
-            FR_A2(frame) = (uint32_t)(uintptr_t)st;
-            return sys_stat(frame);
-        }
+        if (dev_speciale(a1) >= 0 || dev_pty_nome(a1) != -2) return stat_assoluto(a1, st);
         r = vfs_lstat_utente(a1, &vs);
         if (r != 0) return r;
         stat_da_vfs(&vs, st);

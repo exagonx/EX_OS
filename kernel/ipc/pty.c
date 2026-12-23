@@ -21,6 +21,7 @@
 #include "kernel.h"
 #include "pty.h"
 #include "sched.h"
+#include "gruppi.h"
 #include "syscall.h"    /* gli errno del kernel */
 #include "kmalloc.h"
 #include "attese.h"
@@ -486,7 +487,7 @@ int32_t pty_apri_slave(uint32_t n, uint32_t vuole)
     if (p->bloccato)                 { if (fl_if & 0x200u) interrupts_enable(); return ERR(EIO); }
     if (me != NULL && me->uid != 0) {
         if (me->uid == p->uid)      ha = (p->modo >> 6) & 7u;
-        else if (me->gid == p->gid) ha = (p->modo >> 3) & 7u;
+        else if (gruppi_dentro(me, p->gid)) ha = (p->modo >> 3) & 7u;
         else                        ha =  p->modo       & 7u;
         if ((ha & serve) != serve) { if (fl_if & 0x200u) interrupts_enable(); return ERR(EACCES); }
     }

@@ -79,7 +79,7 @@
 
 /* +0.001 a ogni modifica: `ehci.drv -version` la stampa. Vedi
  * EX_VERSIONE in libc.h. */
-EX_VERSIONE("ehci.drv", "0.007");   /* 0.007: shared USB code of xhci 0.010 (voce 192); 0.006: maps its 256 bytes, not 4 KB */
+EX_VERSIONE("ehci.drv", "0.008");   /* 0.008: 64 KB a command, no 10 ms naps (voce 196); 0.007: shared USB code of xhci 0.010 (voce 192); 0.006: maps its 256 bytes, not 4 KB */
 
 /* --- Registri di capacita' (all'inizio della finestra) --------------------- */
 #define C_CAPLENGTH   0x00      /* byte 0 = lunghezza, byte 2-3 = versione */
@@ -121,7 +121,7 @@ EX_VERSIONE("ehci.drv", "0.007");   /* 0.007: shared USB code of xhci 0.010 (voc
 #define P_RWC         (P_CONN_CAMB | P_ABIL_CAMB | P_OC_CAMB)
 
 /* --- La memoria condivisa col controller ---------------------------------- */
-#define DMA_BYTE      (8u * 4096u)
+#define DMA_BYTE      (OFF_BUF + MASSA_BYTE_MAX)
 
 #define OFF_QH_TESTA  0x0000    /* la QH finta che chiude il cerchio */
 #define OFF_QH_CTRL   0x0100    /* endpoint 0 */
@@ -129,10 +129,12 @@ EX_VERSIONE("ehci.drv", "0.007");   /* 0.007: shared USB code of xhci 0.010 (voc
 #define OFF_QH_OUT    0x0300    /* bulk OUT */
 #define OFF_QTD       0x1000    /* otto qTD, uno ogni 64 byte: vedi QTD_PASSO */
 #define OFF_SETUP     0x2000    /* gli 8 byte di una richiesta di controllo */
-#define OFF_BUF       0x3000    /* i dati: 4 KB */
+#define OFF_BUF       0x3000    /* i dati, l'ultima cosa: MASSA_BYTE_MAX (voce 196) */
 #define BUF_MAX       4096
 
 #define QTD_N         8
+#define QTD_FINE      7         /* spento per sempre: ci finisce una risposta corta */
+#define QTD_BYTE      16384u    /* quanto porta un qTD */
 
 static volatile unsigned char *g_mmio = 0;
 static volatile unsigned char *g_op   = 0;
@@ -299,10 +301,10 @@ static void qtd_prepara(unsigned int i, int prossimo, unsigned int pid,
            (pid << 8) | QTD_ATTIVO;
 
     /* I puntatori sono a PAGINE: il primo porta anche lo scostamento dentro
-     * la pagina, gli altri no. Con al massimo 4 KB ne bastano due. */
+     * la pagina, gli altri no. Cinque: 16 KB da qualunque punto. */
     for (k = 3; k < 16; k++) t[k] = 0;      /* anche le meta' alte: QTD_PASSO */
     t[3] = buf_fis;
-    t[4] = (buf_fis + 0x1000u) & ~0xFFFu;
+    for (k = 1; k < 5 && len; k++) t[3 + k] = (buf_fis + k * 0x1000u) & ~0xFFFu;
 }
 
 /* Prepara una QH. `testa` = e' quella che chiude il cerchio. */
@@ -365,11 +367,27 @@ static void esegui_dice(unsigned int primo, unsigned int ultimo, const char *com
             printf("ehci:   porta %u: %08x\n", i, rd32(g_op, O_PORTSC(i)));
 }
 
+static unsigned int resto_qtd(unsigned int i);
+
+/* A row stopped halfway (halted, short): the controller may still be looking
+ * for the next qTD, and the next esegui() writes that same QH. Two microframes
+ * and it is elsewhere. Not needed at the end of a whole row: the overlay is
+ * written before the last qTD is, and after that there is nothing to go to. */
+static void qh_posa(void)
+{
+    unsigned int f = rd32(g_op, O_FRINDEX);
+    UsbAttesa    att;
+
+    usb_attesa(&att, 20);
+    while (((rd32(g_op, O_FRINDEX) - f) & 0x3FFF) < 2 && usb_aspetta(&att)) ;
+}
+
 static int esegui(unsigned int qh_off, unsigned int primo, unsigned int ultimo,
                   unsigned int ms)
 {
     volatile unsigned int *q = VIRT(qh_off);
-    unsigned int giri, stato, i;
+    unsigned int stato, i;
+    UsbAttesa    att;
 
     /* La sovrapposizione si azzera PRIMA: vedi il commento qui sopra. */
     /* ! IL PUNTATORE AL PRIMO qTD SI SCRIVE PER ULTIMO: e' quello il «via».
@@ -384,7 +402,8 @@ static int esegui(unsigned int qh_off, unsigned int primo, unsigned int ultimo,
     for (i = 7; i < 17; i++) q[i] = 0;          /* e nessun tampone vecchio */
     q[4] = qtd_fis(primo);
 
-    for (giri = 0; giri < ms * 10; giri++) {
+    usb_attesa(&att, ms);
+    do {
         /* Un errore ferma la catena: puo' essersi fermata su uno qualunque
          * dei qTD, non solo sull'ultimo. */
         for (i = primo; i <= ultimo; i++) {
@@ -393,14 +412,20 @@ static int esegui(unsigned int qh_off, unsigned int primo, unsigned int ultimo,
                 if (g_verboso)
                     printf("ehci: qTD %u fermato (stato %02x)\n", i, stato);
                 if (g_rumore) esegui_dice(primo, ultimo, "errore");
+                qh_posa();
                 return (stato & QTD_FERMATO) ? USB_MASSA_STALLO : -1;
             }
         }
 
         if (!(qtd(ultimo)[2] & QTD_ATTIVO)) return 0;
 
-        usleep(100);
-    }
+        /* a bulk answer shorter than asked: the rest of the row was skipped
+         * (t[1] = QTD_FINE), nobody will ever turn the last one off */
+        for (i = primo; i < ultimo && qh_off != OFF_QH_CTRL; i++) {
+            if (qtd(i)[2] & QTD_ATTIVO) break;
+            if (resto_qtd(i)) { qh_posa(); return 0; }
+        }
+    } while (usb_aspetta(&att));
 
     if (g_rumore) {
         printf("ehci: trasferimento senza risposta (qTD ancora attivo)\n");
@@ -453,7 +478,7 @@ static int controllo(unsigned int dev, unsigned int rt, unsigned int req,
      * riuscito e lascia il dispositivo a meta'. */
     qtd_prepara(2, -1, (len && in) ? PID_OUT : PID_IN, 1, 0, 0, 1);
 
-    r = esegui(OFF_QH_CTRL, 0, 2, 1000);
+    r = esegui(OFF_QH_CTRL, 0, 2, USB_MS_CONTROLLO);
     if (r != 0) return -1;
 
     if (in && len > 0) {
@@ -475,35 +500,52 @@ static int bulk_ehci(unsigned int dev, unsigned int ep, void *dati,
 {
     unsigned int qh = in ? OFF_QH_IN : OFF_QH_OUT;
     unsigned int *tog = in ? &g_toggle_in : &g_toggle_out;
-    unsigned int avuti;
+    unsigned int avuti, n, i;
     int r;
 
     (void)dev; (void)ep;
 
-    if (len > BUF_MAX) return -1;
+    if (len > MASSA_BYTE_MAX) return -1;
     if (!in && len > 0) memcpy((void *)(g_dma_virt + OFF_BUF), dati, len);
+    n = len ? (len + QTD_BYTE - 1) / QTD_BYTE : 1;
 
     /* ! IL TOGGLE SE LO TIENE LA QH, e per questo non si azzera qui. Il bit 14
      * di q[1] dice «prendi il toggle dal qTD», quindi lo teniamo noi: un
      * toggle sbagliato non da' errore, da' un pacchetto ignorato dal
      * dispositivo e un trasferimento che non finisce mai. */
-    qtd_prepara(0, -1, in ? PID_IN : PID_OUT, *tog, FIS(OFF_BUF), len, 1);
+    /* Every qTD but the last is whole, an even number of packets: they all
+     * start from the same toggle. ! A SHORT ANSWER MUST NOT GO ON TO THE NEXT
+     * ONE, it would eat the status that follows: the alternate pointer sends
+     * it to QTD_FINE, which is never active. Written with the row not linked
+     * to any QH yet: esegui() does it. */
+    qtd(QTD_FINE)[0] = 1u;
+    qtd(QTD_FINE)[1] = 1u;
+    qtd(QTD_FINE)[2] = 0;
+    for (i = 0; i < n; i++) {
+        qtd_prepara(i, i + 1 < n ? (int)i + 1 : -1, in ? PID_IN : PID_OUT, *tog,
+                    FIS(OFF_BUF) + i * QTD_BYTE, i + 1 < n ? QTD_BYTE : len - i * QTD_BYTE,
+                    i + 1 == n);
+        if (i + 1 < n) qtd(i)[1] = qtd_fis(QTD_FINE);
+    }
 
-    r = esegui(qh, 0, 0, 5000);
+    r = esegui(qh, 0, n - 1, USB_MS_BULK);
     if (r == USB_MASSA_STALLO) return USB_MASSA_STALLO;
     if (r != 0) return -1;
 
-    /* Il toggle avanza di un pacchetto per ogni pacchetto intero mandato. Con
-     * un solo qTD per trasferimento basta guardare quanti ne sono serviti. */
+    /* Il toggle avanza di un pacchetto per ogni pacchetto passato: quelli
+     * interi, piu' quello corto che chiude (anche vuoto). */
     {
         unsigned int maxp = in ? g_dev.ep_in_maxp : g_dev.ep_out_maxp;
         unsigned int pacchetti;
 
-        avuti = len - resto_qtd(0);
-        if (avuti > len) avuti = len;
+        for (avuti = 0, i = 0; i < n; i++) {
+            unsigned int q = i + 1 < n ? QTD_BYTE : len - i * QTD_BYTE, m = resto_qtd(i);
 
-        pacchetti = (maxp > 0) ? ((avuti + maxp - 1) / maxp) : 1;
-        if (pacchetti == 0) pacchetti = 1;
+            avuti += m > q ? 0 : q - m;
+            if (m) break;
+        }
+        pacchetti = (maxp > 0) ? avuti / maxp : 1;
+        if (avuti < len || len == 0 || (maxp && avuti % maxp)) pacchetti++;
         *tog ^= (pacchetti & 1);
     }
 

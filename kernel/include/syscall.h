@@ -271,7 +271,7 @@ typedef struct {
  * cioe' sopra qualunque cosa il compilatore avesse messo dopo. Il sintomo era
  * «video_info non risponde», che non somiglia per niente a una scrittura fuori
  * limite. Chi aggiunge una syscall aggiorna anche questo. */
-#define SYSCALL_COUNT   327     /* the highest is SYS_MMIO_MAP64 = 326 */
+#define SYSCALL_COUNT   329     /* the highest is SYS_GETGROUPS = 328 */
 
 /* =============================================================================
  * Codici errno
@@ -1290,6 +1290,13 @@ extern uint8_t g_bios_bassa[BIOS_BASSA_BYTE];
 #define SYS_GETRESUID     322
 #define SYS_SETRESGID     323
 #define SYS_GETRESGID     324
+
+/* Supplementary groups (0.404), as Linux: SYS_SETGROUPS ebx = how many, ecx =
+ * uint32_t[]: root only (EPERM), at most 65536 (EINVAL), the whole program.
+ * SYS_GETGROUPS ebx = places, ecx = uint32_t[] -> how many; 0 places only
+ * asks, too few are EINVAL. fork, spawn, exec and threads keep them. */
+#define SYS_SETGROUPS     327
+#define SYS_GETGROUPS     328
 
 /* SYS_BIGLIETTO (0.397, vsftpd): a TCP or UDP socket that travels with
  * SCM_RIGHTS. ebx = BIGLIETTO_*: see kernel/include/biglietto.h. */
@@ -2507,6 +2514,8 @@ int32_t sys_setresuid(InterruptFrame *f);    /* 0.397, POSIX's three ids */
 int32_t sys_getresuid(InterruptFrame *f);
 int32_t sys_setresgid(InterruptFrame *f);
 int32_t sys_getresgid(InterruptFrame *f);
+int32_t sys_setgroups(InterruptFrame *f);
+int32_t sys_getgroups(InterruptFrame *f);
 int32_t sys_biglietto(InterruptFrame *f);    /* 0.397, sockets over SCM_RIGHTS */
 int32_t sys_modulo(InterruptFrame *f);
 int32_t sys_log(InterruptFrame *f);
@@ -2611,7 +2620,12 @@ int32_t sys_random(InterruptFrame *f);
 #include "spawn_abi.h"
 
 /* Verifica indirizzo utente (evita accessi kernel da ring3) */
-int     syscall_verify_ptr(const void *ptr, uint32_t size);
+/* Every page is touched (kernel/syscall/utente.c): 1 = the kernel can read
+ * it all, 0 = -EFAULT. _scrivi: it can write it too - for what a call fills.
+ * _zona: only the range, for memory a call maps, frees or keeps for later. */
+int     syscall_verify_ptr(const void *ptr, uintptr_t size);
+int     syscall_verify_scrivi(void *ptr, uintptr_t size);
+int     syscall_verify_zona(const void *ptr, uintptr_t size);
 int     syscall_verify_str(const char *str, uint32_t max_len);
 
 #endif /* SYSCALL_H */

@@ -211,7 +211,8 @@ typedef struct PACKED {
     /* The boot logo (Stage 2, voce 150, 3 December 2026): valid only when
      * lg_firma == LG_FIRMA (an older Stage 2 leaves whatever was there).
      * lg_stato bit 0: the logo is on (LOGOMODE byte of the loader); bit 1:
-     * the graphics was set only for it (no svga chosen). */
+     * the graphics was set only for it (no svga chosen); bit 2: no VESA mode,
+     * wanted or found: 640x480 in 16 colours by registers (voce 184). */
     uint32_t    lg_firma;
     uint32_t    lg_stato;
 

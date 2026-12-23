@@ -90,6 +90,14 @@ void     vga_init_grafica(const BootInfo *info);
  * testa a vga_modo3.c.
  * ============================================================================= */
 void     vga_hw_modo3(void);
+/* 640x480 in 16 colours, four planes at 0xA0000 (voce 184 step E). 0, or -1
+ * if no VGA answers at the ports. logo = 1: the logo's 16 blues in the DAC. */
+int      vga_hw_modo12(void);
+int      vga_a_piani(void);         /* 1: the console is in that mode */
+extern volatile uint32_t g_console_scrive;    /* a character is being drawn: no preemption */
+void     vga_hw_tavolozza(int logo);
+#define VGA_LOGO_LIVELLI 16
+extern const uint8_t vga_logo_rampa[VGA_LOGO_LIVELLI][3];
 void     vga_ripristina_testo(void);
 
 /* The boot logo (voce 150, kernel 0.378): see vga.c. */

@@ -429,6 +429,7 @@ static void *kmalloc_dentro(size_t size)
     uint32_t    aligned_size;
 
     if (size == 0) return NULL;
+    if (size > 0x7FFF0000u) return NULL;    /* the sizes below are 32 bits */
 
     /* Allinea la dimensione richiesta, PIU' i quattro byte del canarino: e'
      * l'unico prezzo che si paga, e si paga qui. */
@@ -450,7 +451,13 @@ static void *kmalloc_dentro(size_t size)
 
     /* Nessun blocco libero abbastanza grande: espandi heap */
     if (block == NULL) {
-        uint32_t pages_needed = ALIGN_UP(aligned_size + BLOCK_HEADER_SIZE,
+        /* ! THE REGION'S OWN HEADER COUNTS TOO (0.401). Forgotten until then:
+         * a request that filled its pages to the last 16 bytes got a block
+         * SMALLER than asked, `leftover` below went under zero, and a fake
+         * free block of 4 GB was born past the end of the region. The next
+         * kmalloc handed out somebody else's memory. What a fucked up way to
+         * die, and any user could pick the size with a long argv. */
+        uint32_t pages_needed = ALIGN_UP(aligned_size + BLOCK_HEADER_SIZE + REGION_HEADER_SIZE,
                                           PAGE_SIZE) / PAGE_SIZE;
         if (pages_needed < 4) pages_needed = 4; /* Minimo 4 pagine per volta */
 

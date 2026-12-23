@@ -143,7 +143,7 @@ static int ld_programma_condiviso(const DlDin *din)
     const DlDin *d;
     const char  *str = 0;
 
-    for (d = din; d->d_tag; d++) if (d->d_tag == 5) str = (const char *)d->d_val;
+    for (d = din; d->d_tag; d++) if (d->d_tag == 5) str = (const char *)(g_ld_prog_base + d->d_val);
     if (!str) return 0;
     for (d = din; d->d_tag; d++) {
         const char *n, *b;
@@ -184,8 +184,11 @@ __attribute__((used)) static uintptr_t ld_principale(uintptr_t *sp)
         write(2, e, sizeof(e) - 1);
         _exit(127);
     }
+    /* a PIE (0.404): where the headers are, less where they were linked */
     for (i = 0; i < phnum; i++)
-        if (ph[i].p_type == 2) g_ld_prog_din = (const DlDin *)(uintptr_t)ph[i].p_vaddr;   /* PT_DYNAMIC */
+        if (ph[i].p_type == 6) g_ld_prog_base = (uintptr_t)ph - (uintptr_t)ph[i].p_vaddr; /* PT_PHDR */
+    for (i = 0; i < phnum; i++)
+        if (ph[i].p_type == 2) g_ld_prog_din = (const DlDin *)(g_ld_prog_base + (uintptr_t)ph[i].p_vaddr); /* PT_DYNAMIC */
     if (!g_ld_prog_din || !ld_programma_condiviso(g_ld_prog_din)) return entry;   /* libc.a inside */
 
     /* the libc as a module: what dlsym, dladdr and the relocations see */

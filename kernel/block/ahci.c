@@ -46,6 +46,7 @@
 #include "ahci.h"
 #include "smp.h"
 #include "sched.h"      /* g_ticks: the second clock in the log */
+#include "discoirq.h"   /* voce 194 */
 #include "ata.h"        /* ata_stato_lucchetto: see puo_cedere */
 
 /* Due pagine: 0x100 di registri generali piu' 0x80 per porta, fino a 32. */
@@ -117,6 +118,8 @@
 typedef struct {
     volatile uint8_t *reg;      /* i registri di QUESTA porta */
     uint8_t   atapi;            /* 1 = un lettore ottico, non un disco (0.362) */
+    uint8_t   porta;            /* its number: its bit in H_IS (voce 194) */
+    volatile uint32_t is_visto; /* what the interrupt cleared from P_IS */
     uint8_t   lba48;
     uint64_t  settori;
     uint16_t  id[256];
@@ -192,6 +195,53 @@ static int aspetta(volatile uint8_t *b, uint32_t off, uint32_t maschera,
 
 /* ! AND ONLY WITH THE DISK LOCK IN HAND: g_rimbalzo and slot 0 are one, and
  * ata_prova_ahci (SYS ahci -t) comes here without it. */
+/* The interrupts of a port: a FIS came (0, 1, 2, 3) or something went wrong
+ * (27 interface, 28-29 host bus, 30 the disk says ERR). */
+#define IE_PORTA 0x7800000Fu
+static uint8_t g_ahci_irq_on;       /* 1 = GHC_IE is on */
+static uint8_t g_ahci_irq;          /* the PCI line, 0 = none */
+
+static int ahci_servi(void)
+{
+    uint32_t is, i;
+    int      mio = 0;
+
+    if (g_hba == 0 || !g_ahci_irq_on) return 0;
+    is = rl(g_hba, H_IS);
+    if (is == 0 || is == 0xFFFFFFFFu) return 0;
+    for (i = 0; i < (uint32_t)g_n; i++) {
+        AhciDisco *d = &g_disco[i];
+        uint32_t   v;
+
+        if (!(is & (1u << d->porta))) continue;
+        v = rl(d->reg, P_IS);
+        d->is_visto |= v;               /* esegui looks for TFES here too */
+        wl(d->reg, P_IS, v);            /* the port first, then the controller */
+        mio = 1;
+    }
+    wl(g_hba, H_IS, is);
+    return mio;
+}
+
+/* Once, before disco_irq_avvia. */
+void ahci_irq_prepara(void)
+{
+    uint32_t i, pi;
+
+    if (g_hba == 0 || g_n == 0 || disco_irq_aggiungi(g_ahci_irq, ahci_servi, "AHCI") != 0) return;
+    /* ! THE PORTS THAT ARE NOT OURS KEEP QUIET: one left on by the firmware
+     * would hold the line for ever */
+    pi = rl(g_hba, H_PI);
+    for (i = 0; i < 32; i++) if (pi & (1u << i)) wl(g_hba + 0x100 + i * 0x80, P_IE, 0);
+    for (i = 0; i < (uint32_t)g_n; i++) {
+        wl(g_disco[i].reg, P_IS, 0xFFFFFFFFu);
+        wl(g_disco[i].reg, P_IE, IE_PORTA);
+    }
+    wl(g_hba, H_IS, 0xFFFFFFFFu);
+    g_ahci_irq_on = 1;
+    wl(g_hba, H_GHC, rl(g_hba, H_GHC) | GHC_IE);
+}
+
 static int puo_cedere(void)
 {
     Process *p = proc_get_current();
@@ -264,6 +314,8 @@ static int esegui(AhciDisco *d, uint8_t cmd, uint64_t lba, uint32_t tmo, int mut
     volatile uint8_t *p = d->reg;
 
     wl(p, P_IS, 0xFFFFFFFFu);
+    d->is_visto = 0;
+    disco_irq_prepara(g_ahci_irq_on ? g_ahci_irq : 0);
     wl(p, P_CI, 1u);
 
     {
@@ -274,7 +326,7 @@ static int esegui(AhciDisco *d, uint8_t cmd, uint64_t lba, uint32_t tmo, int mut
 
         crono_via(&c);
         for (;;) {
-            if (rl(p, P_IS) & IS_TFES) {
+            if ((rl(p, P_IS) | d->is_visto) & IS_TFES) {
                 if (!muto)
                     klog(LOG_ERROR, "AHCI: il disco rifiuta il comando %02x a lba=%u "
                          "(TFD %08x, SERR %08x)", cmd, (uint32_t)lba,
@@ -302,7 +354,7 @@ static int esegui(AhciDisco *d, uint8_t cmd, uint64_t lba, uint32_t tmo, int mut
                 return -1;
             }
             __asm__ volatile ("pause");
-            if (cede && ++giri >= AHCI_GIRI_PRIMA_DI_CEDERE) sched_yield();
+            if (cede && ++giri >= (disco_irq_atteso() ? DISCO_GIRI_IRQ : AHCI_GIRI_PRIMA_DI_CEDERE) && !disco_irq_dormi()) sched_yield();
         }
         /* Voce 58: how long the disk really takes, under load, on the real
          * machine. The tick count tells a slow disk from a busy processor. */
@@ -335,7 +387,7 @@ static int porta_prepara(AhciDisco *d, volatile uint8_t *p)
     wl(p, P_CLBU, 0);
     wl(p, P_FB,   (uint32_t)(uintptr_t)d->fis);
     wl(p, P_FBU,  0);
-    wl(p, P_IE,   0);
+    wl(p, P_IE,   g_ahci_irq_on ? IE_PORTA : 0u);
     wl(p, P_SERR, 0xFFFFFFFFu);
     wl(p, P_IS,   0xFFFFFFFFu);
 
@@ -465,7 +517,8 @@ static int controller(uint32_t bus, uint32_t slot, uint32_t fn, uint32_t abar,
     /* Memoria e bus master accesi: senza il secondo il controller non puo'
      * leggere ne' scrivere i dati. */
     cmd = pci32(bus, slot, fn, 0x04);
-    if ((cmd & 0x06u) != 0x06u) pci32_scrivi(bus, slot, fn, 0x04, cmd | 0x06u);
+    if ((cmd & 0x406u) != 0x06u) pci32_scrivi(bus, slot, fn, 0x04, (cmd & 0xFBFFu) | 0x06u);
+    g_ahci_irq = (uint8_t)pci32(bus, slot, fn, 0x3C);   /* bit 10 above: INTx allowed */
 
     h = (volatile uint8_t *)paging_mappa_mmio_basso(AHCI_VIRT, abar, 2);
 
@@ -556,6 +609,7 @@ static int controller(uint32_t bus, uint32_t slot, uint32_t fn, uint32_t abar,
          * a lasciar stare la porta. Una firma che non c'e' ancora no: la si
          * guarda dopo aver preparato la porta. */
         d->atapi = 0;
+        d->porta = (uint8_t)i;
         sig = rl(p, P_SIG);
         if (sig != FIRMA_DISCO && sig != FIRMA_ATAPI && sig != 0xFFFFFFFFu &&
             !FORZA_RESET_LINK) {

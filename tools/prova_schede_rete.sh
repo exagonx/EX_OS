@@ -44,7 +44,7 @@ for m in $SCHEDE; do
     EXOS_ISTANZA=$I EXOS_NO_FLOPPY=1 EXOS_CDROM="$ISO" \
     EXOS_QEMU_EXTRA="$EXTRA -drive file=$IMG,format=raw,if=ide -nic user,model=$m" \
         timeout 500 python3 tools/qemu_drive.py \
-        "mkfs -t ext2 -L prova hd0p1@4" "si@25" "mount hd0p1 /a@6" \
+        "key:alt-f1@15" "mkfs -t ext2 -L prova hd0p1@4" "si@25" "mount hd0p1 /a@6" \
         "scarica http://10.0.2.2:$PORTA/dati.bin /a/dati.bin@~300" \
         "sha256sum /a/dati.bin@60" "ipcfg@4" "umount /a@6" > "$D/qemu-$m.log" 2>&1
     S="$D/seriale-$m.txt"

@@ -35,6 +35,8 @@
 #include "fat.h"
 #include "vfs.h"
 #include "smp.h"
+#include "discoirq.h"
+#include "ahci.h"
 #include "cfg.h"
 #include "elf.h"
 #include "tty.h"
@@ -1110,6 +1112,13 @@ KernelConfig *cfg = cfg_load();
      * accesi, perche' le attese contano i tick, e prima del primo processo,
      * perche' l'APIC e' mappato solo nella directory del kernel. Su una
      * macchina con un processore non fa niente: vedi smp.h. */
+    /* The disk's interrupt (voce 194): after the choice between IDE and AHCI */
+    if (cfg->disco_irq) {
+        ata_irq_prepara();
+        ahci_irq_prepara();
+        disco_irq_avvia();
+    } else klog(LOG_INFO, "DISCO: discoirq = 0, si aspetta guardando i registri");
+
     smp_init((int)cfg->smp);
 
     /* The ACPI tables for shutdown and reboot: read now, with interrupts
@@ -1152,6 +1161,8 @@ KernelConfig *cfg = cfg_load();
             }
             wxh[p] = '\0';
             reale = wxh;
+        } else if (vga_a_piani()) {
+            reale = "vga";          /* 640x480 in 16 colours (0.401) */
         }
         if (!str_equal(cfg->svga, reale)) {
             klog(LOG_WARN, "[PASSO 13b] kernel.cfg chiede svga=%s, l'avvio e' "

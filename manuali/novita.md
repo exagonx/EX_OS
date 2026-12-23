@@ -6,7 +6,10 @@
 
 **Contents**
 
-- [Code put into data no longer runs; any program could stop the machine with one read() (kernel 0.399 and 0.400, voce 193) — tested in QEMU](#code-put-into-data-no-longer-runs-any-program-could-stop-the-machine-with-one-read-kernel-0399-and-0400-voce-193--tested-in-qemu)
+- [Whoever waits for the disk sleeps, and an interrupt wakes at once: quicker reads and answers on an idle machine (kernel 0.406, voce 194) — tested in QEMU](#whoever-waits-for-the-disk-sleeps-and-an-interrupt-wakes-at-once-quicker-reads-and-answers-on-an-idle-machine-kernel-0406-voce-194--tested-in-qemu)
+- [PIE programs start, the users' supplementary groups, chown and the errors as on Linux (kernel 0.404, voce 189) — tested in QEMU](#pie-programs-start-the-users-supplementary-groups-chown-and-the-errors-as-on-linux-kernel-0404-voce-189--tested-in-qemu)
+- [USB sticks read and write much faster; the screen at 640x480 without VESA too (kernel 0.403, xhci.drv 0.011, ehci.drv 0.008, ohci.drv 0.015, uhci.drv 0.011, svga.drv 0.009, voci 184 and 196) — tested in QEMU](#usb-sticks-read-and-write-much-faster-the-screen-at-640x480-without-vesa-too-kernel-0403-xhcidrv-0011-ehcidrv-0008-ohcidrv-0015-uhcidrv-0011-svgadrv-0009-voci-184-and-196--tested-in-qemu)
+- [Code put into data no longer runs; any program could stop the machine with one read() (kernel 0.399-0.402, voci 179 and 193) — tested in QEMU](#code-put-into-data-no-longer-runs-any-program-could-stop-the-machine-with-one-read-kernel-0399-0402-voci-179-and-193--tested-in-qemu)
 - [GPT disks are read; install on a USB stick no longer writes to the first disk (kernel 0.400, voce 179) — tested in QEMU](#gpt-disks-are-read-install-on-a-usb-stick-no-longer-writes-to-the-first-disk-kernel-0400-voce-179--tested-in-qemu)
 - [64-bit UEFI boot: the CD starts from BIOS and from UEFI, usb64uefi.img for the sticks; keyboard, mouse, sticks and hubs together on USB 3 (kernel 0.398, xhci.drv 0.010, kbd.drv 0.016, pci.drv 0.003, item 192) — tested in QEMU](#64-bit-uefi-boot-the-cd-starts-from-bios-and-from-uefi-usb64uefiimg-for-the-sticks-keyboard-mouse-sticks-and-hubs-together-on-usb-3-kernel-0398-xhcidrv-0010-kbddrv-0016-pcidrv-0003-item-192--tested-in-qemu)
 - [Two new games: EXLander, the Moon landing, and EXSnake, the crystal snake (voce 191) — tested in QEMU](#two-new-games-exlander-the-moon-landing-and-exsnake-the-crystal-snake-voce-191--tested-in-qemu)
@@ -328,7 +331,70 @@
 
 ---
 
-## Code put into data no longer runs; any program could stop the machine with one read() (kernel 0.399 and 0.400, voce 193) — tested in QEMU
+## Whoever waits for the disk sleeps, and an interrupt wakes at once: quicker reads and answers on an idle machine (kernel 0.406, voce 194) — tested in QEMU
+
+- **The disk tells when it is done**, with an interrupt (IDE in DMA and AHCI),
+  and the program that waits sleeps instead of looking at the registers over and
+  over. Measured in QEMU, one processor, a disk of 2 ms per request: while
+  waiting the processor is free for about 85% of the time instead of 25%; a read
+  costs 2.6 ms on average instead of 2.8.
+- **! On an idle machine whoever an interrupt woke could wait up to 10 ms**
+  before starting again: disk, network, keyboard. The idle processor went back
+  to sleep without looking. Now it starts at once. In QEMU with the ne2k one
+  datagram out of three came almost half a second late; with 0.406 all within
+  30 ms (one run of 16 each, at 32 and 64 bit).
+- `discoirq = 0` in `/boot/kernel.cfg` goes back to the old way, should a machine
+  read its disk badly. `cat /proc/interrupts` counts the disk's interrupts.
+- If the interrupt does not come, or another card keeps the line busy, the
+  kernel goes back to timed looks by itself.
+
+**Tested** in QEMU at 32 and 64 bit (`tools/prova_discoirq.sh`,
+`tools/prova_irq_condiviso.sh`). Not yet on real machines.
+
+## PIE programs start, the users' supplementary groups, chown and the errors as on Linux (kernel 0.404, voce 189) — tested in QEMU
+
+- **PIE programs** (`gcc -pie`, what gcc makes by itself on every Linux of
+  today) start at 32 and 64 bit. The kernel used to refuse them and every port
+  had to be built with `-no-pie`. They always start at the same address: random
+  addresses (ASLR) are not there yet.
+- **Supplementary groups**: `setgroups`, `getgroups` and `initgroups` are real,
+  up to 65536 per process. The group's permissions on files, shared memory and
+  terminals look at them, children inherit them, `id` lists them and
+  `/proc/PID/status` has the `Groups:` line. `setgroups` used to answer yes and
+  do nothing.
+- **The owner of a file may give it to a group they are in**; `chown` used to be
+  root's only.
+- **! `chown(file, -1, group)` wrote -1 as the owner** instead of leaving the
+  one that was there (`fchown` was right). A file left with an absurd owner is
+  repaired by root with `chown`.
+- **`file/x` where `file` is not a folder** answers ENOTDIR, and making a file in
+  a missing folder ENOENT. The first used to be ENOENT, and creating gave "I/O
+  error" with a healthy disk.
+
+**Tested** in QEMU at 32 and 64 bit (`tools/prova_pie.sh`). Not yet on real
+machines.
+
+## USB sticks read and write much faster; the screen at 640x480 without VESA too (kernel 0.403, xhci.drv 0.011, ehci.drv 0.008, ohci.drv 0.015, uhci.drv 0.011, svga.drv 0.009, voci 184 and 196) — tested in QEMU
+
+- **The sticks**: a transfer waited 10 ms or more every time, and a read makes
+  three of them for 4 KB: about 65 KB a second on every controller. Commands are
+  now 64 KB and the wait ends when the data arrives.
+- On FAT and FAT32 the whole sectors of a big `write()` leave together: each used
+  to be a command of its own.
+- **The screen**: when the card lacks the chosen resolution, or with `svga = vga`
+  in `/boot/kernel.cfg`, the console goes to 640x480 in 16 colours, 80 columns by
+  30 rows, boot logo included. Any VGA will do. The desktop does not start in that
+  mode: it wants a VESA mode or the card's driver.
+- Two programs writing on the console together no longer mix halfway through a
+  character: an interrupted scroll left pieces of old rows behind.
+
+**Tested** in QEMU at 32 and 64 bit: `tools/prova_usbdati.sh` (4 MB read and
+written, 200 writes of any length and `fsck` on every controller; reads at 24 MB/s
+with EHCI, 21 with xHCI, 10 with OHCI, 0.9 with UHCI), `tools/prova_usb.sh`,
+`tools/prova_gpt.sh`, `tools/prova_vga16.sh` (with two processors too). The speeds
+are QEMU's: not tried yet on real sticks and cards.
+
+## Code put into data no longer runs; any program could stop the machine with one read() (kernel 0.399-0.402, voci 179 and 193) — tested in QEMU
 
 - **Stack, heap, data and mmap's memory no longer run** (NX, at 64 bit): a
   program under attack that jumps into its own data dies of SIGSEGV instead of
@@ -346,6 +412,18 @@
 - At 32 bit there is no NX: it wants different page tables (PAE).
 - **! Any program could stop the whole machine** with a read() into a read-only
   page, since kernel 0.313. Fixed in 0.399.
+- **! Another way to stop the machine, open to any user**: an argument of a
+  chosen length ruined the kernel's memory (panic «heap corrotto»). Fixed in
+  0.401.
+- **A bad pointer given to a system call returns EFAULT**, as on Linux: the
+  program used to be killed.
+- **The kernel too keeps code and data apart** (at 64 bit): its code cannot be
+  written and its data do not run, modules included. A kernel that writes on
+  its own code stops at once instead of going on ruined.
+- **SMAP, at 32 and 64 bit** (0.405, on the processors that have it): the
+  kernel does not see a program's memory unless it opens it on purpose. Open
+  for the system calls not converted yet, shut for the others, for interrupts
+  and for the kernel's drivers. `/proc/cpuinfo` says `smap`.
 - **O_APPEND**: programs appending to the same log file no longer lose lines.
 - access() sees the devices again (`/dev/null`, `/dev/urandom`...): it had lost
   them in 0.397.

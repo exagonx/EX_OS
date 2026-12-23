@@ -57,7 +57,7 @@
 
 /* +0.001 a ogni modifica: `ohci.drv -version` la stampa. Vedi
  * EX_VERSIONE in libc.h. */
-EX_VERSIONE("ohci.drv", "0.014");   /* 0.014: shared USB code of xhci 0.010 (voce 192); 0.013: one mouse sum and wait per reader (voce 173, gpm) */
+EX_VERSIONE("ohci.drv", "0.015");   /* 0.015: 64 KB a command, no 10 ms naps (voce 196); 0.014: shared USB code of xhci 0.010 (voce 192); 0.013: one mouse sum and wait per reader (voce 173, gpm) */
 
 /* --- I registri, a spiazzamenti fissi (qui non si legge nessun CAPLENGTH) -- */
 #define R_REVISION      0x00
@@ -105,7 +105,7 @@ EX_VERSIONE("ohci.drv", "0.014");   /* 0.014: shared USB code of xhci 0.010 (voc
  * ! GLI ALLINEAMENTI NON SONO UN DETTAGLIO: l'HCCA vuole 256 byte, ED e TD ne
  * vogliono 16. La zona DMA nasce allineata a pagina, quindi basta scegliere
  * spiazzamenti multipli di 256 e non ci si pensa piu'. */
-#define DMA_BYTE        (8u * 4096u)
+#define DMA_BYTE        (OFF_BUF + MASSA_BYTE_MAX)
 
 /* ! UNA HCCA PER CONTROLLER, e servono davvero. Un chipset SiS ne ha DUE di
  * OHCI, ognuno con le sue tre porte, e stanno accesi tutti e due insieme:
@@ -118,8 +118,8 @@ EX_VERSIONE("ohci.drv", "0.014");   /* 0.014: shared USB code of xhci 0.010 (voc
 #define OFF_ED_CTRL     0x0400
 #define OFF_ED_IN       0x0410
 #define OFF_ED_OUT      0x0420
-#define OFF_TD          0x0200      /* otto TD da 16 byte */
-#define OFF_SETUP       0x0300
+#define OFF_TD          0x0600      /* tre anelli da ANELLO_TD, da 16 byte l'uno */
+#define OFF_SETUP       0x0580
 /* L'endpoint di interruzione di un mouse o di una tastiera (8 ottobre 2026):
  * un ED suo, un TD suo e la sua coda, e otto byte per il rapporto. */
 #define OFF_ED_INT      0x0440      /* tre da 0x40: ED, TD e coda ciascuno */
@@ -127,8 +127,8 @@ EX_VERSIONE("ohci.drv", "0.014");   /* 0.014: shared USB code of xhci 0.010 (voc
 #define OFF_BUF         0x1000
 #define BUF_MAX         4096
 
-#define TD_N            8
-#define TD_CODA         7           /* il TD finto che chiude ogni lista */
+#define ANELLO_TD       16          /* ne usiamo al piu' 8 + quello di coda */
+#define TD_BYTE         8192u       /* quanto porta un TD, da un inizio di pagina */
 
 /* I controller trovati, e quello a cui stiamo parlando adesso.
  *
@@ -205,11 +205,28 @@ static void wr(unsigned int off, unsigned int v)
 #define CC_STALLO   0x4
 #define CC_MANCA    0x9     /* meno byte del previsto: non e' un guasto */
 
-static unsigned int td_fis(unsigned int i) { return FIS(OFF_TD + i * 16); }
-static volatile unsigned int *td(unsigned int i) { return VIRT(OFF_TD + i * 16); }
+/* ! A LIST'S HEAD IS THE CONTROLLER'S, OURS IS ONLY THE TAIL (OHCI 1.0a, 5.2.8).
+ * Until 0.014 every transfer wrote HeadP; the controller writes it back at the
+ * end of its round, sometimes for an empty list too, and covered ours: the
+ * transfer sat there until it timed out. The 10 ms naps kept the two apart,
+ * and without them (voce 196) it happened within a dozen sectors.
+ * So each ED has a ring of TDs: head and tail rest on the same empty one, the
+ * new row starts from it and ends on another empty one, and moving the tail
+ * there is the "go". The numbers i below count from the resting place. */
+static unsigned int g_an;               /* the ring in use: 0 ctrl, 1 in, 2 out */
+static unsigned int g_an_pos[3];
+
+static void anello(unsigned int ed_off) { g_an = (ed_off - OFF_ED_CTRL) / 0x10; }
+
+static unsigned int td_off(unsigned int i)
+{
+    return OFF_TD + (g_an * ANELLO_TD + (g_an_pos[g_an] + i) % ANELLO_TD) * 16;
+}
+static unsigned int td_fis(unsigned int i) { return FIS(td_off(i)); }
+static volatile unsigned int *td(unsigned int i) { return VIRT(td_off(i)); }
 
 /* Prepara un TD. `toggle`: 0 = quello dell'ED, 2 = DATA0, 3 = DATA1. */
-static void td_prepara(unsigned int i, int prossimo, unsigned int dp,
+static void td_prepara(unsigned int i, unsigned int dp,
                        unsigned int toggle, unsigned int buf_fis,
                        unsigned int len)
 {
@@ -221,7 +238,7 @@ static void td_prepara(unsigned int i, int prossimo, unsigned int dp,
     t[0] = (1u << 18) | (dp << 19) | (7u << 21) | (toggle << 24) |
            (CC_NIENTE << 28);
     t[1] = len ? buf_fis : 0;
-    t[2] = (prossimo < 0) ? 0u : td_fis((unsigned int)prossimo);
+    t[2] = td_fis(i + 1);
     t[3] = len ? (buf_fis + len - 1) : 0;
 }
 
@@ -245,8 +262,10 @@ static void ed_prepara(unsigned int off, unsigned int indirizzo,
 
     e[0] = (indirizzo & 0x7F) | (ep << 7) | (dir << 11) |
            (g_low ? (1u << 13) : 0u) | (maxp << 16);
-    e[1] = td_fis(TD_CODA);         /* coda */
-    e[2] = td_fis(TD_CODA);         /* testa: lista vuota */
+    anello(off);
+    g_an_pos[g_an] = 0;
+    e[1] = td_fis(0);               /* coda */
+    e[2] = td_fis(0);               /* testa: lista vuota */
     e[3] = 0;
 }
 
@@ -269,38 +288,73 @@ static void ed_indirizzo(unsigned int off, unsigned int indirizzo,
  * valore lo scriviamo apposta: se resta li', la risposta e' «non e' successo
  * niente», che e' la verita'.
  *
- * Rende 0, USB_MASSA_STALLO, oppure -1. */
-static int esegui(unsigned int ed_off, unsigned int primo, unsigned int ultimo,
+ * Rende 0, USB_MASSA_STALLO, oppure -1. Whatever it says, the caller
+ * calls ed_posa(), looks at its TDs, and then calls anello_avanti(). */
+/* The head may be written by us only with the controller out of the ED: the
+ * sKip bit on, and two frames gone by. `toggle`: 0 = DATA0, 2 = what it was. */
+#define ED_SALTA    (1u << 14)
+
+static void ed_testa(volatile unsigned int *e, unsigned int testa, unsigned int toggle)
+{
+    unsigned int f;
+    UsbAttesa    att;
+
+    e[0] |= ED_SALTA;
+    f = rd(R_FMNUMBER);
+    usb_attesa(&att, 20);
+    while (((rd(R_FMNUMBER) - f) & 0xFFFF) < 2 && usb_aspetta(&att)) ;
+    e[2] = testa | (e[2] & toggle);
+    e[0] &= ~ED_SALTA;
+}
+
+/* The row is over. Done to the end, the head gets to the tail by itself, a
+ * little after the last TD; stopped (halted, short, given up) it is taken there.
+ * ! THE BYTE COUNTS ARE READ ONLY AFTER THIS: the condition code is the first
+ * word of a TD and CBP the second, and whoever ran in between counted 0 bytes
+ * of a good transfer. The head is written when the TD is all there. */
+static void ed_posa(volatile unsigned int *e, unsigned int coda)
+{
+    unsigned int fine = td_fis(coda);
+    UsbAttesa    att;
+
+    usb_attesa(&att, 3);
+    while (!(e[2] & 1u) && (e[2] & ~0xFu) != fine && usb_aspetta(&att)) ;
+    if ((e[2] & ~0xEu) != fine) ed_testa(e, fine, 2u);
+}
+
+/* The TDs have been read: the resting place is now where the tail is. */
+static void anello_avanti(unsigned int coda)
+{
+    g_an_pos[g_an] = (g_an_pos[g_an] + coda) % ANELLO_TD;
+}
+
+static int esegui(unsigned int ed_off, unsigned int ultimo,
                   unsigned int quale_lista, unsigned int ms)
 {
     volatile unsigned int *e = VIRT(ed_off);
-    unsigned int giri, i, cc;
+    unsigned int i, cc;
+    UsbAttesa    att;
 
-    /* ! IL BIT 1 DI HeadP E' IL CONTO DEI PACCHETTI, e va conservato: e' li'
-     * che l'OHCI tiene il toggle fra un trasferimento e l'altro. Il bit 0
-     * invece e' «fermato», e si azzera apposta. */
-    e[2] = td_fis(primo) | (e[2] & 0x2u);
-    e[1] = td_fis(TD_CODA);
+    e[1] = td_fis(ultimo + 1);          /* via: see anello() */
 
     /* «C'e' roba da fare»: senza questo il controller puo' non riguardare la
      * lista fino al prossimo giro. */
     wr(R_CMDSTATUS, quale_lista);
 
-    /* ! LA SCADENZA SI MISURA CON L'OROLOGIO (8 ottobre 2026): usleep(100)
-     * dorme un battito intero, dieci millisecondi, e «mille millisecondi»
-     * contati a giri ne duravano centomila. Un dispositivo muto teneva il
-     * driver fermo per cinque minuti. */
-    giri = uptime_ms();
+    usb_attesa(&att, ms);
     for (;;) {
         int finito = 1;
 
-        for (i = primo; i <= ultimo; i++) {
+        for (i = 0; i <= ultimo; i++) {
             cc = CC_DI(td(i)[0]);
             if (cc == CC_NIENTE) { finito = 0; break; }
             if (cc == CC_STALLO) {
                 if (g_verboso) printf("ohci: endpoint fermato\n");
                 return USB_MASSA_STALLO;
             }
+            /* shorter than asked, and not the last: the ED stopped here (no
+             * rounding on this TD), the others will not be looked at */
+            if (cc == CC_MANCA && ed_off != OFF_ED_CTRL) return 0;
             if (cc != CC_OK && cc != CC_MANCA) {
                 /* Detto sempre, non solo con -v: e' il numero che distingue
                  * un dispositivo muto (5), un errore di linea (1, 2, 3), un
@@ -311,9 +365,7 @@ static int esegui(unsigned int ed_off, unsigned int primo, unsigned int ultimo,
             }
         }
         if (finito) return 0;
-        if (uptime_ms() - giri > ms) break;
-
-        usleep(1000);
+        if (!usb_aspetta(&att)) break;
     }
 
     /* «Senza risposta» vuol dire che il controller il TD non l'ha nemmeno
@@ -356,29 +408,31 @@ static int controllo(unsigned int dev, unsigned int rt, unsigned int req,
     if (!in && len > 0)
         memcpy((void *)(g_dma_virt + OFF_BUF), dati, len);
 
+    anello(OFF_ED_CTRL);
     /* SETUP e' sempre DATA0; i dati cominciano da DATA1; lo stato e' DATA1 e
      * va nel verso opposto ai dati. */
     if (len > 0) {
-        td_prepara(0, 1, DP_SETUP, 2, FIS(OFF_SETUP), 8);
-        td_prepara(1, 2, in ? DP_IN : DP_OUT, 3, FIS(OFF_BUF), len);
-        td_prepara(2, TD_CODA, in ? DP_OUT : DP_IN, 3, 0, 0);
+        td_prepara(0, DP_SETUP, 2, FIS(OFF_SETUP), 8);
+        td_prepara(1, in ? DP_IN : DP_OUT, 3, FIS(OFF_BUF), len);
+        td_prepara(2, in ? DP_OUT : DP_IN, 3, 0, 0);
         ultimo = 2;
     } else {
-        td_prepara(0, 1, DP_SETUP, 2, FIS(OFF_SETUP), 8);
-        td_prepara(1, TD_CODA, DP_IN, 3, 0, 0);
+        td_prepara(0, DP_SETUP, 2, FIS(OFF_SETUP), 8);
+        td_prepara(1, DP_IN, 3, 0, 0);
         ultimo = 1;
     }
 
-    r = esegui(OFF_ED_CTRL, 0, ultimo, CMD_CLF, 1000);
-    if (r != 0) return -1;
+    r = esegui(OFF_ED_CTRL, ultimo, CMD_CLF, USB_MS_CONTROLLO);
+    ed_posa(VIRT(OFF_ED_CTRL), ultimo + 1);
 
-    if (in && len > 0) {
+    if (r == 0 && in && len > 0) {
         unsigned int avuti = td_avuti(1, FIS(OFF_BUF), len);
         if (avuti > len) avuti = len;
         memcpy(dati, (void *)(g_dma_virt + OFF_BUF), avuti);
     }
+    anello_avanti(ultimo + 1);
 
-    return 0;
+    return r == 0 ? 0 : -1;
 }
 
 /* -----------------------------------------------------------------------------
@@ -388,28 +442,68 @@ static int bulk_ohci(unsigned int dev, unsigned int ep, void *dati,
                      unsigned int len, int in)
 {
     unsigned int ed = in ? OFF_ED_IN : OFF_ED_OUT;
-    unsigned int avuti;
+    unsigned int avuti, n, i;
     int r;
 
     (void)dev; (void)ep;
 
-    if (len > BUF_MAX) return -1;
+    if (len > MASSA_BYTE_MAX) return -1;
     if (!in && len > 0) memcpy((void *)(g_dma_virt + OFF_BUF), dati, len);
+    n = len ? (len + TD_BYTE - 1) / TD_BYTE : 1;
 
     /* Toggle 0 = «quello dell'ED»: il conto se lo tiene il controller, come
      * vuole il protocollo per gli endpoint bulk. */
-    td_prepara(0, TD_CODA, in ? DP_IN : DP_OUT, 0, FIS(OFF_BUF), len);
+    /* ! ROUNDING ONLY ON THE LAST: with it a short answer is a success and
+     * the next TD would eat the status that follows. Without, the ED stops
+     * there with CC_MANCA, which is what we want; esegui() starts it again. */
+    anello(ed);
+    for (i = 0; i < n; i++) {
+        td_prepara(i, in ? DP_IN : DP_OUT, 0,
+                   FIS(OFF_BUF) + i * TD_BYTE, i + 1 < n ? TD_BYTE : len - i * TD_BYTE);
+        if (i + 1 < n) td(i)[0] &= ~(1u << 18);
+    }
 
-    r = esegui(ed, 0, 0, CMD_BLF, 5000);
+    r = esegui(ed, n - 1, CMD_BLF, USB_MS_BULK);
+    ed_posa(VIRT(ed), n);
+
+    for (avuti = 0, i = 0; i < n && r == 0; i++) {
+        unsigned int q = i + 1 < n ? TD_BYTE : len - i * TD_BYTE;
+        unsigned int k = td_avuti(i, FIS(OFF_BUF) + i * TD_BYTE, q);
+
+        avuti += k > q ? q : k;
+        if (k < q) break;
+    }
+    anello_avanti(n);
     if (r == USB_MASSA_STALLO) return USB_MASSA_STALLO;
     if (r != 0) return -1;
-
-    avuti = td_avuti(0, FIS(OFF_BUF), len);
-    if (avuti > len) avuti = len;
 
     if (in && avuti > 0) memcpy(dati, (void *)(g_dma_virt + OFF_BUF), avuti);
 
     return (int)avuti;
+}
+
+/* ! QEMU'S OHCI DECLARES ITSELF DEAD (UnrecoverableError) AT THE 33rd OUT PACKET
+ * OF ONE QUEUE IN ONE FRAME: a guard against endless lists. The wire carries 19
+ * at most, so a real controller never gets there; the emulated one, which has no
+ * wire, always did with a write over 2 KB (voce 196). */
+#define OUT_PACCHETTI   32u
+
+static int bulk_a_pezzi(unsigned int dev, unsigned int ep, void *dati,
+                        unsigned int len, int in)
+{
+    unsigned int pezzo = OUT_PACCHETTI * g_dev.ep_out_maxp, fatti = 0;
+    int r;
+
+    if (in || len <= pezzo) return bulk_ohci(dev, ep, dati, len, in);
+    while (fatti < len) {
+        unsigned int q = len - fatti < pezzo ? len - fatti : pezzo;
+
+        r = bulk_ohci(dev, ep, (unsigned char *)dati + fatti, q, 0);
+        if (r < 0) return r;
+        fatti += (unsigned int)r;
+        if ((unsigned int)r < q) break;
+    }
+    return (int)fatti;
 }
 
 /* Dopo una CLEAR_FEATURE(ENDPOINT_HALT) il dispositivo riparte da DATA0: qui
@@ -418,10 +512,11 @@ static int bulk_ohci(unsigned int dev, unsigned int ep, void *dati,
  * parte del dispositivo ma non da questa. */
 static void toggle_azzera(unsigned int dev, unsigned int ep, int in)
 {
-    volatile unsigned int *e = VIRT(in ? OFF_ED_IN : OFF_ED_OUT);
+    unsigned int ed = in ? OFF_ED_IN : OFF_ED_OUT;
 
     (void)dev; (void)ep;
-    e[2] = e[2] & ~0x3u;
+    anello(ed);
+    ed_testa(VIRT(ed), td_fis(0), 0);
 }
 
 /* -----------------------------------------------------------------------------
@@ -617,12 +712,12 @@ static int massa_prepara(void)
 
     ed_indirizzo(OFF_ED_IN,  g_indirizzo, g_dev.ep_in,  2, g_dev.ep_in_maxp);
     ed_indirizzo(OFF_ED_OUT, g_indirizzo, g_dev.ep_out, 1, g_dev.ep_out_maxp);
-    VIRT(OFF_ED_IN)[2]  = td_fis(TD_CODA);
-    VIRT(OFF_ED_OUT)[2] = td_fis(TD_CODA);
+    toggle_azzera(0, 0, 1);
+    toggle_azzera(0, 0, 0);
 
     memset(&m, 0, sizeof(m));
     m.ctl           = controllo;
-    m.bulk          = bulk_ohci;
+    m.bulk          = bulk_a_pezzi;
     m.toggle_azzera = toggle_azzera;
     m.dev           = g_indirizzo;
     m.ep_in         = g_dev.ep_in;

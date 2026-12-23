@@ -131,11 +131,12 @@ if [ $# -eq 0 ]; then
     so_fai libexwin lib/libexwin/libexwin.ver "lib/libexwin/libexwin.c" ""
     # exdb (voce 141): the grid's sources; libmariadb.so.3 by dlopen, its header here
     MYH=${EXOS_FUORI}/cross_build/mariadb-connector-c-exos64/exos/include/mysql
+    [ -f "$MYH/mysql.h" ] || MYH=${EXOS_FUORI}/cross_build/intestazioni/mysql
     if [ -f "$MYH/mysql.h" ]; then
         INC="$INC -I$MYH -Ilib/exwin -Idrivers/wserver -Idrivers/kbd" so_fai exdb lib/exdb/exdb.ver "lib/exdb/exdb.c" "exwin.so"
     else
         so_male="$so_male exdb"
-        echo "  exdb.so: manca $MYH/mysql.h - bash tools/mariadb-connector-c-exos/costruisci.sh 64"
+        echo "  exdb.so: manca $MYH/mysql.h - bash tools/mariadb-connector-c-exos/intestazioni.sh"
     fi
     # QuickJS carries openlibm, shared (libm.so.4) as at 32 bit, and libgcc
     LIBM64=${EXOS_FUORI}/cross_build/exos-cross64/x86_64-exos/lib/libm.so

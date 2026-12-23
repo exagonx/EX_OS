@@ -22,6 +22,16 @@ extern smp_ap_irq       ; timer e messaggi dei processori in piu' (smp.c)
 ; =============================================================================
 ; Macro per stub senza error code (la CPU non lo pusha)
 ; =============================================================================
+; ! AC IS THE PROGRAM'S TO SET (popf in ring 3): without this it would walk in
+; with SMAP already open. iret gives it back its own flags.
+extern g_smap
+%macro CHIUDI_UTENTE 0
+    cmp byte [g_smap], 0
+    je %%no
+    clac
+%%no:
+%endmacro
+
 %macro ISR_NOERRCODE 1
 global isr%1
 isr%1:
@@ -163,6 +173,7 @@ isr_common_stub:
     mov es, ax
     mov fs, ax
     cld                     ; C wants DF clear, the interrupted code may not (std; int 0x80)
+    CHIUDI_UTENTE
 
     ; Chiama handler C: isr_handler(InterruptFrame *frame)
     ; ESP punta alla struttura InterruptFrame
@@ -203,6 +214,7 @@ irq_common_stub:
     mov es, ax
     mov fs, ax
     cld                     ; C wants DF clear, the interrupted code may not (std; int 0x80)
+    CHIUDI_UTENTE
 
     ; ! WHAT DOES NOT WAIT, FIRST (0.324): the instant, the end of interrupt
     ; and an edge into its ring, before the lock that may make this
@@ -254,6 +266,7 @@ syscall_stub:
     mov es, ax
     mov fs, ax
     cld                     ; C wants DF clear, the interrupted code may not (std; int 0x80)
+    CHIUDI_UTENTE
 
     ; Chiama handler C syscall
     call bkl_entra
@@ -308,6 +321,7 @@ smp_irq_comune:
     mov es, ax
     mov fs, ax
     cld
+    CHIUDI_UTENTE
 
     call bkl_entra
     push esp
@@ -345,6 +359,7 @@ smp_irq_tlb:
     mov es, ax
     mov fs, ax
     cld
+    CHIUDI_UTENTE
     call smp_tlb_ricevi
     pop eax
     mov ds, ax

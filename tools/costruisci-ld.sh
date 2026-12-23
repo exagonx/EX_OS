@@ -47,7 +47,8 @@ u=$(nm -D --undefined-only "$T/ld-exos.so" | awk '$1 != "w" {print $2}')
 # ! and no PLT: before relocating itself it could not jump through one
 readelf -rW "$T/ld-exos.so" | grep -q JUMP_SLOT &&
     { echo "[NO] ld-exos.so a $bit bit ha una PLT" >&2; exit 1; }
-gcc $CF -fno-pic -fno-pie -DEXOS_AVVIO_PROGRAMMA -c lib/libc_avvio.c -o "$T/avvio.o" 2> /dev/null ||
+# -fPIC: the same archive starts an ET_EXEC and a PIE (kernel 0.404)
+gcc $CF -fPIC -DEXOS_AVVIO_PROGRAMMA -c lib/libc_avvio.c -o "$T/avvio.o" 2> /dev/null ||
     { echo "[NO] lib/libc_avvio.c a $bit bit" >&2; exit 1; }
 gcc $CF -fPIC -c lib/libc_chk_locale.c -o "$T/chk_locale.o" 2> /dev/null ||
     { echo "[NO] lib/libc_chk_locale.c a $bit bit" >&2; exit 1; }

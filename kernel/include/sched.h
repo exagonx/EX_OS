@@ -829,6 +829,8 @@ typedef struct Process {
      * the user's there is no way up, as before. */
     uint32_t        ruid, suid;
     uint32_t        rgid, sgid;
+    /* the supplementary groups (0.404), NULL = none: kernel/sched/gruppi.c */
+    struct Gruppi  *gruppi;
     /* umask (0.388): the permission bits taken away from what the program
      * creates - open(O_CREAT), mkdir, mknod. The program's, so read and
      * written on the group leader (as the signal actions); inherited by

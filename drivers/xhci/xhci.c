@@ -82,7 +82,7 @@
 
 /* +0.001 a ogni modifica: `xhci.drv -version` la stampa. Vedi
  * EX_VERSIONE in libc.h. */
-EX_VERSIONE("xhci.drv", "0.010");   /* 0.010: every device, not the first one; hot plug; stalls (voce 192) */
+EX_VERSIONE("xhci.drv", "0.011");   /* 0.011: 64 KB a command, no 10 ms naps (voce 196); 0.010: every device, not the first one; hot plug; stalls (voce 192) */
 /* 0.009: registers above 4 GB (voce 192) */
 /* 0.008: one mouse sum and wait per reader (voce 173, gpm) */
 
@@ -190,6 +190,7 @@ EX_VERSIONE("xhci.drv", "0.010");   /* 0.010: every device, not the first one; h
 #define COD_CORTO       13      /* «pacchetto corto»: NON e' un errore */
 #define COD_STALLO      6       /* l'endpoint e' bloccato: e' una RISPOSTA */
 #define TRB_ISP         0x00000004u     /* avvisami anche se e' corto */
+#define TRB_CH          0x00000010u     /* continua nel prossimo */
 
 /* Le richieste USB, i descrittori e le classi stanno in usb_comune.h: sono
  * dello standard, non di questo controller. */
@@ -219,9 +220,9 @@ static unsigned int g_dma_virt = 0, g_dma_fis = 0;
 #define OFF_ERST    0x3000      /* la tabella dei segmenti: una riga */
 #define OFF_IN_CTX  0x4000      /* contesto d'ingresso: cosa chiediamo */
 #define OFF_BUF     0x5000      /* buffer dei trasferimenti di controllo */
-#define OFF_BULK    0x6000      /* i dati di un trasferimento bulk: 4 KB */
-#define DMA_BYTE    (7u * 4096u)
-#define BULK_MAX    4096
+#define OFF_BULK    0x6000      /* i dati di un trasferimento bulk, l'ultima cosa */
+#define BULK_MAX    MASSA_BYTE_MAX
+#define DMA_BYTE    (OFF_BULK + BULK_MAX)
 
 #define VIRT(off)   ((volatile unsigned int *)(unsigned long)(g_dma_virt + (off)))
 #define FIS(off)    (g_dma_fis + (off))
@@ -586,15 +587,15 @@ static int smista(const unsigned int *e);
  * must not freeze the pointer. 0 = nothing within ms. */
 static int evento(unsigned int *out, unsigned int ms)
 {
-    unsigned int t = 0;
+    UsbAttesa att;
 
+    if (ms) usb_attesa(&att, ms);
     for (;;) {
         if (evento_grezzo(out)) {
             if (smista(out)) continue;
             return 1;
         }
-        if (t++ >= ms) return 0;
-        usleep(1000);
+        if (ms == 0 || !usb_aspetta(&att)) return 0;
     }
 }
 
@@ -714,7 +715,7 @@ static int comando_risposta(unsigned int p0, unsigned int p1, unsigned int stato
                             unsigned int tipo, unsigned int extra, unsigned int *e)
 {
     comando(p0, p1, stato, tipo, extra);
-    while (evento(e, 1000))
+    while (evento(e, USB_MS_CONTROLLO))
         if (TRB_TIPO_DI(e[3]) == TRB_EV_COMANDO) return 1;
     return 0;
 }
@@ -764,7 +765,8 @@ static unsigned int anello_metti(Anello *a, unsigned int p0, unsigned int p1,
 
     trb_scrivi(anello_trb(a, a->i), p0, p1, stato, ctl | (a->ciclo ? TRB_C : 0));
     if (++a->i == ANELLO_TRB - 1) {
-        anello_trb(a, a->i)[3] = TRB_TIPO(TRB_LINK) | TRB_TC | (a->ciclo ? TRB_C : 0);
+        /* in the middle of a chain the link is part of it */
+        anello_trb(a, a->i)[3] = TRB_TIPO(TRB_LINK) | TRB_TC | (ctl & TRB_CH) | (a->ciclo ? TRB_C : 0);
         a->i = 0;
         a->ciclo ^= 1;
     }
@@ -1031,7 +1033,7 @@ static int controllo(unsigned int dev, unsigned int rt, unsigned int req,
                  TRB_TIPO(TRB_STATO) | TRB_IOC | (len && in ? 0 : TRB_DIR_IN));
     wr32(g_db, dev * 4, 1);
 
-    if (!evento_trasf(d, 1, &d->ep0, da, e, 1000)) {
+    if (!evento_trasf(d, 1, &d->ep0, da, e, USB_MS_CONTROLLO)) {
         if (g_verboso) printf("xhci: il trasferimento di controllo non risponde\n");
         ep_rimetti(d, 1, &d->ep0, 1);
         return -1;
@@ -1241,7 +1243,7 @@ static int bulk_xhci(unsigned int dev, unsigned int ep, void *dati,
 {
     Disp        *d = disp_di_slot(dev);
     Anello      *a;
-    unsigned int e[4], dci, da, cod, resto, avuti;
+    unsigned int e[4], dci, da, cod, resto, avuti, primo, due = 0;
 
     (void)ep;                           /* il verso dice gia' quale */
     if (!d || d->staccato || len > BULK_MAX || d->dci_in == 0) return -1;
@@ -1250,11 +1252,21 @@ static int bulk_xhci(unsigned int dev, unsigned int ep, void *dati,
     d->appena &= ~(1u << dci);
 
     if (!in && len > 0) memcpy((void *)VIRT(OFF_BULK), dati, len);
-    da = anello_metti(a, FIS(OFF_BULK), 0, len, TRB_TIPO(TRB_NORMALE) | TRB_IOC | TRB_ISP);
+    primo = 0x10000u - (FIS(OFF_BULK) & 0xFFFFu);       /* up to the border */
+    if (primo >= len) {
+        da = anello_metti(a, FIS(OFF_BULK), 0, len, TRB_TIPO(TRB_NORMALE) | TRB_IOC | TRB_ISP);
+    } else {
+        unsigned int mp = in ? d->dev.ep_in_maxp : d->dev.ep_out_maxp;
+        unsigned int td = mp ? (len - primo + mp - 1) / mp : 1;     /* packets still to come */
+
+        da  = anello_metti(a, FIS(OFF_BULK), 0, primo | ((td > 31 ? 31 : td) << 17),
+                           TRB_TIPO(TRB_NORMALE) | TRB_ISP | TRB_CH);
+        due = anello_metti(a, FIS(OFF_BULK) + primo, 0, len - primo,
+                           TRB_TIPO(TRB_NORMALE) | TRB_IOC | TRB_ISP);
+    }
     wr32(g_db, dev * 4, dci);
 
-    /* Cinque secondi: un disco a piatti che si sveglia ci mette il suo. */
-    if (!evento_trasf(d, dci, a, da, e, 5000)) {
+    if (!evento_trasf(d, dci, a, da, e, USB_MS_BULK)) {
         printf("xhci: trasferimento bulk senza risposta\n");
         ep_rimetti(d, dci, a, 1);
         return -1;
@@ -1267,7 +1279,9 @@ static int bulk_xhci(unsigned int dev, unsigned int ep, void *dati,
         return -1;
     }
     resto = e[2] & 0x00FFFFFFu;
-    avuti = (resto <= len) ? (len - resto) : 0;
+    /* the residue is the TRB's the event names, not the whole transfer's */
+    avuti = (due && e[0] == da) ? primo : len;
+    avuti = (resto <= avuti) ? (avuti - resto) : 0;
     if (in && avuti > 0) memcpy(dati, (void *)VIRT(OFF_BULK), avuti);
     return (int)avuti;
 }
@@ -1618,7 +1632,6 @@ static void massa_guarda(int rifai)
 /* Il ciclo di servizio: porte, tasti, dischi e chi chiede. */
 static void servi(void)
 {
-    static unsigned char buf[BLKR3_SETTORI_RICHIESTA * 512];
     unsigned int prossimo = 0;
 
     for (;;) {
@@ -1654,9 +1667,7 @@ static void servi(void)
         if (dischi) {
             BlkRichiesta r;
 
-            r.dati     = buf;
-            r.dati_max = sizeof(buf);
-            if (blk_attendi(&r, attesa) == 0) {
+            if (usb_massa_attendi(&r, attesa) == 0) {
                 for (d = g_disp; d; d = d->poi)
                     if (d->massa == MASSA_SERVITA && d->blk == (int)r.quale) break;
                 if (d && !d->staccato) usb_massa_richiesta(&d->m, &r);

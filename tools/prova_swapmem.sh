@@ -87,9 +87,9 @@ ok() { if grep -aq "$1" "$S"; then echo "  [OK] $2"; else echo "  [NO] $2 (manca
 # --- 1. from the CD: the boot and the swap signature ---------------------------
 EXOS_ISTANZA=sw1$ARCH EXOS_NO_FLOPPY=1 EXOS_CDROM="$ISO" \
     timeout 600 python3 tools/qemu_drive.py "mount hd0p1 /a@5" \
-    "cp /a/da/stage2.bin /a/boot/stage2.bin@3" "cp /a/da/kernel.bin /a/boot/kernel.bin@4" \
-    "cp /a/da/rdboot.lz4 /a/boot/rdboot.lz4@4" "/a/avvioprova /a@10" \
-    "umount /a@3" "mkswap -f hd0p2@5" > "$D/qemu1.log" 2>&1
+    "cp /a/da/stage2.bin /a/boot/stage2.bin@~30" "cp /a/da/kernel.bin /a/boot/kernel.bin@~60" \
+    "cp /a/da/rdboot.lz4 /a/boot/rdboot.lz4@~60" "/a/avvioprova /a@~60" \
+    "umount /a@~30" "mkswap -f hd0p2@~120" > "$D/qemu1.log" 2>&1
 grep -aq "^AVVIO installa 0" "$D/qemu1.log" || { echo "  [NO] l'installazione dell'avvio"; exit 1; }
 
 # --- 2. from the disk: mem, swaptest, mem ----------------------------------------

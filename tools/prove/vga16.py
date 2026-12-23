@@ -57,7 +57,7 @@ def prova(nome, modo, g, esiti):
     ser, mon = d + '/ser', d + '/mon'
     for f in (ser, d + '/logo.ppm'):
         if os.path.exists(f): os.unlink(f)
-    p = subprocess.Popen([QEMU, '-m', '512', '-boot', 'd', '-display', 'none', '-cdrom', cd(nome, modo),
+    p = subprocess.Popen([QEMU, '-m', '512', '-smp', '2' if modo == 5 else '1', '-boot', 'd', '-display', 'none', '-cdrom', cd(nome, modo),
                           '-serial', 'file:' + ser, '-monitor', 'unix:%s,server,nowait' % mon])
     ok = lambda c, t: esiti.append((bool(c), '%s: %s' % (nome, t)))
     try:
@@ -82,12 +82,21 @@ def prova(nome, modo, g, esiti):
         x = re.sub(r'\x1b\[[0-9;?]*[A-Za-z]', '', open(ser, errors='replace').read()).replace('\r', '')
         ok('640x480 a 16 colori, per registri' in x, 'il kernel ha messo il modo')
         ok(blu(d), 'il logo, in non piu\' di 16 colori')
-        R, col = righe(d + '/testo.ppm', g)
-        S = {l[i:i + col].rstrip() for l in x.split('\n') for i in range(0, max(1, len(l)), col)}
-        storte = [r for r in R if r.strip('_ ?') and r not in S]
+        # a line being written this very moment is not a leftover: leftovers are
+        # still there, the same, in every picture of the next seconds
+        storte = None
+        for _ in range(4):
+            x = re.sub(r'\x1b\[[0-9;?]*[A-Za-z]', '', open(ser, errors='replace').read()).replace('\r', '')
+            R, col = righe(d + '/testo.ppm', g)
+            S = {l[i:i + col].rstrip() for l in x.split('\n') for i in range(0, max(1, len(l)), col)}
+            s = [r for r in R if r.strip('_ ?') and r not in S]
+            storte = s if storte is None else [r for r in storte if r in s]
+            if not storte: break
+            k('screendump %s/testo.ppm' % d, 1)
         ok(col == 80 and len([r for r in R if r]) > 15 and not storte,
            'il testo dello schermo e\' quello della seriale' + ''.join('\n        | ' + r for r in storte[:4]))
         if modo == 5: ok('svga=' not in x and b'svga        = vga' in cfg[0], 'kernel.cfg svga = vga, e il kernel e\' d\'accordo')
+        if modo == 5: ok('SMP: 2 processori' in x, 'due processori al lavoro')     # both draw, one screen
         ok('PANIC' not in x, 'nessun panic')
     except Exception as e:
         ok(0, 'errore: %r' % e)
@@ -101,4 +110,4 @@ for f in fili: f.start()
 for f in fili: f.join()
 for c, t in sorted(esiti, key=lambda e: e[1]): print('  [%s] %s' % ('OK' if c else 'NO', t))
 print('%d su %d' % (sum(c for c, _ in esiti), len(esiti)))
-sys.exit(0 if len(esiti) == 9 and all(c for c, _ in esiti) else 1)
+sys.exit(0 if len(esiti) == 10 and all(c for c, _ in esiti) else 1)

@@ -12,6 +12,7 @@
 #include "kernel.h"
 #include "zone.h"
 #include "sched.h"
+#include "gruppi.h"
 #include "seccomp.h"
 #include "fat12.h"   /* fat12_motor_tick: il motore del floppy si ferma dal tick */
 #include "vga.h"   /* VGA_N_CONSOLE: una tabella di primo piano per console */
@@ -842,6 +843,21 @@ static void str_copy(char *dst, const char *src, uint32_t max)
  * idle_task_fn — Funzione del task idle
  * Eseguita solo quando nessun altro processo è READY.
  * ============================================================================= */
+/* ! WHO IS WOKEN WHILE NOBODY RUNS STARTS NOW (0.406). The interrupt that wakes
+ * a process leaves `cambia` to the one running, which looks at it on its way
+ * to ring 3 - and the idle task never goes there. So it went back to hlt with
+ * a READY process in the queue until the next tick: on an idle machine every
+ * disk read, packet and key could sit on its ass for up to 10 ms, and the
+ * busier the machine the faster it answered. Interrupts off, and off they stay
+ * until hlt: no wake falls in between. */
+static int ozio_cede(void)
+{
+    if (g_current == NULL || !g_current->cambia || sched_fermo()) return 0;
+    g_current->cambia = 0;
+    sched_yield();
+    return 1;
+}
+
 static void idle_task_fn(void)
 {
     for (;;) {
@@ -855,6 +871,11 @@ static void idle_task_fn(void)
          * 10-60 ms, 40 times a second with four idle CPUs, while processor 0
          * waited for it deaf. sti holds interrupts off one more instruction. */
         __asm__ volatile ("cli" ::: "memory");
+        /* ! NOT BEFORE g_smp_lavora: the extra processors are already in here
+         * while cpu_n() still says 0 to everybody. g_current is then processor
+         * 0's, and yielding for it switched on somebody else's stack: 6 boots
+         * out of 8 dead with four processors, none with two (0.406). */
+        if (g_smp_lavora && ozio_cede()) continue;
         bkl_ozio();
         __asm__ volatile ("sti; hlt" ::: "memory"); /* Risparmia CPU */
     }
@@ -1882,7 +1903,8 @@ static void sched_switch_to(Process *next)
  * (sched_battito_cpu). */
 static void sched_battito_comune(void)
 {
-    bkl_dici_lungo();       /* 0.360: a long hold of the kernel's lock */
+    if (g_console_scrive) return;   /* a character half drawn (vga.c): at the next tick */
+    bkl_dici_lungo();       /* 0.360: a long hold of the kernel's lock. It writes too: after the line above */
     /* Preemption: quantum esaurito o processo non più running.
      * L'idle task non ha mai un vero "quantum" da rispettare: se e' in
      * esecuzione, ad ogni tick verifichiamo se esiste un processo READY
@@ -2969,6 +2991,7 @@ int proc_thread_crea(uint32_t entry, uint32_t arg)
     filo->gid            = capo->gid;
     filo->ruid = capo->ruid; filo->suid = capo->suid;   /* POSIX ids (0.397) */
     filo->rgid = capo->rgid; filo->sgid = capo->sgid;
+    gruppi_eredita(filo, capo);
     filo->heap_start     = capo->heap_start;
     filo->heap_end       = capo->heap_end;
     filo->heap_max       = capo->heap_max;
@@ -3891,6 +3914,7 @@ void proc_reap_zombie(Process *p)
     }
     segnali_timer_libera(p);            /* its POSIX timers (0.388) */
     seccomp_libera(p);                  /* D42: its filters */
+    gruppi_libera(p);                   /* its supplementary groups (0.404) */
     p->state             = PROC_UNUSED;
     p->pid               = 0;
     p->ppid              = 0;
@@ -4272,6 +4296,7 @@ interrupts_enable();
          * programma solo sul secondo processore restava fermo al suo battito
          * ad aspettarlo (misurato: andava a un quinto). */
         __asm__ volatile ("cli" ::: "memory");     /* as in idle_task_fn (0.362) */
+        if (ozio_cede()) continue;
         bkl_ozio();
         __asm__ volatile ("sti; hlt" ::: "memory");
     }

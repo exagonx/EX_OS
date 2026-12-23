@@ -133,6 +133,11 @@ typedef uint32_t PTE;
 #if defined(__x86_64__)
 extern int g_nx;
 void nx_accendi(void);          /* EFER.NXE, before any entry with PTE_NX */
+/* a module's memory and its rights (0.402, paging64.c) */
+void *codice_prendi(uint32_t byte);
+void  codice_rendi(void *base, uint32_t byte);
+void  codice_diritti(void *base, uint32_t byte, int scrive, int esegue);
+void  paging_trampolino(int esegue);   /* page 0x8000 runs, or not */
 #define PTE_NX          (1ull << 63)
 #define NX_DI(flags)    ((g_nx && ((flags) & PG_NOEXEC)) ? PTE_NX : 0ull)
 #else

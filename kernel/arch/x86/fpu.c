@@ -75,6 +75,9 @@ static uint8_t  g_stato_pulito[FPU_STATE_SIZE] ALIGNED(16);
 #define CR4_OSXMMEXCPT  (1u << 10)
 #define CR4_UMIP        (1u << 11)
 #define CR4_SMEP        (1u << 20)
+#define CR4_SMAP        (1u << 21)
+
+volatile uint8_t g_smap;
 
 static CpuCapacita g_cpu;
 static int         g_sse_attivo = 0;
@@ -216,15 +219,18 @@ void cpu_protezioni(void)
     if (!cpuid_disponibile() || cpuid_max() < 7u) return;
     cpuid(7, &a, &b, &c, &d);
     if (b & (1u << 7)) g_cpu.smep = 1;
+    if (b & (1u << 20)) g_cpu.smap = 1;
     if (c & (1u << 2)) g_cpu.umip = 1;
-    if (!g_cpu.smep && !g_cpu.umip) return;
+    if (!g_cpu.smep && !g_cpu.umip && !g_cpu.smap) return;
 
     cr4 = read_cr4();
     if (g_cpu.smep) cr4 |= CR4_SMEP;
     if (g_cpu.umip) cr4 |= CR4_UMIP;
+    if (g_cpu.smap) cr4 |= CR4_SMAP;
     write_cr4(cr4);
-    klog(LOG_INFO, "CPU: protezioni accese:%s%s",
-         g_cpu.smep ? " SMEP" : "", g_cpu.umip ? " UMIP" : "");
+    g_smap = g_cpu.smap;
+    klog(LOG_INFO, "CPU: protezioni accese:%s%s%s",
+         g_cpu.smep ? " SMEP" : "", g_cpu.umip ? " UMIP" : "", g_cpu.smap ? " SMAP" : "");
 }
 
 int fpu_present(void)

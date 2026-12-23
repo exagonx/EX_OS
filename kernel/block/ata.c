@@ -69,6 +69,7 @@
 #include "power.h"
 #include "smp.h"      /* bkl_fai_passare: clock waits on processor 1 (0.320) */
 #include "tsc.h"      /* the PIO copy yields by time (0.362) */
+#include "discoirq.h"   /* the disk's interrupt (voce 194) */
 #include "crono.h"    /* every wait of this file (2/12/2026) */
 
 /* Le porte, gli offset dei registri e i bit di stato stanno in ata.h:
@@ -301,11 +302,12 @@ typedef struct {
     uint16_t io;        /* i registri dei comandi (otto porte) */
     uint16_t ctl;       /* stato alternato / controllo */
     uint16_t bm;        /* il suo bus master, 0 = questo canale va in PIO */
+    uint8_t  irq;       /* 14, 15, or the PCI line in native mode; 0 = none (voce 194) */
 } AtaCanale;
 
 static AtaCanale g_can[ATA_MAX_CANALI] = {
-    { ATA_PRIMARY_IO,   ATA_PRIMARY_CTRL,   0 },
-    { ATA_SECONDARY_IO, ATA_SECONDARY_CTRL, 0 },
+    { ATA_PRIMARY_IO,   ATA_PRIMARY_CTRL,   0, 0 },
+    { ATA_SECONDARY_IO, ATA_SECONDARY_CTRL, 0, 0 },
 };
 static int g_n_can = 2;
 
@@ -422,6 +424,53 @@ static void ata_cerca_controller(void)
  * copia: e' quello il guadagno, non il non-attendere.
  */
 static void ata_cedi(uint32_t *giri);                /* see below (0.285) */
+
+/* The control register for a command whose end we sleep on: the interrupt
+ * on where the line is open, off as always elsewhere. */
+static uint8_t ata_nien(int canale)
+{
+    disco_irq_prepara(g_can[canale].irq);
+    return disco_irq_linea(g_can[canale].irq) ? 0 : ATA_CTRL_NIEN;
+}
+
+/* Is it this channel asking? The bus master latches INTRQ in its status;
+ * reading the disk's status lowers it. ! THE ERROR BIT STAYS: writing 1 clears
+ * it, and ata_dma_blocco has not read it yet. */
+static int ata_servi(int canale)
+{
+    uint16_t bm = g_can[canale].bm;
+    uint8_t  st = port_inb(bm + BM_STATUS);
+
+    if (st == 0xFF || !(st & BM_ST_IRQ)) return 0;
+    (void)port_inb(base_io(canale) + ATA_REG_STATUS);
+    port_outb(bm + BM_STATUS, (uint8_t)((st & 0x60u) | BM_ST_IRQ));
+    return 1;
+}
+static int ata_servi0(void) { return ata_servi(0); }
+static int ata_servi1(void) { return ata_servi(1); }
+static int ata_servi2(void) { return ata_servi(2); }
+static int ata_servi3(void) { return ata_servi(3); }
+
+/* The channels with a bus master and something on them: called once, before
+ * disco_irq_avvia. */
+void ata_irq_prepara(void)
+{
+    static const DiscoServi servi[] = { ata_servi0, ata_servi1, ata_servi2, ata_servi3 };
+    static const char *const nome[] = { "IDE 0", "IDE 1", "IDE 2", "IDE 3" };
+    int c, i;
+
+    for (c = 0; c < g_n_can && c < 4; c++) {
+        int uso = 0;
+
+        for (i = 0; i < ATA_MAX_DEVICES; i++) {
+            const AtaDevice *d = ata_get_device(i);
+            if (d != NULL && d->presente && !d->ahci && d->canale == c && d->tipo == ATA_TYPE_ATA) uso = 1;
+        }
+        if (!uso || g_can[c].bm == 0) continue;
+        if (g_can[c].irq == 0 && c < 2) g_can[c].irq = (uint8_t)(14 + c);
+        if (disco_irq_aggiungi(g_can[c].irq, servi[c], nome[c]) != 0) g_can[c].irq = 0;
+    }
+}
 static int  ata_attendi_non_bsy_cedendo(int canale, uint32_t timeout_ms);
 
 static int ata_dma_blocco(int canale, int unita, uint64_t lba, uint32_t n,
@@ -452,7 +501,7 @@ static int ata_dma_blocco(int canale, int unita, uint64_t lba, uint32_t n,
     port_outb(bm + BM_CMD, (uint8_t)(scrivi ? 0 : BM_CMD_LEGGI));
 
     /* Il comando al disco, esattamente come in PIO ma con l'opcode DMA. */
-    port_outb(base_ctrl(canale), ATA_CTRL_NIEN);
+    port_outb(base_ctrl(canale), ata_nien(canale));
 
     if (usa48) {
         port_outb(io + ATA_REG_DRIVE, (uint8_t)(0x40 | (unita ? 0x10 : 0)));
@@ -653,6 +702,7 @@ void ata_reset_canale(int canale)
     for (i = 0; i < 40; i++) ata_ritardo(canale);      /* >= 5 us */
 
     port_outb(ctl, ATA_CTRL_NIEN);
+    disco_irq_prepara(0);
     for (i = 0; i < 5000; i++) ata_ritardo(canale);    /* i 2 ms dello standard */
 
     ata_attendi_non_bsy_cedendo(canale, ATA_TMO_BSY_MS);  /* 30 s: yield */
@@ -706,7 +756,8 @@ void ata_attesa_ms(uint32_t ms)
 
 static void ata_cedi(uint32_t *giri)
 {
-    if (++*giri < ATA_GIRI_PRIMA_DI_CEDERE) return;
+    if (++*giri < (disco_irq_atteso() ? DISCO_GIRI_IRQ : ATA_GIRI_PRIMA_DI_CEDERE)) return;
+    if (disco_irq_dormi()) return;                      /* until the interrupt (voce 194) */
     if (proc_get_current() != NULL) sched_yield();
 }
 
@@ -944,6 +995,7 @@ static void ata_rileva(int idx, int canale, int unita)
 
     /* Interrupt del dispositivo disabilitati: si lavora in polling. */
     port_outb(base_ctrl(canale), ATA_CTRL_NIEN);
+    disco_irq_prepara(0);
 
     ata_seleziona(canale, unita, 0);
 
@@ -1644,6 +1696,7 @@ static int ata_rw(int indice, uint64_t lba, uint32_t n, void *buf, int scrivi)
         if (blocco > max) blocco = max;
 
         port_outb(base_ctrl(canale), ATA_CTRL_NIEN);
+        disco_irq_prepara(0);
 
         if (usa48) {
             port_outb(io + ATA_REG_DRIVE, (uint8_t)(0x40 | (unita ? 0x10 : 0)));
@@ -1946,10 +1999,13 @@ static int ata_flush_uno(const AtaDevice *d)
 
     port_outb(io + ATA_REG_DRIVE, (uint8_t)(0xE0 | (d->unita ? 0x10 : 0)));
     ata_400ns(d->canale);
+    port_outb(base_ctrl(d->canale), ata_nien(d->canale));
     port_outb(io + ATA_REG_COMMAND, d->lba48 ? ATA_CMD_FLUSH_EXT : ATA_CMD_FLUSH);
     ata_400ns(d->canale);
 
     st = ata_attendi_non_bsy_cedendo(d->canale, ATA_TMO_FLUSH_MS);
+    port_outb(base_ctrl(d->canale), ATA_CTRL_NIEN);
+    disco_irq_prepara(0);
     if (st < 0 || ((uint8_t)st & (ATA_SR_ERR | ATA_SR_DF))) return -1;
 
     return 0;

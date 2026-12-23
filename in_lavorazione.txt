@@ -11226,7 +11226,18 @@ tools/netinst/velocita tolto da netinst.
       lucchetto per driver" lasciata in coda il 24/11.
       A PASSI, ognuno con la sua misura prima e dopo e provabile da solo:
       1. chi aspetta il disco DORME: interrupt AHCI e IDE al posto del
-         ciclo, col giro a tempo come ripiego (voce 63, punto 2);
+         ciclo, col giro a tempo come ripiego (voce 63, punto 2). FATTO,
+         kernel 0.406: kernel/block/discoirq.c, chiave discoirq in
+         kernel.cfg. Disco da 2 ms per richiesta, un processore, QEMU: una
+         lettura 2,8 -> 2,6 ms, processore occupato aspettando 75% -> 15%.
+         Lungo la strada: l'ozio tornava in hlt senza guardare chi era
+         stato appena svegliato, fino a 10 ms persi a macchina libera per
+         ogni scheda (sched.c, ozio_cede). In QEMU spariscono anche i 500 ms
+         dei datagrammi della voce 133 (prova_ritardo_rete.sh). Prove: prova_discoirq.sh,
+         prova_irq_condiviso.sh, prova_avvii_smp.sh (4 e 8 processori: la
+         prima stesura moriva 6 avvii su 8, con 2 non si vedeva); tools/disco-lento.py al posto di
+         throttling.iops-total, che nasconde i ritardi. DA PROVARE SUL
+         FERRO (.253 e portatile);
       2. VFS: un lucchetto per driver (ext2, fat, iso, proc), uno corto per
          le tabelle del VFS, uno per la cache di blk. ext2, fat, iso e blk
          hanno buffer globali: finche' ci sono, niente due letture insieme
@@ -11271,12 +11282,16 @@ tools/netinst/velocita tolto da netinst.
       - Prova: un clone vero in una cartella vuota, con EXOS_FUORI nuovo e
         una macchina senza i pacchetti (chroot Debian), fino a exos.iso ed
         exos64.iso che si avviano in QEMU.
-      STATO (22/12 notte): scritto (ambiente.sh -risolvi). Sulla Debian
-      pulita: pacchetti, QuickJS e GCC a 32 bit fatti (31 minuti). Trovati
-      li' e corretti: openlibm (struct f_owner_ex) e iso64 che voleva prima
-      i 32 bit. RESTA: finire quel make, avviare in QEMU le immagini fatte
-      li', mettere disco e tempo misurati al posto di @DISCO@ @TEMPO@
-      @TEMPOEN@ in manuali/costruire*.md e in tools/ambiente.sh.
+      FATTA (23/12/2026). Su una Debian 13 appena installata, da un clone,
+      `make usb64uefi` con una sola risposta (t): pacchetti, sorgenti,
+      compilatori a 32 e 64 bit, CD e chiavetta; un'ora e mezza e 9 GB. Le
+      immagini fatte li' arrivano alla shell in QEMU, da UEFI e dal BIOS.
+      Trovati li' e corretti: struct f_owner_ex in openlibm, iso64 senza i 32
+      bit, Pillow, le intestazioni di MariaDB (intestazioni.sh), quattro
+      dipendenze del Makefile, e il CD a 32 bit che usciva senza exirc,
+      risorse e quickjs.so in silenzio (e con edit, morto da settembre).
+      RESTA: `make iso` e `make tools64` (le librerie di terzi: ancora a
+      mano), e il runtime C++ condiviso, che vuole il GCC coi fili.
   193. PROTEZIONI DELLA CPU (l'utente, 22/12/2026: "attivare SMEP e SMAP,
       UMIP, W^X e altre protezioni CPU sulle cpu che le supportano").
       DA FARE, dopo la 192. Ognuna si accende solo se CPUID la dichiara, su
@@ -11284,8 +11299,16 @@ tools/netinst/velocita tolto da netinst.
       PUNTI 1 E 2 FATTI (kernel 0.400): SMEP, UMIP, NX a 64 bit; prova
       tools/prova_nx.sh. Il JIT di Exilla (JavaScript, WebAssembly,
       espressioni regolari) va con NX acceso, misurato in QEMU.
-      PUNTO 3: scritto in una copia (pezza ripetibile), nelle tabelle vere
-      nessuna pagina del kernel scrivibile ed eseguibile. Entra dopo la 0.400.
+      PUNTO 3 FATTO (kernel 0.402): W^X del kernel a 64 bit, moduli compresi;
+      nelle tabelle vere nessuna pagina scrivibile ed eseguibile; il kernel
+      che scrive sul proprio codice va in panic (provato apposta, anche dalla
+      mappa diretta).
+      PUNTO 4, PRIMO PASSO FATTO (kernel 0.405): SMAP acceso a 32 e 64 bit,
+      chiuso a ogni ingresso; 29 chiamate su 203 girano gia' chiuse (g_chiuse
+      in syscall.c). RESTA: convertire le altre alle copie di utente.c, una
+      per volta, e metterle in g_chiuse (prova: tools/prova_smap.sh, su
+      processore emulato: questo computer e la .253 non hanno SMAP).
+      RESTA IL PUNTO 5.
       PRIMA: solo CR0.WP. NX/EFER.NXE mai acceso, PROT_EXEC non cambiava niente.
       IN ORDINE:
       1. SMEP e UMIP: due bit di CR4, a 32 e 64 bit. Con UMIP guardare chi
@@ -11328,6 +11351,12 @@ tools/netinst/velocita tolto da netinst.
       - drivers/usb/usb_massa.c chiede 8 settori per volta
         (MASSA_SETT_MAX), e il kernel dalla 0.393 sa dare un'area piu'
         grande (BLKR3_AREA), come fa ramdisk.drv.
+      FATTA il 23/12/2026 (kernel 0.403): comandi da 64 KB nell'area del
+      kernel, attesa che gira 1 ms e poi dorme, IPC_SUBITO che e' subito,
+      fat_write a tratti. ehci 24 MB/s, xhci 21, ohci 10, uhci 0,9 (QEMU).
+      tools/prova_usbdati.sh. RESTA: il ferro. E sched_yield(), se nessun
+      altro e' pronto, va all'idle e torna al battito dopo (10 ms): il
+      battito ha gia' la correzione della 0.319, lo yield no.
 
   192. AVVIO UEFI, SOLO A 64 BIT (l'utente, 22/12/2026: "sì metti in coda
       l'avvio UEFI a 64 bit inutile a 32bit"). DA FARE, dopo le voci aperte.
@@ -11526,9 +11555,18 @@ tools/netinst/velocita tolto da netinst.
       - PANIC ALLO SPEGNIMENTO, kernel 0.395 (22/12, 1 su 30): poweroff,
         mentre smonta / (hd0p1), page fault a 0xfffffff0, EIP 0x109d9e. Forse
         lo stesso guasto del caricatore (era un kernel caricato dal vecchio).
-      - il kernel carica solo programmi ET_EXEC (loader/elf.c): un
-        programma PIE non parte (fzssh a 64 bit: b_pie=false).
-      - setgroups() non fa niente: niente gruppi supplementari.
+      - PIE: FATTO (kernel 0.404). ET_DYN con un interprete parte da
+        0x08000000 (loader/elf.c), ld-exos.so trova lo spostamento da
+        AT_PHDR. Senza ASLR. RESTANO: rigenerare le specs dei compilatori
+        condivisi (tools/gcc-exos/specs-condivise.sh, gia' corretto) e poi
+        togliere b_pie=false da fzssh.
+      - GRUPPI SUPPLEMENTARI: FATTI (kernel 0.404), SYS_SETGROUPS 327 e
+        SYS_GETGROUPS 328, kernel/sched/gruppi.c; file, shm, pty, seccomp,
+        /proc/PID/status, id. chown del proprietario verso un suo gruppo.
+        Trovati dalla prova: chown(percorso, -1, gid) scriveva -1 come
+        proprietario; creare sotto un file o in una cartella che manca
+        diceva EIO. Ora ENOTDIR ed ENOENT (testkernel.txt 1.4).
+        Prova: tools/prova_pie.sh 32|64.
       - towlower/towupper solo ASCII.
 
   188. EXPDFVIEWER, LEGGERE I PDF DA SOLI (l'utente, 21/12/2026: "serve il
@@ -11738,6 +11776,9 @@ tools/netinst/velocita tolto da netinst.
          16/24/32 bit) e 320x200 a 256 (13h). ! 640x480 a 256 colori NON e'
          VGA: e' gia' VESA. Il VBE di Stage 2 resta la base migliore dove
          c'e'; il VGA per registri e' il ripiego e il "modo sicuro".
+         FATTO il 23/12/2026 (kernel 0.403): svga = vga, o nessun modo
+         VESA trovato. tools/prova_vga16.sh a 32 e 64 bit, anche con due
+         processori. RESTA: il ferro.
       DOMANDA ALL'UTENTE: ordine e quali tappe (consiglio B poi A e C, che
       danno subito il cambio di risoluzione a caldo sulle schede con driver).
       RISPOSTA (16/12): "Si comincia con Wserver e il resto" - B, poi A, C,

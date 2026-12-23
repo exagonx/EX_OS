@@ -753,6 +753,14 @@ done
 rm -rf "$FUORI/verifiche" "$FUORI/verifiche.txt"
 VER_SHA=""
 if ls tools/netinst/verifiche/*.sh > /dev/null 2>&1; then
+    # ! /bin/sh OF EX-OS HAS "if" AND NOTHING ELSE. A "for" in sistema.sh (17
+    # December 2026) left $p empty, grep read the keyboard and netupdate hung
+    # there: such a script does not leave this machine.
+    if grep -nE '(^|;)[[:space:]]*(for|while|until|case|select|function|continue|break|do|done|esac)([[:space:];]|$)' \
+        tools/netinst/verifiche/*.sh; then
+        echo "mknetinst: ! le righe qui sopra non sono per la shell di EX-OS, che conosce solo if/elif/else" >&2
+        exit 1
+    fi
     mkdir -p "$FUORI/verifiche"
     {
         echo "# verifiche.txt - <pacchetto> TAB <file> TAB <sha256>; vedi netupdate -verifica"

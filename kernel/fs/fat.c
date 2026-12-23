@@ -177,6 +177,26 @@ static int cache_riversa_tratto(int dev, uint32_t lba, uint32_t n)
     return 0;
 }
 
+/* The other way round: a run written straight to the disk (fat_write) makes
+ * what the cache has of those sectors old, dirty or not. It goes away AFTER the
+ * write, and only if that went well. */
+static int corsa_scrivi(int dev, uint32_t lba, uint32_t n, const uint8_t *dati)
+{
+    int i;
+
+    if (n == 0) return 0;
+    if (blk_write(dev, lba, n, dati) != 0) {
+        klog(LOG_ERROR, "FAT: scrittura di %u settori da %u fallita", n, lba);
+        return -1;
+    }
+    for (i = 0; i < FAT_CACHE_SLOT; i++)
+        if (g_cache[i].dev == dev && g_cache[i].lba >= lba && g_cache[i].lba - lba < n) {
+            g_cache[i].dev    = -1;
+            g_cache[i].sporco = 0;
+        }
+    return 0;
+}
+
 /* Sceglie lo slot da riusare e ci porta dentro il settore richiesto.
  * Ritorna l'indice dello slot, o -1.
  *
@@ -2123,6 +2143,8 @@ int fat_write(int mnt, const char *percorso, const void *buf,
     const uint8_t *src = (const uint8_t *)buf;
     uint32_t     primo, dim, clus_byte, clus, salti, i;
     uint32_t     scritti = 0, dentro;
+    uint32_t     corsa_lba = 0, corsa_n = 0;    /* whole sectors not written yet */
+    const uint8_t *corsa = NULL;
     int          primo_nuovo = 0;
 
     if (mnt < 0 || mnt >= g_mnt_n || !(*g_mnt[mnt]).usato) return -1;
@@ -2183,6 +2205,26 @@ int fat_write(int mnt, const char *percorso, const void *buf,
         for (s = primo_s; s < m->sec_per_clus && scritti < size; s++) {
             uint8_t *sd;
 
+            /* Whole sectors in a row: the longest run there is, across the
+             * clusters that follow each other, in one request straight from
+             * the caller's buffer (voce 196). One at a time through the cache
+             * a stick wrote 512 bytes per command. */
+            if (off_s == 0 && size - scritti >= 2u * m->byts_per_sec) {
+                uint32_t n = (size - scritti) / m->byts_per_sec;
+
+                if (n > m->sec_per_clus - s) n = m->sec_per_clus - s;
+                if (corsa_n != 0 && (corsa_lba + corsa_n != base + s ||
+                                     (corsa_n + n) * m->byts_per_sec > FAT_CORSA_MAX)) {
+                    if (corsa_scrivi(m->dev, corsa_lba, corsa_n, corsa) != 0) goto fallito;
+                    corsa_n = 0;
+                }
+                if (corsa_n == 0) { corsa_lba = base + s; corsa = src + scritti; }
+                corsa_n += n;
+                scritti += n * m->byts_per_sec;
+                s       += n - 1;
+                continue;
+            }
+
             quanti = m->byts_per_sec - off_s;
             if (quanti > size - scritti) quanti = size - scritti;
 
@@ -2220,6 +2262,8 @@ int fat_write(int mnt, const char *percorso, const void *buf,
         }
         dentro = 0;
     }
+
+    if (corsa_scrivi(m->dev, corsa_lba, corsa_n, corsa) != 0) goto fallito;
 
     /* --- I DATI SONO SCRITTI: SOLO ORA LA VOCE (punto 10). --- */
     {

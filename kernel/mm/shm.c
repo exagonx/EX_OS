@@ -15,6 +15,7 @@
 
 #include "shm.h"
 #include "sched.h"
+#include "gruppi.h"
 #include "pmm.h"
 #include "paging.h"
 #include "kmalloc.h"
@@ -327,7 +328,7 @@ static int zona_permette(const ShmZonaK *z, const Process *proc)
 
     if (proc->uid == 0) return 1;
     if (proc->uid == z->uid)      ha = (z->modo >> 6) & 7u;
-    else if (proc->gid == z->gid) ha = (z->modo >> 3) & 7u;
+    else if (gruppi_dentro(proc, z->gid)) ha = (z->modo >> 3) & 7u;
     else                          ha =  z->modo       & 7u;
     return (ha & 6u) == 6u;
 }

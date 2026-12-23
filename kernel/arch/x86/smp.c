@@ -1306,6 +1306,9 @@ void smp_init(int accendi)
                        "in piu' restano senza il loro timer");
 
     for (i = 0; i < PAGE_SIZE; i++) salvata[i] = ((uint8_t *)bassa(TRAMP_BASE))[i];
+#if defined(__x86_64__)
+    paging_trampolino(1);
+#endif
     trampolino_prepara();
 
     port_outb(0x70, 0x0F); io_delay();
@@ -1352,8 +1355,12 @@ void smp_init(int accendi)
     /* ! IL TRAMPOLINO SI TOGLIE SOLO SE HANNO RISPOSTO TUTTI: un processore
      * muto che partisse piu' tardi troverebbe al suo posto i dati di prima, e
      * li eseguirebbe. */
-    if (g_smp.fermi + 1 == g_smp.n)
+    if (g_smp.fermi + 1 == g_smp.n) {
         for (i = 0; i < PAGE_SIZE; i++) ((uint8_t *)bassa(TRAMP_BASE))[i] = salvata[i];
+#if defined(__x86_64__)
+        paging_trampolino(0);
+#endif
+    }
 
     /* ! IL LUCCHETTO SI ACCENDE QUI, CON IL KERNEL GIA' «PRESO» DA CHI SCRIVE:
      * questo processore e' dentro il kernel in questo momento, e lo lascera'
