@@ -6525,6 +6525,18 @@ KERNEL_C_OBJ   := $(patsubst $(KERNEL_DIR)/%.c,   $(BUILD_KERNEL)/%.o, $(KERNEL_
 KERNEL_OBJS    := $(KERNEL_ASM_OBJ) $(KERNEL_C_OBJ) $(BUILD_KERNEL)/tty.o \
                   $(BUILD_KERNEL)/mbr_bin.o $(BUILD_KERNEL)/boothd_bin.o
 
+# ! THE FLAGS' RULE COMES BEFORE EVERY OBJECT (voce 197). It throws away the
+# objects of the other flags, and with `make -j` from a clean tree it threw away
+# the ones just made: "ld: cannot find entry.o", and all right the second time.
+# Order only: a new marker does not remake what it has not deleted.
+SENZA_SEGNO := \
+                  gfedit_gf_buffer.o gfedit_gf_edit.o gfedit_gf_fileio.o gfedit_gf_main.o \
+                  gfedit_gf_syntax.o gfedit_gf_term.o gfedit_gf_ui.o wolf3d_arma.o \
+                  wolf3d_barra.o wolf3d_dati.o wolf3d_gioco.o wolf3d_grafica.o \
+                  wolf3d_motore.o wolf3d_nemico.o wolf3d_piatto_exos.o wolf3d_porte.o \
+                  wolf3d_tabelle_pronte.o
+$(KERNEL_OBJS) $(addprefix $(BUILD_OBJ)/,$(SENZA_SEGNO)): | $(SEGNO_FLAG)
+
 $(BUILD_KERNEL)/%.o: $(KERNEL_DIR)/%.asm
 	@echo "[..] Assemblo: $<"
 	@mkdir -p $(dir $@)

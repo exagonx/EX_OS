@@ -11359,8 +11359,9 @@ tools/netinst/velocita tolto da netinst.
       FATTO il primo punto (LIBC_UNA nel Makefile, uscite uguali byte per
       byte).
       FATTA (23/12/2026): make -jN kernel iso-exos e make -jN iso64. A 32 bit
-      le dipendenze che mancavano c'erano gia' tutte dal 22/12 (provato da
-      capo con --shuffle=reverse e a caso); a 64 bit il kernel e i programmi
+      da albero pulito la regola dei flag cancellava gli oggetti appena fatti
+      (trovato da AGENTE-2): ora tutti la aspettano, provato da pulito con
+      --shuffle=reverse e a caso; a 64 bit il kernel e i programmi
       si compilavano in un ciclo solo: ora N alla volta (tools/quanti-insieme.sh).
       1095 file a 64 bit e il kernel a 32 uguali byte per byte. Con ccache, 3
       alla volta: 32 bit 39 s invece di 62, 64 bit 44 invece di 54.

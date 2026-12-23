@@ -51,7 +51,9 @@ ls acpica/source/components/dispatcher/*.c acpica/source/components/events/*.c \
    acpica/source/components/resources/*.c acpica/source/components/tables/*.c \
    acpica/source/components/utilities/*.c | grep -v '/rsdump\.c$' > "$DIR/elenco"
 N=$(nproc 2>/dev/null || echo 2)
-xargs -P "$N" -I F sh -c 'gcc '"$ACPICA_FL"' -w -c F -o '"$DIR"'/$(basename F .c).o' < "$DIR/elenco"
+# ! NOT A LETTER AS xargs's PLACEHOLDER: with "F" a folder with a capital F in
+# its path got the file's name in the middle of it.
+xargs -P "$N" -I '{}' sh -c 'gcc '"$ACPICA_FL"' -w -c "$1" -o "$2/$(basename "$1" .c).o"' sh '{}' "$DIR" < "$DIR/elenco"
 [ "$(ls "$DIR"/*.o | wc -l)" -eq "$(wc -l < "$DIR/elenco")" ] || { echo "acpi.mod: un file di ACPICA non compila"; exit 1; }
 gcc $ACPICA_FL -Wall -Wextra -Wno-unused-parameter -c kernel/moduli/acpi/osexos.c -o "$DIR/osexos.o"
 gcc $M $COMUNI -std=c11 -Wall -Wextra -I kernel/include -I lib/include \
