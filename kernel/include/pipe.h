@@ -37,14 +37,13 @@
  *      accorge. E' un limite noto e dichiarato.
  *
  * -----------------------------------------------------------------------------
- * ! IL BUFFER E' PICCOLO DI PROPOSITO (PIPE_DIM). Una pipe non e' un
- * file: serve a far scorrere dati fra due processi che girano insieme, e
- * un buffer grande nasconderebbe il fatto che il lettore non sta al passo
- * invece di farlo emergere subito. Su Linux sono 64 KB, qui 4: la RAM di
- * questo sistema si misura in decine di MB.
+ * ! 64 KB, AS ON LINUX, SINCE 0.409 (listabug K4): it was 4, on purpose, "to
+ * show at once that the reader does not keep up". What it showed was programs
+ * asleep for ever: whoever writes more than the ring into a pipe and reads it
+ * afterwards by itself. The memory comes in pages, when bytes are there.
  *
  * ! POSIX'S ATOMICITY, SINCE 0.388 (D29): a write of up to PIPE_BUF bytes
- * (= PIPE_DIM) waits until it fits whole, so it never mixes with another
+ * (4096) waits until it fits whole, so it never mixes with another
  * writer's - with fork, threads and make -j several writers on one pipe are
  * the normal case. And a blocking write() goes on until all is written, as
  * Linux: until 0.387 it returned what fitted, and a program writing 1000
@@ -56,15 +55,15 @@
 
 #include "kernel.h"
 
-#define PIPE_DIM        4096    /* byte nel buffer circolare */
+#define PIPE_BUF        4096u   /* a write up to here never mixes with another's */
+#define PIPE_DIM        65536u  /* byte nel buffer circolare */
+#define PIPE_PAG        4096u   /* a piece of it (pipe.c) */
+#define PIPE_PAGINE     (PIPE_DIM / PIPE_PAG)
 /* PIPE_MAX (16 in the whole system) is gone since kernel 0.282: see pipe.c */
-/* Quanto si trasferisce al massimo per chiamata. E' anche la dimensione
- * del buffer di appoggio sullo stack del kernel (128 KB per processo), che
- * serve a non toccare mai la memoria utente con gli interrupt disabilitati
- * ne' l'anello con quelli abilitati — vedi il commento in pipe.c. Una
- * read piu' grande semplicemente torna con meno byte, che e' il contratto
- * normale di read(). */
-#define PIPE_TRANCHE    PIPE_DIM    /* 0.388: one whole PIPE_BUF write at a time */
+/* The bounce buffer on the kernel's stack (128 KB per process): the program's
+ * memory is never touched with interrupts off, nor the ring with them on. A
+ * bigger read or write goes round it more than once. */
+#define PIPE_TRANCHE    PIPE_BUF
 
 /* Handle di pipe: un indice nella tabella, o < 0 se non valido. */
 int  pipe_crea(void);
@@ -172,6 +171,7 @@ typedef struct PipeAllegato {
     struct PipeAllegato *dopo;
     uint32_t             pos;       /* bytes written to the pipe before it */
     uint32_t             n;         /* the caller's: how many follow */
+    uint32_t             mani;      /* who is looking at it (pipe_sbircia) */
 } PipeAllegato;
 
 /* As pipe_scrivi; `a` (may be NULL) goes with the first byte. It is the
@@ -182,6 +182,13 @@ int32_t pipe_scrivi_con(int h, const void *buf, uint32_t n, int nonblocca,
  * otherwise). With a == NULL it goes to the list of orphans. */
 int32_t pipe_leggi_con(int h, void *buf, uint32_t n, int nonblocca,
                        PipeAllegato **a);
+/* MSG_PEEK (0.409, listabug L12): the bytes stay in the pipe. The attachment
+ * of the first one, if any, is in *a and stays there too, but IN HAND: copy
+ * its descriptors, then pipe_allegato_molla. Whoever takes it for good must
+ * pipe_allegato_aspetta first, or the looker copies what is already closed. */
+int32_t pipe_sbircia(int h, void *buf, uint32_t n, int nonblocca, PipeAllegato **a);
+void    pipe_allegato_molla(PipeAllegato *a);
+void    pipe_allegato_aspetta(const PipeAllegato *a);
 /* The attachments nobody can take any more, all at once (NULL if none). */
 PipeAllegato *pipe_allegati_orfani(void);
 

@@ -1511,6 +1511,7 @@ typedef struct {
     uint32_t    pid;
     uint64_t    da, a;
     int         tipo;
+    int         fl;         /* 1 = of flock: they and fcntl's never meet (0.409) */
 } VfsLuc;
 
 static VfsLuc  *g_luc;
@@ -1543,6 +1544,7 @@ static void luc_metti(int h, const void *chi, uint32_t pid, int tipo, uint64_t d
     VfsLuc *l = &g_luc[g_luc_n++];
 
     l->h = h; l->chi = chi; l->pid = pid; l->tipo = tipo; l->da = da; l->a = a;
+    l->fl = 0;
 }
 
 /* the owner's locks on the file of h, in the bytes da..a: what stays outside
@@ -1561,14 +1563,14 @@ static void luc_togli(int h, const void *chi, uint64_t da, uint64_t a)
     }
 }
 
-static const VfsLuc *luc_contro(int h, const void *chi, int tipo, uint64_t da, uint64_t a)
+static const VfsLuc *luc_contro(int h, const void *chi, int tipo, uint64_t da, uint64_t a, int fl)
 {
     uint32_t i;
 
     for (i = 0; i < g_luc_n; i++) {
         const VfsLuc *l = &g_luc[i];
 
-        if (l->chi == chi || l->a < da || l->da > a) continue;
+        if (l->fl != fl || l->chi == chi || l->a < da || l->da > a) continue;
         if (tipo != F_WRLCK && l->tipo != F_WRLCK) continue;
         if (luc_stesso(h, l)) return l;
     }
@@ -2064,10 +2066,16 @@ static int apri_nl(const char *abs, uint32_t flags, int autorita)
     return slot;
 }
 
-static int vfs_read_nl(int h, void *buf, uint32_t size, uint32_t offset)
+/* ! ONLY ext2/3/4 GO PAST 4 GB (0.408, listabug K10): the other drivers count
+ * in 32 bits and their files end there. A position they cannot hold stops
+ * here: past the end when reading, EFBIG when writing, never cut. */
+#define VFS_FINO_4G 0xFFFFFFFFull
+
+static int vfs_read_nl(int h, void *buf, uint32_t size, uint64_t offset)
 {
     if (!VFS_H_VALIDO(h) || !g_file_(h).usato) return ERR(EBADF);
     if (g_file_(h).cartella) return ERR(EISDIR);   /* readdir reads directories */
+    if (offset > VFS_FINO_4G && g_posto[g_file_(h).im]->m.tipo != VFS_FS_EXT2) return 0;
 
     if (g_posto[g_file_(h).im]->m.tipo == VFS_FS_FAT12FD)
         return fat12_read(g_file_(h).h12, buf, size, offset);
@@ -2091,7 +2099,7 @@ static int vfs_read_nl(int h, void *buf, uint32_t size, uint32_t offset)
  * la propria posizione interna nell'handle, e cambiarlo qui vorrebbe dire
  * toccare il driver del floppy — proprio quello che non si vuole toccare.
  * fat.c invece e' senza stato per file e l'offset gli serve. */
-static int vfs_write_nl(int h, const void *buf, uint32_t size, uint32_t offset)
+static int vfs_write_nl(int h, const void *buf, uint32_t size, uint64_t offset)
 {
     int im;
 
@@ -2107,12 +2115,17 @@ static int vfs_write_nl(int h, const void *buf, uint32_t size, uint32_t offset)
      * driver sbagliato. */
     if (g_posto[im]->m.tipo == VFS_FS_ISO || g_posto[im]->m.tipo == VFS_FS_PROC) return ERR(EROFS);
 
+    if (g_posto[im]->m.tipo != VFS_FS_EXT2) {
+        if (size != 0 && offset >= VFS_FINO_4G) return ERR(EFBIG);
+        if (size > VFS_FINO_4G - offset) size = (uint32_t)(VFS_FINO_4G - offset);
+    }
+
     if (g_posto[im]->m.tipo == VFS_FS_FAT12FD)
         return fat12_write(g_file_(h).h12, buf, size, offset);
 
     if (g_posto[im]->m.tipo == VFS_FS_EXT2) {
         int n = ext2_write(g_posto[im]->m.mnt, g_file_(h).interno, buf, size, offset);
-        return (n < 0) ? ERR(EIO) : n;
+        return (n == ERR(EFBIG)) ? n : (n < 0) ? ERR(EIO) : n;
     }
 
     {
@@ -3039,7 +3052,20 @@ int vfs_rename(const char *da0, const char *a0)
     return r;
 }
 
-static int vfs_truncate_nl(const char *abs, uint32_t nuova_dim)
+static int tronca_ext2(int mnt, const char *interno, uint64_t nuova_dim)
+{
+    int r = ext2_truncate(mnt, interno, nuova_dim);
+
+    return r == 0 ? 0 : r == ERR(EFBIG) ? r : ERR(EIO);
+}
+
+static int tronca_fat(int mnt, const char *interno, uint64_t nuova_dim)
+{
+    if (nuova_dim > VFS_FINO_4G) return ERR(EFBIG);
+    return fat_truncate(mnt, interno, (uint32_t)nuova_dim) != 0 ? ERR(EIO) : 0;
+}
+
+static int vfs_truncate_nl(const char *abs, uint64_t nuova_dim)
 {
     char    interno[VFS_PATH_MAX];
     int     im;
@@ -3069,16 +3095,14 @@ static int vfs_truncate_nl(const char *abs, uint32_t nuova_dim)
     }
 
     if (g_posto[im]->m.tipo == VFS_FS_EXT2)
-        return (ext2_truncate(g_posto[im]->m.mnt, interno, nuova_dim) != 0)
-             ? ERR(EIO) : 0;
+        return tronca_ext2(g_posto[im]->m.mnt, interno, nuova_dim);
 
-    return (fat_truncate(g_posto[im]->m.mnt, interno, nuova_dim) != 0)
-         ? ERR(EIO) : 0;
+    return tronca_fat(g_posto[im]->m.mnt, interno, nuova_dim);
 }
 
 /* ftruncate: il file aperto `h`, col montaggio e il percorso interno che il
  * VFS si e' segnato all'apertura. Stesse regole di vfs_truncate_nl. */
-static int vfs_ftruncate_nl(int h, uint32_t nuova_dim)
+static int vfs_ftruncate_nl(int h, uint64_t nuova_dim)
 {
     int im;
 
@@ -3088,10 +3112,8 @@ static int vfs_ftruncate_nl(int h, uint32_t nuova_dim)
     if (g_posto[im]->m.sola_lettura) return ERR(EROFS);
     if (g_posto[im]->m.tipo == VFS_FS_FAT12FD) return ERR(ENOSYS);
     if (g_posto[im]->m.tipo == VFS_FS_EXT2)
-        return (ext2_truncate(g_posto[im]->m.mnt, g_file_(h).interno, nuova_dim) != 0)
-             ? ERR(EIO) : 0;
-    return (fat_truncate(g_posto[im]->m.mnt, g_file_(h).interno, nuova_dim) != 0)
-         ? ERR(EIO) : 0;
+        return tronca_ext2(g_posto[im]->m.mnt, g_file_(h).interno, nuova_dim);
+    return tronca_fat(g_posto[im]->m.mnt, g_file_(h).interno, nuova_dim);
 }
 
 static void vfs_sync_nl(void)
@@ -3734,7 +3756,7 @@ int vfs_open_autorita(const char *abs, uint32_t flags)
  * is the end of the file: no other is asked. */
 #define VFS_PEZZO (256u * 1024u)
 
-int vfs_read_grezza(int h, void *buf, uint32_t size, uint32_t offset)
+int vfs_read_grezza(int h, void *buf, uint32_t size, uint64_t offset)
 {
     uint32_t fatto = 0;
 
@@ -3751,7 +3773,7 @@ int vfs_read_grezza(int h, void *buf, uint32_t size, uint32_t offset)
     }
 }
 
-int vfs_write_grezza(int h, const void *buf, uint32_t size, uint32_t offset)
+int vfs_write_grezza(int h, const void *buf, uint32_t size, uint64_t offset)
 {
     char *p = NULL;
     int   r;
@@ -3766,7 +3788,7 @@ int vfs_write_grezza(int h, const void *buf, uint32_t size, uint32_t offset)
 /* ! read() AND write() SEE THE SHARED MAPPINGS (0.388, D20a): the pages a
  * MAP_SHARED writer holds are newer than the disk (mm/filemap.c). Nothing
  * more than one test while no file is mapped that way. */
-int vfs_read(int h, void *buf, uint32_t size, uint32_t offset)
+int vfs_read(int h, void *buf, uint32_t size, uint64_t offset)
 {
     int r = vfs_read_grezza(h, buf, size, offset);
 
@@ -3774,7 +3796,7 @@ int vfs_read(int h, void *buf, uint32_t size, uint32_t offset)
     return r;
 }
 
-int vfs_write(int h, const void *buf, uint32_t size, uint32_t offset)
+int vfs_write(int h, const void *buf, uint32_t size, uint64_t offset)
 {
     int r = vfs_write_grezza(h, buf, size, offset);
 
@@ -3785,7 +3807,7 @@ int vfs_write(int h, const void *buf, uint32_t size, uint32_t offset)
 /* ! THE END AND THE WRITE UNDER ONE LOCK. sys_write asked for the size and
  * then wrote, two trips: two processes appending to one log found the same
  * end and shat on each other's lines (up to 128 lost of 400). */
-int vfs_accoda(int h, const void *buf, uint32_t size, uint32_t *dove)
+int vfs_accoda(int h, const void *buf, uint32_t size, uint64_t *dove, uint64_t limite)
 {
     VfsStat st;
     char   *p = NULL;
@@ -3793,12 +3815,49 @@ int vfs_accoda(int h, const void *buf, uint32_t size, uint32_t *dove)
 
     fs_prendi_n("write"); g_fs_byte = size;
     if (vfs_fstat_nl(h, &st) == 0) *dove = st.dimensione;
+    if (size > 0 && *dove >= limite) { fs_rilascia(); return ERR(EFBIG); }
+    if (size > limite - *dove) size = (uint32_t)(limite - *dove);
     r = vfs_write_nl(h, buf, size, *dove);
     if (r > 0) p = percorso_h_nl(h);
     fs_rilascia();
     avvisa_h(p, IN_MODIFY);
     if (r > 0) fm_dopo_scrittura(h, buf, (uint32_t)r, *dove);
     return r;
+}
+
+/* writev (0.409, listabug L4): every piece under ONE turn of the lock, or
+ * another writer's line lands in the middle of ours. The pages of the pieces
+ * are already in (vm_precarica_utente). A piece written short ends it. */
+int vfs_scrivi_pezzi(int h, const VfsPezzo *v, uint32_t n, uint32_t tot, uint64_t *dove,
+                     int in_fondo, uint64_t limite)
+{
+    VfsStat  st;
+    char    *p = NULL;
+    uint32_t i, fatto = 0, ora;
+    int      r = 0;
+
+    fs_prendi_n("writev"); g_fs_byte = tot;
+    if (in_fondo && vfs_fstat_nl(h, &st) == 0) *dove = st.dimensione;
+    if (tot > 0 && *dove >= limite) { fs_rilascia(); return ERR(EFBIG); }
+    if (tot > limite - *dove) tot = (uint32_t)(limite - *dove);
+    for (i = 0; i < n && fatto < tot; i++) {
+        uint32_t q = v[i].n > tot - fatto ? tot - fatto : (uint32_t)v[i].n;
+
+        r = vfs_write_nl(h, (const void *)v[i].p, q, *dove + fatto);
+        if (r < 0) break;
+        fatto += (uint32_t)r;
+        if ((uint32_t)r < q) break;
+    }
+    if (fatto > 0) p = percorso_h_nl(h);
+    fs_rilascia();
+    avvisa_h(p, IN_MODIFY);
+    for (i = 0, ora = 0; i < n && ora < fatto; i++) {       /* the shared mappings */
+        uint32_t q = v[i].n > fatto - ora ? fatto - ora : (uint32_t)v[i].n;
+
+        fm_dopo_scrittura(h, (const void *)v[i].p, q, *dove + ora);
+        ora += q;
+    }
+    return fatto > 0 ? (int)fatto : r;
 }
 
 int vfs_close(int h)
@@ -3835,7 +3894,7 @@ int vfs_lucchetto(int h, const void *chi, uint32_t pid, int tipo, uint64_t da, u
 
     fs_prendi_n("lock");
     if (!VFS_H_VALIDO(h) || !g_file_(h).usato) r = ERR(EBADF);
-    else if (tipo != F_UNLCK && luc_contro(h, chi, tipo, da, a) != NULL) r = ERR(EAGAIN);
+    else if (tipo != F_UNLCK && luc_contro(h, chi, tipo, da, a, 0) != NULL) r = ERR(EAGAIN);
     else {
         /* Room first: a change of lock must not fail halfway. Each lock cut
          * leaves at most two, and only one lock can be cut in two. */
@@ -3849,6 +3908,28 @@ int vfs_lucchetto(int h, const void *chi, uint32_t pid, int tipo, uint64_t da, u
     return r;
 }
 
+int vfs_flock(int h, uint32_t pid, int tipo)
+{
+    int r = 0;
+
+    fs_prendi_n("lock");
+    if (!VFS_H_VALIDO(h) || !g_file_(h).usato) r = ERR(EBADF);
+    else {
+        const void *chi = &g_file_(h).posiz;    /* slots never move: a name for this open */
+
+        if (tipo != F_UNLCK && luc_contro(h, chi, tipo, 0, ~(uint64_t)0, 1) != NULL) r = ERR(EAGAIN);
+        else if (tipo == F_UNLCK || (r = luc_spazio(1)) == 0) {
+            luc_togli(h, chi, 0, ~(uint64_t)0);
+            if (tipo != F_UNLCK) {
+                luc_metti(h, chi, pid, tipo, 0, ~(uint64_t)0);
+                g_luc[g_luc_n - 1].fl = 1;
+            }
+        }
+    }
+    fs_rilascia();
+    return r;
+}
+
 int vfs_luc_chi(int h, const void *chi, int *tipo, uint64_t *da, uint64_t *a, uint32_t *pid)
 {
     const VfsLuc *l;
@@ -3856,7 +3937,7 @@ int vfs_luc_chi(int h, const void *chi, int *tipo, uint64_t *da, uint64_t *a, ui
 
     fs_prendi_n("lock");
     if (!VFS_H_VALIDO(h) || !g_file_(h).usato) r = ERR(EBADF);
-    else if ((l = luc_contro(h, chi, *tipo, *da, *a)) == NULL) *tipo = F_UNLCK;
+    else if ((l = luc_contro(h, chi, *tipo, *da, *a, 0)) == NULL) *tipo = F_UNLCK;
     else { *tipo = l->tipo; *da = l->da; *a = l->a; *pid = l->pid; }
     fs_rilascia();
     return r;
@@ -4343,7 +4424,7 @@ int vfs_readdir(const char *abs0, VfsDirEntry *out, uint32_t max,
     return r;
 }
 
-int vfs_truncate(const char *abs0, uint32_t nuova_dim)
+int vfs_truncate(const char *abs0, uint64_t nuova_dim)
 {
     char abs[VFS_PATH_MAX];
     int r; fs_prendi_n("truncate"); r = segui_nl(abs0, abs, 1); if (r == 0) r = vfs_truncate_nl(abs, nuova_dim); fs_rilascia();
@@ -4351,7 +4432,7 @@ int vfs_truncate(const char *abs0, uint32_t nuova_dim)
     return r;
 }
 
-int vfs_ftruncate(int h, uint32_t nuova_dim)
+int vfs_ftruncate(int h, uint64_t nuova_dim)
 {
     char *p = NULL;
     int   r;
@@ -4404,6 +4485,26 @@ static int vfs_fsync_nl(int h)
  * What the volume keeps goes out under the lock (ext2_fsync_prepara); the
  * flush then covers it and anything written meanwhile, which is more than
  * fsync promises, never less. */
+int vfs_cerca_buco(int h, uint64_t da, int buco, uint64_t *dove)
+{
+    VfsStat st;
+    int     r;
+
+    fm_riscrivi_di(h);                  /* before the lock: it writes files */
+    fs_prendi_n("lseek");
+    if (!VFS_H_VALIDO(h) || !g_file_(h).usato) r = ERR(EBADF);
+    else if (g_posto[g_file_(h).im]->m.tipo == VFS_FS_EXT2 && !g_file_(h).cartella)
+        r = ext2_cerca_buco(g_posto[g_file_(h).im]->m.mnt, g_file_(h).interno, da, buco, dove);
+    else r = 1;
+    fs_rilascia();
+    if (r != 1) return r;
+    r = vfs_fstat(h, &st);
+    if (r != 0) return r;
+    if (da >= st.dimensione) return ERR(ENXIO);
+    *dove = buco ? st.dimensione : da;
+    return 0;
+}
+
 int vfs_fsync(int h)
 {
     int r, dev = -1;

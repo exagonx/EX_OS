@@ -41,10 +41,10 @@ fakeroot $SBIN/mke2fs -q -F -t ext2 -b 1024 -m 0 -d "$D/albero" "$D/p1.img" 1945
 dd if="$D/p1.img" of="$IMG" bs=512 seek=2048 conv=notrunc status=none
 
 echo "=== $ARCH ${KVM:+(KVM)}, $ISO ==="
-EXOS_ISTANZA=sonno$ARCH EXOS_NO_FLOPPY=1 EXOS_CDROM="$ISO" \
+EXOS_ISTANZA=sonno$ARCH${SONNO_N:-} EXOS_NO_FLOPPY=1 EXOS_CDROM="$ISO" \
     EXOS_QEMU_EXTRA="$EXTRA -drive file=$IMG,format=raw,if=ide" \
     timeout 600 python3 tools/qemu_drive.py \
-    "mount hd0p1 /a@5" "/a/sonnoprova@20" "umount /a@5" "echo FINE@1" > "$D/q.log" 2>&1
+    "mount hd0p1 /a@5" "/a/sonnoprova ${SONNO_KHZ:-}@20" "umount /a@5" "echo FINE@1" > "$D/q.log" 2>&1
 
 esito=0
 righe=$(grep -a '^SONNO [a-z0-9]* [01] ' "$D/q.log")

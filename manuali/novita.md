@@ -6,6 +6,12 @@
 
 **Contents**
 
+- [Type the next command while the first one runs; ssh shows at once what a program prints (kbd.drv 0.018, sshd 0.005, kernel 0.409) — tested in QEMU](#type-the-next-command-while-the-first-one-runs-ssh-shows-at-once-what-a-program-prints-kbddrv-0018-sshd-0005-kernel-0409--tested-in-qemu)
+- [NVMe disks are seen, installed on and started from; GPT and MBR tables on disks with 4096-byte blocks (kernel 0.409, svga.drv 0.010, voci 201 and 183) — tested in QEMU](#nvme-disks-are-seen-installed-on-and-started-from-gpt-and-mbr-tables-on-disks-with-4096-byte-blocks-kernel-0409-svgadrv-0010-voci-201-and-183--tested-in-qemu)
+- [Waits last what they say, files go past 2 GB, real process groups and sessions (kernel 0.409, ext4.mod 0.016, sh 0.023, ls 0.007) — tested in QEMU](#waits-last-what-they-say-files-go-past-2-gb-real-process-groups-and-sessions-kernel-0409-ext4mod-0016-sh-0023-ls-0007--tested-in-qemu)
+- [Pipes hold 64 KB, flock follows the open file, writev is one write, ulimit -f is obeyed (kernel 0.409, voce 198) — tested in QEMU](#pipes-hold-64-kb-flock-follows-the-open-file-writev-is-one-write-ulimit--f-is-obeyed-kernel-0409-voce-198--tested-in-qemu)
+- [Floating-point numbers are read and written exactly, a complete scanf, malloc no longer brings a program down at 32 bit (kernel 0.409, listabug.txt) — tested in QEMU](#floating-point-numbers-are-read-and-written-exactly-a-complete-scanf-malloc-no-longer-brings-a-program-down-at-32-bit-kernel-0409-listabugtxt--tested-in-qemu)
+- [Accented letters are letters, TZ chooses the time zone, regular expressions as on Linux, strftime and strptime complete (kernel 0.409, tzdata 2026f) — tested in QEMU](#accented-letters-are-letters-tz-chooses-the-time-zone-regular-expressions-as-on-linux-strftime-and-strptime-complete-kernel-0409-tzdata-2026f--tested-in-qemu)
 - [The machine no longer stops while starting because of a broken process queue; the Start menu shows newly installed programs at once (kernel 0.408, pm 0.041) — tested in QEMU](#the-machine-no-longer-stops-while-starting-because-of-a-broken-process-queue-the-start-menu-shows-newly-installed-programs-at-once-kernel-0408-pm-0041--tested-in-qemu)
 - [No program stops the machine any more at 64 bit; a damaged stick no longer blocks the files; netupdate reads lists of any size (kernel 0.407, ext4.mod 0.015, netupdate 0.064, voce 198) — tested in QEMU](#no-program-stops-the-machine-any-more-at-64-bit-a-damaged-stick-no-longer-blocks-the-files-netupdate-reads-lists-of-any-size-kernel-0407-ext4mod-0015-netupdate-0064-voce-198--tested-in-qemu)
 - [Whoever waits for the disk sleeps, and an interrupt wakes at once: quicker reads and answers on an idle machine (kernel 0.406, voce 194) — tested in QEMU](#whoever-waits-for-the-disk-sleeps-and-an-interrupt-wakes-at-once-quicker-reads-and-answers-on-an-idle-machine-kernel-0406-voce-194--tested-in-qemu)
@@ -332,6 +338,148 @@
 - [Compilation chain](#compilation-chain)
 
 ---
+
+## Type the next command while the first one runs; ssh shows at once what a program prints (kbd.drv 0.018, sshd 0.005, kernel 0.409) — tested in QEMU
+
+- **On the console**, what was typed while a command ran was shown and then lost. Now
+  commands typed early run one after the other, and a line left half way is finished
+  at the prompt, as on Linux.
+- **With `ssh`**, what a program printed stayed inside `sshd` until a key was pressed:
+  the prompt itself showed up only after the first Enter. Now it comes by itself, in
+  about a tenth of a second.
+- A key pressed while `sshd` was sending data could be lost and break the session: now
+  it is kept.
+- Whoever logs in with `ssh` has two minutes to type the password.
+
+**Tested** in QEMU at 32 and 64 bit: `tools/prova_anticipo.sh` (new) and
+`tools/ssh_malformati.py`. Not yet on real machines.
+
+## NVMe disks are seen, installed on and started from; GPT and MBR tables on disks with 4096-byte blocks (kernel 0.409, svga.drv 0.010, voci 201 and 183) — tested in QEMU
+
+- **NVMe disks**: M.2 and PCI Express SSDs, often the only disk of a recent PC, were
+  not seen. Now they are `hd0`-`hd3` like the others: `disk`, `fdisk`, `mkfs`,
+  `install` and starting from the BIOS. Up to four. With the 32-bit system the BIOS
+  has to keep them below 4 GB ("Above 4G Decoding" off).
+- When the disk does not answer, the controller is started again and the command
+  repeated; at shutdown the disk is told, as the specification asks.
+- The interrupt the BIOS declares is tried before it is used: when it is wrong the real
+  one is found (a read went from 0.1 to 10 ms, or everything stopped).
+- **4096-byte blocks**: read and written, and the MBR and GPT tables are counted in
+  those blocks. The BIOS cannot start from such a disk: `install` says so.
+- An AHCI or IDE disk whose interrupt never fires is no longer slow: after 32 commands
+  it is looked at by the clock again, with a line in `dmesg`.
+- `svga.drv` no longer repeats its comment in `kernel.cfg` at every change, and says
+  when `/boot/avvio.sh` starts the card at another mode.
+
+Tested in QEMU at 32 and 64 bit: `tools/prova_nvme.sh`. Not yet on a real disk.
+
+## Waits last what they say, files go past 2 GB, real process groups and sessions (kernel 0.409, ext4.mod 0.016, sh 0.023, ls 0.007) — tested in QEMU
+
+- **Waits to the microsecond**: `usleep`, `nanosleep`, `poll`, POSIX timers,
+  `alarm` and the rest woke on the clock's tick, every 10 ms: a timer could fire up
+  to 10 ms **early**, and `usleep(1000)` took 10 or 20 ms. Now they fire at the
+  instant asked for and never before, with the APIC's timer. Without an APIC they
+  wait for the tick, but are never early. `timerfine = 0` in `/boot/kernel.cfg`
+  goes back to the tick; `/proc/interrupts` counts the fine ones in the line `fine`.
+- The clock (`gettimeofday`, `clock_gettime`) no longer moves in steps of 10 ms.
+- **Big files**: on ext2, ext3 and ext4 a file goes past 2 and 4 GB, up to the
+  disk's limit; writing there used to give EFBIG. `lseek64`, `pread64`, `pwrite64`,
+  `ftruncate64`, `fseeko64` and the others are there. On FAT the limit is still 4 GB
+  less one byte, that format's own.
+- `lseek` knows **SEEK_DATA and SEEK_HOLE**: who copies a file can skip its holes.
+- **Process groups and sessions** (`setpgid`, `setsid`, `tcsetpgrp`, `killpg` and the
+  rest) are POSIX's: the library used to answer made-up numbers. Ctrl+C stops the
+  whole pipeline or the whole script, not one program; closing the terminal sends
+  SIGHUP; resizing the window sends SIGWINCH. A process still cannot be suspended:
+  Ctrl+Z, SIGSTOP, SIGTTIN and SIGTTOU stop nobody.
+- Reading the terminal's side (the master of a pty) with `O_NONBLOCK` waited all the
+  same: now it gives EAGAIN.
+- On ext2 revision 0 (`mke2fs -r 0`) files created by EX-OS made `e2fsck` complain;
+  and a renamed symbolic link was marked as a file in its folder.
+
+**Tested** in QEMU at 32 and 64 bit: `tools/prova_tempo.sh` (one and four processors,
+and without an APIC), `tools/prova_sonno.sh` (waits measured with the processor's counter), `tools/prova_filegrandi.sh` (files of 5 GB, with `e2fsck` from
+outside), `tools/prova_sessioni.sh`. Not yet on real machines.
+
+## Pipes hold 64 KB, flock follows the open file, writev is one write, ulimit -f is obeyed (kernel 0.409, voce 198) — tested in QEMU
+
+- **Pipes and Unix sockets hold 65536 bytes**, as on Linux: it was 4096. The
+  pages are taken only when needed. `poll` says "writable" only when there is
+  room for 4096 bytes.
+- **`flock` belongs to the open file**, not to the process: two `open` calls of
+  one program exclude each other, `dup` and `fork` share the lock, and closing
+  another descriptor no longer drops it. A program that relied on the old
+  behaviour may find itself waiting for itself.
+- **`writev` is one write**: programs appending lines to the same log no longer
+  cut each other's in half; on UDP it sends one datagram, not one per piece. New
+  `preadv` and `pwritev`.
+- **The limit on file size** (`setrlimit`, RLIMIT_FSIZE) is obeyed: SIGXFSZ and
+  EFBIG.
+- **Reading a mapping past the end of the file** is SIGBUS; it was zeros. Pages
+  already read before the file was cut stay readable.
+- **`recv` with `MSG_PEEK`** works on Unix sockets, descriptors included.
+- **Errors as on Linux**: `open("")`, `file/`, `rmdir("folder/.")` that deleted
+  the folder, `getcwd` in a short buffer, `chdir` to a file, a name over 255
+  characters, `waitpid`, `mmap` and `msync` with wrong arguments. `int3` is
+  SIGTRAP.
+- **Whoever waits for a child knows which signal ended it**: it was always SIGINT,
+  with `kill -TERM` and `kill -KILL` too.
+
+**Tested** in QEMU at 32 and 64 bit (`tools/prova_chiamate.sh`; the same program
+passes on Linux).
+
+## Floating-point numbers are read and written exactly, a complete scanf, malloc no longer brings a program down at 32 bit (kernel 0.409, listabug.txt) — tested in QEMU
+
+- **! Floating-point numbers were not exact**: `strtod`, `atof`, `scanf` and
+  `printf` could get the last digits wrong, and a number written and read back
+  was not the same. The result is now the exact one, as on Linux, in hexadecimal
+  (`%a`) and for `long double` too.
+- **! `printf("%.600f")` wrote outside its own space** and could bring the
+  program down. The precision has no maximum now.
+- **! At 32 bit a `malloc` of 2 GB or more took memory away from the program**
+  instead of refusing, and the program crashed. It now answers NULL with
+  `ENOMEM`; so do `calloc`, `realloc` and `memalign`.
+- **A complete scanf**: `%[...]`, `%lc`, `%ls`, `%hhd`, fields as long as needed,
+  numbers read whole from a pipe.
+- **A complete printf**: `%hd`, `%hhd`, `%ls`, `%lc`, `%n`, in the wide-character
+  functions too.
+- `strtol` and its sisters stop at the maximum and give `ERANGE`; `atoi` takes a
+  `+` sign, tabs and newlines.
+- `fopen` with `"a+"` reads from the start; `nanosleep` and `select` refuse a
+  negative time instead of sleeping for ever; `inet_aton` reads `127.1`; new
+  `execle` and `ualarm`.
+
+Programs built with the libc inside (static) must be built again; the system's
+own come ready with netupdate.
+
+**Tested** in QEMU at 32 and 64 bit (`tools/prova_numeri.sh`: the same program on
+Linux and on EX-OS, equal outputs) and with hundreds of thousands of random
+numbers compared with glibc.
+
+## Accented letters are letters, TZ chooses the time zone, regular expressions as on Linux, strftime and strptime complete (kernel 0.409, tzdata 2026f) — tested in QEMU
+
+- **! A program saw as letters only the English ones.** `iswalpha`, `iswprint`,
+  `towupper` and the others answered up to character 127: "è" was no letter, and
+  could not be printed. Now they know the whole of Unicode 18.0, and `wcwidth`
+  says -1 for a character that does not exist, as on Linux.
+- **TZ counts**: `TZ=America/New_York`, `TZ=EST5EDT,M3.2.0,M11.1.0`. Without TZ
+  the system's zone stays (`date -fuso`). The names want the zones' data, the new
+  package **tzdata**: `netupdate -install:tzdata`. The form with the rules wants
+  nothing.
+- **Regular expressions** work on characters and not on bytes. `(a)\1`, `{,2}`,
+  `\b`, `\w`, `\s` work. `(a*)+$` no longer gives up: the engine is TRE, musl's,
+  and the time grows with the text and not with the combinations.
+- **`fnmatch` and `glob`** know `[[:digit:]]` and the other classes, and `?` is a
+  whole accented letter.
+- **`strftime`** also has %C %g %G %k %l %r %u %U %V %w %W, the widths and `%-d`;
+  **`strptime`** reads %F %I %z %s %U %C and works out the day of the week and of
+  the year.
+- `socket()` with a type that does not exist gives EINVAL, with one EX-OS does not
+  have ESOCKTNOSUPPORT.
+
+**Tested** by comparing the same program with Linux, inside EX-OS at 32 and 64 bit
+(`tools/prova_testo.sh`), and the code with glibc on every character, on 450 zones
+and on thousands of random expressions.
 
 ## The machine no longer stops while starting because of a broken process queue; the Start menu shows newly installed programs at once (kernel 0.408, pm 0.041) — tested in QEMU
 

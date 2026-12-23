@@ -65,7 +65,7 @@
 #include "pci_proto.h"
 
 /* +0.001 a ogni modifica: `hdaudio.drv -version` la stampa. */
-EX_VERSIONE("hdaudio.drv", "0.010");   /* 0.010: registers above 4 GB (voce 192) */
+EX_VERSIONE("hdaudio.drv", "0.011");   /* 0.011: naps that last what they say (voce 179 J); 0.010: registers above 4 GB (voce 192) */
 
 /* =============================================================================
  * I registri del controller (MMIO, BAR0)
@@ -1000,7 +1000,7 @@ static int hd_sonda(AudioInfo *info)
      * seriale col codec ha bisogno di quel tempo per stabilizzarsi dopo il
      * reset; interrogare prima da' un STATESTS vuoto, cioe' «non c'e' nessun
      * codec» su una macchina che ne ha uno. */
-    usleep(1000);
+    usleep(20000);   /* the 10 ms tick used to give it this time (0.409) */
 
     stati = r16(H_STATESTS);
     if (stati == 0) {

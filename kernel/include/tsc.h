@@ -33,6 +33,10 @@ uint64_t tsc_leggi(void);
 /* 1 se la CPU ha RDTSC ed e' stato calibrato con successo. */
 int      tsc_c_e(void);
 
+/* 1 = it counts at one speed whatever the processor does (0.409): the CPU
+ * says so (CPUID 0x80000007, EDX bit 8) or a hypervisor stands behind it. */
+int      tsc_costante(void);
+
 /* Cicli al secondo, come misurati all'avvio. 0 se non disponibile. */
 uint32_t tsc_hz(void);
 

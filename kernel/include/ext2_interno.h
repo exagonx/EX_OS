@@ -28,7 +28,7 @@
 #include "kernel.h"
 #include "ext2.h"
 
-#define EXT2_IF_ABI         9u          /* 4: the journal hooks (kernel 0.265); 5: the mounts
+#define EXT2_IF_ABI         10u         /* 4: the journal hooks (kernel 0.265); 5: the mounts
                                            grow, the module's state hangs off each (0.343);
                                            6: tempi, the dates of a file (0.373);
                                            7: symlink and link (0.382);
@@ -134,6 +134,15 @@ static inline uint32_t le32(const uint8_t *p)
 {
     return (uint32_t)p[0] | ((uint32_t)p[1] << 8)
          | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
+}
+
+/* The size of an inode, 64 bits (0.408): i_size_high is there for files
+ * only, on an ext2 directory the same field is i_dir_acl. */
+static inline uint64_t ext_misura(const uint8_t *inode)
+{
+    uint64_t alta = (le16(inode) & MODE_TIPO) == MODE_FILE ? le32(inode + 108) : 0u;
+
+    return (alta << 32) | le32(inode + 4);
 }
 
 /* ! A DIRECTORY'S ENTRY AT p, WHOLE BEFORE THE BLOCK'S END (0.407)? Header,
@@ -243,8 +252,8 @@ typedef struct {
     int  (*unlink)  (int mnt, const char *p);
     int  (*rename)  (int mnt, const char *da, const char *a);
     int  (*write)   (int mnt, const char *p, const void *buf, uint32_t size,
-                     uint32_t offset);
-    int  (*truncate)(int mnt, const char *p, uint32_t nuova_dim);
+                     uint64_t offset);          /* ABI 10 (0.408): 64 bits, -EFBIG past the end */
+    int  (*truncate)(int mnt, const char *p, uint64_t nuova_dim);
     int  (*sync)    (int mnt);
     /* A file of this volume was closed (its last descriptor). What the
      * module keeps between write()s - blocks set aside for a file being

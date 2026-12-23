@@ -63,7 +63,8 @@ static void prova(const char *nome, int come, unsigned int ms, int n)
         if (fatto > massimo) massimo = fatto;
     }
     {
-        int male = minimo < ms * 1000u || massimo > (ms + 25u) * 1000u;
+        /* 100 parts per million: this ruler is no better than that */
+        int male = minimo + ms / 10u < ms * 1000u || massimo > (ms + 25u) * 1000u;
 
         printf("SONNO %s %d %d volte %u ms: da %u.%03u a %u.%03u ms\n", nome, male, n, ms,
                minimo / 1000u, minimo % 1000u, massimo / 1000u, massimo % 1000u);
@@ -71,18 +72,31 @@ static void prova(const char *nome, int come, unsigned int ms, int n)
     }
 }
 
-int main(void)
+int main(int argc, char **argv)
 {
     unsigned int u0, u1;
-    unsigned long long t0;
+    unsigned long long t0, m[5];
+    int i, k;
 
-    /* calibrate on one second, starting right on a beat */
-    u0 = uptime_ms();
-    while (uptime_ms() == u0) { }
-    u0 = uptime_ms();
-    t0 = tsc();
-    while ((u1 = uptime_ms()) - u0 < 1000u) { }
-    g_per_ms = (tsc() - t0) / (u1 - u0);
+    /* calibrate on half a second, starting right on a beat: the middle one of
+     * five, for one beat that comes late moved the scale by 0.27% */
+    for (k = 0; k < 5; k++) {
+        u0 = uptime_ms();
+        while (uptime_ms() == u0) { }
+        u0 = uptime_ms();
+        t0 = tsc();
+        while ((u1 = uptime_ms()) - u0 < 500u) { }
+        g_per_ms = (tsc() - t0) / (u1 - u0);
+        for (i = k; i > 0 && m[i - 1] > g_per_ms; i--) m[i] = m[i - 1];
+        m[i] = g_per_ms;
+    }
+    g_per_ms = m[2];
+    /* ! ON A LOADED HOST THE BEATS COME LATE and this ruler was 0.4% long
+     * (3205 for 3193 MHz): `sonnoprova KHZ` takes the true one from outside. */
+    if (argc > 1) {
+        printf("SONNO tarato qui %llu\n", g_per_ms);
+        g_per_ms = strtoull(argv[1], NULL, 10);
+    }
     printf("SONNO tsc %llu al ms\n", g_per_ms);
     if (g_per_ms == 0) { puts("SONNO fine 1"); return 1; }
 

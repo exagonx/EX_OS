@@ -552587,3 +552587,367 @@
   finito /netinst_64/verifiche/valkey.sh: 1532 byte
 /netinst/verifiche/valkey.sh
   finito /netinst/verifiche/valkey.sh: 1532 byte
+/netinst/versione.txt
+  finito /netinst/versione.txt: 657 byte
+/netinst/app.txt
+  finito /netinst/app.txt: 95989 byte
+/netinst/app/avvio.txt
+  finito /netinst/app/avvio.txt: 278 byte
+/netinst/app/sistema.txt
+  finito /netinst/app/sistema.txt: 41131 byte
+/netinst/verifiche.txt
+  finito /netinst/verifiche.txt: 800 byte
+/netinst/verifiche/sistema.sh
+  finito /netinst/verifiche/sistema.sh: 63863 byte
+/netinst/versione.txt
+  finito /netinst/versione.txt: 657 byte
+/netinst/app.txt
+  finito /netinst/app.txt: 95989 byte
+/netinst/app/avvio.txt
+  finito /netinst/app/avvio.txt: 278 byte
+/netinst/app/sistema.txt
+  finito /netinst/app/sistema.txt: 41131 byte
+/netinst/app/valkey.txt
+  finito /netinst/app/valkey.txt: 1591 byte
+/netinst/file/exos/src/valkey/comune.sh
+  finito /netinst/file/exos/src/valkey/comune.sh: 16270 byte
+/netinst/file/exos/src/valkey/costruisci.sh
+  finito /netinst/file/exos/src/valkey/costruisci.sh: 4297 byte
+/netinst/file/exos/src/valkey/valkey-9.1.3.tar_gz
+  finito /netinst/file/exos/src/valkey/valkey-9.1.3.tar_gz: 4440532 byte
+/netinst/file/exos/src/valkey/valkey-9.1.3.tar_gz.sha256
+  finito /netinst/file/exos/src/valkey/valkey-9.1.3.tar_gz.sha256: 86 byte
+/netinst/file/exos/valkey/COPYING
+  finito /netinst/file/exos/valkey/COPYING: 3091 byte
+/netinst/file/exos/valkey/bin/valkey-benchmark
+  finito /netinst/file/exos/valkey/bin/valkey-benchmark: 579608 byte
+/netinst/file/exos/valkey/bin/valkey-check-aof
+  finito /netinst/file/exos/valkey/bin/valkey-check-aof: 2646104 byte
+/netinst/file/exos/valkey/bin/valkey-check-rdb
+  finito /netinst/file/exos/valkey/bin/valkey-check-rdb: 2646104 byte
+/netinst/file/exos/valkey/bin/valkey-cli
+  finito /netinst/file/exos/valkey/bin/valkey-cli: 715884 byte
+/netinst/file/exos/valkey/bin/valkey-sentinel
+  finito /netinst/file/exos/valkey/bin/valkey-sentinel: 2646104 byte
+/netinst/file/exos/valkey/bin/valkey-server
+  finito /netinst/file/exos/valkey/bin/valkey-server: 2646104 byte
+/netinst/file/exos/valkey/dati/.tieni
+  finito /netinst/file/exos/valkey/dati/.tieni: 0 byte
+/netinst/file/exos/valkey/etc/sentinel.conf
+  finito /netinst/file/exos/valkey/etc/sentinel.conf: 14699 byte
+/netinst/file/exos/valkey/etc/valkey.conf
+  finito /netinst/file/exos/valkey/etc/valkey.conf: 129445 byte
+/netinst/verifiche.txt
+  finito /netinst/verifiche.txt: 800 byte
+/netinst/verifiche/valkey.sh
+  finito /netinst/verifiche/valkey.sh: 1532 byte
+/netinst/versione.txt
+  finito /netinst/versione.txt: 657 byte
+/netinst/app.txt
+  finito /netinst/app.txt: 95989 byte
+/netinst/app/avvio.txt
+  finito /netinst/app/avvio.txt: 278 byte
+/netinst/app/sistema.txt
+  finito /netinst/app/sistema.txt: 41131 byte
+/netinst/verifiche.txt
+  finito /netinst/verifiche.txt: 800 byte
+/netinst/verifiche/valkey.sh
+  finito /netinst/verifiche/valkey.sh: 1532 byte
+/netinst/versione.txt
+  finito /netinst/versione.txt: 657 byte
+/netinst/app.txt
+  finito /netinst/app.txt: 95989 byte
+/netinst/app/avvio.txt
+  finito /netinst/app/avvio.txt: 278 byte
+/netinst/app/sistema.txt
+  finito /netinst/app/sistema.txt: 41131 byte
+/netinst/versione.txt
+  finito /netinst/versione.txt: 657 byte
+/netinst/app.txt
+  finito /netinst/app.txt: 95989 byte
+/netinst/app/avvio.txt
+  finito /netinst/app/avvio.txt: 278 byte
+/netinst/app/sistema.txt
+  finito /netinst/app/sistema.txt: 41131 byte
+/netinst/verifiche.txt
+  finito /netinst/verifiche.txt: 800 byte
+/netinst/verifiche/sistema.sh
+  finito /netinst/verifiche/sistema.sh: 63863 byte
+/netinst/verifiche/valkey.sh
+  finito /netinst/verifiche/valkey.sh: 1532 byte
+/netinst/versione.txt
+  finito /netinst/versione.txt: 657 byte
+/netinst/app.txt
+  finito /netinst/app.txt: 95989 byte
+/netinst/app/avvio.txt
+  finito /netinst/app/avvio.txt: 278 byte
+/netinst/app/sistema.txt
+  finito /netinst/app/sistema.txt: 41131 byte
+/netinst/verifiche.txt
+  finito /netinst/verifiche.txt: 800 byte
+/netinst/verifiche/sistema.sh
+  finito /netinst/verifiche/sistema.sh: 63890 byte
+/netinst/verifiche/valkey.sh
+  finito /netinst/verifiche/valkey.sh: 1532 byte
+/netinst_64/versione.txt
+  finito /netinst_64/versione.txt: 659 byte
+/netinst_64/app.txt
+  finito /netinst_64/app.txt: 95852 byte
+/netinst_64/app/avvio.txt
+  finito /netinst_64/app/avvio.txt: 278 byte
+/netinst_64/app/sistema.txt
+  finito /netinst_64/app/sistema.txt: 41059 byte
+/netinst_64/verifiche.txt
+  finito /netinst_64/verifiche.txt: 800 byte
+/netinst_64/verifiche/sistema.sh
+  finito /netinst_64/verifiche/sistema.sh: 63863 byte
+/netinst_64/versione.txt
+  finito /netinst_64/versione.txt: 659 byte
+/netinst_64/app.txt
+  finito /netinst_64/app.txt: 95852 byte
+/netinst_64/app/avvio.txt
+  finito /netinst_64/app/avvio.txt: 278 byte
+/netinst_64/app/sistema.txt
+  finito /netinst_64/app/sistema.txt: 41059 byte
+/netinst_64/app/valkey.txt
+  finito /netinst_64/app/valkey.txt: 1591 byte
+/netinst_64/file/exos/src/valkey/comune.sh
+  finito /netinst_64/file/exos/src/valkey/comune.sh: 16270 byte
+/netinst_64/file/exos/src/valkey/costruisci.sh
+  finito /netinst_64/file/exos/src/valkey/costruisci.sh: 4297 byte
+/netinst_64/file/exos/src/valkey/valkey-9.1.3.tar_gz
+  finito /netinst_64/file/exos/src/valkey/valkey-9.1.3.tar_gz: 4440532 byte
+/netinst_64/file/exos/src/valkey/valkey-9.1.3.tar_gz.sha256
+  finito /netinst_64/file/exos/src/valkey/valkey-9.1.3.tar_gz.sha256: 86 byte
+/netinst_64/file/exos/valkey/COPYING
+  finito /netinst_64/file/exos/valkey/COPYING: 3091 byte
+/netinst_64/file/exos/valkey/bin/valkey-benchmark
+  finito /netinst_64/file/exos/valkey/bin/valkey-benchmark: 654160 byte
+/netinst_64/file/exos/valkey/bin/valkey-check-aof
+  finito /netinst_64/file/exos/valkey/bin/valkey-check-aof: 2993040 byte
+/netinst_64/file/exos/valkey/bin/valkey-check-rdb
+  finito /netinst_64/file/exos/valkey/bin/valkey-check-rdb: 2993040 byte
+/netinst_64/file/exos/valkey/bin/valkey-cli
+  finito /netinst_64/file/exos/valkey/bin/valkey-cli: 850920 byte
+/netinst_64/file/exos/valkey/bin/valkey-sentinel
+  finito /netinst_64/file/exos/valkey/bin/valkey-sentinel: 2993040 byte
+/netinst_64/file/exos/valkey/bin/valkey-server
+  finito /netinst_64/file/exos/valkey/bin/valkey-server: 2993040 byte
+/netinst_64/file/exos/valkey/dati/.tieni
+  finito /netinst_64/file/exos/valkey/dati/.tieni: 0 byte
+/netinst_64/file/exos/valkey/etc/sentinel.conf
+  finito /netinst_64/file/exos/valkey/etc/sentinel.conf: 14699 byte
+/netinst_64/file/exos/valkey/etc/valkey.conf
+  finito /netinst_64/file/exos/valkey/etc/valkey.conf: 129445 byte
+/netinst_64/verifiche.txt
+  finito /netinst_64/verifiche.txt: 800 byte
+/netinst_64/verifiche/valkey.sh
+  finito /netinst_64/verifiche/valkey.sh: 1532 byte
+/netinst_64/versione.txt
+  finito /netinst_64/versione.txt: 659 byte
+/netinst_64/app.txt
+  finito /netinst_64/app.txt: 95852 byte
+/netinst_64/app/avvio.txt
+  finito /netinst_64/app/avvio.txt: 278 byte
+/netinst_64/app/sistema.txt
+  finito /netinst_64/app/sistema.txt: 41059 byte
+/netinst_64/verifiche.txt
+  finito /netinst_64/verifiche.txt: 800 byte
+/netinst_64/verifiche/valkey.sh
+  finito /netinst_64/verifiche/valkey.sh: 1532 byte
+/netinst/versione.txt
+  finito /netinst/versione.txt: 657 byte
+/netinst/app.txt
+  finito /netinst/app.txt: 5338869 byte
+/netinst/app.txt
+  finito /netinst/app.txt: 5338869 byte
+/netinst/app.txt
+  finito /netinst/app.txt: 5338869 byte
+/netinst/app/avvio.txt
+  finito /netinst/app/avvio.txt: 2621718 byte
+/netinst/app/sistema.txt
+  finito /netinst/app/sistema.txt: 41131 byte
+/netinst_64/versione.txt
+  finito /netinst_64/versione.txt: 659 byte
+/netinst_64/app.txt
+  finito /netinst_64/app.txt: 95852 byte
+/netinst_64/app/avvio.txt
+  finito /netinst_64/app/avvio.txt: 278 byte
+/netinst_64/app/sistema.txt
+  finito /netinst_64/app/sistema.txt: 41059 byte
+/netinst_64/versione.txt
+  finito /netinst_64/versione.txt: 659 byte
+/netinst_64/app.txt
+  finito /netinst_64/app.txt: 95852 byte
+/netinst_64/app/avvio.txt
+  finito /netinst_64/app/avvio.txt: 278 byte
+/netinst_64/app/sistema.txt
+  finito /netinst_64/app/sistema.txt: 41059 byte
+/netinst_64/verifiche.txt
+  finito /netinst_64/verifiche.txt: 800 byte
+/netinst_64/verifiche/sistema.sh
+  finito /netinst_64/verifiche/sistema.sh: 63863 byte
+/netinst_64/verifiche/valkey.sh
+  finito /netinst_64/verifiche/valkey.sh: 1532 byte
+/netinst/versione.txt
+  finito /netinst/versione.txt: 657 byte
+/netinst/app.txt
+  finito /netinst/app.txt: 5338869 byte
+/netinst/app.txt
+  finito /netinst/app.txt: 5338869 byte
+/netinst/app.txt
+  finito /netinst/app.txt: 5338869 byte
+/netinst/app/avvio.txt
+  finito /netinst/app/avvio.txt: 2621718 byte
+/netinst/app/sistema.txt
+  finito /netinst/app/sistema.txt: 41131 byte
+/netinst_64/versione.txt
+  finito /netinst_64/versione.txt: 659 byte
+/netinst_64/app.txt
+  finito /netinst_64/app.txt: 95852 byte
+/netinst_64/app/avvio.txt
+  finito /netinst_64/app/avvio.txt: 278 byte
+/netinst_64/app/sistema.txt
+  finito /netinst_64/app/sistema.txt: 41059 byte
+/netinst_64/verifiche.txt
+  finito /netinst_64/verifiche.txt: 800 byte
+/netinst_64/verifiche/sistema.sh
+  finito /netinst_64/verifiche/sistema.sh: 63890 byte
+/netinst_64/verifiche/valkey.sh
+  finito /netinst_64/verifiche/valkey.sh: 1532 byte
+/netinst/versione.txt
+  finito /netinst/versione.txt: 516 byte
+/netinst_64/versione.txt
+  finito /netinst_64/versione.txt: 659 byte
+/netinst_64/app.txt
+  finito /netinst_64/app.txt: 5338732 byte
+/netinst_64/app.txt
+  finito /netinst_64/app.txt: 5338732 byte
+/netinst_64/app.txt
+  finito /netinst_64/app.txt: 5338732 byte
+/netinst/versione.txt
+  finito /netinst/versione.txt: 516 byte
+/netinst/app.txt
+  finito /netinst/app.txt: 95989 byte
+/netinst_64/app/avvio.txt
+  finito /netinst_64/app/avvio.txt: 2621718 byte
+/netinst/app/avvio.txt
+  finito /netinst/app/avvio.txt: 278 byte
+/netinst/app/sistema.txt
+  finito /netinst/app/sistema.txt: 41131 byte
+/netinst/verifiche.txt
+  finito /netinst/verifiche.txt: 800 byte
+/netinst/verifiche/sistema.sh
+  finito /netinst/verifiche/sistema.sh: 63863 byte
+/netinst/verifiche/valkey.sh
+  finito /netinst/verifiche/valkey.sh: 1532 byte
+/netinst_64/app/sistema.txt
+  finito /netinst_64/app/sistema.txt: 41059 byte
+/netinst/versione.txt
+  finito /netinst/versione.txt: 658 byte
+/netinst_64/versione.txt
+  finito /netinst_64/versione.txt: 659 byte
+/netinst_64/app.txt
+  finito /netinst_64/app.txt: 5338732 byte
+/netinst_64/app.txt
+  finito /netinst_64/app.txt: 5338732 byte
+/netinst_64/app.txt
+  finito /netinst_64/app.txt: 5338732 byte
+/netinst_64/app/avvio.txt
+  finito /netinst_64/app/avvio.txt: 2621718 byte
+/netinst_64/app/sistema.txt
+  finito /netinst_64/app/sistema.txt: 41059 byte
+/netinst/versione.txt
+  finito /netinst/versione.txt: 657 byte
+/netinst/versione.txt
+  finito /netinst/versione.txt: 657 byte
+/netinst_64/versione.txt
+  finito /netinst_64/versione.txt: 518 byte
+/netinst/versione.txt
+  finito /netinst/versione.txt: 657 byte
+/netinst/app.txt
+  finito /netinst/app.txt: 95989 byte
+/netinst/app/avvio.txt
+  finito /netinst/app/avvio.txt: 278 byte
+/netinst/app/sistema.txt
+  finito /netinst/app/sistema.txt: 41131 byte
+/netinst/verifiche.txt
+  finito /netinst/verifiche.txt: 800 byte
+/netinst/verifiche/sistema.sh
+  finito /netinst/verifiche/sistema.sh: 63863 byte
+/netinst/verifiche/valkey.sh
+  finito /netinst/verifiche/valkey.sh: 1532 byte
+/netinst_64/versione.txt
+  finito /netinst_64/versione.txt: 518 byte
+/netinst_64/app.txt
+  finito /netinst_64/app.txt: 95852 byte
+/netinst_64/app/avvio.txt
+  finito /netinst_64/app/avvio.txt: 278 byte
+/netinst_64/app/sistema.txt
+  finito /netinst_64/app/sistema.txt: 41059 byte
+/netinst_64/verifiche.txt
+  finito /netinst_64/verifiche.txt: 800 byte
+/netinst_64/verifiche/sistema.sh
+  finito /netinst_64/verifiche/sistema.sh: 63863 byte
+/netinst_64/verifiche/valkey.sh
+  finito /netinst_64/verifiche/valkey.sh: 1532 byte
+/netinst/altra.pub
+  finito /netinst/altra.pub: 32 byte
+/netinst/versione.txt
+  finito /netinst/versione.txt: 657 byte
+/netinst/giusta.pub
+  finito /netinst/giusta.pub: 32 byte
+/netinst/versione.txt
+  finito /netinst/versione.txt: 657 byte
+/netinst/app.txt
+  finito /netinst/app.txt: 95989 byte
+/netinst/app/avvio.txt
+  finito /netinst/app/avvio.txt: 278 byte
+/netinst/app/sistema.txt
+  finito /netinst/app/sistema.txt: 41131 byte
+/netinst/verifiche.txt
+  finito /netinst/verifiche.txt: 800 byte
+/netinst/verifiche/sistema.sh
+  finito /netinst/verifiche/sistema.sh: 63863 byte
+/netinst/verifiche/valkey.sh
+  finito /netinst/verifiche/valkey.sh: 1532 byte
+/netinst_64/versione.txt
+  finito /netinst_64/versione.txt: 660 byte
+/netinst_64/versione.txt
+  finito /netinst_64/versione.txt: 659 byte
+/netinst_64/versione.txt
+  finito /netinst_64/versione.txt: 659 byte
+/netinst_64/versione.txt
+  finito /netinst_64/versione.txt: 659 byte
+/netinst_64/app.txt
+  finito /netinst_64/app.txt: 95852 byte
+/netinst_64/app/avvio.txt
+  finito /netinst_64/app/avvio.txt: 278 byte
+/netinst_64/app/sistema.txt
+  finito /netinst_64/app/sistema.txt: 41059 byte
+/netinst_64/verifiche.txt
+  finito /netinst_64/verifiche.txt: 800 byte
+/netinst_64/verifiche/sistema.sh
+  finito /netinst_64/verifiche/sistema.sh: 63863 byte
+/netinst_64/verifiche/valkey.sh
+  finito /netinst_64/verifiche/valkey.sh: 1532 byte
+/netinst_64/altra.pub
+  finito /netinst_64/altra.pub: 32 byte
+/netinst_64/versione.txt
+  finito /netinst_64/versione.txt: 659 byte
+/netinst_64/giusta.pub
+  finito /netinst_64/giusta.pub: 32 byte
+/netinst_64/versione.txt
+  finito /netinst_64/versione.txt: 659 byte
+/netinst_64/app.txt
+  finito /netinst_64/app.txt: 95852 byte
+/netinst_64/app/avvio.txt
+  finito /netinst_64/app/avvio.txt: 278 byte
+/netinst_64/app/sistema.txt
+  finito /netinst_64/app/sistema.txt: 41059 byte
+/netinst_64/verifiche.txt
+  finito /netinst_64/verifiche.txt: 800 byte
+/netinst_64/verifiche/sistema.sh
+  finito /netinst_64/verifiche/sistema.sh: 63863 byte
+/netinst_64/verifiche/valkey.sh
+  finito /netinst_64/verifiche/valkey.sh: 1532 byte

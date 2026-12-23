@@ -163,7 +163,10 @@ FmFile *fm_prendi(int h)
     o->ident = st.ident; o->n = 0; o->f = NULL; o->sporca = NULL; o->mappe = 1; o->usi = 0;
     if (vfs_dup(h) < 0) { kfree(o); return NULL; }
     o->h = h;
-    if (fm_cresci(o, st.dimensione ? (st.dimensione - 1u) / PAGE_SIZE : 0u) != 0) {
+    /* (0.408) room for the first 4 GB at most: the rest when a page of it is
+     * touched (fm_pagina_dentro), a big file need not be mapped whole */
+    if (fm_cresci(o, st.dimensione == 0 ? 0u : st.dimensione > 0xFFFFFFFFull ? 0xFFFFFu :
+                     (uint32_t)((st.dimensione - 1u) / PAGE_SIZE)) != 0) {
         vfs_close(h); kfree(o); return NULL;
     }
     fl = fm_chiudi();
@@ -215,13 +218,13 @@ static paddr_t fm_pagina_dentro(FmFile *o, uint32_t idx, int sporca)
     __asm__ volatile ("sti");
     if (fm_cresci(o, idx) != 0 || vfs_fstat(o->h, &st) != 0) { fm_molla(o); return 0; }
     if ((uint64_t)idx * PAGE_SIZE < st.dimensione) {
-        n = st.dimensione - idx * PAGE_SIZE;
-        if (n > PAGE_SIZE) n = PAGE_SIZE;
+        uint64_t resto = st.dimensione - (uint64_t)idx * PAGE_SIZE;
+        n = resto > PAGE_SIZE ? PAGE_SIZE : (uint32_t)resto;
     }
     buf = (uint8_t *)kmalloc(PAGE_SIZE);
     if (buf == NULL) { fm_molla(o); return 0; }
     if (n) {
-        letti = vfs_read_grezza(o->h, buf, n, idx * PAGE_SIZE);
+        letti = vfs_read_grezza(o->h, buf, n, (uint64_t)idx * PAGE_SIZE);
         if (letti < 0 || (uint32_t)letti < n) {
             klog(LOG_ERROR, "FM: pagina %u del file %08x: letti %d di %u", idx, o->ident, letti, n);
             kfree(buf); fm_molla(o); return 0;
@@ -270,12 +273,13 @@ int fm_riscrivi(FmFile *o, uint32_t da, uint32_t a)
         fm_riapri(fl);
         if (fr == 0) continue;
         if ((uint64_t)i * PAGE_SIZE < st.dimensione) {
-            len = st.dimensione - i * PAGE_SIZE;
-            if (len > PAGE_SIZE) len = PAGE_SIZE;
+            uint64_t resto = st.dimensione - (uint64_t)i * PAGE_SIZE;
+
+            len = resto > PAGE_SIZE ? PAGE_SIZE : (uint32_t)resto;
             src = (uint8_t *)paging_finestra_apri(fr);
             for (b = 0; b < len; b++) buf[b] = src[b];
             paging_finestra_chiudi();
-            r = vfs_write_grezza(o->h, buf, len, i * PAGE_SIZE);
+            r = vfs_write_grezza(o->h, buf, len, (uint64_t)i * PAGE_SIZE);
             if (r < 0 || (uint32_t)r < len) {
                 klog(LOG_ERROR, "FM: pagina %u del file %08x non riscritta (%d)", i, o->ident, r);
                 err = -EIO;
@@ -292,6 +296,15 @@ int fm_riscrivi(FmFile *o, uint32_t da, uint32_t a)
     kfree(buf);
     fm_molla(o);
     return err;
+}
+
+void fm_riscrivi_di(int h)
+{
+    FmFile *o;
+
+    if (g_fm_n == 0 || (o = fm_di(h)) == NULL) return;
+    (void)fm_riscrivi(o, 0, o->n);
+    fm_molla(o);
 }
 
 void fm_riscrivi_tutti(void)
@@ -352,14 +365,15 @@ static FmFile *fm_di(int h)
 
 /* ! THROUGH A BOUNCE BUFFER: buf may be a program's memory, and touching it
  * may fault while the window is open (the fault would use the window). */
-static void fm_copia(FmFile *o, uint8_t *buf, uint32_t n, uint32_t off, int verso_file)
+static void fm_copia(FmFile *o, uint8_t *buf, uint32_t n, uint64_t off, int verso_file)
 {
     uint8_t *t = (uint8_t *)kmalloc(PAGE_SIZE), *w;
     uint32_t fatto = 0;
 
     if (t == NULL) return;
     while (fatto < n) {
-        uint32_t  pos = off + fatto, i = pos / PAGE_SIZE, dentro = pos % PAGE_SIZE;
+        uint64_t  pos = off + fatto;
+        uint32_t  i = (uint32_t)(pos / PAGE_SIZE), dentro = (uint32_t)(pos % PAGE_SIZE);
         uint32_t  k = PAGE_SIZE - dentro, b;
         paddr_t   fr = 0;
         uintptr_t fl;
@@ -387,7 +401,7 @@ static void fm_copia(FmFile *o, uint8_t *buf, uint32_t n, uint32_t off, int vers
     kfree(t);
 }
 
-void fm_dopo_lettura(int h, void *buf, uint32_t n, uint32_t off)
+void fm_dopo_lettura(int h, void *buf, uint32_t n, uint64_t off)
 {
     FmFile *o;
 
@@ -396,7 +410,7 @@ void fm_dopo_lettura(int h, void *buf, uint32_t n, uint32_t off)
     fm_molla(o);
 }
 
-void fm_dopo_scrittura(int h, const void *buf, uint32_t n, uint32_t off)
+void fm_dopo_scrittura(int h, const void *buf, uint32_t n, uint64_t off)
 {
     FmFile *o;
 

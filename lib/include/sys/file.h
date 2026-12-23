@@ -11,8 +11,8 @@
  *
  * <sys/file.h> — flock (@EXILLA-NSPR, 30 settembre 2026).
  *
- * Sta sui lucchetti di fcntl (kernel 0.291): tutto il file, per processo e non
- * per apertura come su Linux.
+ * The kernel's since 0.409 (SYS_FLOCK): the lock is of the open file, as on
+ * Linux. Before, it was made out of fcntl's locks, per process.
  * ============================================================================= */
 #ifndef EXOS_SYS_FILE_H
 #define EXOS_SYS_FILE_H

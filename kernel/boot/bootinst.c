@@ -63,6 +63,7 @@
 #include "kernel.h"
 #include "bootinst.h"
 #include "blk.h"
+#include "ata.h"
 #include "vfs.h"
 #include "fat.h"
 #include "ext2.h"
@@ -250,6 +251,13 @@ int boot_installa_ex(const char *punto, const char *nome_s2, const char *nome_k,
     if (idisco < 0) {
         klog(LOG_ERROR, "INSTALL: disco intero non registrato: impossibile scrivere l'MBR");
         return ERR(ENODEV);
+    }
+
+    /* The boot code counts in sectors of 512, and so does the BIOS under it */
+    if (ata_get_device(part->disco)->sh != 0) {
+        klog(LOG_ERROR, "INSTALL: hd%u ha blocchi di 4096 byte: il BIOS non ci "
+                        "si avvia", part->disco);
+        return ERR(EOPNOTSUPP);
     }
 
     /* The MBR's code looks for an active primary, a GPT has none: said here,

@@ -32,6 +32,12 @@ extern "C" {
 #define TCSETSF    0x5404
 #define TCFLSH     0x540B
 #endif
+/* the controlling terminal and its groups (kernel 0.409, L11) */
+#define TIOCSCTTY  0x540E
+#define TIOCGPGRP  0x540F
+#define TIOCSPGRP  0x5410
+#define TIOCNOTTY  0x5422
+#define TIOCGSID   0x5429
 #define TIOCGWINSZ 0x5413
 #define TIOCSWINSZ 0x5414
 /* (kernel 0.318) on a master from /dev/ptmx: its number N (/dev/pts/N) and

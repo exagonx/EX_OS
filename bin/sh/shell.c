@@ -355,8 +355,18 @@ static int sh_waitpid(int pid, int32_t *status, uint32_t options)
  * -ENOTTY e non fa niente, che e' esattamente cio' che serve. */
 static int sh_getpid(void);
 
+/* ! JOB CONTROL IS THE INTERACTIVE SHELL'S (L11), as on Unix: a script and
+ * sh -c leave the foreground to who has it, and their commands stay in their
+ * group. They used to name each command, so Ctrl+C killed the compiler and the
+ * bloody script went on with the next one. sh -f makes the groups (what the
+ * system start launches is nobody's), not the foreground. */
+static int g_piano  = 0;
+static int g_gruppi = 0;
+static int g_anello = 0;        /* > 0: one more ring of the same pipeline */
+
 static void sh_setfg(int pid)
 {
+    if (!g_piano) return;
     syscall1(SYS_CONSOLE_SETFG, (uint32_t)pid);
 
     /* ! AL PTY SI DICE UN ALTRO PROCESSO, MAI SE STESSA, e la differenza fra
@@ -1170,7 +1180,7 @@ static void verbose_init(void)
  * supera i 256. Un nome che si puo' creare ed elencare ma non digitare e'
  * un nome irraggiungibile per meta'. */
 /* +0.001 a ogni modifica: `sh -version` la stampa. Vedi EX_VERSIONE in libc.h. */
-#define SH_VERSIONE  "0.022"   /* 0.022: a/file/x is "not found", not an error of its own (ENOTDIR, kernel 0.404); 0.021: '#' at a word start comments to the end of the line; 0.020: from the CD, with the boot logo, the desktop as root after avvio.sh (voce 150); 0.019: cat prints every file it is given; 0.018: HOME = / becomes /root for root, bare cd goes to HOME (voce 132); 0.017: history and editing on a pty */
+#define SH_VERSIONE  "0.023"   /* 0.023: each command, and each pipeline, in a group of its own: Ctrl+C reaches all of it (L11); 0.022: a/file/x is "not found", not an error of its own (ENOTDIR, kernel 0.404); 0.021: '#' at a word start comments to the end of the line; 0.020: from the CD, with the boot logo, the desktop as root after avvio.sh (voce 150); 0.019: cat prints every file it is given; 0.018: HOME = / becomes /root for root, bare cd goes to HOME (voce 132); 0.017: history and editing on a pty */
 
 
 /* ! LA RIGA DI `sh -c` NON E' UNA RIGA DIGITATA, e non puo' avere lo
@@ -2254,6 +2264,8 @@ static void run_program(const char *prog, int argc, char *argv[],
      * extaskbar runs, what it prints goes there instead of the screen */
     if (background) extra->flag |= SPAWN_F_SOTTOFONDO;
     else            extra->flag &= ~SPAWN_F_SOTTOFONDO;
+    extra->flag &= ~(SPAWN_F_GRUPPO | SPAWN_F_GRUPPO_STESSO);
+    if (g_gruppi) extra->flag |= SPAWN_F_GRUPPO | (g_anello > 0 ? SPAWN_F_GRUPPO_STESSO : 0u);
 
     /* ! THE CONTENT IS LOOKED AT BEFORE THE SPAWN, not only after it fails:
      * the kernel's loader logs every non-ELF file it is handed as an error
@@ -3395,6 +3407,7 @@ static void esegui_pipeline(char *testo, int background)
         }
 
         redir_in_extra(&r, &extra);
+        g_anello = i;                   /* its rings share the first one's group */
 
         if (e_builtin(argv[0])) {
             sh_argv[0] = (char *)"/bin/sh";
@@ -3420,6 +3433,8 @@ static void esegui_pipeline(char *testo, int background)
     }
 
     if (fd_prec >= 0) sh_close(fd_prec);
+    g_anello = 0;
+    if (pid[0] > 0) sh_setfg(pid[0]);   /* the whole pipeline, from its start */
 
     /* ! SI ASPETTANO TUTTI, e lo stato e' quello dell'ULTIMO. Aspettarne uno
      * solo lascerebbe gli altri zombie; prendere lo stato del primo direbbe
@@ -4755,6 +4770,7 @@ int shell_main(int argc, char **argv, char **envp)
         env_init();
         env_eredita(envp);
         casa_giusta();
+        g_gruppi = 1;
         esegui_script(argv[2], "avvio", 1);
         sh_exit(0);
     }
@@ -4807,6 +4823,7 @@ int shell_main(int argc, char **argv, char **envp)
     /* Da subito la tastiera e' della shell: finche' nessuno dichiara il
      * primo piano, sys_read lascia leggere chiunque — e il primo job
      * lanciato con '&' potrebbe rubarle l'input. */
+    g_piano = g_gruppi = 1;
     sh_setfg(sh_getpid());
 
     /* Deve venire dopo env_init: entrambe passano da SYS_GETENV, ma

@@ -83,6 +83,19 @@ uint64_t tsc_leggi(void)
 int      tsc_c_e(void) { return g_c_e; }
 uint32_t tsc_hz(void)  { return g_hz;  }
 
+int tsc_costante(void)
+{
+    uint32_t a, b, c, d;
+
+    if (!g_c_e || !cpuid_disponibile() || cpuid_max() < 1u) return 0;
+    cpuid(1, &a, &b, &c, &d);
+    if (c & 0x80000000u) return 1;                      /* under a hypervisor */
+    cpuid(0x80000000u, &a, &b, &c, &d);
+    if (a < 0x80000007u || a > 0x8000FFFFu) return 0;   /* an old Intel answers anything */
+    cpuid(0x80000007u, &a, &b, &c, &d);
+    return (d >> 8) & 1u;
+}
+
 void tsc_init(void)
 {
     const CpuCapacita *cpu = cpu_capacita();

@@ -42,7 +42,7 @@
 
 typedef struct {
     char     nome[EXT2_NOME_MAX];
-    uint32_t dimensione;
+    uint64_t dimensione;
     uint32_t inode;
     uint8_t  is_dir;
     /* Convertite dal i_mtime dell'inode, che e' un tempo Unix. Vedi
@@ -115,7 +115,12 @@ int  ext2_readlink(int mnt, const char *percorso, char *dest, uint32_t max);
 /* Legge `size` byte dal file a partire da `offset`.
  * Ritorna i byte letti (0 = fine file), <0 su errore. */
 int  ext2_read(int mnt, const char *percorso, void *buf,
-               uint32_t size, uint32_t offset);
+               uint32_t size, uint64_t offset);
+
+/* SEEK_DATA (buco 0) and SEEK_HOLE (buco 1) from `da`: 0 and the position,
+ * -ENXIO past the end or with no data after it, -EIO. (K11) */
+int  ext2_cerca_buco(int mnt, const char *percorso, uint64_t da, int buco,
+                     uint64_t *dove);
 
 /* =============================================================================
  * Scrittura
@@ -161,8 +166,8 @@ int  ext2_unlink  (int mnt, const char *percorso);
  * il commento esteso in kernel/fs/ext2.c. */
 int  ext2_rename  (int mnt, const char *da, const char *a);
 int  ext2_write   (int mnt, const char *percorso, const void *buf,
-                   uint32_t size, uint32_t offset);
-int  ext2_truncate(int mnt, const char *percorso, uint32_t nuova_dim);
+                   uint32_t size, uint64_t offset);
+int  ext2_truncate(int mnt, const char *percorso, uint64_t nuova_dim);
 /* (0.373) the dates: atime and/or mtime (quali: 1 = a, 2 = m), Unix seconds */
 int  ext2_tempi   (int mnt, const char *percorso, uint32_t atime, uint32_t mtime,
                    uint32_t quali);

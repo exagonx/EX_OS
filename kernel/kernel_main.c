@@ -26,6 +26,7 @@
 #include "kmalloc.h"
 #include "modulo.h"
 #include "sched.h"
+#include "sessioni.h"
 #include "syscall.h"
 #include "fat12.h"
 #include "ata.h"
@@ -36,7 +37,9 @@
 #include "vfs.h"
 #include "smp.h"
 #include "discoirq.h"
+#include "tempofine.h"
 #include "ahci.h"
+#include "nvme.h"
 #include "cfg.h"
 #include "elf.h"
 #include "tty.h"
@@ -510,6 +513,7 @@ static void avvia_shell(KernelConfig *cfg)
              * write(1,...) di questa shell — e di tutto ciò che lancerà,
              * perché sys_spawn lo eredita — finisce su questa console. */
             shell_proc->console = n;
+            sessione_nuova(shell_proc, TTY_CONSOLE(n));     /* L11 */
 
             /* ! SE C'E' UN LOGIN SI LANCIA QUELLO, non la shell. Non e'
              * un livello in piu' per gusto: login e' un CICLO che rilancia
@@ -591,6 +595,7 @@ static void avvia_shell(KernelConfig *cfg)
                 shell_proc = proc_create("recovery", 0, PRIO_NORMAL, 0);
                 if (shell_proc != NULL) {
                     shell_proc->console = n;
+                    sessione_nuova(shell_proc, TTY_CONSOLE(n));
                     avviare  = cfg->shell_path;
                     rc_shell = elf_load(avviare, shell_proc, &elf_res);
                 } else {
@@ -1116,10 +1121,13 @@ KernelConfig *cfg = cfg_load();
     if (cfg->disco_irq) {
         ata_irq_prepara();
         ahci_irq_prepara();
+        nvme_irq_prepara();
         disco_irq_avvia();
     } else klog(LOG_INFO, "DISCO: discoirq = 0, si aspetta guardando i registri");
 
     smp_init((int)cfg->smp);
+    if (cfg->timer_fine) smp_fine_avvia();
+    else klog(LOG_INFO, "TEMPO: timerfine = 0, le attese finiscono al battito di 10 ms");
 
     /* The ACPI tables for shutdown and reboot: read now, with interrupts
      * on, and logged - `dmesg` says what shutdown will do on this machine. */

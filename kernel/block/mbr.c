@@ -158,7 +158,7 @@ void mbr_aggiungi(TabellaPartizioni *t, uint8_t attiva, uint8_t tipo,
  * ============================================================================= */
 static void percorri_estesa(MbrLettore leggi, void *ctx, TabellaPartizioni *t,
                             uint64_t ext_inizio, uint64_t ext_settori,
-                            uint64_t disco_settori)
+                            uint64_t disco_settori, uint32_t sh)
 {
     /* the EBRs already seen; grows too. The loop ends: every EBR is a
      * different sector inside the extended partition. */
@@ -170,7 +170,7 @@ static void percorri_estesa(MbrLettore leggi, void *ctx, TabellaPartizioni *t,
 
     for (giri = 0; ; giri++) {
         const uint8_t *v0, *v1;
-        uint32_t r0_lba, r0_n, r1_lba, r1_n;
+        uint64_t r0_lba, r0_n, r1_lba, r1_n;
         uint8_t  t0, t1, a0;
         int      i;
 
@@ -214,12 +214,12 @@ static void percorri_estesa(MbrLettore leggi, void *ctx, TabellaPartizioni *t,
 
         a0     = v0[0];
         t0     = v0[4];
-        r0_lba = le32(v0 + 8);
-        r0_n   = le32(v0 + 12);
+        r0_lba = (uint64_t)le32(v0 + 8) << sh;
+        r0_n   = (uint64_t)le32(v0 + 12) << sh;
 
         t1     = v1[4];
-        r1_lba = le32(v1 + 8);
-        r1_n   = le32(v1 + 12);
+        r1_lba = (uint64_t)le32(v1 + 8) << sh;
+        r1_n   = (uint64_t)le32(v1 + 12) << sh;
         (void)r1_n;
 
         if (t0 != 0x00 && r0_n > 0) {
@@ -344,7 +344,7 @@ static int leggi_ata(void *ctx, uint64_t lba, uint32_t n, uint8_t *sett)
  * arriva al settore. Da un disco ATA con ata_read; da una chiavetta passando
  * dallo strato a blocchi.
  * ============================================================================= */
-int mbr_leggi_da(MbrLettore leggi, void *ctx, uint64_t disco,
+int mbr_leggi_da(MbrLettore leggi, void *ctx, uint64_t disco, uint32_t sh,
                  TabellaPartizioni *out)
 {
     uint8_t   sett[512];
@@ -411,7 +411,7 @@ int mbr_leggi_da(MbrLettore leggi, void *ctx, uint64_t disco,
         if (sett[MBR_OFF_TABELLA + i * 16 + 4] == 0xEE) {
             out->schema    = PT_SCHEMA_GPT;
             out->problemi |= PT_PROB_GPT;
-            gpt_leggi_da(leggi, ctx, disco, out);
+            gpt_leggi_da(leggi, ctx, disco, sh, out);
             return 0;
         }
     }
@@ -422,8 +422,8 @@ int mbr_leggi_da(MbrLettore leggi, void *ctx, uint64_t disco,
         const uint8_t *v = sett + MBR_OFF_TABELLA + i * 16;
         uint8_t   attiva = v[0];
         uint8_t   tipo   = v[4];
-        uint32_t  lba    = le32(v + 8);
-        uint32_t  n      = le32(v + 12);
+        uint64_t  lba    = (uint64_t)le32(v + 8) << sh;
+        uint64_t  n      = (uint64_t)le32(v + 12) << sh;
 
         if (tipo == 0x00) continue;           /* voce libera */
 
@@ -454,7 +454,7 @@ int mbr_leggi_da(MbrLettore leggi, void *ctx, uint64_t disco,
     }
 
     if (n_estese == 1 && ext_settori > 0) {
-        percorri_estesa(leggi, ctx, out, ext_inizio, ext_settori, disco);
+        percorri_estesa(leggi, ctx, out, ext_inizio, ext_settori, disco, sh);
     }
 
     /* -------------------------------------------------------------------
@@ -484,7 +484,7 @@ int mbr_leggi(int indice, TabellaPartizioni *out)
     d = ata_get_device(indice);
     if (d == NULL || !d->presente || d->tipo != ATA_TYPE_ATA) return -1;
 
-    return mbr_leggi_da(leggi_ata, &indice, d->settori, out);
+    return mbr_leggi_da(leggi_ata, &indice, d->settori, d->sh, out);
 }
 
 /* =============================================================================
@@ -513,7 +513,12 @@ int mbr_scrivi(int indice, const Partizione *voci, int n, uint32_t *problemi)
      * not the sum. A GPT has 64 bits: that is why this is not in mbr_valida. */
     for (i = 0; i < n; i++) {
         if (voci[i].tipo == 0x00 || voci[i].settori == 0) continue;
-        if (voci[i].inizio + voci[i].settori > 0x100000000ull) {
+        if ((voci[i].inizio | voci[i].settori) & ((1u << d->sh) - 1u)) {
+            klog(LOG_ERROR, "MBR: hd%d ha blocchi di %u byte: la partizione %d non "
+                            "comincia o non finisce su uno intero", indice, 512u << d->sh, i + 1);
+            return ERR(EINVAL);
+        }
+        if ((voci[i].inizio + voci[i].settori) >> d->sh > 0x100000000ull) {
             klog(LOG_ERROR, "MBR: partizione oltre i 2 TiB: non esprimibile "
                             "in una tabella MBR");
             pb |= PT_PROB_OLTRE_FINE;
@@ -637,10 +642,10 @@ int mbr_scrivi(int indice, const Partizione *voci, int n, uint32_t *problemi)
 
         v[0] = voci[i].attiva;
         v[4] = voci[i].tipo;
-        chs_metti(v + 1, voci[i].inizio);
-        chs_metti(v + 5, voci[i].inizio + voci[i].settori - 1);
-        metti32(v +  8, (uint32_t)voci[i].inizio);
-        metti32(v + 12, (uint32_t)voci[i].settori);
+        chs_metti(v + 1, voci[i].inizio >> d->sh);
+        chs_metti(v + 5, ((voci[i].inizio + voci[i].settori) >> d->sh) - 1);
+        metti32(v +  8, (uint32_t)(voci[i].inizio >> d->sh));
+        metti32(v + 12, (uint32_t)(voci[i].settori >> d->sh));
     }
 
     sett[MBR_OFF_FIRMA]     = 0x55;

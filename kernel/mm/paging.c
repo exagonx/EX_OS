@@ -2158,7 +2158,7 @@ int paging_porta_dentro(Process *p, vaddr_t va)
     if (paging_pigra_tocca(p, pagina)) return 1;
     if (pf_torna_da_swap(p, pagina)) return 1;
     if (pf_carica_da_file(p, pagina)) return 1;
-    if (zona_carica(p, pagina)) return 1;
+    if (zona_carica(p, pagina) == 1) return 1;
     return paging_get_physical(p->page_directory, pagina) != 0;
 }
 
@@ -2539,6 +2539,7 @@ void page_fault_handler(InterruptFrame *frame)
     const char *access    = (err & 0x10) ? "esecuzione" : (err & 0x2) ? "scrittura" : "lettura";
     int         from_user = (err & 0x4) != 0;
     const char *ring      = from_user ? "user" : "kernel";
+    int         oltre     = 0;
 
     /* CRESCITA DELLO STACK — va provata PRIMA di decidere che il fault sia
      * un errore, e per entrambi i livelli: un fault ring0 su un buffer
@@ -2600,8 +2601,11 @@ void page_fault_handler(InterruptFrame *frame)
         }
 
         /* a page of a file mapped without writing, or of a .so (0.371) */
-        if (!(err & 0x1) && zona_carica(p, fault_addr)) {
-            return;
+        if (!(err & 0x1)) {
+            int z = zona_carica(p, fault_addr);
+
+            if (z == 1) return;
+            oltre = z == 2;             /* past the end of its file: SIGBUS (0.409) */
         }
     }
 
@@ -2623,7 +2627,8 @@ void page_fault_handler(InterruptFrame *frame)
     /* Una pagina PG_RISERVA (mmap PROT_NONE) e' del processo e non e'
      * permessa: SEGV_ACCERR come se fosse presente, che e' cio' che dice
      * Linux per PROT_NONE. */
-    if (from_user &&
+    if (from_user && oltre && segnali_fault(frame, 7, 2 /* BUS_ADRERR */, fault_addr)) return;
+    if (from_user && !oltre &&
         segnali_fault(frame, 11,
                       (((err & 0x1) || pte_riservata(fault_addr)) &&
                        fault_addr >= USER_SPACE_BASE &&
@@ -2986,6 +2991,9 @@ int paging_proteggi(Process *p, uint32_t virt, uint32_t pagine, uint32_t prot)
         paddr_t  frame;
 
         va = virt + i * PAGE_SIZE;
+        /* past the end of a mapped file (0.409): no page to change, the zone
+         * already has the new rights (zona_permessi) */
+        if ((!TAB_C_E(pd, va) || TAB_DI(pd, va)[NELLA_TAB(va)] == 0) && zona_contiene(p, va)) continue;
         if (!TAB_C_E(pd, va)) { interrupts_enable(); return -ENOMEM; }
         pt  = TAB_DI(pd, va);
         pte = pt[NELLA_TAB(va)];
@@ -3004,6 +3012,7 @@ int paging_proteggi(Process *p, uint32_t virt, uint32_t pagine, uint32_t prot)
         PTE *pt;
 
         va = virt + i * PAGE_SIZE;
+        if ((!TAB_C_E(pd, va) || TAB_DI(pd, va)[NELLA_TAB(va)] == 0) && zona_contiene(p, va)) continue;
         pt = TAB_DI(pd, va);
         if (!(pt[NELLA_TAB(va)] & PG_PRESENT)) {
             /* Senza pagina: PROT_NONE e' una riserva, il resto una promessa

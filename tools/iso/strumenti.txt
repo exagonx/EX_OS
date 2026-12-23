@@ -1492,6 +1492,15 @@ file  = qoi.h
 solo  = src/qoi
 
 
+[tzdata]
+nome  = Fusi orari
+dice  = tzdata 2026f (IANA): i fusi del mondo, per TZ=America/New_York
+prova = share/zoneinfo/Europe/Rome
+mbyte = 3
+solo  = share/zoneinfo
+solo  = src/tzdata
+
+
 [ghostscript]
 nome  = Ghostscript
 dice  = Ghostscript 10.08.1 (AGPL): PostScript, EPS e PDF; gs, ps2pdf, pdf2ps...

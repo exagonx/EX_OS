@@ -21,6 +21,7 @@
 #include "kernel.h"
 #include "ipc.h"
 #include "sched.h"
+#include "tempofine.h"
 #include "syscall.h"
 #include "kmalloc.h"
 #include "pmm.h"
@@ -424,16 +425,9 @@ static int32_t ricevi(IpcMessage *out, void *buf, uint32_t buf_len,
                       uint32_t timeout_ms, int segnale)
 {
     Process *self = proc_get_current();
-    uint32_t scadenza = 0;
+    uint64_t scadenza = 0;                 /* 0 significa "nessuna scadenza" */
 
-    if (timeout_ms > 0) {
-        /* ms -> tick, arrotondando per eccesso: il PIT è a 100Hz e una
-         * scadenza sotto i 10 ms non è rappresentabile. */
-        uint32_t ticks = (timeout_ms + 9) / 10;
-        if (ticks == 0) ticks = 1;
-        scadenza = g_ticks + ticks;
-        if (scadenza == 0) scadenza = 1;   /* 0 significa "nessuna scadenza" */
-    }
+    if (timeout_ms > 0) scadenza = tempo_fra((uint64_t)timeout_ms * 1000u);
 
     for (;;) {
         interrupts_disable();
@@ -469,7 +463,7 @@ static int32_t ricevi(IpcMessage *out, void *buf, uint32_t buf_len,
          * controllo sta QUI e non nello scheduler perché è il
          * chiamante — non il tick — a sapere che cosa stava aspettando
          * e quindi se l'attesa sia davvero fallita. */
-        if (scadenza != 0 && g_ticks >= scadenza) {
+        if (scadenza != 0 && tempo_us() >= scadenza) {
             self->block_until = 0;
             interrupts_enable();
             return ERR(ETIMEDOUT);
@@ -487,7 +481,8 @@ static int32_t ricevi(IpcMessage *out, void *buf, uint32_t buf_len,
          * gestisce internamente cli/sti e il context switch — al ritorno
          * da qui la condizione va ricontrollata (potremmo essere stati
          * svegliati da un risveglio spurio, o proprio dalla scadenza). */
-        self->block_until = scadenza;
+        self->block_until = 0;
+        self->scade_us    = scadenza;
         sched_block(PROC_BLOCKED);   /* con le interrupt ancora disabilitate */
 
         /* ! CHI E' STATO INTERROTTO SMETTE DI ASPETTARE UN MESSAGGIO. Un

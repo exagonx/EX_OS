@@ -24,7 +24,7 @@ rm -f /tmp/exos/serialpr.txt /tmp/exos/pr.pcap
 EXOS_ISTANZA=pr EXOS_NO_FLOPPY=1 EXOS_CDROM="${EXOS_CDROM:-dist/exos.iso}" \
 EXOS_ATTESA_FINALE=360 \
 EXOS_QEMU_EXTRA="-netdev user,id=n1,hostfwd=tcp::2225-:22 -device ne2k_pci,netdev=n1 -object filter-dump,id=f1,netdev=n1,file=/tmp/exos/pr.pcap" \
-timeout 400 python3 tools/qemu_drive.py "netdetect -c@12" "dhcp@8" "sshd -s -v@15" \
+timeout 400 python3 tools/qemu_drive.py "key:alt-f1@~15" "netdetect -c@12" "dhcp@8" "sshd -s -v@15" \
     > /tmp/exos/pr.log 2>&1 &
 QPID=$!
 

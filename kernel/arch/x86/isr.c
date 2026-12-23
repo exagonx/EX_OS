@@ -795,7 +795,7 @@ void isr_handler(InterruptFrame *frame)
     const char *name = (int_no < 32) ? exception_names[int_no] : "Unknown";
 
     /* Eccezioni non fatali gestibili */
-    if (int_no == 3) {
+    if (int_no == 3 && (frame->cs & 0x3) != 3) {    /* a program's is SIGTRAP, below (0.409) */
         /* Breakpoint: utile per debug */
         klog(LOG_DEBUG, "INT3 Breakpoint a EIP=0x%x", (uint32_t)FR_IP(frame));
         return;
@@ -832,8 +832,8 @@ void isr_handler(InterruptFrame *frame)
             case 0:  sig = 8;  codice = 1;    break;  /* SIGFPE FPE_INTDIV */
             case 16:
             case 19: sig = 8;  codice = 0;    break;  /* SIGFPE */
-            case 1:
-            case 3:  sig = 5;  codice = 1;    break;  /* SIGTRAP TRAP_BRKPT */
+            case 1:  sig = 5;  codice = 1;    break;  /* SIGTRAP TRAP_BRKPT */
+            case 3:  sig = 5;  codice = 0x80; break;  /* SIGTRAP SI_KERNEL, as Linux's int3 */
             case 6:  sig = 4;  codice = 2;    break;  /* SIGILL ILL_ILLOPN */
             case 11:
             case 12:

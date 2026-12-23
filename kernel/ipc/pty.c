@@ -22,6 +22,7 @@
 #include "pty.h"
 #include "sched.h"
 #include "gruppi.h"
+#include "sessioni.h"
 #include "syscall.h"    /* gli errno del kernel */
 #include "kmalloc.h"
 #include "attese.h"
@@ -52,7 +53,7 @@ typedef struct {
     uint32_t riga_n;
 
     PtyTermios t;               /* the modes: see pty.h */
-    uint32_t pid_fg;            /* chi interrompe Ctrl+C, 0 = nessuno */
+    TtySessione ses;            /* whose terminal, and who Ctrl+C stops (L11) */
     uint32_t righe, colonne;
 
     uint32_t master_aperti, slave_aperti;
@@ -328,10 +329,13 @@ static void disciplina(Pty *p, uint8_t c)
      * un Ctrl+C che non morde di un Ctrl+C che ammazza la shell.
      * ! WITH ISIG ONLY: a program that switched it off (an editor, ncurses in
      * raw mode) wants the 3 as a key. */
-    if ((p->t.c_lflag & T_ISIG) && cc[T_VINTR] && c == cc[T_VINTR]) {
-        eco_str(p, "^C\n");
+    if ((p->t.c_lflag & T_ISIG) && ((cc[T_VINTR] && c == cc[T_VINTR]) ||
+                                    (cc[T_VQUIT] && c == cc[T_VQUIT]))) {
+        int quit = c != cc[T_VINTR];
+
+        eco_str(p, quit ? "^\\\n" : "^C\n");
         if (!(p->t.c_lflag & T_NOFLSH)) { p->riga_n = 0; p->in_quanti = 0; }
-        if (p->pid_fg) proc_interrompi_locked(p->pid_fg);   /* siamo col cli */
+        fg_segnale_locked(p->ses.fg, quit ? 3 : 2);         /* siamo col cli */
         return;
     }
 
@@ -416,7 +420,7 @@ ancora:
         q->t.c_cflag = 0x00BF;        /* B38400 | CS8 | CREAD */
         q->t.c_lflag = T_ISIG | T_ICANON | T_ECHO | T_ECHOE | T_ECHOK;
         q->t.c_cc[T_VINTR]  = 3;
-        q->t.c_cc[1]        = 28;     /* VQUIT */
+        q->t.c_cc[T_VQUIT]  = 28;
         q->t.c_cc[T_VERASE] = 127;
         q->t.c_cc[T_VKILL]  = 21;
         q->t.c_cc[T_VEOF]   = 4;
@@ -552,13 +556,22 @@ void pty_apri_riferimento(int h, int master)
  *
  * Vedi il commento sopra proc_chiudi_fd in kernel/sched/sched.c e le
  * pipe_chiudi_*_locked in kernel/include/pipe.h. */
+static void appendi(int h)              /* the last master is gone (L11) */
+{
+    uint32_t fl = read_eflags();
+
+    interrupts_disable();
+    sessione_appendi_locked(h);
+    if (fl & 0x200u) interrupts_enable();
+}
+
 static void pty_chiudi_comune(int h, int master, int in_sezione_critica)
 {
     Pty *p = pty_da_handle(h);
 
     if (!p) return;
 
-    if (master) { if (p->master_aperti) p->master_aperti--; }
+    if (master) { if (p->master_aperti && --p->master_aperti == 0) appendi(h); }
     else        { if (p->slave_aperti)  p->slave_aperti--;  }
 
     /* ! E CHI ASPETTA POSTO, che senza l'altro capo non arrivera' mai:
@@ -586,7 +599,7 @@ void pty_chiudi(int h, int master)
 
     if (!p) return;
 
-    if (master) { if (p->master_aperti) p->master_aperti--; }
+    if (master) { if (p->master_aperti && --p->master_aperti == 0) appendi(h); }
     else        { if (p->slave_aperti)  p->slave_aperti--;  }
 
     /* ! CHI RESTA DALL'ALTRA PARTE VA SVEGLIATO, non lasciato ad aspettare
@@ -863,7 +876,7 @@ int32_t pty_leggi_slave(int h, void *buf, uint32_t n, int nonblocca)
     return (int32_t)presi;
 }
 
-int32_t pty_leggi_master(int h, void *buf, uint32_t n)
+int32_t pty_leggi_master(int h, void *buf, uint32_t n, int nonblocca)
 {
     uint32_t fl_if = read_eflags();   /* IF given back as found (voce 54) */
     uint8_t  appoggio[PTY_DIM];
@@ -886,7 +899,9 @@ int32_t pty_leggi_master(int h, void *buf, uint32_t n)
         if (p->slave_aperti == 0 && !p->slave_atteso) { if (fl_if & 0x200u) interrupts_enable(); return 0; }
 
         cur = proc_get_current();
-        if (!cur) { if (fl_if & 0x200u) interrupts_enable(); return ERR(EAGAIN); }
+        /* ! O_NONBLOCK ON THE MASTER TOO (0.409): only the slave obeyed, and a
+         * terminal that "just looked" sat there until its program spoke */
+        if (!cur || nonblocca) { if (fl_if & 0x200u) interrupts_enable(); return ERR(EAGAIN); }
 
         if (!attese_metti(&p->att_out, cur->pid)) {
             Attese *a = &p->att_out;
@@ -915,6 +930,24 @@ int32_t pty_leggi_master(int h, void *buf, uint32_t n)
 /* -----------------------------------------------------------------------------
  * Controllo e stato
  * --------------------------------------------------------------------------- */
+/* A new size is told to who draws in it: SIGWINCH to the foreground (L11).
+ * Under cli. */
+static void misura_nuova(Pty *p, uint32_t righe, uint32_t colonne)
+{
+    if (p->righe == righe && p->colonne == colonne) return;
+    p->righe   = righe;
+    p->colonne = colonne;
+    if (p->ses.sessione)
+        fg_segnale_locked(-(int32_t)tty_primo_piano(TTY_PTY(pty_numero(p))), 28);
+}
+
+TtySessione *pty_sessione(int h)
+{
+    Pty *p = pty_da_handle(h);
+
+    return p ? &p->ses : NULL;
+}
+
 int32_t pty_ctl(int h, uint32_t cmd, uint32_t arg)
 {
     Pty *p = pty_da_handle(h);
@@ -923,7 +956,7 @@ int32_t pty_ctl(int h, uint32_t cmd, uint32_t arg)
 
     switch (cmd) {
     case PTY_CTL_FG:
-        p->pid_fg = arg;
+        p->ses.fg = fg_nomina(proc_get_current(), arg);
         return 0;
 
     case PTY_CTL_MODO:
@@ -939,10 +972,14 @@ int32_t pty_ctl(int h, uint32_t cmd, uint32_t arg)
         p->riga_n = 0;
         return 0;
 
-    case PTY_CTL_MISURA:
-        p->righe   = (arg >> 16) & 0xFFFF;
-        p->colonne = arg & 0xFFFF;
+    case PTY_CTL_MISURA: {
+        uint32_t fl = read_eflags();
+
+        interrupts_disable();
+        misura_nuova(p, (arg >> 16) & 0xFFFF, arg & 0xFFFF);
+        if (fl & 0x200u) interrupts_enable();
         return 0;
+    }
 
     case PTY_CTL_LEGGI_MISURA:
         return (int32_t)((p->righe << 16) | (p->colonne & 0xFFFF));
@@ -1021,8 +1058,7 @@ int32_t pty_ioctl(int h, uint32_t req, uintptr_t arg)
         break;
 
     case PTY_TIOCSWINSZ:
-        if (w[0]) p->righe = w[0];
-        if (w[1]) p->colonne = w[1];
+        misura_nuova(p, w[0] ? w[0] : p->righe, w[1] ? w[1] : p->colonne);
         break;
 
     /* (0.318) the number of the pair - the N of /dev/pts/N - and the lock

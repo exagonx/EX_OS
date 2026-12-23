@@ -17,6 +17,7 @@
 #include "kernel.h"
 #include "asincrono.h"
 #include "sched.h"
+#include "sessioni.h"
 #include "kmalloc.h"
 #include "syscall.h"
 
@@ -224,11 +225,10 @@ void asinc_evento_locked(int cosa, uint32_t h)
         if (e->t->ind == NULL || e->fd >= e->t->n_blocchi * FD_BLOCCO) continue;
         d = &e->t->ind->blocco[e->fd / FD_BLOCCO][e->fd % FD_BLOCCO];
         if (!(d->flags & O_ASYNC_) || !riguarda(d, e, cosa, h, &codice)) continue;
-        /* every process leads its own group: -pgid is that process */
-        q = proc_get_by_pid((uint32_t)(e->padrone > 0 ? e->padrone : -e->padrone));
-        if (q == NULL || q->state == PROC_ZOMBIE || q->state == PROC_UNUSED) continue;
+        q = e->padrone > 0 ? proc_get_by_pid((uint32_t)e->padrone) : NULL;
+        if (e->padrone > 0 && (q == NULL || q->state == PROC_ZOMBIE || q->state == PROC_UNUSED)) continue;
         /* as kill: root, or the same user */
-        if (e->uid != 0 && e->uid != q->uid) continue;
+        if (q != NULL && e->uid != 0 && e->uid != q->uid) continue;
         __builtin_memset(&dato, 0, sizeof(dato));
         dato.codice = codice;
         /* si_band and si_fd where Linux's _sigpoll has them (segnali.c's
@@ -240,7 +240,8 @@ void asinc_evento_locked(int cosa, uint32_t h)
 #else
         dato.uid = e->fd;
 #endif
-        segnali_manda_con_locked(q, e->sig ? e->sig : SIGIO_, &dato);
+        if (q != NULL) segnali_manda_con_locked(q, e->sig ? e->sig : SIGIO_, &dato);
+        else gruppo_segnale_locked((uint32_t)-e->padrone, e->sig ? e->sig : SIGIO_, &dato, (int32_t)e->uid);
     }
 }
 

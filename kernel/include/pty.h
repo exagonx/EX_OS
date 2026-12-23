@@ -109,6 +109,7 @@ typedef struct {
 #define T_ECHOK   0x0020
 #define T_NOFLSH  0x0080
 #define T_VINTR   0
+#define T_VQUIT   1
 #define T_VERASE  2
 #define T_VKILL   3
 #define T_VEOF    4
@@ -132,7 +133,7 @@ int     pty_stato(uint32_t n, uint32_t *uid, uint32_t *gid, uint32_t *modo);
 int32_t pty_proprietario(int h, int32_t uid, int32_t gid, int32_t modo);
 
 /* Le quattro strade. `h` e' l'handle reso da pty_apri. */
-int32_t pty_leggi_master(int h, void *buf, uint32_t n);
+int32_t pty_leggi_master(int h, void *buf, uint32_t n, int nonblocca);
 int32_t pty_scrivi_master(int h, const void *buf, uint32_t n);
 int32_t pty_leggi_slave(int h, void *buf, uint32_t n, int nonblocca);
 int32_t pty_scrivi_slave(int h, const void *buf, uint32_t n);

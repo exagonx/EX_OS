@@ -66,7 +66,7 @@
 #include "pci_proto.h"
 
 /* +0.001 a ogni modifica: `ac97.drv -version` la stampa. */
-EX_VERSIONE("ac97.drv", "0.006");
+EX_VERSIONE("ac97.drv", "0.007");   /* 0.007: naps that last what they say (voce 179 J) */
 
 /* =============================================================================
  * BAR0 — i registri del codec (spiazzamenti standard AC'97)
@@ -408,7 +408,7 @@ static int ac_sonda(AudioInfo *info)
     }
 
     mix_w(M_RESET, 0);                  /* un valore qualunque: e' il reset */
-    usleep(1000);
+    usleep(20000);   /* the 10 ms tick used to give it this time (0.409) */
 
     /* ! ZERO E' IL MASSIMO. Nei registri AC'97 il numero e' l'ATTENUAZIONE:
      * scrivere «il volume» invece dell'attenuazione da' una scheda che tace

@@ -6,6 +6,12 @@
 
 **Indice**
 
+- [Si può scrivere il comando dopo mentre il primo gira; ssh mostra subito quello che il programma stampa (kbd.drv 0.018, sshd 0.005, kernel 0.409) — testato in QEMU](#si-può-scrivere-il-comando-dopo-mentre-il-primo-gira-ssh-mostra-subito-quello-che-il-programma-stampa-kbddrv-0018-sshd-0005-kernel-0409--testato-in-qemu)
+- [I dischi NVMe si vedono, si installano e si avviano; tabelle GPT e MBR sui dischi con blocchi da 4096 (kernel 0.409, svga.drv 0.010, voci 201 e 183) — testato in QEMU](#i-dischi-nvme-si-vedono-si-installano-e-si-avviano-tabelle-gpt-e-mbr-sui-dischi-con-blocchi-da-4096-kernel-0409-svgadrv-0010-voci-201-e-183--testato-in-qemu)
+- [Le attese durano quello che dicono, i file passano i 2 GB, gruppi di processi e sessioni veri (kernel 0.409, ext4.mod 0.016, sh 0.023, ls 0.007) — testato in QEMU](#le-attese-durano-quello-che-dicono-i-file-passano-i-2-gb-gruppi-di-processi-e-sessioni-veri-kernel-0409-ext4mod-0016-sh-0023-ls-0007--testato-in-qemu)
+- [Le pipe tengono 64 KB, flock segue il file aperto, writev è una scrittura sola, ulimit -f vale davvero (kernel 0.409, voce 198) — testato in QEMU](#le-pipe-tengono-64-kb-flock-segue-il-file-aperto-writev-è-una-scrittura-sola-ulimit--f-vale-davvero-kernel-0409-voce-198--testato-in-qemu)
+- [I numeri con la virgola si leggono e si scrivono esatti, scanf completa, malloc non fa più cadere un programma a 32 bit (kernel 0.409, listabug.txt) — testato in QEMU](#i-numeri-con-la-virgola-si-leggono-e-si-scrivono-esatti-scanf-completa-malloc-non-fa-più-cadere-un-programma-a-32-bit-kernel-0409-listabugtxt--testato-in-qemu)
+- [Le lettere accentate sono lettere, TZ sceglie il fuso, le regex come su Linux, strftime e strptime complete (kernel 0.409, tzdata 2026f) — testato in QEMU](#le-lettere-accentate-sono-lettere-tz-sceglie-il-fuso-le-regex-come-su-linux-strftime-e-strptime-complete-kernel-0409-tzdata-2026f--testato-in-qemu)
 - [All'avvio la macchina non si ferma più per la coda dei processi spezzata; il menu Avvio mostra subito i programmi appena installati (kernel 0.408, pm 0.041) — testato in QEMU](#allavvio-la-macchina-non-si-ferma-più-per-la-coda-dei-processi-spezzata-il-menu-avvio-mostra-subito-i-programmi-appena-installati-kernel-0408-pm-0041--testato-in-qemu)
 - [Un programma qualunque non ferma più la macchina a 64 bit; una chiavetta rovinata non blocca più i file; netupdate legge elenchi di ogni dimensione (kernel 0.407, ext4.mod 0.015, netupdate 0.064, voce 198) — testato in QEMU](#un-programma-qualunque-non-ferma-più-la-macchina-a-64-bit-una-chiavetta-rovinata-non-blocca-più-i-file-netupdate-legge-elenchi-di-ogni-dimensione-kernel-0407-ext4mod-0015-netupdate-0064-voce-198--testato-in-qemu)
 - [Chi aspetta il disco dorme, e un interrupt sveglia subito: letture e risposte più rapide a macchina libera (kernel 0.406, voce 194) — testato in QEMU](#chi-aspetta-il-disco-dorme-e-un-interrupt-sveglia-subito-letture-e-risposte-più-rapide-a-macchina-libera-kernel-0406-voce-194--testato-in-qemu)
@@ -332,6 +338,149 @@
 - [Catena di compilazione](#catena-di-compilazione)
 
 ---
+
+## Si può scrivere il comando dopo mentre il primo gira; ssh mostra subito quello che il programma stampa (kbd.drv 0.018, sshd 0.005, kernel 0.409) — testato in QEMU
+
+- **Alla console** quello che si batteva mentre un comando girava si vedeva a schermo
+  e poi andava perso. Ora i comandi scritti in anticipo partono uno dopo l'altro, e
+  la riga lasciata a metà si finisce all'invito, come su Linux.
+- **Con `ssh`** quello che il programma stampava restava fermo in `sshd` finché non si
+  premeva un tasto: l'invito stesso compariva solo dopo il primo Invio. Ora arriva
+  da solo, in circa un decimo di secondo.
+- Un tasto premuto mentre `sshd` stava mandando dati poteva andare perso e rompere la
+  sessione: ora resta.
+- Chi entra con `ssh` ha due minuti per scrivere la password.
+
+**Testato** in QEMU a 32 e 64 bit: `tools/prova_anticipo.sh` (nuova) e
+`tools/ssh_malformati.py`. Su macchine vere non ancora.
+
+## I dischi NVMe si vedono, si installano e si avviano; tabelle GPT e MBR sui dischi con blocchi da 4096 (kernel 0.409, svga.drv 0.010, voci 201 e 183) — testato in QEMU
+
+- **Dischi NVMe**: gli SSD M.2 e PCI Express, spesso l'unico disco di un PC recente,
+  prima non si vedevano. Ora sono `hd0`-`hd3` come gli altri: `disk`, `fdisk`,
+  `mkfs`, `install` e l'avvio dal BIOS. Fino a quattro. Col sistema a 32 bit il BIOS
+  deve tenerli sotto i 4 GB («Above 4G Decoding» spento).
+- Se il disco non risponde, il controller si riaccende e il comando si ripete; allo
+  spegnimento il disco viene avvisato, come chiede la specifica.
+- L'interrupt dichiarato dal BIOS si prova prima di usarlo: se è sbagliato si trova
+  quello vero (una lettura passava da 0,1 a 10 ms, o si fermava tutto).
+- **Blocchi da 4096 byte**: si leggono e si scrivono, e le tabelle MBR e GPT si contano
+  in quei blocchi. L'avvio dal BIOS da un disco così non si può: `install` lo dice.
+- Un disco AHCI o IDE il cui interrupt non suona mai non rallenta più: dopo 32 comandi
+  si torna a guardarlo a tempo, con una riga in `dmesg`.
+- `svga.drv` non ripete più il suo commento in `kernel.cfg` a ogni cambio, e dice se
+  `/boot/avvio.sh` accende la scheda a un altro modo.
+
+Provato in QEMU a 32 e 64 bit: `tools/prova_nvme.sh`. Non ancora su un disco vero.
+
+## Le attese durano quello che dicono, i file passano i 2 GB, gruppi di processi e sessioni veri (kernel 0.409, ext4.mod 0.016, sh 0.023, ls 0.007) — testato in QEMU
+
+- **Le attese al microsecondo**: `usleep`, `nanosleep`, `poll`, i timer POSIX,
+  `alarm` e gli altri si svegliavano sul battito dell'orologio, ogni 10 ms: un
+  timer poteva scattare fino a 10 ms **prima**, e `usleep(1000)` durava 10 o 20 ms.
+  Ora scattano all'istante chiesto e mai prima, con il timer dell'APIC. Dove l'APIC
+  non c'è si aspetta il battito, ma mai in anticipo. `timerfine = 0` in
+  `/boot/kernel.cfg` torna al battito; `/proc/interrupts` conta gli scatti fini
+  alla riga `fine`.
+- L'orologio (`gettimeofday`, `clock_gettime`) non va più a gradini di 10 ms.
+- **I file grandi**: su ext2, ext3 ed ext4 un file passa i 2 e i 4 GB, fino al
+  limite del disco; prima la scrittura dava EFBIG. Ci sono `lseek64`, `pread64`,
+  `pwrite64`, `ftruncate64`, `fseeko64` e le altre. Su FAT il limite resta 4 GB meno
+  un byte, quello di quel formato.
+- `lseek` conosce **SEEK_DATA e SEEK_HOLE**: chi copia un file può saltarne i buchi.
+- **Gruppi di processi e sessioni** (`setpgid`, `setsid`, `tcsetpgrp`, `killpg` e le
+  altre) sono quelli di POSIX: prima la libreria rispondeva numeri inventati.
+  Ctrl+C ferma tutta la pipeline o tutto lo script, non un programma solo; chiudere
+  il terminale manda SIGHUP; cambiare misura alla finestra manda SIGWINCH. Un
+  processo non si può ancora sospendere: Ctrl+Z, SIGSTOP, SIGTTIN e SIGTTOU non fermano nessuno.
+- Leggere il lato del terminale (il master di un pty) con `O_NONBLOCK` aspettava lo
+  stesso: ora dà EAGAIN.
+- Su ext2 di revisione 0 (`mke2fs -r 0`) i file creati da EX-OS facevano protestare
+  `e2fsck`; e un collegamento simbolico rinominato risultava un file nella cartella.
+
+**Testato** in QEMU a 32 e 64 bit: `tools/prova_tempo.sh` (uno e quattro processori, e
+senza APIC), `tools/prova_sonno.sh` (le attese misurate col contatore del processore), `tools/prova_filegrandi.sh` (file di 5 GB, con `e2fsck` da fuori),
+`tools/prova_sessioni.sh`. Su macchine vere non ancora.
+
+## Le pipe tengono 64 KB, flock segue il file aperto, writev è una scrittura sola, ulimit -f vale davvero (kernel 0.409, voce 198) — testato in QEMU
+
+- **Le pipe e i socket Unix tengono 65536 byte**, come su Linux: erano 4096. Le
+  pagine si prendono solo quando servono. `poll` dice «si può scrivere» solo
+  quando c'è posto per 4096 byte.
+- **`flock` è del file aperto**, non del processo: due `open` dello stesso
+  programma si escludono, `dup` e `fork` condividono il lucchetto, e chiudere un
+  altro descrittore non lo toglie più. Un programma che contava sul vecchio
+  comportamento può trovarsi ad aspettare se stesso.
+- **`writev` è una scrittura sola**: più programmi che aggiungono righe allo
+  stesso log non se le tagliano a metà; su UDP parte un datagramma e non uno per
+  pezzo. Nuove `preadv` e `pwritev`.
+- **Il limite sulla dimensione dei file** (`setrlimit`, RLIMIT_FSIZE) è
+  rispettato: SIGXFSZ e EFBIG.
+- **Leggere una mappatura oltre la fine del file** è SIGBUS; prima erano zeri.
+  Le pagine già lette prima che il file si accorciasse restano leggibili.
+- **`recv` con `MSG_PEEK`** funziona sui socket Unix, descrittori compresi.
+- **Errori come su Linux**: `open("")`, `file/`, `rmdir("cartella/.")` che
+  cancellava la cartella, `getcwd` in un buffer corto, `chdir` su un file, un nome
+  oltre 255 caratteri, `waitpid`, `mmap` e `msync` con argomenti sbagliati.
+  `int3` è SIGTRAP.
+- **Chi aspetta un figlio sa quale segnale lo ha finito**: era sempre SIGINT,
+  anche con `kill -TERM` o `kill -KILL`.
+
+**Testato** in QEMU a 32 e 64 bit (`tools/prova_chiamate.sh`, lo stesso programma
+passa su Linux).
+
+## I numeri con la virgola si leggono e si scrivono esatti, scanf completa, malloc non fa più cadere un programma a 32 bit (kernel 0.409, listabug.txt) — testato in QEMU
+
+- **! I numeri con la virgola erano imprecisi**: `strtod`, `atof`, `scanf` e
+  `printf` potevano sbagliare le ultime cifre, e un numero scritto e riletto non
+  tornava uguale. Ora il risultato è quello esatto, come su Linux, anche in
+  esadecimale (`%a`) e per `long double`.
+- **! `printf("%.600f")` scriveva fuori dal suo spazio** e poteva far cadere il
+  programma. Ora la precisione non ha un massimo.
+- **! A 32 bit una `malloc` da 2 GB in su toglieva memoria al programma** invece
+  di rifiutare, e il programma cadeva. Ora risponde NULL con `ENOMEM`; lo fanno
+  anche `calloc`, `realloc` e `memalign`.
+- **scanf completa**: `%[...]`, `%lc`, `%ls`, `%hhd`, campi lunghi quanto serve,
+  numeri letti da una pipe fino in fondo.
+- **printf completa**: `%hd`, `%hhd`, `%ls`, `%lc`, `%n`, anche nelle funzioni
+  per i caratteri larghi.
+- `strtol` e sorelle si fermano al massimo e danno `ERANGE`; `atoi` accetta il
+  segno `+`, tabulazioni e a capo.
+- `fopen` con `"a+"` legge dall'inizio; `nanosleep` e `select` rifiutano un
+  tempo negativo invece di dormire per sempre; `inet_aton` legge `127.1`;
+  nuove `execle` e `ualarm`.
+
+I programmi compilati con la libc dentro (statici) vanno ricompilati; quelli del
+sistema arrivano già pronti con netupdate.
+
+**Testato** in QEMU a 32 e 64 bit (`tools/prova_numeri.sh`: lo stesso programma
+su Linux e su EX-OS, uscite uguali) e con centinaia di migliaia di numeri a caso
+confrontati con glibc.
+
+## Le lettere accentate sono lettere, TZ sceglie il fuso, le regex come su Linux, strftime e strptime complete (kernel 0.409, tzdata 2026f) — testato in QEMU
+
+- **! Un programma vedeva come lettere solo quelle inglesi.** `iswalpha`,
+  `iswprint`, `towupper` e le altre rispondevano fino al carattere 127: la "è" non
+  era una lettera, né si poteva stampare. Adesso conoscono tutto Unicode 18.0, e
+  `wcwidth` dice -1 per un carattere che non esiste, come su Linux.
+- **TZ conta**: `TZ=America/New_York`, `TZ=EST5EDT,M3.2.0,M11.1.0`. Senza TZ resta
+  il fuso del sistema (`date -fuso`). I nomi vogliono i dati dei fusi, il
+  pacchetto nuovo **tzdata**: `netupdate -install:tzdata`. La forma con le regole
+  non vuole niente.
+- **Le espressioni regolari** lavorano sui caratteri e non sui byte. Funzionano
+  `(a)\1`, `{,2}`, `\b`, `\w`, `\s`. `(a*)+$` non si arrende più: il motore è TRE,
+  quello di musl, e il tempo cresce col testo e non con le combinazioni.
+- **`fnmatch` e `glob`** conoscono `[[:digit:]]` e le altre classi, e `?` vale una
+  lettera accentata intera.
+- **`strftime`** ha anche %C %g %G %k %l %r %u %U %V %w %W, le larghezze e `%-d`;
+  **`strptime`** legge %F %I %z %s %U %C e ricava il giorno della settimana e
+  dell'anno.
+- `socket()` con un tipo che non esiste dà EINVAL, con uno che EX-OS non ha
+  ESOCKTNOSUPPORT.
+
+**Testato** confrontando lo stesso programma con Linux, dentro EX-OS a 32 e 64 bit
+(`tools/prova_testo.sh`), e il codice con glibc su tutti i caratteri, su 450 fusi
+e su migliaia di espressioni a caso.
 
 ## All'avvio la macchina non si ferma più per la coda dei processi spezzata; il menu Avvio mostra subito i programmi appena installati (kernel 0.408, pm 0.041) — testato in QEMU
 

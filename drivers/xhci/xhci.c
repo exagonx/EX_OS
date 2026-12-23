@@ -82,7 +82,7 @@
 
 /* +0.001 a ogni modifica: `xhci.drv -version` la stampa. Vedi
  * EX_VERSIONE in libc.h. */
-EX_VERSIONE("xhci.drv", "0.011");   /* 0.011: 64 KB a command, no 10 ms naps (voce 196); 0.010: every device, not the first one; hot plug; stalls (voce 192) */
+EX_VERSIONE("xhci.drv", "0.012");   /* 0.012: naps that last what they say (voce 179 J); 0.011: 64 KB a command, no 10 ms naps (voce 196); 0.010: every device, not the first one; hot plug; stalls (voce 192) */
 /* 0.009: registers above 4 GB (voce 192) */
 /* 0.008: one mouse sum and wait per reader (voce 173, gpm) */
 
@@ -833,7 +833,7 @@ static int porta_reset(unsigned int p)
             usleep(1000);
         }
         wr32(g_op, O_PORTSC(p), (v & PSC_RW_MASK) | (v & (PSC_PRC | PSC_WRC)));
-        usleep(10000);                  /* USB 2: 10 ms before talking to it */
+        usleep(20000);                  /* USB 2: 10 ms before talking to it, at least */
         v = rd32(g_op, O_PORTSC(p));
         if (v & PSC_PED) return 1;
         if (colpo == PSC_WPR || PSC_SPEED(v) < 4 || !(v & PSC_CCS)) break;
@@ -947,7 +947,7 @@ static int indirizza(Disp *d)
     VIRT(OFF_DCBAA)[d->slot * 2 + 1] = 0;
 
     if (!comando_ok(FIS(OFF_IN_CTX), TRB_ADDR_DEV, d->slot << 24, "indirizzamento")) return 0;
-    usleep(2000);                       /* the device's time to take it */
+    usleep(20000);                      /* the device's time to take it: the book says 2 ms, a real PC wanted more */
     return 1;
 }
 
@@ -1592,7 +1592,7 @@ static void hub_giro(void)
             h->viste |= bit;
             usleep(100000);
             if (!usb_hub_porta_pronta(controllo, h->slot, p, &vel)) continue;
-            usleep(10000);              /* reset recovery, as on the root */
+            usleep(20000);              /* reset recovery, as on the root */
             attacca(h, p, vel_xhci(vel));
         }
     }

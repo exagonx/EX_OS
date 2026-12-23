@@ -9,11 +9,11 @@
  * See the LICENSE file in the project root for the full license text.
  * =============================================================================
  *
- * <regex.h> -- POSIX regular expressions (5 November 2026). The engine is in
- * lib/libc_regex.c, static libc only (ported software): BRE and ERE, the
- * classes [:alpha:]..., back references, REG_ICASE, REG_NEWLINE, REG_NOSUB;
- * leftmost-longest match. Not [. .] nor [= =] (REG_ECOLLATE): locale C.
- * The numbers are glibc's. ! KEEP IDENTICAL to the copy in lib/libc_regex.c.
+ * <regex.h> -- POSIX regular expressions. The engine is TRE, from musl
+ * (lib/libc_regex.c, 23 December 2026): BRE and ERE, characters and not bytes
+ * when LC_CTYPE is UTF-8, back references in both, GNU's \w \s \b \< \>;
+ * leftmost-longest match, in a time that grows with the text. The numbers are
+ * glibc's. ! KEEP IDENTICAL to the copy in lib/libc_regex.c.
  * ============================================================================= */
 #ifndef EXOS_REGEX_H
 #define EXOS_REGEX_H
@@ -56,8 +56,9 @@ typedef struct {
 #define REG_EBRACE      9
 #define REG_BADBR       10
 #define REG_ERANGE      11
-#define REG_ESPACE      12   /* also: the search took too many steps */
+#define REG_ESPACE      12
 #define REG_BADRPT      13
+#define REG_ESIZE       15      /* a{99999} */
 
 #define RE_DUP_MAX      32767
 

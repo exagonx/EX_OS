@@ -129,7 +129,7 @@
 
 /* +0.001 a ogni modifica: `kbd.drv -version` la stampa. Vedi
  * EX_VERSIONE in libc.h. */
-EX_VERSIONE("kbd.drv", "0.016");   /* 0.016: a board without the 8042 (voce 192) */
+EX_VERSIONE("kbd.drv", "0.018");   /* 0.018: what is typed early is kept (listabug K15); 0.017: naps that last what they say (voce 179 J); 0.016: a board without the 8042 (voce 192) */
 /* 0.015: the Linux console's K_MEDIUMRAW and K_RAW, KDGKBENT, KDGETLED, one mouse sum and wait per reader (voce 173, FreeBASIC's MULTIKEY and gpm) */
 /* 0.014: Ctrl+] [ \ 6 - Spazio in termios byte mode, by the key's place (voce 167, telnet) */
 
@@ -889,6 +889,15 @@ static void try_serve_keyreader(unsigned n)
      * releases, the modifier-only events and KBD_K_UNICODE (a character it
      * has no byte for) are skipped for it. */
     for (;;) {
+        char prima;
+
+        if (ring_take_bytes(c, &prima, 1) == 1) {       /* typed before raw mode */
+            if (prima == '\n' && c->rlines > 0) c->rlines--;
+            memset(&t, 0, sizeof(t));
+            t.codice  = (unsigned char)prima;
+            t.unicode = kbd_unicode(t.codice);
+            break;
+        }
         if (c->kcount == 0) return;
         t = c->keys[c->khead];
         c->khead = (c->khead + 1) % KBD_KEYRING_SIZE;
@@ -915,10 +924,11 @@ static void try_serve_keyreader(unsigned n)
 /* =============================================================================
  * kbd_set_mode — passa fra riga e tasto singolo, su una console.
  *
- * Butta via lo stato di input accumulato in ENTRAMBE le direzioni: la
- * riga a metà e il type-ahead sono testo raccolto con la line discipline
- * cooked, gli eventi in coda sono tasti raccolti senza; consegnare gli
- * uni con le regole degli altri darebbe input inventato.
+ * ! WHAT WAS TYPED WHILE A COMMAND RAN STAYS (0.018, listabug K15), as on
+ * Linux. It was thrown away at every change, and the shell changes at every
+ * prompt: the next command, typed early, was on the screen and nowhere else.
+ * The whole lines and the half one go out as keys, before any new key
+ * (try_serve_keyreader). The key EVENTS of a raw program still die with it.
  * ============================================================================= */
 static void kbd_set_mode(unsigned n, unsigned mode)
 {
@@ -928,9 +938,11 @@ static void kbd_set_mode(unsigned n, unsigned mode)
     if (nuovo == c->raw) return;
 
     c->raw      = nuovo;
+    if (nuovo && c->line_len > 0 &&
+        (c->line_len <= c->rposti - c->rcount || ring_cresci(c, c->rcount + c->line_len)))
+        ring_put_bytes(c, c->line, c->line_len);
     c->line_len = 0;
     c->line_col = 0;
-    c->rhead = c->rtail = c->rcount = c->rlines = 0;
     c->khead = c->ktail = c->kcount = 0;
     g_e0        = 0;
 
@@ -1288,7 +1300,7 @@ static void kbc_cerca(void)
 
     for (i = 0; i < 100; i++) {
         if (ioport_in(KBC_STATUS) != 0xFF) return;
-        if (i % 10 == 9) usleep(1000);
+        if (i % 10 == 9) usleep(10000);   /* the 10 ms tick used to give it this time (0.409) */
     }
     g_kbc_manca = 1;
 }

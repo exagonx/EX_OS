@@ -56,7 +56,7 @@
 
 /* +0.001 a ogni modifica: `uhci.drv -version` la stampa. Vedi
  * EX_VERSIONE in libc.h. */
-EX_VERSIONE("uhci.drv", "0.011");   /* 0.011: 64 KB a command, no 10 ms naps (voce 196); 0.010: shared USB code of xhci 0.010 (voce 192); 0.009: one mouse sum and wait per reader (voce 173, gpm) */
+EX_VERSIONE("uhci.drv", "0.012");   /* 0.012: naps that last what they say (voce 179 J); 0.011: 64 KB a command, no 10 ms naps (voce 196); 0.010: shared USB code of xhci 0.010 (voce 192); 0.009: one mouse sum and wait per reader (voce 173, gpm) */
 
 /* --- Registri UHCI, spiazzamenti dalla base I/O --------------------------- */
 #define R_CMD       0x00    /* USBCMD  (16 bit) */
@@ -540,7 +540,7 @@ static int porta_reset(unsigned int p)
     w16(off, P_RESET);
     usleep(60000);                      /* USB vuole almeno 10 ms; 60 e' comodo */
     w16(off, 0);
-    usleep(10000);
+    usleep(20000);
 
     /* ! ABILITARE LA PORTA PUO' NON RIUSCIRE AL PRIMO COLPO, e insistere e'
      * previsto dalla specifica: il dispositivo si sta ancora svegliando. Un
@@ -548,7 +548,7 @@ static int porta_reset(unsigned int p)
      * funzionante. */
     for (giri = 0; giri < 10; giri++) {
         w16(off, P_PE);
-        usleep(10000);
+        usleep(20000);
         s = r16(off);
         if (s & P_PE) break;
         w16(off, s & (P_CSC | P_PEDC));
@@ -1065,8 +1065,8 @@ int main(int argc, char **argv)
             if (n >= 8) usb_tastiera_rapporto(rap, g_kbd_pid);
             /* La tastiera non ha client propri: si torna subito a guardare.
              * Lo sportello ogni ~200 ms. */
-            usleep(1000);
-            if (++g_giri % 200 == 0) usb_sportello_guarda(IPC_SUBITO);
+            usleep(10000);          /* a keyboard says something every 10 ms */
+            if (++g_giri % 20 == 0) usb_sportello_guarda(IPC_SUBITO);
             continue;
         }
 

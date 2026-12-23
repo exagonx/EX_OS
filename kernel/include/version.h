@@ -1426,7 +1426,10 @@
  * program made ready after its file was read from the disk was queued with
  * interrupts on, a tick in the middle broke the chain and the machine could
  * stop while starting (#GP in sched_pick_next at 64 bit). */
-#define EXOS_VERSION    "0.408"
+
+/* 0.409 (23 December 2026): the bugs of listabug.txt, kernel and libc
+ * together; what each one was is in manuali/novita.md. */
+#define EXOS_VERSION    "0.409"
 
 /* Autore e contatto */
 #define EXOS_AUTHOR     "Graziano Falcone"

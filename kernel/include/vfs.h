@@ -79,7 +79,7 @@ typedef struct {
     /* 256 = il massimo di ext2. Vedi DIRENT_NAME_MAX in syscall.h: un nome
      * troncato non e' un nome accorciato, e' un nome che non apre niente. */
     char     nome[256];
-    uint32_t dimensione;
+    uint64_t dimensione;        /* 64 bits since 0.408 (listabug K10) */
 
 /* La stessa identita' che stat() mette in VfsStat.ident, composta con la
  * stessa macro (VFS_IDENT in vfs.c). Ogni driver ce l'ha gia' pronta —
@@ -94,7 +94,7 @@ typedef struct {
 } VfsDirEntry;
 
 typedef struct {
-    uint32_t dimensione;
+    uint64_t dimensione;        /* 64 bits since 0.408 (listabug K10) */
 
 /* Identita' dell'oggetto, unica IN TUTTO IL SISTEMA e non solo dentro il
  * suo volume: ci sta dentro anche il montaggio. Vedi stat_interno() in
@@ -277,14 +277,20 @@ int  vfs_open   (const char *abs, uint32_t flags);
  * per verificare una password, file che l'utente non puo' e non deve poter
  * aprire da solo. Ogni altro uso e' quasi certamente un errore. */
 int  vfs_open_autorita(const char *abs, uint32_t flags);
-int  vfs_read   (int h, void *buf, uint32_t size, uint32_t offset);
-int  vfs_write  (int h, const void *buf, uint32_t size, uint32_t offset);
+int  vfs_read   (int h, void *buf, uint32_t size, uint64_t offset);
+int  vfs_write  (int h, const void *buf, uint32_t size, uint64_t offset);
 /* O_APPEND: writes at the end, found under the same lock; *dove = where */
-int  vfs_accoda (int h, const void *buf, uint32_t size, uint32_t *dove);
+/* `limite`: the writer's RLIMIT_FSIZE; the end past it is -EFBIG (0.409) */
+int  vfs_accoda (int h, const void *buf, uint32_t size, uint64_t *dove, uint64_t limite);
+/* writev: n pieces of a program's memory, `tot` bytes of them at most, one
+ * after the other at *dove (or at the end, which goes in *dove) */
+typedef struct { uintptr_t p, n; } VfsPezzo;
+int  vfs_scrivi_pezzi(int h, const VfsPezzo *v, uint32_t n, uint32_t tot, uint64_t *dove,
+                      int in_fondo, uint64_t limite);
 /* the same without the shared mappings' pages (mm/filemap.c reads and
  * writes the file with these) */
-int  vfs_read_grezza (int h, void *buf, uint32_t size, uint32_t offset);
-int  vfs_write_grezza(int h, const void *buf, uint32_t size, uint32_t offset);
+int  vfs_read_grezza (int h, void *buf, uint32_t size, uint64_t offset);
+int  vfs_write_grezza(int h, const void *buf, uint32_t size, uint64_t offset);
 int  vfs_close  (int h);
 
 /* File locks (kernel 0.291, voce 38). `chi` is the owner: the descriptor table,
@@ -297,12 +303,15 @@ int  vfs_close  (int h);
 int  vfs_lucchetto(int h, const void *chi, uint32_t pid, int tipo, uint64_t da, uint64_t a);
 int  vfs_luc_chi  (int h, const void *chi, int *tipo, uint64_t *da, uint64_t *a, uint32_t *pid);
 int  vfs_close_di (int h, const void *chi);
+/* flock (0.409, listabug K3): the whole file, the owner is the open file h
+ * itself; it goes with its last close. 0, -EAGAIN, -ENOLCK, -EBADF */
+int  vfs_flock    (int h, uint32_t pid, int tipo);
 
 /* The position of an open file, shared by every descriptor that came from
  * the same open (dup, dup2, spawn, fork), as POSIX wants (0.326, voce 94).
  * `di` = pid of who is moving it now, 0 = nobody (see fd_posizione_prendi). */
 typedef struct {
-    uint32_t          pos;
+    uint64_t          pos;
     volatile uint32_t di;
 } VfsPosizione;
 VfsPosizione *vfs_posizione(int h);
@@ -339,15 +348,18 @@ int  vfs_rename (const char *da, const char *a);
  * come zeri; accorciare libera i blocchi in coda. Il floppy (fat12.c) non
  * la sa fare e risponde ENOSYS: e' l'unico driver senza troncamento, e
  * dirlo e' meglio che fingere di aver fatto qualcosa. */
-int  vfs_truncate(const char *abs, uint32_t nuova_dim);
+int  vfs_truncate(const char *abs, uint64_t nuova_dim);
 /* La stessa cosa su un file APERTO (ftruncate): il file e' quello del
  * descrittore anche se nel frattempo e' stato rinominato. */
-int  vfs_ftruncate(int h, uint32_t nuova_dim);
+int  vfs_ftruncate(int h, uint64_t nuova_dim);
 void vfs_sync   (void);
 void vfs_ogni_secondo(void);
 /* fsync (0.284): the volume of an open file writes out what it keeps and the
  * disk empties its write cache. 0, -EBADF, -EIO. */
 int  vfs_fsync  (int h);
+/* lseek's SEEK_DATA (buco 0) and SEEK_HOLE (buco 1), K11: 0 and *dove, or a
+ * negative error. Where holes cannot exist the file is all data. */
+int  vfs_cerca_buco(int h, uint64_t da, int buco, uint64_t *dove);
 
 /* chroot (0.397), in kernel/syscall/syscall_impl.c: the current program's
  * root ("" = the real one), a real path normalized with ".." stopping at a

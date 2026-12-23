@@ -139,10 +139,13 @@ static FcVoce *fc_prendi(const FcChiave *st)
     uintptr_t fl = fc_chiudi();
     FcVoce   *v  = fc_cerca(st), *nuova;
     FcVoce  **lista = NULL;
-    uint32_t  n = st->dim / PAGE_SIZE, i, posti = 0;
+    uint32_t  n = (uint32_t)(st->dim / PAGE_SIZE), i, posti = 0;
 
     if (v) { v->usi++; fc_riapri(fl); return v; }
     fc_riapri(fl);
+    /* (0.408) a sparse file of terabytes: its table would eat the RAM; its
+     * pages are private then (zona_carica falls back on them) */
+    if (st->dim / PAGE_SIZE > 0x4000000ull) return NULL;
 
     /* kmalloc outside: the list may have changed when we are back */
     nuova = (FcVoce *)kmalloc(sizeof(FcVoce));
@@ -271,7 +274,7 @@ paddr_t fc_leggi(const FcChiave *k, int h, uint32_t idx, uint32_t a, uint32_t z)
 
     fl = fc_chiudi();
     __asm__ volatile ("sti");
-    letti = vfs_read(h, buf, (fino - da) * PAGE_SIZE, da * PAGE_SIZE);
+    letti = vfs_read(h, buf, (fino - da) * PAGE_SIZE, (uint64_t)da * PAGE_SIZE);
     pagine = letti > 0 ? (uint32_t)letti / PAGE_SIZE : 0;
 
     for (j = 0; j < pagine; j++) {
@@ -320,15 +323,15 @@ paddr_t fc_pagina_privata(int h, uint32_t idx)
 
     if (h < 0 || vfs_fstat(h, &st) != 0) return 0;
     if ((uint64_t)idx * PAGE_SIZE < st.dimensione) {
-        n = st.dimensione - idx * PAGE_SIZE;
-        if (n > PAGE_SIZE) n = PAGE_SIZE;
+        uint64_t resto = st.dimensione - (uint64_t)idx * PAGE_SIZE;
+        n = resto > PAGE_SIZE ? PAGE_SIZE : (uint32_t)resto;
     }
     buf = (uint8_t *)kmalloc(PAGE_SIZE);
     if (buf == NULL) return 0;
     if (n) {
         fl = fc_chiudi();
         __asm__ volatile ("sti");
-        letti = vfs_read(h, buf, n, idx * PAGE_SIZE);
+        letti = vfs_read(h, buf, n, (uint64_t)idx * PAGE_SIZE);
         if (!(fl & (1u << 9))) __asm__ volatile ("cli");
         /* ! A SHORT READ IS A FAILURE (pf_carica_da_file, voce 59) */
         if (letti < 0 || (uint32_t)letti < n) { kfree(buf); return 0; }

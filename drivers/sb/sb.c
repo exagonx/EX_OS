@@ -95,7 +95,7 @@
 #include "audio_dorso.h"
 
 /* +0.001 a ogni modifica: `sb.drv -version` la stampa. Vedi EX_VERSIONE in libc.h. */
-EX_VERSIONE("sb.drv", "0.005");
+EX_VERSIONE("sb.drv", "0.006");   /* 0.006: naps that last what they say (voce 179 J) */
 
 /* =============================================================================
  * I registri della scheda, come spiazzamenti dalla base
@@ -244,7 +244,7 @@ static int dsp_reset(void)
         if (st >= 0 && (st & 0x80)) {
             if (dentro(SB_LEGGI) == 0xAA) return 0;
         }
-        usleep(20);
+        usleep(1000);
     }
     return -1;
 }
@@ -612,11 +612,11 @@ static int mpu_accendi(unsigned int porta)
         if (st >= 0 && !(st & 0x80)) {
             if (ioport_in(porta + MPU_DATI) == 0xFE) {
                 ioport_out(porta + MPU_CMD, 0x3F);   /* modo UART */
-                usleep(1000);
+                usleep(20000);
                 return 1;
             }
         }
-        usleep(100);
+        usleep(1000);
     }
     return 0;
 }

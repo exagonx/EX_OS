@@ -57,7 +57,7 @@
 
 /* +0.001 a ogni modifica: `ohci.drv -version` la stampa. Vedi
  * EX_VERSIONE in libc.h. */
-EX_VERSIONE("ohci.drv", "0.015");   /* 0.015: 64 KB a command, no 10 ms naps (voce 196); 0.014: shared USB code of xhci 0.010 (voce 192); 0.013: one mouse sum and wait per reader (voce 173, gpm) */
+EX_VERSIONE("ohci.drv", "0.016");   /* 0.016: naps that last what they say (voce 179 J); 0.015: 64 KB a command, no 10 ms naps (voce 196); 0.014: shared USB code of xhci 0.010 (voce 192); 0.013: one mouse sum and wait per reader (voce 173, gpm) */
 
 /* --- I registri, a spiazzamenti fissi (qui non si legge nessun CAPLENGTH) -- */
 #define R_REVISION      0x00
@@ -910,15 +910,15 @@ static int hid_servi(void)
         }
 
         if (!c_e_mouse) {
-            usleep(1000);
+            usleep(10000);
             /* Solo la tastiera: lo sportello si guarda ogni ~200 ms. */
-            if (++giri % 200 == 0) usb_sportello_guarda(IPC_SUBITO);
+            if (++giri % 20 == 0) usb_sportello_guarda(IPC_SUBITO);
             continue;
         }
 
         /* Un battito: con una tastiera accanto non si puo' restare di piu'
          * senza guardarla. */
-        if (ipc_recv_timeout(&meta, payload, sizeof(payload), 1) < 0) continue;
+        if (ipc_recv_timeout(&meta, payload, sizeof(payload), 8) < 0) continue;
 
         if (meta.tipo == MOUSE_MSG_LEGGI) {
             unsigned int attendi = 0;

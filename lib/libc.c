@@ -306,6 +306,7 @@ typedef char stat_56_byte[sizeof(Stat) == 56 ? 1 : -1];
 #define SYS_SBRK        45
 #define SYS_SCHED_YIELD 158
 #define SYS_SLEEP       162
+#define SYS_DORMI       342     /* 0.409: sleep to the microsecond, see dormi_fine */
 #define SYS_GETCWD      183
 #define SYS_GETENV      184
 #define SYS_MKDIR        39
@@ -573,12 +574,6 @@ typedef struct {
 #define EDOM         33
 #define EOVERFLOW    75
 #define EFBIG        27
-
-/* ! A POSITION THE KERNEL CANNOT HOLD IS REFUSED, NOT CUT (25 October
- * 2026): the syscalls take 32 bits, and at 64 bit a long of 3 GB arrived as
- * a negative number or as another position (ftruncate to 3 GB changed the
- * file). FUORI_32 is never true at 32 bit, where a long is the kernel's. */
-#define FUORI_32(x)  ((long)(x) > 2147483647L || (long)(x) < -2147483647L)
 
 #define ERANGE       34
 #define ETIMEDOUT   110
@@ -1010,14 +1005,10 @@ struct tm {
     int tm_year;    /* anni dal 1900 */
     int tm_wday;    /* 0..6, domenica = 0 */
     int tm_yday;    /* 0..365 */
-    int tm_isdst;   /* sempre 0: EX-OS non conosce l'ora legale */
+    int tm_isdst;   /* 1 in summer time, see lib/libc_tempo.c */
 
-    /* ! GLI ULTIMI DUE CAMPI ESISTONO DA QUANDO SERVONO A QUALCUNO — li
-     * chiede QuickJS, e stanno in POSIX dal 2024. Valgono sempre 0 e «UTC»
-     * perche' EX-OS non sa in che fuso si trova, e un fuso inventato sarebbe
-     * peggio che nessun campo. Il perche' per esteso e' in lib/include/libc.h,
-     * accanto al gemello di questa struttura: le due definizioni vanno tenute
-     * allineate a mano, come dice il commento in testa a questo file. */
+    /* ! THE LAST TWO since August 2026, for QuickJS: programs built before
+     * have a shorter one. Keep it as in lib/include/libc.h. */
     long        tm_gmtoff;
     const char *tm_zone;
 };
@@ -1565,6 +1556,23 @@ male:
     *st = 0;
     errno = EILSEQ;
     return (size_t)-1;
+}
+
+/* One character of a string that may be anything: its length, 0 at the end.
+ * A byte that is no character (Latin-1 read as UTF-8) is one of its own above
+ * 0x110000, that only itself equals. For regex and fnmatch: no shared state. */
+static int u_leggi(wchar_t *c, const char *s)
+{
+    int    st = 0, e;
+    size_t r;
+
+    if ((unsigned char)*s < 0x80 || !mb_utf8()) { *c = (unsigned char)*s; return *s != 0; }
+    e = errno;
+    r = utf8_dec(c, (const unsigned char *)s, 4, &st);
+    if (r <= 4) return (int)r;
+    errno = e;
+    *c = (wchar_t)(0x110000 + (unsigned char)*s);
+    return 1;
 }
 
 /* the bytes of one character into d (room for 4); -1 = no such character */
@@ -2243,7 +2251,7 @@ static int riempi(FILE *f)
     int32_t n;
 
     if (f->pos < f->fine) return 0;
-    if (!(f->flag & _F_LETT)) { f->flag |= _F_ERR; return -1; }
+    if (!(f->flag & _F_LETT)) { f->flag |= _F_ERR; errno = EBADF; return -1; }
 
     n = _syscall3(SYS_READ, (uint32_t)f->fd, (uintptr_t)f->buf,
                   (uint32_t)f->dim);
@@ -2255,6 +2263,8 @@ static int riempi(FILE *f)
     return 0;
 }
 
+static long long posiziona(int fd, long long off, int da);      /* with lseek */
+
 /* Da chiamare in uscita da ogni funzione pubblica che ha scritto. */
 static void auto_scarica(FILE *f)
 {
@@ -2263,7 +2273,7 @@ static void auto_scarica(FILE *f)
 
 static int mette(FILE *f, unsigned char c)
 {
-    if (!(f->flag & _F_SCRIT)) { f->flag |= _F_ERR; return -1; }
+    if (!(f->flag & _F_SCRIT)) { f->flag |= _F_ERR; errno = EBADF; return -1; }
 
     /* Passaggio da lettura a scrittura: il buffer di lettura contiene
      * byte gia' presi dal kernel e non ancora consumati, e la posizione
@@ -2271,8 +2281,7 @@ static int mette(FILE *f, unsigned char c)
      * descrittore, o la scrittura finirebbe dopo i byte scartati. */
     if (!(f->flag & _F_INSCRIT)) {
         if (f->fine > f->pos) {
-            _syscall3(SYS_LSEEK, (uint32_t)f->fd,
-                      (uint32_t)(int32_t)-(int32_t)(f->fine - f->pos), 1);
+            posiziona(f->fd, -(long long)(f->fine - f->pos), 1);
         }
         f->pos = f->fine = 0;
         f->flag |= _F_INSCRIT;
@@ -2624,8 +2633,9 @@ FILE *fopen(const char *path, const char *modo)
     if (f == NULL) { _syscall1(SYS_CLOSE, (uint32_t)fd); return NULL; }
 
     /* "a" scrive sempre in coda: ci si posiziona subito, cosi' anche una
-     * ftell() fatta prima della prima scrittura dice la verita'. */
-    if (f->flag & _F_APPEND) _syscall3(SYS_LSEEK, (uint32_t)fd, 0, 2);
+     * ftell() fatta prima della prima scrittura dice la verita'. "a+" reads
+     * from the start (C, glibc): its writes go to the end by O_APPEND. */
+    if ((f->flag & (_F_APPEND | _F_LETT)) == _F_APPEND) posiziona(fd, 0, 2);
 
     return f;
 }
@@ -2759,10 +2769,11 @@ int fclose(FILE *f)
     return r;
 }
 
-long ftell(FILE *f)
+/* ftell and fseek in 64 bits (0.408, listabug K10): ftello64 and fseeko64 are
+ * these, ftell and fseek a long's worth of them. */
+static long long ftell_64(FILE *f)
 {
-    int32_t k;
-    long    dove;
+    long long k, dove;
 
     if (f == NULL) return -1;
 
@@ -2770,29 +2781,39 @@ long ftell(FILE *f)
 #ifndef EXOS_LIBC_SO
     if (f->mem_dove) { dove = memstream_dove(f); funlockfile(f); return dove; }
 #endif
-    k = _syscall3(SYS_LSEEK, (uint32_t)f->fd, 0, 1);   /* SEEK_CUR */
-    if (k < 0) { funlockfile(f); errno = -k; return -1; }
+    /* SEEK_CUR, but what waits to be appended will land at the end */
+    k = posiziona(f->fd, 0,
+                  (f->flag & (_F_INSCRIT | _F_APPEND)) == (_F_INSCRIT | _F_APPEND) ? 2 : 1);
+    if (k < 0) { funlockfile(f); errno = (int)-k; return -1; }
 
     /* Il descrittore e' avanti rispetto alla posizione logica di quanto
      * resta nel buffer di lettura, e indietro di quanto e' accumulato nel
      * buffer di scrittura. Restituire la posizione del kernel senza questa
      * correzione e' l'errore che fa scrivere gli indici sbagliati in ogni
      * formato di file che li contiene. */
-    if (f->flag & _F_INSCRIT) dove = (long)k + (long)f->pos;
-    else dove = (long)k - (long)(f->fine - f->pos) - f->rimessi;
+    if (f->flag & _F_INSCRIT) dove = k + (long long)f->pos;
+    else dove = k - (long long)(f->fine - f->pos) - f->rimessi;
     funlockfile(f);
     return dove;
 }
 
-int fseek(FILE *f, long off, int whence)
+long ftell(FILE *f)
 {
-    int32_t r;
+    long long d = ftell_64(f);
+
+    if ((long)d != d) { errno = EOVERFLOW; return -1; }
+    return (long)d;
+}
+
+static int fseek_64(FILE *f, long long off, int whence)
+{
+    long long r;
 
     if (f == NULL) return -1;
 
     flockfile(f);
 #ifndef EXOS_LIBC_SO
-    if (f->mem_dove) { r = memstream_vai(f, off, whence); funlockfile(f); return r; }
+    if (f->mem_dove) { r = memstream_vai(f, (long)off, whence); funlockfile(f); return (int)r; }
 #endif
     if (f->flag & _F_INSCRIT) {
         if (scarica(f) != 0) { funlockfile(f); return -1; }
@@ -2801,17 +2822,22 @@ int fseek(FILE *f, long off, int whence)
         /* Stessa correzione di ftell: uno spostamento RELATIVO deve
          * partire da dove crede il chiamante, non da dove e' arrivata la
          * lettura anticipata. */
-        off -= (long)(f->fine - f->pos) + f->rimessi;
+        off -= (long long)(f->fine - f->pos) + f->rimessi;
     }
 
     f->pos = f->fine = 0;
     f->rimessi = 0;
     f->flag &= ~(unsigned)_F_EOF;
 
-    r = _syscall3(SYS_LSEEK, (uint32_t)f->fd, (uint32_t)off, (uint32_t)whence);
+    r = posiziona(f->fd, off, whence);
     funlockfile(f);
-    if (r < 0) { errno = -r; return -1; }
+    if (r < 0) { errno = (int)-r; return -1; }
     return 0;
+}
+
+int fseek(FILE *f, long off, int whence)
+{
+    return fseek_64(f, off, whence);
 }
 
 void rewind(FILE *f)
@@ -2929,19 +2955,8 @@ void setbuf(FILE *f, char *buf)
  *
  *     phase setup : <float> (<float>%)   985k
  *
- * ! LE CIFRE SIGNIFICATIVE SI FERMANO A 19, E OLTRE SI STAMPANO ZERI.
- * Un `double` porta al massimo 17 cifre decimali di informazione, il
- * `long double` a 80 bit ne porta 19: quello che c'e' oltre non e' un
- * dato dell'utente, e' l'espansione esatta del valore BINARIO. glibc la
- * stampa (con un'aritmetica a precisione arbitraria), noi no:
- *
- *     printf("%.30f", 0.1)
- *       glibc  0.100000000000000005551115123126
- *       EX-OS  0.100000000000000000000000000000
- *
- * Le prime 17 cifre coincidono, che e' tutto cio' che 0.1 contiene. La
- * differenza si vede solo chiedendo piu' cifre di quante il numero ne
- * abbia, e allora e' bene che si veda.
+ * EVERY DIGIT IS EXACT since kernel 0.409, as many as one asks for: see
+ * lib/libc_virgola.c.
  *
  * I NUMERI A 64 BIT sono formattati con una divisione fatta a mano
  * (div64_10 e simili). Non e' pedanteria: dividere un uint64_t sull'i386
@@ -2951,333 +2966,12 @@ void setbuf(FILE *f, char *buf)
  * ============================================================================= */
 
 
-/* =============================================================================
- * Conversione di un `long double` in cifre decimali
- *
- * ! SI SCALA CON UNA TABELLA DI POTENZE, NON DIVIDENDO PER 10 IN CICLO.
- * Portare 1e300 nell'intervallo [0.1, 1) dividendo per dieci vuol dire
- * TRECENTO divisioni, e ognuna arrotonda: l'errore si accumula e le
- * ultime cifre escono sbagliate. Con la tabella (1e1, 1e2, 1e4, ... 1e256)
- * bastano nove moltiplicazioni, cioe' nove arrotondamenti invece di
- * trecento.
- *
- * ! SI LAVORA IN `long double`. Su i386 e' l'x87 a 80 bit, con 64 bit di
- * mantissa: 19 cifre decimali. Fare gli stessi conti in `double` ne
- * lascerebbe 15-16, cioe' meno di quante ne ha il numero da stampare, e
- * l'ultima cifra di un %.17g uscirebbe sbagliata.
- * ============================================================================= */
-#define CIFRE_MAX  24       /* capienza del buffer, riporto compreso */
-
-/* ! DICIOTTO, ED E' UN NUMERO MISURATO NON STIMATO. Oltre questa soglia
- * le cifre che escono dalla scalatura non sono piu' quelle del numero: la
- * moltiplicazione per le potenze di dieci arrotonda, e l'errore affiora
- * proprio in coda. Provato confrontando ld_cifre() con glibc su una
- * dozzina di valori: fino a 18 nessuna discordanza, a 19 la prima, a 22
- * cinque.
- *
- * Il caso che l'ha fatto vedere: 1234567890123456.0 con %.6f dava
- * "1234567890123456.000012" — dodici millesimi comparsi dal nulla su un
- * valore ESATTO, perche' si chiedevano 22 cifre a un numero che ne porta
- * 16. Oltre la soglia si stampano zeri, che e' l'unica cosa vera che si
- * puo' dire. */
-#define CIFRE_UTILI 18
-
-static const long double g_pot10[] = {
-    1e1L, 1e2L, 1e4L, 1e8L, 1e16L, 1e32L, 1e64L, 1e128L, 1e256L
-};
-
-/* Scompone v > 0 in cifre[] ed esponente: v = 0.d1d2d3... * 10^(*exp10).
- * Produce esattamente `quante` cifre (<= CIFRE_MAX), gia' arrotondate. */
-static void ld_cifre(long double v, char *cifre, int quante, int *exp10)
-{
-    int e = 0, i;
-
-    if (quante > CIFRE_MAX) quante = CIFRE_MAX;
-
-    /* Scala verso il basso: v >= 1 */
-    if (v >= 1.0L) {
-        for (i = 8; i >= 0; i--) {
-            while (v >= g_pot10[i]) { v /= g_pot10[i]; e += (1 << i); }
-        }
-    }
-    /* Scala verso l'alto: v < 0.1 */
-    else {
-        for (i = 8; i >= 0; i--) {
-            while (v * g_pot10[i] < 1.0L && v != 0.0L) {
-                v *= g_pot10[i];
-                e -= (1 << i);
-            }
-        }
-    }
-
-    /* ! LA SCALATURA PUO' SBAGLIARE DI UNO per l'arrotondamento
-     * dell'ultima moltiplicazione: si corregge dopo, guardando il valore
-     * vero invece di fidarsi del conto. */
-    while (v >= 1.0L) { v /= 10.0L; e++; }
-    while (v < 0.1L && v != 0.0L) { v *= 10.0L; e--; }
-
-    /* Estrazione: una cifra in piu' di quelle chieste, per arrotondare. */
-    for (i = 0; i < quante + 1 && i < CIFRE_MAX; i++) {
-        int d;
-
-        v *= 10.0L;
-        d = (int)v;
-        if (d < 0) d = 0;
-        if (d > 9) d = 9;
-        cifre[i] = (char)('0' + d);
-        v -= (long double)d;
-    }
-
-    /* =====================================================================
-     * ! ARROTONDAMENTO AL PARI, non "mezzo verso l'alto".
-     *
-     * Con la regola ingenua (>= 5 sale) 2.5 con %.0f darebbe 3, e lo
-     * standard dice 2: il modo di arrotondamento predefinito e' "al piu'
-     * vicino, e a parita' al PARI". Non e' pedanteria — sommare una
-     * colonna di valori arrotondati sempre verso l'alto accumula un
-     * errore che cresce col numero di righe, mentre al pari gli scarti
-     * si compensano.
-     *
-     * La parita' si guarda solo quando il resto e' ESATTAMENTE mezzo:
-     * cifra di guardia '5' e niente dopo. Se dopo c'e' qualcosa — anche
-     * un solo bit — il valore e' sopra la meta' e sale comunque.
-     * `v` qui e' proprio quel resto.
-     * ===================================================================== */
-    if (i > quante &&
-        (cifre[quante] > '5' ||
-         (cifre[quante] == '5' &&
-          (v != 0.0L || (quante > 0 && ((cifre[quante-1] - '0') & 1)))))) {
-        int k = quante - 1;
-
-        while (k >= 0) {
-            if (cifre[k] != '9') { cifre[k]++; break; }
-            cifre[k] = '0';
-            k--;
-        }
-        /* Riporto uscito in testa: 999 -> 1000, e l'esponente sale. */
-        if (k < 0) {
-            for (k = quante - 1; k > 0; k--) cifre[k] = cifre[k-1];
-            cifre[0] = '1';
-            e++;
-        }
-    }
-
-    cifre[quante] = '\0';
-    *exp10 = e;
-}
-
-/* Vero per NaN: e' l'unico valore diverso da se stesso. */
-static int ld_e_nan(long double v) { return v != v; }
-
-static int ld_e_inf(long double v)
-{
-    return v > 1.7976931348623157e308L || v < -1.7976931348623157e308L;
-}
-
-/* Compone la rappresentazione di v in `out` secondo `conv` ('f','e','g'),
- * precisione `prec`, e i flag. Ritorna la lunghezza. `out` deve avere
- * almeno 512 byte. */
-static int ld_formatta(char *out, long double v, char conv, int prec,
-                       int alt, int maiuscolo)
-{
-    char cifre[CIFRE_MAX + 2];
-    int  n = 0;
-    int  negativo = 0;
-
-    if (v < 0.0L) { negativo = 1; v = -v; }
-
-    if (ld_e_nan(v)) {
-        const char *s = maiuscolo ? "NAN" : "nan";
-        while (*s) out[n++] = *s++;
-        out[n] = '\0';
-        return n;   /* il segno di un NaN non significa niente: non si stampa */
-    }
-    if (ld_e_inf(v)) {
-        const char *s = maiuscolo ? "INF" : "inf";
-        if (negativo) out[n++] = '-';
-        while (*s) out[n++] = *s++;
-        out[n] = '\0';
-        return n;
-    }
-
-    if (prec < 0) prec = 6;
-
-    /* --- %g: decide fra %e e %f, poi toglie gli zeri finali --- */
-    if (conv == 'g') {
-        int p = (prec == 0) ? 1 : prec;
-        int e;
-
-        if (v == 0.0L) e = 0;
-        else {
-            int volute = (p > CIFRE_UTILI) ? CIFRE_UTILI : p;
-            ld_cifre(v, cifre, volute, &e);
-            e = e - 1;
-        }
-
-        /* La regola dello standard: notazione scientifica se l'esponente
-         * e' sotto -4 o non minore della precisione. */
-        if (e < -4 || e >= p) {
-            n = ld_formatta(out, negativo ? -v : v, 'e', p - 1, alt, maiuscolo);
-        } else {
-            n = ld_formatta(out, negativo ? -v : v, 'f', p - 1 - e, alt, maiuscolo);
-        }
-
-        if (!alt) {
-            /* Zeri finali e punto orfano: %g li toglie, a meno di '#'. */
-            int punto = -1, fine = n, k;
-
-            for (k = 0; k < n; k++) if (out[k] == '.') { punto = k; break; }
-            if (punto >= 0) {
-                for (k = 0; k < n; k++)
-                    if (out[k] == 'e' || out[k] == 'E') { fine = k; break; }
-                k = fine - 1;
-                while (k > punto && out[k] == '0') k--;
-                if (k == punto) k--;
-                if (fine < n) {
-                    int j, d = fine - (k + 1);
-                    for (j = fine; j < n; j++) out[j - d] = out[j];
-                    n -= d;
-                } else {
-                    n = k + 1;
-                }
-                out[n] = '\0';
-            }
-        }
-        return n;
-    }
-
-    if (negativo) out[n++] = '-';
-
-    /* --- %e --- */
-    if (conv == 'e') {
-        int e, k, ae, sig = CIFRE_MAX;
-
-        if (v == 0.0L) {
-            for (k = 0; k < CIFRE_MAX; k++) cifre[k] = '0';
-            cifre[CIFRE_MAX] = '\0';
-            e = 1;
-        } else {
-            int volute = prec + 1;
-
-            if (volute > CIFRE_UTILI) volute = CIFRE_UTILI;
-            ld_cifre(v, cifre, volute, &e);
-            sig = volute;
-        }
-        ae = e - 1;
-
-        out[n++] = cifre[0];
-        if (prec > 0 || alt) out[n++] = '.';
-        for (k = 0; k < prec; k++) out[n++] = (k + 1 < sig) ? cifre[k+1] : '0';
-
-        out[n++] = maiuscolo ? 'E' : 'e';
-        out[n++] = (ae < 0) ? '-' : '+';
-        if (ae < 0) ae = -ae;
-        /* ! ALMENO DUE CIFRE DI ESPONENTE, come dice lo standard: "1e+5"
-         * e' sbagliato, va scritto "1e+05". */
-        if (ae >= 100) {
-            out[n++] = (char)('0' + ae / 100);
-            out[n++] = (char)('0' + (ae / 10) % 10);
-            out[n++] = (char)('0' + ae % 10);
-        } else {
-            out[n++] = (char)('0' + ae / 10);
-            out[n++] = (char)('0' + ae % 10);
-        }
-        out[n] = '\0';
-        return n;
-    }
-
-    /* --- %f --- */
-    {
-        int e, k, sig;
-
-        if (v == 0.0L) {
-            out[n++] = '0';
-            if (prec > 0 || alt) {
-                out[n++] = '.';
-                for (k = 0; k < prec; k++) out[n++] = '0';
-            }
-            out[n] = '\0';
-            return n;
-        }
-
-        /* Cifre significative utili: quelle prima della virgola piu' la
-         * precisione, limitate a quante il numero ne contiene davvero. */
-        ld_cifre(v, cifre, CIFRE_UTILI, &e);
-        sig = CIFRE_UTILI;
-
-        /* ! RIESTRAZIONE CON L'ARROTONDAMENTO AL POSTO GIUSTO. La prima
-         * chiamata serviva solo a sapere l'esponente: arrotondare a 22
-         * cifre e poi troncare a `prec` darebbe 2.4999... -> 2.4 invece
-         * di 2.5. Ora si chiede esattamente il numero di cifre che
-         * finiranno stampate. */
-        {
-            int volute = e + prec;
-
-            if (volute < 0) volute = 0;
-            if (volute > CIFRE_UTILI) volute = CIFRE_UTILI;
-            if (volute == 0) {
-                /* Il numero e' interamente sotto la precisione chiesta:
-                 * resta zero, ma va deciso se arrotonda a 1 nell'ultima
-                 * posizione. */
-                long double resto = v;
-                int         sale;
-
-                ld_cifre(v, cifre, 1, &e);
-                sig = 1;
-
-                /* Stessa regola del pari: la cifra implicita davanti e'
-                 * uno zero, che e' pari — quindi 0.5 con %.0f resta 0.
-                 * Serve pero' sapere se dopo il '5' c'era altro, e
-                 * ld_cifre non lo dice: si riguarda il valore originale
-                 * contro mezzo nell'ultima posizione utile. */
-                sale = 0;
-                if (e + prec == 0) {
-                    long double meta = 0.5L;
-                    int k;
-
-                    for (k = 0; k < prec; k++) meta /= 10.0L;
-                    if (resto > meta) sale = 1;
-                }
-
-                if (sale) {
-                    cifre[0] = '1';
-                    e = -prec + 1;
-                } else if (e + prec <= 0) {
-                    cifre[0] = '0';
-                    e = 1;
-                }
-            } else {
-                ld_cifre(v, cifre, volute, &e);
-                sig = volute;
-            }
-        }
-
-        if (e <= 0) {
-            out[n++] = '0';
-        } else {
-            for (k = 0; k < e; k++)
-                out[n++] = (k < sig) ? cifre[k] : '0';
-        }
-
-        if (prec > 0 || alt) {
-            out[n++] = '.';
-            for (k = 0; k < prec; k++) {
-                int idx = e + k;
-
-                if (idx < 0 || idx >= sig) out[n++] = '0';
-                else                       out[n++] = cifre[idx];
-            }
-        }
-        out[n] = '\0';
-        return n;
-    }
-}
-
 typedef struct {
     FILE   *f;      /* destinazione a flusso... */
     char   *buf;    /* ...oppure a buffer del chiamante */
     size_t  max;    /* capacita' del buffer, terminatore compreso */
     size_t  n;      /* caratteri PRODOTTI, anche oltre la capacita' */
+    int     largo;  /* wprintf: widths count characters, not bytes */
 } Uscita;
 
 static void u_car(Uscita *u, char c)
@@ -3296,6 +2990,10 @@ static void u_ripeti(Uscita *u, char c, int n)
 {
     while (n-- > 0) u_car(u, c);
 }
+
+int isxdigit(int c);
+int isalnum(int c);
+#include "libc_virgola.c"     /* floating point to text and back, exact (0.409) */
 
 /* Divisione di un intero a 64 bit per una base piccola, a mano.
  * Algoritmo classico a spostamenti: un bit per giro, dal piu' alto. */
@@ -3371,9 +3069,9 @@ static int pos_tipo(char spec, int lungo)
             return lungo >= 2 ? PK_LLONG : lungo == 1 ? PK_LONG : PK_INT;
         case 'c':
             return PK_INT;
-        case 'f': case 'F': case 'e': case 'E': case 'g': case 'G':
+        case 'f': case 'F': case 'e': case 'E': case 'g': case 'G': case 'a': case 'A':
             return lungo == 3 ? PK_LDOUBLE : PK_DOUBLE;
-        case 's': case 'p':
+        case 's': case 'p': case 'n':
             return PK_PTR;
     }
     return PK_NIENTE;
@@ -3447,6 +3145,19 @@ static void pos_leggi(ArgPos *a, const unsigned char *tipi, int max, __builtin_v
 
 static int formatta_conv(Uscita *u, const char *fmt, __builtin_va_list args, ArgPos *pos);
 
+/* One wide character in the locale's bytes: how many, -1 and EILSEQ if it
+ * has none. */
+static int w_byte(char *b, wchar_t c)
+{
+    int l = 1;
+
+    if (mb_utf8())                    l = utf8_enc(b, (unsigned long)c);
+    else if ((unsigned long)c > 0xFF) l = -1;
+    else                              b[0] = (char)c;
+    if (l < 0) errno = EILSEQ;
+    return l;
+}
+
 static int formatta(Uscita *u, const char *fmt, __builtin_va_list args)
 {
     unsigned char  tipi_s[POS_SUBITO + 1], *tipi = tipi_s;
@@ -3486,6 +3197,7 @@ static int formatta_conv(Uscita *u, const char *fmt, __builtin_va_list args, Arg
         int  sinistra = 0, zeri = 0, segno = 0, spazio = 0, alt = 0;
         int  ampiezza = 0, precisione = -1;
         int  lungo = 0;             /* 1 = long, 2 = long long, 3 = long double */
+        int  corto = 0;             /* 1 = short, 2 = char */
         int  nr = 0;                /* positional: this conversion's argument */
         char spec;
 
@@ -3533,7 +3245,9 @@ static int formatta_conv(Uscita *u, const char *fmt, __builtin_va_list args, Arg
 
         for (;;) {
             if      (*fmt == 'l') { lungo++;  fmt++; }
-            else if (*fmt == 'h') { fmt++; }        /* h/hh: promossi a int */
+            /* h, hh: the argument is an int, the value is the short's or the
+             * char's: %hhx of 0x1234 is 34 */
+            else if (*fmt == 'h') { corto++; fmt++; }
             else if (*fmt == 'z') { lungo = 1; fmt++; }
             /* ! 'j' (intmax_t, long long) AND 't' (ptrdiff_t, long): without
              * them "%jd" printed nothing for the number and took it as the
@@ -3568,6 +3282,7 @@ static int formatta_conv(Uscita *u, const char *fmt, __builtin_va_list args, Arg
                     uv  = neg ? (uint64_t)(-v) : (uint64_t)v;
                 } else {
                     long v = (lungo == 1) ? ARG_I(long) : (long)ARG_I(int);
+                    if (corto && lungo == 0) v = corto > 1 ? (signed char)v : (short)v;
                     neg = (v < 0);
                     uv  = neg ? (uint64_t)(-(long long)v) : (uint64_t)v;
                 }
@@ -3606,6 +3321,7 @@ static int formatta_conv(Uscita *u, const char *fmt, __builtin_va_list args, Arg
                 if (lungo >= 2)      uv = ARG_I(unsigned long long);
                 else if (lungo == 1) uv = ARG_I(unsigned long);
                 else                 uv = ARG_I(unsigned int);
+                if (corto && lungo == 0) uv &= corto > 1 ? 0xFFu : 0xFFFFu;
 
                 p   = u_conv(uv, base, spec == 'X', tmp + sizeof(tmp) - 1);
                 len = (int)strlen(p);
@@ -3645,73 +3361,81 @@ static int formatta_conv(Uscita *u, const char *fmt, __builtin_va_list args, Arg
                 break;
             }
             case 's': {
-                const char *s = ARG_P(const char *);
-                int         len = 0, pad;
+                const char *s;
+                int         len = 0, col = 0, pad;
 
+                if (lungo) {
+                    /* %ls: each character in the locale's bytes; the precision
+                     * counts bytes and never cuts a character in half */
+                    const wchar_t *w = ARG_P(const wchar_t *), *q;
+                    char           b[4];
+
+                    if (w == NULL) w = L"(null)";
+                    for (q = w; precisione < 0 || (u->largo ? col : len) < precisione; q++) {
+                        int l = *q ? w_byte(b, *q) : 0;
+                        if (l < 0) return -1;               /* errno: EILSEQ */
+                        if (l == 0 || (!u->largo && precisione >= 0 && len + l > precisione)) break;
+                        len += l; col++;
+                    }
+                    pad = ampiezza - (u->largo ? col : len);
+                    if (!sinistra) u_ripeti(u, ' ', pad);
+                    for (; w < q; w++) {
+                        int i, l = w_byte(b, *w);
+                        for (i = 0; i < l; i++) u_car(u, b[i]);
+                    }
+                    if (sinistra)  u_ripeti(u, ' ', pad);
+                    break;
+                }
+                s = ARG_P(const char *);
                 if (s == NULL) s = "(null)";
-                while (s[len] && (precisione < 0 || len < precisione)) len++;
+                if (u->largo && mb_utf8()) {
+                    for (; s[len]; len++) {
+                        if (((unsigned char)s[len] & 0xC0) == 0x80) continue;
+                        if (precisione >= 0 && col >= precisione) break;
+                        col++;
+                    }
+                } else {
+                    while ((precisione < 0 || len < precisione) && s[len]) len++;
+                    col = len;
+                }
 
-                pad = ampiezza - len;
+                pad = ampiezza - col;
                 if (!sinistra) u_ripeti(u, ' ', pad);
                 { int i; for (i = 0; i < len; i++) u_car(u, s[i]); }
                 if (sinistra)  u_ripeti(u, ' ', pad);
                 break;
             }
-            case 'c': {
-                char c   = (char)ARG_I(int);
-                int  pad = ampiezza - 1;
+            case 'n': {
+                void *dove = ARG_P(void *);
 
+                if      (lungo >= 2) *(long long *)dove   = (long long)u->n;
+                else if (lungo == 1) *(long *)dove        = (long)u->n;
+                else if (corto > 1)  *(signed char *)dove = (signed char)u->n;
+                else if (corto)      *(short *)dove       = (short)u->n;
+                else                 *(int *)dove         = (int)u->n;
+                break;
+            }
+            case 'c': {
+                char b[4];
+                int  v = ARG_I(int), l = 1, i;
+                int  pad;
+
+                b[0] = (char)v;
+                if (lungo && (l = w_byte(b, (wchar_t)v)) < 0) return -1;   /* %lc */
+                pad = ampiezza - (u->largo ? 1 : l);
                 if (!sinistra) u_ripeti(u, ' ', pad);
-                u_car(u, c);
+                for (i = 0; i < l; i++) u_car(u, b[i]);
                 if (sinistra)  u_ripeti(u, ' ', pad);
                 break;
             }
-            case 'f': case 'F': case 'e': case 'E': case 'g': case 'G': {
-                char        num[512];
-                long double v;
-                char        conv;
-                int         maiuscolo = (spec >= 'A' && spec <= 'Z');
-                int         len, pad, i, salta_segno = 0;
+            case 'f': case 'F': case 'e': case 'E': case 'g': case 'G': case 'a': case 'A': {
+                /* a float arrives as a double: only 'L' changes what is on
+                 * the stack */
+                long double v   = (lungo == 3) ? ARG_LD(long double) : (long double)ARG_D(double);
+                int         mai = (spec >= 'A' && spec <= 'Z');
 
-                /* ! UN `float` PASSATO A UNA FUNZIONE VARIADICA ARRIVA
-                 * COME `double`: e' la promozione automatica del C, e
-                 * leggerlo come float darebbe quattro byte al posto di
-                 * otto disallineando tutto il resto. Solo 'L' cambia
-                 * davvero il tipo sullo stack. */
-                if (lungo == 3) v = ARG_LD(long double);
-                else            v = (long double)ARG_D(double);
-
-                conv = (char)(maiuscolo ? spec - 'A' + 'a' : spec);
-
-                len = ld_formatta(num, v, conv, precisione, alt, maiuscolo);
-
-                /* Segno esplicito: ld_formatta mette solo il '-'. */
-                if (num[0] != '-' && (segno || spazio)) {
-                    for (i = len; i >= 0; i--) num[i + 1] = num[i];
-                    num[0] = segno ? '+' : ' ';
-                    len++;
-                }
-
-                /* ! GLI ZERI DI RIEMPIMENTO VANNO DOPO IL SEGNO, non
-                 * prima: "%+08.2f" di 3.5 e' "+0003.50", non "0000+3.5".
-                 * E non si usano su inf e nan, dove riempirebbero di zeri
-                 * una parola. */
-                if (num[0] == '-' || num[0] == '+' || num[0] == ' ') salta_segno = 1;
-
-                pad = ampiezza - len;
-                if (pad < 0) pad = 0;
-
-                if (sinistra) {
-                    for (i = 0; i < len; i++) u_car(u, num[i]);
-                    u_ripeti(u, ' ', pad);
-                } else if (zeri && !ld_e_nan(v) && !ld_e_inf(v)) {
-                    if (salta_segno) u_car(u, num[0]);
-                    u_ripeti(u, '0', pad);
-                    for (i = salta_segno; i < len; i++) u_car(u, num[i]);
-                } else {
-                    u_ripeti(u, ' ', pad);
-                    for (i = 0; i < len; i++) u_car(u, num[i]);
-                }
+                u_virgola(u, v, lungo == 3, (char)(mai ? spec - 'A' + 'a' : spec), precisione,
+                          segno ? '+' : spazio ? ' ' : 0, ampiezza, sinistra, zeri, alt, mai);
                 break;
             }
             case '%':
@@ -3741,7 +3465,7 @@ int vfprintf(FILE *f, const char *fmt, __builtin_va_list args)
 
     if (f == NULL || fmt == NULL) return -1;
 
-    u.f = f; u.buf = NULL; u.max = 0; u.n = 0;
+    u.f = f; u.buf = NULL; u.max = 0; u.n = 0; u.largo = 0;
     flockfile(f);
     n = formatta(&u, fmt, args);
     auto_scarica(f);
@@ -3776,12 +3500,13 @@ int vprintf(const char *fmt, __builtin_va_list args)
     return vfprintf(stdout, fmt, args);
 }
 
-int vsnprintf(char *buf, size_t dim, const char *fmt, __builtin_va_list args)
+static int vsn_dentro(char *buf, size_t dim, const char *fmt, __builtin_va_list args,
+                      int largo)
 {
     Uscita u;
     int    n;
 
-    u.f = NULL; u.buf = buf; u.max = dim; u.n = 0;
+    u.f = NULL; u.buf = buf; u.max = dim; u.n = 0; u.largo = largo;
     n = formatta(&u, fmt, args);
 
     /* Il terminatore c'e' SEMPRE quando c'e' spazio per almeno un byte, e
@@ -3791,6 +3516,11 @@ int vsnprintf(char *buf, size_t dim, const char *fmt, __builtin_va_list args)
         buf[(u.n < dim) ? u.n : dim - 1] = '\0';
     }
     return n;
+}
+
+int vsnprintf(char *buf, size_t dim, const char *fmt, __builtin_va_list args)
+{
+    return vsn_dentro(buf, dim, fmt, args, 0);
 }
 
 int snprintf(char *buf, size_t dim, const char *fmt, ...)
@@ -3853,77 +3583,166 @@ void _assert_fallita(const char *cond, const char *file, int riga)
  * e' il modo classico di scrivere un ciclo di lettura che non termina.
  * ============================================================================= */
 
-/* Legge un intero rispettando la larghezza massima del campo, cosa che
- * strtoll() non sa fare: "%2d" su "1234" deve fermarsi a 12. */
-static int scan_intero(const char **pp, int base, int larghezza,
-                       unsigned long long *out, int *negativo)
+int         isxdigit(int c);
+float       strtof (const char *s, char **fine);
+long double strtold(const char *s, char **fine);
+
+/* One character of the locale at p (0 = broken or cut). */
+static size_t mbtowc_uno(wchar_t *w, const char *p)
+{
+    mbstate_t st;
+    size_t    r, n = 0;
+
+    while (n < 4 && p[n]) n++;
+    memset(&st, 0, sizeof st);
+    r = mbrtowc(w, p, n, &st);
+    return (r == (size_t)-1 || r == (size_t)-2) ? 0 : r;
+}
+
+/* An integer no wider than the field, which strtoll cannot do: "%2d" on
+ * "1234" stops at 12. Too big for `bit` bits: the maximum and ERANGE, as
+ * strtol; `segno` says which maximum. "0x" alone is 0, both read (glibc).
+ * No 64-bit division: the static libc has no libgcc. */
+static int scan_intero(const char **pp, int base, int larghezza, int bit, int segno,
+                       unsigned long long *out, int *guardato)
 {
     const char *p = *pp;
-    unsigned long long v = 0;
-    int cifre = 0;
-
-    *negativo = 0;
+    unsigned long long v = 0, max;
+    int cifre = 0, neg = 0, troppo = 0;
 
     if (larghezza > 0 && (*p == '+' || *p == '-')) {
-        *negativo = (*p == '-');
+        neg = (*p == '-');
         p++; larghezza--;
     }
-
-    /* Prefisso 0x: vale per %x e per %i, che la base la deduce. */
-    if ((base == 16 || base == 0) && larghezza >= 2 && p[0] == '0' &&
-        (p[1] == 'x' || p[1] == 'X') && cifra_valore((unsigned char)p[2]) >= 0) {
-        p += 2; larghezza -= 2; base = 16;
-    } else if (base == 0) {
-        base = (p[0] == '0' && cifra_valore((unsigned char)p[1]) >= 0) ? 8 : 10;
+    if (larghezza > 0 && *p == '0') {
+        p++; larghezza--; cifre++;
+        if ((base == 16 || base == 0) && larghezza > 0 && (*p == 'x' || *p == 'X')) {
+            p++; larghezza--; base = 16;
+        } else if (base == 0) {
+            base = 8;
+        }
     }
+    if (base == 0) base = 10;
 
     while (larghezza > 0) {
+        unsigned long long alto, basso;
         int c = cifra_valore((unsigned char)*p);
+
         if (c < 0 || c >= base) break;
-        v = v * (unsigned long long)base + (unsigned long long)c;
+        basso = (v & 0xFFFFFFFFull) * (unsigned)base + (unsigned)c;
+        alto  = (v >> 32) * (unsigned)base + (basso >> 32);
+        if (alto >> 32) troppo = 1;
+        v = (alto << 32) | (basso & 0xFFFFFFFFull);
         p++; larghezza--; cifre++;
     }
+    if (larghezza > 0 && *p == '\0') *guardato = 1;
 
-    if (cifre == 0) return 0;
     *pp = p;
-    *out = v;
+    if (cifre == 0) return 0;
+    max = bit == 64 ? ~0ull : 0xFFFFFFFFull;
+    if (segno) max = (max >> 1) + (unsigned)neg;
+    if (troppo || v > max) { v = max; errno = ERANGE; if (neg && !segno) neg = 0; }
+    *out = neg ? 0ull - v : v;
     return 1;
 }
 
-/* Il corpo vero. `fine` riceve dove la scansione si e' fermata, ed e' cio'
- * che serve a vfscanf per riportare indietro il flusso di quanto NON ha
- * consumato: senza, leggere da un FILE vorrebbe dire riscrivere tutto lo
- * scanner con una sorgente diversa. */
+/* The end of a floating number at p, NULL if there is none: what glibc's
+ * scanf takes, "81E" and "0x" included (their leftovers are lost, as there:
+ * a stream can give back one character only). */
+static const char *scan_virgola(const char *p, int larghezza, int *guardato)
+{
+    const char *q = p;
+    int         esa = 0, cifre = 0, punto = 0;
+
+#define RESTA (larghezza - (int)(q - p))
+#define VEDI  do { if (RESTA > 0 && *q == '\0') *guardato = 1; } while (0)
+    if (RESTA > 0 && (*q == '+' || *q == '-')) q++;
+    if (RESTA > 0 && (*q == 'i' || *q == 'I' || *q == 'n' || *q == 'N')) {
+        const char *nome = (*q == 'i' || *q == 'I') ? "infinity" : "nan";
+        int         k = 0;
+
+        while (nome[k] && RESTA > 0 && tolower((unsigned char)*q) == nome[k]) { q++; k++; }
+        if (nome[k]) VEDI;
+        return (k == 3 || k == 8) ? q : NULL;
+    }
+    if (RESTA > 0 && *q == '0') {
+        q++; cifre++;
+        if (RESTA > 0 && (*q == 'x' || *q == 'X')) { q++; esa = 1; cifre = 0; }
+    }
+    for (; RESTA > 0; q++) {
+        int c = (unsigned char)*q;
+
+        if (esa ? isxdigit(c) : isdigit(c)) cifre++;
+        else if (c == '.' && !punto) punto = 1;
+        else break;
+    }
+    VEDI;
+    if (cifre == 0) return NULL;
+    if (RESTA > 0 && (esa ? (*q == 'p' || *q == 'P') : (*q == 'e' || *q == 'E'))) {
+        q++;
+        if (RESTA > 0 && (*q == '+' || *q == '-')) q++;
+        while (RESTA > 0 && isdigit((unsigned char)*q)) q++;
+        VEDI;
+    }
+    return q;
+#undef RESTA
+#undef VEDI
+}
+
+/* %[...]: the set as a map of 256 bits; returns the format after the ']',
+ * NULL if there is none. A ']' first is a member, "a-z" a range. */
+static const char *scan_insieme(const char *fmt, unsigned char *mappa)
+{
+    int nega = 0, i;
+    const char *da;
+
+    if (*fmt == '^') { nega = 1; fmt++; }
+    memset(mappa, 0, 32);
+    for (da = fmt; *fmt && (*fmt != ']' || fmt == da); fmt++) {
+        int a = (unsigned char)*fmt, b = a;
+
+        if (fmt[1] == '-' && fmt[2] != ']' && fmt[2] != '\0' &&
+            (unsigned char)fmt[2] >= a) { b = (unsigned char)fmt[2]; fmt += 2; }
+        for (; a <= b; a++) mappa[a >> 3] |= (unsigned char)(1u << (a & 7));
+    }
+    if (*fmt == '\0') return NULL;
+    if (nega) for (i = 0; i < 32; i++) mappa[i] = (unsigned char)~mappa[i];
+    mappa[0] &= 0xFE;                       /* never the end of the string */
+    return fmt + 1;
+}
+
+/* The scanner. `fine_out` gets where it stopped: vfscanf takes the stream
+ * back there. `guardato` becomes 1 if it met the end of the string where more
+ * characters could have changed something: the callers with a stream then
+ * read on and scan again. */
 static int scan_stringa(const char *s, const char *fmt,
                         __builtin_va_list args, const char **fine_out,
-                        const char **fmt_out)
+                        int *guardato)
 {
     const char *p = s;
-    int         assegnate = 0;
-    int         visto_qualcosa = 0;
+    int         assegnate = 0, finito = 0;
 
     while (*fmt) {
         /* Uno spazio nel formato significa "salta QUANTO spazio vuoi,
          * anche nessuno": non e' un carattere da far combaciare. */
         if (isspace((unsigned char)*fmt)) {
             while (isspace((unsigned char)*p)) p++;
+            if (*p == '\0') *guardato = 1;
             fmt++;
             continue;
         }
 
-        if (*fmt != '%') {
-            if (*p != *fmt) break;      /* non combacia: si smette */
+        if (*fmt != '%' || fmt[1] == '%') {
+            if (*fmt == '%') {              /* "%%" skips the blanks, a letter does not */
+                fmt++;
+                while (isspace((unsigned char)*p)) p++;
+            }
+            if (*p != *fmt) { finito = (*p == '\0'); goto fine; }
             p++; fmt++;
             continue;
         }
 
         fmt++;                          /* oltre il '%' */
-
-        if (*fmt == '%') {              /* "%%" e' un '%' letterale */
-            if (*p != '%') break;
-            p++; fmt++;
-            continue;
-        }
 
         int sopprimi = 0;
         if (*fmt == '*') { sopprimi = 1; fmt++; }
@@ -3932,48 +3751,54 @@ static int scan_stringa(const char *s, const char *fmt,
         while (isdigit((unsigned char)*fmt)) larghezza = larghezza * 10 + (*fmt++ - '0');
         if (larghezza == 0) larghezza = 0x7FFFFFFF;   /* nessun limite */
 
-        /* Modificatori di lunghezza. 'hh' e 'll' sono due lettere uguali di
-         * fila: si contano invece di elencare i casi. */
+        /* hh and ll are two equal letters in a row: counted. L is alone,
+         * the long double's: taken as one l it filled half of it. */
         int lungo = 0, corto = 0;
-        while (*fmt == 'l' || *fmt == 'h' || *fmt == 'L' || *fmt == 'z' || *fmt == 'j') {
-            if (*fmt == 'l' || *fmt == 'L' || *fmt == 'j') lungo++;
-            if (*fmt == 'h') corto++;
-            if (*fmt == 'z') lungo++;
-            fmt++;
+        for (;; fmt++) {
+            if      (*fmt == 'l') lungo++;
+            else if (*fmt == 'j') lungo = 2;
+            else if (*fmt == 'L') lungo = 3;
+            else if (*fmt == 'z' || *fmt == 't') lungo = 1;
+            else if (*fmt == 'h') corto++;
+            else break;
         }
 
         int spec = *fmt++;
-        if (spec == '\0') break;
+        if (spec == '\0') { fmt--; break; }
 
-        /* %c e %n non saltano lo spazio davanti: %c deve poter leggere uno
-         * spazio, e %n non legge niente. Tutti gli altri lo saltano. */
-        if (spec != 'c' && spec != 'n' && spec != '[') {
+        if (spec == 'n') {
+            /* Non e' una conversione: non conta nel valore di ritorno. */
+            if (!sopprimi) {
+                if      (lungo >= 2) *__builtin_va_arg(args, long long *)   = (long long)(p - s);
+                else if (lungo == 1) *__builtin_va_arg(args, long *)        = (long)(p - s);
+                else if (corto >= 2) *__builtin_va_arg(args, signed char *) = (signed char)(p - s);
+                else if (corto == 1) *__builtin_va_arg(args, short *)       = (short)(p - s);
+                else                 *__builtin_va_arg(args, int *)         = (int)(p - s);
+            }
+            continue;
+        }
+
+        /* %c e %[ non saltano lo spazio davanti, tutti gli altri si'. */
+        if (spec != 'c' && spec != '[')
             while (isspace((unsigned char)*p)) p++;
-        }
 
-        if (*p == '\0' && spec != 'n') {
-            /* Ingresso finito. Se non si era ancora convertito niente, il
-             * chiamante deve poter distinguere questo caso da "c'era
-             * qualcosa ma non andava bene": e' il -1. */
-            if (assegnate == 0 && !visto_qualcosa) return -1;
-            break;
-        }
-        visto_qualcosa = 1;
+        if (*p == '\0') { finito = 1; goto fine; }
 
         switch (spec) {
 
-        case 'd': case 'i': case 'u': case 'o': case 'x': case 'X': {
+        case 'd': case 'i': case 'u': case 'o': case 'x': case 'X': case 'p': {
             int base = (spec == 'd' || spec == 'u') ? 10 :
                        (spec == 'o') ? 8 :
                        (spec == 'i') ? 0 : 16;
             unsigned long long v;
-            int neg;
 
-            if (!scan_intero(&p, base, larghezza, &v, &neg)) goto fine;
-            if (neg) v = (unsigned long long)(-(long long)v);
+            if (spec == 'p') { lungo = 1; corto = 0; }
+            if (!scan_intero(&p, base, larghezza, lungo >= 2 ? 64 : (int)sizeof(long) * 8,
+                             spec == 'd' || spec == 'i', &v, guardato)) goto fine;
 
             if (!sopprimi) {
-                if (lungo >= 2)      *__builtin_va_arg(args, long long *)  = (long long)v;
+                if (spec == 'p')     *__builtin_va_arg(args, void **)      = (void *)(uintptr_t)v;
+                else if (lungo >= 2) *__builtin_va_arg(args, long long *)  = (long long)v;
                 else if (lungo == 1) *__builtin_va_arg(args, long *)       = (long)v;
                 else if (corto >= 2) *__builtin_va_arg(args, signed char *)= (signed char)v;
                 else if (corto == 1) *__builtin_va_arg(args, short *)      = (short)v;
@@ -3983,89 +3808,63 @@ static int scan_stringa(const char *s, const char *fmt,
             break;
         }
 
-        case 'p': {
-            unsigned long long v;
-            int neg;
-            if (!scan_intero(&p, 16, larghezza, &v, &neg)) goto fine;
-            if (!sopprimi) { *__builtin_va_arg(args, void **) = (void *)(uintptr_t)v; assegnate++; }
-            break;
-        }
+        case 'f': case 'F': case 'e': case 'E': case 'g': case 'G': case 'a': case 'A': {
+            /* The number is cut out and given to strtod: one place only
+             * knows how to read it. */
+            char        corta[64], *num = corta;
+            const char *q = scan_virgola(p, larghezza, guardato);
 
-        case 'f': case 'e': case 'E': case 'g': case 'G': case 'a': {
-            /* Il numero si ritaglia in un buffer e si passa a strtod:
-             * riscrivere qui la scansione dei decimali vorrebbe dire due
-             * posti in cui sbagliare l'esponente. */
-            char  num[64];
-            int   n = 0;
-            const char *q = p;
-
-            if (larghezza > 0 && (*q == '+' || *q == '-') && n < 63) num[n++] = *q++;
-            while (isdigit((unsigned char)*q) && n < 63 && n < larghezza) num[n++] = *q++;
-            if (*q == '.' && n < 63 && n < larghezza) {
-                num[n++] = *q++;
-                while (isdigit((unsigned char)*q) && n < 63 && n < larghezza) num[n++] = *q++;
-            }
-            if ((*q == 'e' || *q == 'E') && n < 63 && n < larghezza) {
-                const char *r = q + 1;
-                int m = n;
-                char tmp[8]; int tn = 0;
-                tmp[tn++] = *q;
-                if ((*r == '+' || *r == '-')) tmp[tn++] = *r++;
-                if (isdigit((unsigned char)*r)) {
-                    for (int k = 0; k < tn && n < 63; k++) num[n++] = tmp[k];
-                    while (isdigit((unsigned char)*r) && n < 63) num[n++] = *r++;
-                    q = r;
-                } else {
-                    n = m;      /* 'e' senza cifre: non fa parte del numero */
-                }
-            }
-            num[n] = '\0';
-            if (n == 0) goto fine;
-
-            double v = strtod(num, NULL);
+            if (q == NULL) goto fine;
+            if ((size_t)(q - p) >= sizeof corta && (num = (char *)malloc((size_t)(q - p) + 1)) == NULL)
+                goto fine;
+            memcpy(num, p, (size_t)(q - p));
+            num[q - p] = '\0';
             p = q;
             if (!sopprimi) {
-                if (lungo >= 2)      *__builtin_va_arg(args, long double *) = (long double)v;
-                else if (lungo == 1) *__builtin_va_arg(args, double *)      = v;
-                else                 *__builtin_va_arg(args, float *)       = (float)v;
+                if (lungo >= 2)      *__builtin_va_arg(args, long double *) = strtold(num, NULL);
+                else if (lungo == 1) *__builtin_va_arg(args, double *)      = strtod(num, NULL);
+                else                 *__builtin_va_arg(args, float *)       = strtof(num, NULL);
                 assegnate++;
             }
+            if (num != corta) free(num);
             break;
         }
 
-        case 's': {
-            char *dst = sopprimi ? NULL : __builtin_va_arg(args, char *);
-            int   n = 0;
+        case 's': case 'c': case '[': {
+            unsigned char mappa[32];
+            char    *dst = NULL;
+            wchar_t *wdst = NULL;
+            int      n = 0;
 
-            while (*p && !isspace((unsigned char)*p) && n < larghezza) {
-                if (dst) dst[n] = *p;
-                p++; n++;
+            if (spec == '[' && (fmt = scan_insieme(fmt, mappa)) == NULL) { fmt = ""; goto fine; }
+            if (spec == 'c' && larghezza == 0x7FFFFFFF) larghezza = 1;
+            if (!sopprimi) {
+                if (lungo) wdst = __builtin_va_arg(args, wchar_t *);
+                else       dst  = __builtin_va_arg(args, char *);
             }
+            while (*p && n < larghezza) {
+                size_t l = 1;
+
+                if (spec == 's' && isspace((unsigned char)*p)) break;
+                if (spec == '[' && !(mappa[(unsigned char)*p >> 3] & (1u << (*p & 7)))) break;
+                if (lungo) {                /* the width counts characters */
+                    wchar_t w;
+
+                    l = mbtowc_uno(&w, p);
+                    if (l == 0) { *guardato = 1; errno = EILSEQ; goto fine; }
+                    if (wdst) wdst[n] = w;
+                } else if (dst) {
+                    dst[n] = *p;
+                }
+                p += l; n++;
+            }
+            if (n < larghezza && *p == '\0') *guardato = 1;
             if (n == 0) goto fine;
-            if (dst) { dst[n] = '\0'; assegnate++; }
+            /* %c NON chiude con '\0': chi vuole una stringa usa %s. */
+            if (spec != 'c') { if (dst) dst[n] = '\0'; if (wdst) wdst[n] = 0; }
+            if (!sopprimi) assegnate++;
             break;
         }
-
-        case 'c': {
-            int   quanti = (larghezza == 0x7FFFFFFF) ? 1 : larghezza;
-            char *dst = sopprimi ? NULL : __builtin_va_arg(args, char *);
-            int   n = 0;
-
-            /* %c NON chiude con '\0': legge esattamente i caratteri
-             * chiesti, spazi compresi. Chi vuole una stringa usa %s. */
-            while (*p && n < quanti) {
-                if (dst) dst[n] = *p;
-                p++; n++;
-            }
-            if (n < quanti) goto fine;
-            if (dst) assegnate++;
-            break;
-        }
-
-        case 'n':
-            /* Non e' una conversione: non conta nel valore di ritorno. */
-            if (!sopprimi) *__builtin_va_arg(args, int *) = (int)(p - s);
-            break;
 
         default:
             goto fine;      /* specificatore sconosciuto: si smette */
@@ -4073,14 +3872,18 @@ static int scan_stringa(const char *s, const char *fmt,
     }
 
 fine:
+    if (finito) *guardato = 1;
     if (fine_out != NULL) *fine_out = p;
-    if (fmt_out != NULL) *fmt_out = fmt;
-    return assegnate;
+    /* the input was over before anything was stored: EOF, which is how a
+     * loop on sscanf ends; 0 means «something was there, and it was wrong» */
+    return (finito && assegnate == 0) ? EOF : assegnate;
 }
 
 int vsscanf(const char *s, const char *fmt, __builtin_va_list args)
 {
-    return scan_stringa(s, fmt, args, NULL, NULL);
+    int guardato = 0;
+
+    return scan_stringa(s, fmt, args, NULL, &guardato);
 }
 
 /* =============================================================================
@@ -4093,11 +3896,9 @@ int vsscanf(const char *s, const char *fmt, __builtin_va_list args)
  * sorgente a carattere invece che a stringa, sarebbe stata il doppio del
  * codice e il doppio dei difetti.
  *
- * ! NON SI LEGGE OLTRE LA FINESTRA. Una conversione che avrebbe bisogno
- * di piu' di SCANF_FINESTRA byte — un %s con dentro un valore lunghissimo,
- * un file senza spazi — si ferma li'. Sono 1024 byte: piu' di qualunque
- * riga di un file di testo che abbia senso leggere con fscanf, e va
- * DETTO invece di scoprirlo.
+ * ! THE WINDOW GROWS: 1024 bytes are enough for almost every line; when the
+ * scanner reaches its end and the file goes on, it doubles and the scan is
+ * done again from the start. Until 0.408 a longer %s was cut there.
  *
  * ! SU UN FLUSSO NON POSIZIONABILE — la console — si legge una riga e si
  * scansiona quella, perche' non c'e' modo di rimettere indietro cio' che
@@ -4114,10 +3915,9 @@ int vsscanf(const char *s, const char *fmt, __builtin_va_list args)
  * Now as glibc: one character at a time, as many as the conversion needs,
  * the one that ended it put back. The scanner works on a string, so it runs
  * again over what was read at each new character (a copy of the arguments
- * each time, the last run is the one that counts): it is done when it
- * stopped before the end of what was read, or when the format is over -
- * unless the format ended with white space, which wants the next
- * non-blank, as in glibc. No ceiling: the buffer grows. */
+ * each time, the last run is the one that counts): it is done when it never
+ * asked for a character past what was read ("%d" on "4" does: a 2 may
+ * follow). No ceiling: the buffer grows. */
 static int scan_flusso(FILE *f, const char *fmt, __builtin_va_list args)
 {
     char       *buf = NULL;
@@ -4127,7 +3927,8 @@ static int scan_flusso(FILE *f, const char *fmt, __builtin_va_list args)
     flockfile(f);
     for (;;) {
         int         c = fgetc_unlocked(f);
-        const char *fine, *fq;
+        const char *fine;
+        int         guardato = 0;
         __builtin_va_list copia;
 
         if (c >= 0) {
@@ -4145,7 +3946,7 @@ static int scan_flusso(FILE *f, const char *fmt, __builtin_va_list args)
         }
 
         __builtin_va_copy(copia, args);
-        r = scan_stringa(buf, fmt, copia, &fine, &fq);
+        r = scan_stringa(buf, fmt, copia, &fine, &guardato);
         __builtin_va_end(copia);
         if (c < 0) break;                             /* the stream is over */
         if (fine < buf + n) {                         /* stopped inside: put back */
@@ -4155,7 +3956,7 @@ static int scan_flusso(FILE *f, const char *fmt, __builtin_va_list args)
             f->flag &= ~(unsigned)_F_EOF;
             break;
         }
-        if (*fq == '\0' && (fq == fmt || !isspace((unsigned char)fq[-1]))) break;
+        if (!guardato) break;
     }
     funlockfile(f);
     free(buf);
@@ -4164,11 +3965,11 @@ static int scan_flusso(FILE *f, const char *fmt, __builtin_va_list args)
 
 int vfscanf(FILE *f, const char *fmt, __builtin_va_list args)
 {
-    char        buf[SCANF_FINESTRA];
-    const char *fine = buf;
+    char        corta[SCANF_FINESTRA], *buf = corta;
+    const char *fine;
     long        partenza;
-    size_t      letti;
-    int         n, finito;
+    size_t      letti = 0, posto = sizeof(corta);
+    int         n, finito, guardato;
 
     if (f == NULL || fmt == NULL) return EOF;
 
@@ -4180,25 +3981,36 @@ int vfscanf(FILE *f, const char *fmt, __builtin_va_list args)
         return scan_flusso(f, fmt, args);
     }
 
-    letti = fread(buf, 1, sizeof(buf) - 1, f);
-    if (letti == 0) { funlockfile(f); return EOF; }
-    buf[letti] = '\0';
-    finito = feof(f);
+    for (;;) {
+        __builtin_va_list copia;
+        char             *b;
 
-    n = scan_stringa(buf, fmt, args, &fine, NULL);
-    /* EOF from the scanner: the window ran out before the first conversion,
-     * so all it held was blanks, and they are consumed */
-    if (n == EOF) fine = buf + letti;
+        letti += fread(buf + letti, 1, posto - 1 - letti, f);
+        buf[letti] = '\0';
+        finito   = letti < posto - 1;
+        guardato = 0;
+        __builtin_va_copy(copia, args);
+        n = scan_stringa(buf, fmt, copia, &fine, &guardato);
+        __builtin_va_end(copia);
+        if (!guardato || finito || fine < buf + letti) break;
+        b = (char *)malloc(posto * 2);
+        if (b == NULL) break;
+        memcpy(b, buf, letti);
+        if (buf != corta) free(buf);
+        buf    = b;
+        posto *= 2;
+    }
 
     /* Il flusso torna dove la scansione si e' fermata: quello che lo
      * scanner non ha guardato deve restare da leggere. */
-    fseek(f, partenza + (long)(fine - buf), SEEK_SET);
+    if (letti) fseek(f, partenza + (long)(fine - buf), SEEK_SET);
     /* ! fseek clears the end-of-file indicator, which fread had set: if the
      * scan used up the window and the window was the end of the file, the
      * file is at its end and feof must say so. InnoDB reads ib_buffer_pool
      * with `while (fscanf(f, "%u,%u", ...) == 2)` and takes !feof(f) after
      * the loop for a parse error (25 October 2026). */
-    if (finito && fine == buf + letti) f->flag |= _F_EOF;
+    if (finito && fine == buf + letti && !(f->flag & _F_ERR)) f->flag |= _F_EOF;
+    if (buf != corta) free(buf);
     funlockfile(f);
     return n;
 }
@@ -4247,14 +4059,8 @@ int sscanf(const char *s, const char *fmt, ...)
  * Stdlib
  * ============================================================================= */
 
-int atoi(const char *s)
-{
-    int v = 0, neg = 0;
-    while (*s == ' ') s++;
-    if (*s == '-') { neg = 1; s++; }
-    while (*s >= '0' && *s <= '9') v = v * 10 + (*s++ - '0');
-    return neg ? -v : v;
-}
+long strtol(const char *s, char **fine, int base);
+int atoi(const char *s) { return (int)strtol(s, NULL, 10); }
 
 /* =============================================================================
  * atexit — funzioni da chiamare all'uscita
@@ -4657,6 +4463,12 @@ static Blocco *heap_estendi(size_t utile)
      * non tornava indietro mai, e senza dire perche'. */
     quanto = (quanto + (HEAP_PAGINA - 1u)) & ~(size_t)(HEAP_PAGINA - 1u);
 
+    /* ! sbrk TAKES A SIGNED 32-BIT NUMBER: from 2 GB up it LOWERED the top
+     * (malloc(-4096) at 32 bit pulled the heap from under the program), and
+     * at 64 bit 5 GB became 1, in a block that said 5 (0.409). Above, only
+     * a mapping (heap_mappa). */
+    if (quanto < utile || quanto > 0x7FFFF000u) return NULL;
+
     /* sbrk(0) ritorna la cima attuale; sbrk(n) la sposta e ritorna la
      * VECCHIA cima, che e' l'inizio della memoria appena ottenuta. */
     base = _syscall1(SYS_SBRK, (uint32_t)quanto);
@@ -4936,6 +4748,7 @@ static void heap_restituisci(void)
     if (totale <= HEAP_TRATTIENI) return;
 
     quanto  = totale - HEAP_TRATTIENI;
+    if (quanto > 0x7FFFF000u) quanto = 0x7FFFF000u;     /* sbrk's int */
     quanto &= ~(size_t)(HEAP_PAGINA - 1u);
     if (quanto < HEAP_MIN_RESO) return;
 
@@ -5076,6 +4889,8 @@ static void *heap_realloc(void *ptr, size_t size)
 
     if (ptr == NULL)  return heap_malloc(size);
     if (size == 0)    { heap_free(ptr); return NULL; }
+    /* rounded up it becomes 0, and «it fits already» was the answer */
+    if (heap_allinea(size) < size) return NULL;
 
     b = DATI_BLOCCO(ptr);
 
@@ -5511,6 +5326,7 @@ void *malloc(size_t size)
     else
         p = heap_malloc(size);
     mutex_lascia(&g_heap_lucchetto);
+    if (p == NULL && size != 0) errno = ENOMEM;
     return p;
 }
 
@@ -5528,7 +5344,7 @@ void *calloc(size_t nmemb, size_t size)
     void  *p;
     size_t tot = nmemb * size;
 
-    if (nmemb != 0 && tot / nmemb != size) return NULL;
+    if (nmemb != 0 && tot / nmemb != size) { errno = ENOMEM; return NULL; }
     mutex_prendi(&g_heap_lucchetto);
     if (ctl_attivo()) {
         p = ctl_marca(heap_malloc(CTL_PIU(tot)), tot, __builtin_frame_address(0));
@@ -5537,6 +5353,7 @@ void *calloc(size_t nmemb, size_t size)
         p = heap_calloc(nmemb, size);
     }
     mutex_lascia(&g_heap_lucchetto);
+    if (p == NULL && tot != 0) errno = ENOMEM;
     return p;
 }
 
@@ -5564,6 +5381,7 @@ void *realloc(void *ptr, size_t size)
         p = heap_realloc(ptr, size);
     }
     mutex_lascia(&g_heap_lucchetto);
+    if (p == NULL && size != 0) errno = ENOMEM;
     return p;
 }
 
@@ -5577,6 +5395,7 @@ void *memalign(size_t allineamento, size_t size)
     else
         p = heap_memalign(allineamento, size);
     mutex_lascia(&g_heap_lucchetto);
+    if (p == NULL && size != 0) errno = ENOMEM;
     return p;
 }
 
@@ -5642,6 +5461,16 @@ static int32_t err_posix(int32_t r)
 #ifdef EXOS_DIRFD
 static int dirfd_dopo_open(int fd, const char *path, int flags);   /* below */
 #endif
+/* O_NOCTTY's bit, unless the path is a pseudo-terminal's slave */
+static int nocctty(const char *p)
+{
+    static const char pts[] = "/dev/pts/";
+    int i;
+
+    for (i = 0; p && i < 9; i++) if (p[i] != pts[i]) return 0x100;
+    return p ? 0 : 0x100;
+}
+
 int open(const char *path, int flags, ...)
 {
     unsigned int modo = 0;          /* kernel 0.388: the mode, the umask is the kernel's */
@@ -5652,16 +5481,17 @@ int open(const char *path, int flags, ...)
         modo = 0xE0D00000u | ((unsigned int)__builtin_va_arg(args, int) & 07777u);  /* EXOS_MODO_DATO */
         __builtin_va_end(args);
     }
-    /* O_NOCTTY: vedi libc.h. Il kernel non lo conosce.
+    /* O_NOCTTY means something on a pty's slave only, and only there it is
+     * let through (L11).
      * O_CLOEXEC goes through: the kernel keeps it since 0.349;
      * O_NOFOLLOW too since 0.382 (ELOOP on a link; older kernels ignore it) */
     /* O_DIRECTORY (0x10000) is the libc's: see DIRECTORY DESCRIPTORS */
 #ifdef EXOS_DIRFD
     return dirfd_dopo_open(err_posix(_syscall3(SYS_OPEN, (uintptr_t)path,
-                                     (uint32_t)(flags & ~(0x100 | 0x10000)), modo)),
+                                     (uint32_t)(flags & ~(nocctty(path) | 0x10000)), modo)),
                            path, flags);
 #else
-    flags &= ~(0x100 | 0x10000);
+    flags &= ~(nocctty(path) | 0x10000);
     return err_posix(_syscall3(SYS_OPEN, (uintptr_t)path, (uint32_t)flags, modo));
 #endif
 }
@@ -7729,7 +7559,8 @@ static unsigned int ms_a(const struct timespec *quando, int orologio)
     diff = quando->tv_sec - ora.tv_sec;
     if (diff < 0) return 0;
     secondi = diff > 2000000 ? 2000000 : (long)diff;
-    ms = secondi * 1000 + (quando->tv_nsec - ora.tv_nsec) / 1000000;
+    /* rounded UP: cut short, the last ms was "over" before it was (0.409) */
+    ms = secondi * 1000 + (quando->tv_nsec - ora.tv_nsec + 1000999999L) / 1000000 - 1000;
     return ms > 0 ? (unsigned int)ms : 0;
 }
 
@@ -8095,7 +7926,7 @@ int waitid(unsigned int tipo, unsigned int id, siginfo_t *info, int opzioni)  /*
         case 0 /* P_ALL */:  pid = -1; break;
         case 1 /* P_PID */:  if ((int)id <= 0) { errno = EINVAL; return -1; }
                              pid = (int)id; break;
-        case 2 /* P_PGID */: pid = -1; break;    /* every child is in our group */
+        case 2 /* P_PGID */: pid = id == 0 ? 0 : -(int)id; break;    /* 0: my group (L11) */
         default:             errno = EINVAL; return -1;
     }
     memset(info, 0, sizeof(*info));
@@ -9327,7 +9158,7 @@ int kill(int pid, int sig)
 {
     int32_t r;
 
-    if (pid <= 0) { errno = (pid == 0 || pid == -1) ? EPERM : ESRCH; return -1; }
+    if (pid == 0) pid = -(int)_syscall1(339 /* SYS_GETPGID */, 0);      /* my group (L11) */
     r = _syscall2(SYS_SEG_MANDA, (uint32_t)pid, (uint32_t)sig);
     if (r < 0) { errno = -r; return -1; }
     return 0;
@@ -9540,8 +9371,8 @@ int sigaltstack(const stack_t *nuova, stack_t *prima)
     return 0;
 }
 
-/* pid > 0 only: EX-OS has no process groups, so 0 and the negative forms
- * have nobody to name. (0.388) Through SYS_SEG_CODA: the receiver's
+int getpgrp(void);
+/* 0 and the negative forms are groups (L11). (0.388) Through SYS_SEG_CODA: the receiver's
  * siginfo says SI_USER and who sent it; an older kernel: the old call. */
 #define SYS_SEG_CODA         305
 #define SYS_SEG_ATTENDI_INFO 306
@@ -9558,7 +9389,9 @@ int kill(int pid, int sig)
     SegCoda c;
     int32_t r;
 
-    if (pid <= 0) { errno = (pid == 0 || pid == -1) ? EPERM : ESRCH; return -1; }
+    /* 0 is my group, -n group n, -1 everybody I may reach (L11): the kernel
+     * takes the negative ones, and 0 there means raise */
+    if (pid == 0 && (pid = -getpgrp()) == 0) { errno = EPERM; return -1; }
     memset(&c, 0, sizeof(c));                   /* codice SI_USER */
     r = _syscall3(SYS_SEG_CODA, (uint32_t)pid, (uint32_t)sig, (uintptr_t)&c);
     if (r == -ENOSYS) r = _syscall2(SYS_SEG_MANDA, (uint32_t)pid, (uint32_t)sig);
@@ -9967,7 +9800,7 @@ long pathconf(const char *path, int nome)
         case _PC_NO_TRUNC:      return 0;           /* su FAT i nomi si troncano */
         case _PC_CHOWN_RESTRICTED: return 1;        /* non ci sono utenti */
         /* (18/11/2026) GNU nano sizes the pipe of ^T and the formatter on it */
-        case _PC_PIPE_BUF:      return 4096;        /* = PIPE_DIM, kernel/include/pipe.h */
+        case _PC_PIPE_BUF:      return 4096;        /* kernel/include/pipe.h */
         case _PC_MAX_CANON:
         case _PC_MAX_INPUT:     return 4096;        /* the line of the tty */
         case _PC_VDISABLE:      return 0;           /* c_cc[x] = 0 turns x off */
@@ -10123,7 +9956,27 @@ static int mappe_riscrivi(void *a, size_t lung, int togli)
 }
 #endif
 
-void *mmap(void *addr, size_t lung, int prot, int flags, int fd, long off)
+/* the offset of a mapping: bytes, or pages past 4 GB (kernel 0.408: an
+ * older one has no file so long, and would take the pages for bytes) */
+#define MAP_IN_PAGINE 0x40000000u
+static int mmap_dove(MmapParams *p, int fd, off64_t off)
+{
+    long long qui;
+
+    p->offset = (uint32_t)off;
+    if ((unsigned long long)off <= 0xFFFFFFFFull) return 0;
+    if (off & 4095) { errno = EINVAL; return -1; }
+#if defined(__x86_64__)
+    if (_syscall4(333, (uint32_t)fd, 0, 1, (uintptr_t)&qui) != 0) { errno = EOVERFLOW; return -1; }
+#else
+    if (_syscall5(333, (uint32_t)fd, 0, 0, (uintptr_t)&qui, 1) != 0) { errno = EOVERFLOW; return -1; }
+#endif
+    p->offset = (uint32_t)((unsigned long long)off >> 12);
+    p->flags |= MAP_IN_PAGINE;
+    return 0;
+}
+
+static void *mmap_64(void *addr, size_t lung, int prot, int flags, int fd, off64_t off)
 {
     MmapParams p;
     int32_t    r;
@@ -10136,7 +9989,7 @@ void *mmap(void *addr, size_t lung, int prot, int flags, int fd, long off)
      * is the answer. `addr`, `prot` and MAP_PRIVATE are not honoured: see
      * the shm_open section. */
     if (E_SHMFD(fd) && g_shm_mmap) {
-        long v = g_shm_mmap(lung, fd, off);
+        long v = g_shm_mmap(lung, fd, (long)off);
         return (v < 0) ? MAP_FAILED : (void *)(uintptr_t)v;
     }
 #endif
@@ -10178,7 +10031,7 @@ void *mmap(void *addr, size_t lung, int prot, int flags, int fd, long off)
         p.prot   = (uint32_t)prot;
         p.flags  = (uint32_t)flags;
         p.fd     = fd;
-        p.offset = (uint32_t)off;
+        if (mmap_dove(&p, fd, off) != 0) return MAP_FAILED;
         r = _syscall1(SYS_MMAP, (uintptr_t)&p);
         mm_dice("mmap-file", p.addr, p.length, p.prot | (p.flags << 8), r);
         if (r != 0 && (uint32_t)r < 0xFFFFF001u) return (void *)(uintptr_t)(uint32_t)r;
@@ -10200,7 +10053,7 @@ void *mmap(void *addr, size_t lung, int prot, int flags, int fd, long off)
      * da 40 MB costa 40 MB subito. Solo in libc.a.
      * ===================================================================== */
     if (fd != -1 && !(flags & MAP_ANONYMOUS)) {
-        extern ssize_t pread(int fd, void *buf, size_t n, long pos);
+        extern ssize_t pread64(int fd, void *buf, size_t n, off64_t pos);
         extern int munmap(void *addr, size_t lung);
         unsigned char *m;
         size_t         letti = 0;
@@ -10211,11 +10064,11 @@ void *mmap(void *addr, size_t lung, int prot, int flags, int fd, long off)
          * caso di SQLite in modalita' WAL (il file -shm), che Firefox usa
          * per i suoi database e che rispondeva «disk I/O error». */
         int condivisa = (flags & MAP_SHARED) && (prot & PROT_WRITE);
-        m = mmap(addr, lung, PROT_READ | PROT_WRITE,
+        m = mmap_64(addr, lung, PROT_READ | PROT_WRITE,
                  (flags & ~(MAP_SHARED | MAP_PRIVATE)) | MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
         if (m == MAP_FAILED) return MAP_FAILED;
         while (letti < lung) {
-            ssize_t n = pread(fd, m + letti, lung - letti, off + (long)letti);
+            ssize_t n = pread64(fd, m + letti, lung - letti, off + (off64_t)letti);
             if (n < 0) { int e = errno; munmap(m, lung); errno = e; return MAP_FAILED; }
             if (n == 0) break;          /* oltre la fine: il resto resta a zero */
             letti += (size_t)n;
@@ -10223,7 +10076,7 @@ void *mmap(void *addr, size_t lung, int prot, int flags, int fd, long off)
         if (prot != (PROT_READ | PROT_WRITE) && mprotect(m, lung, prot) != 0) {
             int e = errno; munmap(m, lung); errno = e; return MAP_FAILED;
         }
-        if (condivisa && mappa_ricorda(m, lung, fd, off) != 0) {
+        if (condivisa && mappa_ricorda(m, lung, fd, (long)off) != 0) {
             munmap(m, lung);
             errno = ENOMEM;
             return MAP_FAILED;
@@ -10232,7 +10085,8 @@ void *mmap(void *addr, size_t lung, int prot, int flags, int fd, long off)
     }
 #endif
 
-    if (fd != -1 || !(flags & MAP_ANONYMOUS)) {
+    if (fd < 0 && !(flags & MAP_ANONYMOUS)) { errno = EBADF; return MAP_FAILED; }
+    if (!(flags & MAP_ANONYMOUS)) {
         /* ENODEV e non ENOSYS: la syscall c'e', e' il TIPO di mappatura
          * che non e' supportato — ed e' quello che dice POSIX per una
          * mmap su un oggetto che non si puo' mappare. */
@@ -10255,6 +10109,15 @@ void *mmap(void *addr, size_t lung, int prot, int flags, int fd, long off)
         return MAP_FAILED;
     }
     return (void *)(uintptr_t)(uint32_t)r;      /* non il segno: vedi sbrk */
+}
+
+void *mmap(void *addr, size_t lung, int prot, int flags, int fd, long off)
+{
+#if !defined(__x86_64__)
+    return mmap_64(addr, lung, prot, flags, fd, (off64_t)(unsigned long)off);
+#else
+    return mmap_64(addr, lung, prot, flags, fd, off);
+#endif
 }
 
 int munmap(void *addr, size_t lung)
@@ -10289,8 +10152,46 @@ int sched_yield(void)
 /* ! Ritorna int e non void: e' quello che dice POSIX, e chi controlla il
  * valore non deve scoprire qui che non c'e'. Su EX-OS non fallisce mai —
  * non ci sono segnali che possano interromperla. */
+/* =============================================================================
+ * dormi_fine - every sleep of the libc, to the microsecond (kernel 0.409)
+ *
+ * SYS_DORMI: a length, or with `assoluto` an instant of CLOCK_MONOTONIC. 0,
+ * or the errno; -1 on a kernel that does not know it: netupdate brings this
+ * libc before the machine has restarted, and there SYS_SLEEP still counts
+ * the 10 ms ticks.
+ * ============================================================================= */
+static int dormi_fine(unsigned long long s, unsigned int ns, int assoluto, struct timespec *rem)
+{
+    static int   vecchio;
+    unsigned int u[4], dopo[3] = { 0, 0, 0 };
+    void        *pf;
+    int32_t      r;
+
+    if (vecchio) return -1;
+    u[0] = (unsigned int)s;
+    u[1] = (unsigned int)(s >> 32);
+    u[2] = ns;
+    u[3] = assoluto ? 1u : 0u;
+    pf = punto_entra();                     /* a cancellation point (0.349) */
+    r  = punto_eintr(_syscall2(pn(SYS_DORMI), (uintptr_t)u, (uintptr_t)dopo));
+    punto_esci(pf);
+    if (r == -ENOSYS) { vecchio = 1; return -1; }
+    if (rem && !assoluto) {
+        rem->tv_sec  = (time_t)(((unsigned long long)dopo[1] << 32) | dopo[0]);
+        rem->tv_nsec = (long)dopo[2];
+    }
+    return -r;
+}
+
 int usleep(unsigned int us)
 {
+    int e = dormi_fine(us / 1000000u, (us % 1000000u) * 1000u, 0, NULL);
+
+    if (e >= 0) {
+        if (e == 0) return 0;
+        errno = e;
+        return -1;
+    }
     /* Converti microsecondi in millisecondi (arrotondando) */
     uint32_t ms = (us + 999) / 1000;
     if (ms == 0) ms = 1;
@@ -10320,10 +10221,9 @@ int usleep(unsigned int us)
 /* =============================================================================
  * nanosleep — la firma POSIX sopra un orologio che non ha i nanosecondi
  *
- * ! LA RISOLUZIONE VERA E' 10 ms, non un nanosecondo, e vale la pena
- * dirlo qui invece di lasciarlo scoprire a chi misura: sotto c'e'
- * SYS_SLEEP, che conta i tick del PIT a 100 Hz. Il nome della funzione
- * promette mille volte piu' di quello che la macchina puo' dare.
+ * ! LA RISOLUZIONE VERA E' UN MICROSECONDO, dal kernel 0.409 (SYS_DORMI, il
+ * timer dell'APIC: kernel/sched/tempofine.c). Dove l'APIC non c'e' la dormita
+ * finisce al primo battito dopo la scadenza, ogni 10 ms.
  *
  * ! SI ARROTONDA PER ECCESSO, e non e' un dettaglio: chi chiede di
  * dormire un microsecondo si aspetta di dormire ALMENO un microsecondo.
@@ -10576,11 +10476,15 @@ char *getlogin(void)
 int nanosleep(const struct timespec *req, struct timespec *rem)
 {
     unsigned long long ms;
+    int                e;
 
-    if (req == NULL || req->tv_nsec < 0 || req->tv_nsec >= 1000000000L) {
+    if (req == NULL || req->tv_sec < 0 || req->tv_nsec < 0 || req->tv_nsec >= 1000000000L) {
         errno = EINVAL;
         return -1;
     }
+    e = dormi_fine((unsigned long long)req->tv_sec, (unsigned int)req->tv_nsec, 0, rem);
+    if (e == 0) return 0;
+    if (e > 0) { errno = e; return -1; }
 
     ms  = (unsigned long long)req->tv_sec * 1000ULL;
     /* ! LA DIVISIONE E' A 32 BIT, e puo' esserlo perche' tv_nsec e' gia' stato
@@ -10637,7 +10541,11 @@ unsigned int sleep(unsigned int sec)
     unsigned int t0 = uptime_ms();
     unsigned int ms = sec > 4294967u ? 4294967000u : sec * 1000u;
     unsigned int fatto;
+    struct timespec resta = { 0, 0 };
+    int             e = dormi_fine(sec, 0, 0, &resta);
 
+    if (e == 0) return 0;
+    if (e > 0) return (unsigned int)resta.tv_sec + (resta.tv_nsec > 0 ? 1u : 0u);
     {
         void   *pf = punto_entra();     /* a cancellation point (0.349) */
         int32_t r  = punto_eintr(_syscall1(pn(SYS_SLEEP), ms));
@@ -11051,10 +10959,41 @@ int blkwrite(const char *dev, unsigned int lba, unsigned int n, const void *buf)
     return (int)_syscall4(SYS_BLKWRITE, (uintptr_t)dev, lba, n, (uintptr_t)buf);
 }
 
-int truncate(const char *path, unsigned int size)
+/* A size that does not fit in 31 bits takes the call of kernel 0.408; an
+ * older kernel does not have it: EFBIG, as before (listabug K10). */
+#define SYS_LLSEEK       333
+#define SYS_PREAD64      334
+#define SYS_PWRITE64     335
+#define SYS_FTRUNCATE64  336
+#define SYS_TRUNCATE64   337
+#define SYS_SETPGID      338    /* groups and sessions (listabug L11) */
+#define SYS_GETPGID      339
+#define SYS_SETSID       340
+#define SYS_GETSID       341
+#define TETTO_31         2147483647LL
+#if defined(__x86_64__)     /* one register at 64 bit, two at 32 (syscall.h) */
+#define COPPIA(v)        (uintptr_t)(v), 0
+#else
+#define COPPIA(v)        (uint32_t)(v), (uint32_t)((unsigned long long)(v) >> 32)
+#endif
+
+static int tronca_64(uint32_t vecchia, uint32_t nuova, uintptr_t chi, long long lung)
 {
-    if (size > 2147483647u) { errno = EFBIG; return -1; }
-    return (int)err_posix(_syscall2(SYS_TRUNCATE, (uintptr_t)path, size));
+    int32_t r;
+
+    if (lung < 0) { errno = EINVAL; return -1; }
+    if (lung <= TETTO_31) return (int)err_posix(_syscall2(vecchia, chi, (uint32_t)lung));
+    r = _syscall3(nuova, chi, COPPIA(lung));
+    return (int)err_posix(r == -38 ? -EFBIG : r);
+}
+
+#if defined(__x86_64__)
+int truncate(const char *path, long size)
+#else
+int truncate(const char *path, unsigned int size)
+#endif
+{
+    return tronca_64(SYS_TRUNCATE, SYS_TRUNCATE64, (uintptr_t)path, size);
 }
 
 /* =============================================================================
@@ -11574,10 +11513,21 @@ static int          g_fuso_letto  = 0;
 static unsigned int g_fuso_ms     = 0;
 
 static const char *fuso_nome(int legale);
+char *getenv(const char *nome);
 #ifndef EXOS_LIBC_SO       /* the three globals are not in libc.so, see tzset */
 extern long  timezone;
 extern int   daylight;
 extern char *tzname[2];
+#endif
+
+#ifndef EXOS_LIBC_SO
+static void fuso_globali(void)
+{
+    timezone  = -(long)g_fuso[0] * 60L;          /* POSIX: seconds WEST */
+    daylight  = g_fuso[1];
+    tzname[0] = (char *)fuso_nome(0);
+    tzname[1] = (char *)fuso_nome(g_fuso[1]);
+}
 #endif
 
 static void fuso_aggiorna(void)
@@ -11590,10 +11540,7 @@ static void fuso_aggiorna(void)
     g_fuso_letto = 1;
     g_fuso_ms    = ora;
 #ifndef EXOS_LIBC_SO
-    timezone  = -(long)g_fuso[0] * 60L;          /* POSIX: seconds WEST */
-    daylight  = g_fuso[1];
-    tzname[0] = (char *)fuso_nome(0);
-    tzname[1] = (char *)fuso_nome(g_fuso[1]);
+    if (!getenv("TZ")) fuso_globali();           /* time() comes here too: with TZ they are its own */
 #endif
 }
 
@@ -11618,22 +11565,24 @@ int fuso_set(int minuti, int ue)
 }
 
 /* The last Sunday of the month, 01:00 UTC. */
-static long ultima_domenica_ue(long anno, unsigned mese)
+static long long ultima_domenica_ue(long anno, unsigned mese)
 {
     long g = giorni_da_civile(anno, mese, 31u), w = (g + 4) % 7;
 
     if (w < 0) w += 7;
-    return (g - w) * 86400L + 3600L;
+    return (long long)(g - w) * 86400 + 3600;
 }
 
-static int fuso_legale(long utc)
+static unsigned long long u64_divmod(unsigned long long n, unsigned long long d, unsigned long long *resto);
+static long tz_giorni(long long t, long *resto);        /* lib/libc_tempo.c */
+
+static int fuso_legale(long long utc)
 {
-    long     g = utc / 86400L, anno;
+    long     resto, anno;
     unsigned m, d;
 
     if (!g_fuso[1]) return 0;
-    if (utc % 86400L < 0) g--;
-    civile_da_giorni(g, &anno, &m, &d);
+    civile_da_giorni(tz_giorni(utc, &resto), &anno, &m, &d);
     return utc >= ultima_domenica_ue(anno, 3u) && utc < ultima_domenica_ue(anno, 10u);
 }
 
@@ -11653,7 +11602,7 @@ static const char *fuso_nome(int legale)
 }
 
 /* Seconds east of UTC at that instant. */
-static long fuso_scarto(long utc, int *legale)
+static long fuso_scarto(long long utc, int *legale)
 {
     int l;
 
@@ -11705,291 +11654,55 @@ static long ora_cmos(void)
  * sotto, a gettimeofday, che cosa succede a GCC quando lo fa).
  * ========================================================================== */
 static long         g_tod_base_sec = 0;
-static unsigned int g_tod_base_ms  = 0;
-static unsigned int g_tod_visto_ms = 0;
+static struct timespec g_tod_base;         /* CLOCK_MONOTONIC when it was read */
+static time_t       g_tod_visto    = 0;
 static int          g_tod_pronto   = 0;
 
-static int tod_adesso(long *sec, unsigned int *ms)
+/* ! IN NANOSECONDS, from CLOCK_MONOTONIC (0.409): it went in steps of 10 ms
+ * with uptime_ms(), and pthread_cond_timedwait with a deadline 4 ms away
+ * computed from a clock that lied by up to 9. */
+static int tod_adesso(long *sec, long *ns)
 {
-    unsigned int ora_ms = uptime_ms(), trascorsi;
+    struct timespec ora;
 
+    if (clock_gettime(1, &ora) != 0) return -1;
     if (!g_tod_pronto) {
         long c = ora_cmos();
         if (c < 0) return -1;
         g_tod_base_sec = c;
-        g_tod_base_ms  = ora_ms;
-        g_tod_visto_ms = ora_ms;
+        g_tod_base     = ora;
+        g_tod_visto    = ora.tv_sec;
         g_tod_pronto   = 1;
-    } else if (ora_ms - g_tod_visto_ms >= 60000u) {
+    } else if (ora.tv_sec - g_tod_visto >= 60) {
         long c, d;
-        g_tod_visto_ms = ora_ms;
+        g_tod_visto = ora.tv_sec;
         c = ora_cmos();
         if (c >= 0) {
-            d = c - (g_tod_base_sec + (long)((ora_ms - g_tod_base_ms) / 1000u));
+            d = c - (g_tod_base_sec + (long)(ora.tv_sec - g_tod_base.tv_sec));
             if (d >= 2 || d <= -2) {
                 g_tod_base_sec = c;
-                g_tod_base_ms  = ora_ms;
+                g_tod_base     = ora;
             }
         }
     }
-    trascorsi = ora_ms - g_tod_base_ms;   /* corretto anche all'avvolgimento */
-    *sec = g_tod_base_sec + (long)(trascorsi / 1000u);
-    *ms  = trascorsi % 1000u;
+    *sec = g_tod_base_sec + (long)(ora.tv_sec - g_tod_base.tv_sec);
+    *ns  = ora.tv_nsec - g_tod_base.tv_nsec;
+    if (*ns < 0) { *ns += 1000000000L; (*sec)--; }
     return 0;
 }
 
 time_t time(time_t *t)
 {
-    long         sec;
-    unsigned int ms;
+    long sec, ns;
 
     /* L'orologio non risponde: (time_t)-1 e' il modo con cui il C standard
      * dice "non lo so". Ritornare 0 sarebbe il 1970 spacciato per buono. */
-    if (tod_adesso(&sec, &ms) < 0) sec = -1;
+    if (tod_adesso(&sec, &ns) < 0) sec = -1;
     if (t) *t = (time_t)sec;
     return (time_t)sec;
 }
 
-/* Il risultato sta in una struttura statica, come vuole l'interfaccia del
- * C standard: due chiamate di seguito e la prima e' persa. */
-static struct tm tm_statica;
-
-struct tm *gmtime(const time_t *t)
-{
-    if (t == NULL) return NULL;
-
-    long     secondi = (long)*t;
-    long     giorni  = secondi / 86400L;
-    long     resto   = secondi % 86400L;
-
-    /* Prima del 1970 il resto sarebbe negativo e l'ora verrebbe assurda:
-     * si prende in prestito un giorno, che e' cio' che fa la divisione
-     * euclidea e non quella del C. */
-    if (resto < 0) { resto += 86400L; giorni -= 1; }
-
-    long     anno;
-    unsigned mese, giorno;
-    civile_da_giorni(giorni, &anno, &mese, &giorno);
-
-    tm_statica.tm_sec   = (int)(resto % 60);
-    tm_statica.tm_min   = (int)((resto / 60) % 60);
-    tm_statica.tm_hour  = (int)(resto / 3600);
-    tm_statica.tm_mday  = (int)giorno;
-    tm_statica.tm_mon   = (int)mese - 1;          /* 0..11, come vuole tm */
-    tm_statica.tm_year  = (int)(anno - 1900);     /* anni dal 1900 */
-    /* Il 1970-01-01 era un giovedi', cioe' il giorno 4 della settimana che
-     * comincia di domenica. Il resto negativo si corregge come sopra. */
-    tm_statica.tm_wday  = (int)((giorni + 4) % 7);
-    if (tm_statica.tm_wday < 0) tm_statica.tm_wday += 7;
-    tm_statica.tm_yday  = (int)(giorni - giorni_da_civile(anno, 1, 1));
-    tm_statica.tm_isdst = 0;
-    tm_statica.tm_gmtoff = 0;
-    tm_statica.tm_zone   = "UTC";
-
-    return &tm_statica;
-}
-
-/* (0.340) UTC moved by the zone of that instant, see fuso_scarto. */
-struct tm *localtime(const time_t *t)
-{
-    time_t x;
-    long   sc;
-    int    legale;
-
-    if (t == NULL) return NULL;
-    sc = fuso_scarto((long)*t, &legale);
-    x  = *t + (time_t)sc;
-    gmtime(&x);
-    tm_statica.tm_isdst  = legale;
-    tm_statica.tm_gmtoff = sc;
-    tm_statica.tm_zone   = fuso_nome(legale);
-    return &tm_statica;
-}
-
-/* =============================================================================
- * gmtime_r / localtime_r — le stesse, ma nella memoria di chi chiama
- *
- * ! NON SONO UN VEZZO POSIX: sono cio' che permette a due chiamate di
- * convivere. `gmtime` tiene il risultato in una struttura statica, quindi
- *
- *     printf("%d %d", gmtime(&a)->tm_year, gmtime(&b)->tm_year);
- *
- * stampa due volte lo stesso anno e non se ne accorge nessuno. Il codice di
- * terzi le da' per scontate — QuickJS non compila senza `localtime_r`.
- *
- * ! E RIEMPIONO ANCHE tm_gmtoff E tm_zone, che la versione statica lascia a
- * zero: qui la struttura e' di chi chiama, ed e' l'unico posto dove si sa che
- * ha la forma di OGGI. Vedi il commento su struct tm in libc.h.
- * ============================================================================= */
-struct tm *gmtime_r(const time_t *t, struct tm *out)
-{
-    struct tm *s;
-
-    if (t == NULL || out == NULL) return NULL;
-
-    s = gmtime(t);
-    if (s == NULL) return NULL;
-
-    *out = *s;
-    out->tm_gmtoff = 0;
-    out->tm_zone   = "UTC";
-    return out;
-}
-
-struct tm *localtime_r(const time_t *t, struct tm *out)
-{
-    time_t x;
-    long   sc;
-    int    legale;
-
-    if (t == NULL || out == NULL) return NULL;
-    sc = fuso_scarto((long)*t, &legale);
-    x  = *t + (time_t)sc;
-    if (gmtime_r(&x, out) == NULL) return NULL;
-    out->tm_isdst  = legale;
-    out->tm_gmtoff = sc;
-    out->tm_zone   = fuso_nome(legale);
-    return out;
-}
-
-/* =============================================================================
- * mktime — l'inversa di gmtime
- *
- * ! NORMALIZZA LA STRUTTURA CHE RICEVE, e non e' un effetto collaterale:
- * e' meta' del suo lavoro. Chi vuole «il primo del mese prossimo» scrive
- * `tm.tm_mon += 1` e chiama mktime, che accetta un mese 12 e lo trasforma
- * in gennaio dell'anno dopo. Da qui il fatto che il parametro NON e'
- * const: i campi tornano indietro corretti, tm_wday e tm_yday compresi —
- * quelli in ingresso vengono IGNORATI, come dice lo standard.
- *
- * (0.340) timegm reads the fields as UTC, mktime as local time (the zone
- * of fuso_scarto). ! tm_isdst in input is ignored, as if it were -1: the
- * rule decides, so a struct zeroed by memset gives the hour it says.
- * ============================================================================= */
-time_t timegm(struct tm *tm)
-{
-    long anno, mese, giorni, secondi;
-
-    if (tm == NULL) return (time_t)-1;
-
-    /* I mesi si normalizzano per primi, perche' da quanti giorni ha un
-     * mese dipende tutto il resto. La divisione dev'essere EUCLIDEA: con
-     * quella del C, un tm_mon negativo darebbe un anno sbagliato. */
-    anno = (long)tm->tm_year + 1900L;
-    mese = (long)tm->tm_mon;
-    anno += mese / 12L;
-    mese %= 12L;
-    if (mese < 0) { mese += 12L; anno -= 1L; }
-
-    /* Giorno, ora, minuto e secondo possono essere fuori intervallo quanto
-     * vogliono: si sommano tutti in secondi e ci pensa la conversione
-     * inversa a rimetterli a posto. E' il motivo per cui `tm.tm_sec += 90`
-     * e' un modo legittimo di dire "novanta secondi dopo". */
-    giorni  = giorni_da_civile(anno, (unsigned)mese + 1u, 1u)
-              + (long)tm->tm_mday - 1L;
-    secondi = giorni * 86400L
-              + (long)tm->tm_hour * 3600L
-              + (long)tm->tm_min * 60L
-              + (long)tm->tm_sec;
-
-    /* La struttura torna indietro normalizzata: e' cio' per cui la si
-     * passa non-const. */
-    {
-        time_t      quando = (time_t)secondi;
-        struct tm  *rifatto = gmtime(&quando);
-        /* =====================================================================
-         * ! CAMPO PER CAMPO, E NON `*tm = *rifatto`, ED E' UN'ABI CHE SI
-         * ROMPEVA IN SILENZIO.
-         *
-         * La struttura di chi chiama e' SUA: sta sulla sua pila, e ha la forma
-         * che aveva l'header con cui e' stato compilato. Copiarci sopra una
-         * `struct tm` intera vuol dire scriverci `sizeof(struct tm)` byte di
-         * OGGI — e il giorno in cui la struttura e' cresciuta (tm_gmtoff e
-         * tm_zone, agosto 2026) sarebbero stati otto byte oltre la variabile
-         * di un programma compilato ieri. Sulla pila, cioe' sopra qualcos'altro
-         * di suo.
-         *
-         * ! E I CAMPI NUOVI NON SI TOCCANO APPOSTA: mktime normalizza una data,
-         * e il fuso non e' una cosa che normalizza. Chi li vuole riempiti
-         * chiama gmtime_r, che scrive in una struttura di cui conosce la
-         * forma perche' gliel'ha data lui.
-         * ===================================================================== */
-        if (rifatto != NULL && rifatto != tm) {
-            tm->tm_sec   = rifatto->tm_sec;
-            tm->tm_min   = rifatto->tm_min;
-            tm->tm_hour  = rifatto->tm_hour;
-            tm->tm_mday  = rifatto->tm_mday;
-            tm->tm_mon   = rifatto->tm_mon;
-            tm->tm_year  = rifatto->tm_year;
-            tm->tm_wday  = rifatto->tm_wday;
-            tm->tm_yday  = rifatto->tm_yday;
-            tm->tm_isdst = rifatto->tm_isdst;
-        }
-        return quando;
-    }
-}
-
-time_t mktime(struct tm *tm)
-{
-    time_t     u;
-    struct tm *r;
-
-    if (tm == NULL) return (time_t)-1;
-    u = (time_t)fuso_utc_da_locale((long)timegm(tm));
-    /* field by field, as timegm above: the struct has the caller's shape */
-    r = localtime(&u);
-    if (r != NULL && r != tm) {
-        tm->tm_sec  = r->tm_sec;  tm->tm_min  = r->tm_min;  tm->tm_hour  = r->tm_hour;
-        tm->tm_mday = r->tm_mday; tm->tm_mon  = r->tm_mon;  tm->tm_year  = r->tm_year;
-        tm->tm_wday = r->tm_wday; tm->tm_yday = r->tm_yday; tm->tm_isdst = r->tm_isdst;
-    }
-    return u;
-}
-
-/* asctime e ctime — la data in venticinque caratteri e una riga a capo.
- *
- * "Sun Aug  2 17:04:05 2026\n", che e' la forma fissa dello standard: non
- * dipende dalla locale, non si puo' configurare, e la lunghezza e' sempre
- * la stessa. E' quella che stampa `ar tv` per la data di ogni membro.
- *
- * ! IL RISULTATO STA IN UN BUFFER STATICO, come vuole lo standard: la
- * chiamata successiva lo sovrascrive. Due date da stampare insieme vanno
- * copiate, o la seconda cancella la prima — ed e' un difetto che si vede
- * solo quando ce ne sono due. Vale anche per gmtime e localtime, che qui
- * sopra hanno la stessa nota. */
-size_t strftime(char *buf, size_t max, const char *fmt, const struct tm *tm);
-
-char *asctime(const struct tm *tm)
-{
-    static char buf[32];
-
-    if (tm == NULL) return NULL;
-    strftime(buf, sizeof(buf), "%c\n", tm);
-    return buf;
-}
-
-char *ctime(const time_t *t)
-{
-    struct tm *tm = localtime(t);
-    return (tm == NULL) ? NULL : asctime(tm);
-}
-
-/* asctime_r, ctime_r (POSIX, 5 November 2026, Valkey's sentinel): the same
- * 26 characters in the caller's buffer, which must hold 26 as POSIX says. */
-char *asctime_r(const struct tm *tm, char *buf)
-{
-    if (tm == NULL || buf == NULL) return NULL;
-    strftime(buf, 26, "%c\n", tm);
-    return buf;
-}
-
-char *ctime_r(const time_t *t, char *buf)
-{
-    struct tm tm;
-
-    if (localtime_r(t, &tm) == NULL) return NULL;
-    return asctime_r(&tm, buf);
-}
+#include "libc_tempo.c"      /* TZ, gmtime, localtime, mktime, asctime, strftime, strptime */
 
 /* =============================================================================
  * The dates of a file: SYS_TEMPI (kernel 0.373). Until then nothing could
@@ -12073,218 +11786,6 @@ int utime(const char *path, const void *tempi)
 }
 
 /* =============================================================================
- * strftime — la data scritta come chiede il chiamante
- *
- * Non e' completa e lo dice: ci sono le conversioni che il codice reale
- * usa davvero (%Y %m %d %H %M %S %y %j %a %A %b %B %p %e %n %t %z %Z %%
- * piu' le composte %F %T %D %R %c %x %X). Quelle mancanti — la settimana
- * ISO, le varianti E e O della locale — si copiano NELLA loro forma
- * letterale invece di sparire, cosi' chi legge l'uscita vede che manca
- * qualcosa invece di trovare un buco silenzioso.
- *
- * ! %Z e %z DICONO SEMPRE UTC E +0000, e non e' una scorciatoia: EX-OS
- * non ha fusi orari, localtime() e' gmtime() (vedi qui sopra), e l'ora che
- * si stampa e' quella dell'orologio CMOS presa per buona. Scrivere il
- * nome di un fuso qualunque sarebbe l'unico modo di sbagliare davvero.
- *
- * I nomi dei giorni e dei mesi sono in inglese perche' e' quello che dice
- * la locale "C", l'unica che c'e' (vedi setlocale piu' sopra): un listato
- * di gas con i mesi in italiano sarebbe un file che nessun altro
- * strumento sa rileggere.
- * ============================================================================= */
-static const char *g_giorni[7] = {
-    "Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"
-};
-static const char *g_mesi[12] = {
-    "January", "February", "March", "April", "May", "June",
-    "July", "August", "September", "October", "November", "December"
-};
-
-/* Accoda cio' che ci sta e tiene il conto di quanto e' stato scritto.
- * `*n` puo' superare `max`: e' il modo di sapere alla fine che non ci
- * stava, che e' quello che strftime deve riportare (zero). */
-static void sf_str(char *buf, size_t max, size_t *n, const char *s)
-{
-    while (*s) {
-        if (*n + 1 < max) buf[*n] = *s;
-        (*n)++;
-        s++;
-    }
-}
-
-static void sf_num(char *buf, size_t max, size_t *n, long v, int cifre, char riempi)
-{
-    char tmp[16];
-    int  i = 0, neg = 0;
-
-    if (v < 0) { neg = 1; v = -v; }
-    do { tmp[i++] = (char)('0' + (v % 10)); v /= 10; } while (v > 0 && i < 15);
-    while (i < cifre) tmp[i++] = riempi;
-    if (neg && i < 15) tmp[i++] = '-';
-
-    while (i > 0) {
-        i--;
-        if (*n + 1 < max) buf[*n] = tmp[i];
-        (*n)++;
-    }
-}
-
-size_t strftime(char *buf, size_t max, const char *fmt, const struct tm *tm)
-{
-    size_t n = 0;
-
-    if (buf == NULL || fmt == NULL || tm == NULL || max == 0) return 0;
-
-    for (; *fmt; fmt++) {
-        if (*fmt != '%') {
-            if (n + 1 < max) buf[n] = *fmt;
-            n++;
-            continue;
-        }
-
-        fmt++;
-        if (*fmt == '\0') break;
-
-        switch (*fmt) {
-            case 'Y': sf_num(buf, max, &n, tm->tm_year + 1900, 4, '0'); break;
-            case 'y': sf_num(buf, max, &n, (tm->tm_year + 1900) % 100, 2, '0'); break;
-            case 'm': sf_num(buf, max, &n, tm->tm_mon + 1, 2, '0'); break;
-            case 'd': sf_num(buf, max, &n, tm->tm_mday, 2, '0'); break;
-            case 'e': sf_num(buf, max, &n, tm->tm_mday, 2, ' '); break;
-            case 'H': sf_num(buf, max, &n, tm->tm_hour, 2, '0'); break;
-            case 'M': sf_num(buf, max, &n, tm->tm_min, 2, '0'); break;
-            case 'S': sf_num(buf, max, &n, tm->tm_sec, 2, '0'); break;
-            case 'j': sf_num(buf, max, &n, tm->tm_yday + 1, 3, '0'); break;
-
-            case 'I': {
-                int h = tm->tm_hour % 12;
-                sf_num(buf, max, &n, (h == 0) ? 12 : h, 2, '0');
-                break;
-            }
-            case 'p': sf_str(buf, max, &n, (tm->tm_hour < 12) ? "AM" : "PM"); break;
-
-            case 'a':
-                if (tm->tm_wday >= 0 && tm->tm_wday < 7) {
-                    char corto[4];
-                    corto[0] = g_giorni[tm->tm_wday][0];
-                    corto[1] = g_giorni[tm->tm_wday][1];
-                    corto[2] = g_giorni[tm->tm_wday][2];
-                    corto[3] = '\0';
-                    sf_str(buf, max, &n, corto);
-                }
-                break;
-            case 'A':
-                if (tm->tm_wday >= 0 && tm->tm_wday < 7)
-                    sf_str(buf, max, &n, g_giorni[tm->tm_wday]);
-                break;
-            case 'b':
-            case 'h':
-                if (tm->tm_mon >= 0 && tm->tm_mon < 12) {
-                    char corto[4];
-                    corto[0] = g_mesi[tm->tm_mon][0];
-                    corto[1] = g_mesi[tm->tm_mon][1];
-                    corto[2] = g_mesi[tm->tm_mon][2];
-                    corto[3] = '\0';
-                    sf_str(buf, max, &n, corto);
-                }
-                break;
-            case 'B':
-                if (tm->tm_mon >= 0 && tm->tm_mon < 12)
-                    sf_str(buf, max, &n, g_mesi[tm->tm_mon]);
-                break;
-
-            /* Le composte, scritte in termini delle semplici. */
-            case 'F':
-                sf_num(buf, max, &n, tm->tm_year + 1900, 4, '0');
-                sf_str(buf, max, &n, "-");
-                sf_num(buf, max, &n, tm->tm_mon + 1, 2, '0');
-                sf_str(buf, max, &n, "-");
-                sf_num(buf, max, &n, tm->tm_mday, 2, '0');
-                break;
-            case 'D':
-            case 'x':
-                sf_num(buf, max, &n, tm->tm_mon + 1, 2, '0');
-                sf_str(buf, max, &n, "/");
-                sf_num(buf, max, &n, tm->tm_mday, 2, '0');
-                sf_str(buf, max, &n, "/");
-                sf_num(buf, max, &n, (tm->tm_year + 1900) % 100, 2, '0');
-                break;
-            case 'T':
-            case 'X':
-                sf_num(buf, max, &n, tm->tm_hour, 2, '0');
-                sf_str(buf, max, &n, ":");
-                sf_num(buf, max, &n, tm->tm_min, 2, '0');
-                sf_str(buf, max, &n, ":");
-                sf_num(buf, max, &n, tm->tm_sec, 2, '0');
-                break;
-            case 'R':
-                sf_num(buf, max, &n, tm->tm_hour, 2, '0');
-                sf_str(buf, max, &n, ":");
-                sf_num(buf, max, &n, tm->tm_min, 2, '0');
-                break;
-            case 'c':
-                /* "Sun Aug  2 17:30:00 2026", la forma della locale "C". */
-                if (tm->tm_wday >= 0 && tm->tm_wday < 7) {
-                    char corto[4];
-                    corto[0] = g_giorni[tm->tm_wday][0];
-                    corto[1] = g_giorni[tm->tm_wday][1];
-                    corto[2] = g_giorni[tm->tm_wday][2];
-                    corto[3] = '\0';
-                    sf_str(buf, max, &n, corto);
-                    sf_str(buf, max, &n, " ");
-                }
-                if (tm->tm_mon >= 0 && tm->tm_mon < 12) {
-                    char corto[4];
-                    corto[0] = g_mesi[tm->tm_mon][0];
-                    corto[1] = g_mesi[tm->tm_mon][1];
-                    corto[2] = g_mesi[tm->tm_mon][2];
-                    corto[3] = '\0';
-                    sf_str(buf, max, &n, corto);
-                    sf_str(buf, max, &n, " ");
-                }
-                sf_num(buf, max, &n, tm->tm_mday, 2, ' ');
-                sf_str(buf, max, &n, " ");
-                sf_num(buf, max, &n, tm->tm_hour, 2, '0');
-                sf_str(buf, max, &n, ":");
-                sf_num(buf, max, &n, tm->tm_min, 2, '0');
-                sf_str(buf, max, &n, ":");
-                sf_num(buf, max, &n, tm->tm_sec, 2, '0');
-                sf_str(buf, max, &n, " ");
-                sf_num(buf, max, &n, tm->tm_year + 1900, 4, '0');
-                break;
-
-            /* (0.340) the zone that localtime put in the struct */
-            case 'z': {
-                long z = tm->tm_gmtoff, a = (z < 0 ? -z : z) / 60;
-                sf_str(buf, max, &n, z < 0 ? "-" : "+");
-                sf_num(buf, max, &n, (int)(a / 60), 2, '0');
-                sf_num(buf, max, &n, (int)(a % 60), 2, '0');
-                break;
-            }
-            case 'Z': sf_str(buf, max, &n, tm->tm_zone ? tm->tm_zone : "UTC"); break;
-
-            case 'n': sf_str(buf, max, &n, "\n"); break;
-            case 't': sf_str(buf, max, &n, "\t"); break;
-            case '%': sf_str(buf, max, &n, "%");  break;
-
-            /* Sconosciuta: si ricopia com'era. Vedi il commento in testa —
-             * un %V che sparisce e' un difetto che si scopre confrontando
-             * due uscite; un %V che resta scritto si scopre subito. */
-            default:
-                if (n + 1 < max) buf[n] = '%';
-                n++;
-                if (n + 1 < max) buf[n] = *fmt;
-                n++;
-                break;
-        }
-    }
-
-    if (n >= max) { buf[max - 1] = '\0'; return 0; }
-    buf[n] = '\0';
-    return n;
-}
-
-/* =============================================================================
  * ! SECONDI E MICROSECONDI DALLA STESSA SORGENTE, e prima no
  *
  * La prima versione prendeva `tv_sec` da time() — cioe' dall'orologio
@@ -12312,20 +11813,19 @@ size_t strftime(char *buf, size_t max, const char *fmt, const struct tm *tm)
 
 int gettimeofday(struct timeval *tv, void *fuso)
 {
-    long         sec;
-    unsigned int ms;
+    long sec, ns;
 
     /* ! THE ZONE IS FILLED (UTC, both fields 0) AND tv MAY BE NULL: Valkey
      * asks gettimeofday(NULL, &tz) for the zone only; up to now it got -1
      * and an untouched struct, and its log dates read "-73188 Jan 1970". */
     if (tv == NULL && fuso == NULL) return 0;
-    if (tod_adesso(&sec, &ms) < 0) return -1;
+    if (tod_adesso(&sec, &ns) < 0) return -1;
     /* (0.340) minutes WEST of UTC, as BSD; dsttime 0, the old meaning */
     if (fuso) { ((int *)fuso)[0] = (int)(-fuso_scarto(sec, NULL) / 60); ((int *)fuso)[1] = 0; }
     if (tv == NULL) return 0;
 
     tv->tv_sec  = sec;
-    tv->tv_usec = (long)(ms * 1000u);
+    tv->tv_usec = ns / 1000;
     return 0;
 }
 
@@ -12370,14 +11870,13 @@ double difftime(time_t fine, time_t inizio)
  * e' fatta, non perche' li sappiamo misurare. */
 int timespec_get(struct timespec *ts, int base)
 {
-    long         sec;
-    unsigned int ms;
+    long sec, ns;
 
     if (ts == NULL || base != TIME_UTC) return 0;
-    if (tod_adesso(&sec, &ms) < 0) return 0;    /* l'orologio non risponde */
+    if (tod_adesso(&sec, &ns) < 0) return 0;    /* l'orologio non risponde */
 
     ts->tv_sec  = (time_t)sec;
-    ts->tv_nsec = (long)(ms * 1000000u);
+    ts->tv_nsec = ns;
     return base;
 }
 
@@ -12455,8 +11954,8 @@ int clock_getres(int orologio, struct timespec *ts)
     }
     if (orologio < 0 || orologio > 7) { errno = EINVAL; return -1; }
     if (ts) { ts->tv_sec = 0; ts->tv_nsec = 10000000; }   /* il tick: 10 ms */
-    /* the monotonic clocks to the microsecond where SYS_MONOTONO answers */
-    if (ts && (orologio == 1 || orologio == 4 || orologio == 6 || orologio == 7)) {
+    /* the wall clocks to the microsecond where SYS_MONOTONO answers */
+    if (ts && orologio != 2 && orologio != 3) {
         unsigned int t[2];
 
         if (_syscall1(SYS_MONOTONO, (uintptr_t)t) == 0) ts->tv_nsec = 1000;
@@ -13045,6 +12544,7 @@ int select(int nfds, fd_set *leggere, fd_set *scrivere, fd_set *eccezioni,
      * a program with more descriptors allocates a bigger array of words and
      * passes it as fd_set; only the program's limit holds */
     if (nfds < 0 || (unsigned int)nfds > fd_limite_attuale()) { errno = EINVAL; return -1; }
+    if (scadenza && (scadenza->tv_sec < 0 || scadenza->tv_usec < 0)) { errno = EINVAL; return -1; }
     parole = ((unsigned int)nfds + 31u) / 32u;
 
     /* ! ALL THE MASK, not 64 (0.281): beyond 64 the list is allocated */
@@ -13073,9 +12573,8 @@ int select(int nfds, fd_set *leggere, fd_set *scrivere, fd_set *eccezioni,
      * «guarda e torna subito», e sono due cose diverse. */
     if (scadenza == 0) ms = -1;
     else {
-        long v_ms = scadenza->tv_sec * 1000L + scadenza->tv_usec / 1000L;
-        if (v_ms < 0) v_ms = 0;
-        ms = (int)v_ms;
+        long long v_ms = (long long)scadenza->tv_sec * 1000 + scadenza->tv_usec / 1000L;
+        ms = v_ms > 0x7FFFFFFF ? 0x7FFFFFFF : (int)v_ms;
         /* Sotto il millisecondo ma non zero: si aspetta un tick invece di
          * trasformare un'attesa brevissima in nessuna attesa. */
         if (ms == 0 && (scadenza->tv_sec != 0 || scadenza->tv_usec != 0)) ms = 1;
@@ -13402,7 +12901,7 @@ int shm_unlink(const char *nome)
 }
 
 
-static int ftruncate_zona(int fd, off_t lung);
+static int ftruncate_zona(int fd, off64_t lung);
 
 /* memfd_create (Linux): the same memory as shm_open(SHM_ANON), the name is
  * only a label there and nobody reads it here. MFD_CLOEXEC = 1; sealing
@@ -13418,7 +12917,7 @@ int memfd_create(const char *nome, unsigned int flag)
                                                     ((flag & 2u) ? 1u : 0u)));
 }
 
-int ftruncate(int fd, off_t lung)
+static int ftruncate_64(int fd, off64_t lung)
 {
     int r;
 
@@ -13431,7 +12930,9 @@ int ftruncate(int fd, off_t lung)
     return ftruncate_zona(fd, lung);
 }
 
-static int ftruncate_zona(int fd, off_t lung)
+int ftruncate(int fd, off_t lung) { return ftruncate_64(fd, lung); }
+
+static int ftruncate_zona(int fd, off64_t lung)
 {
     ShmZonaP *z = shmfd_zona(fd);
     ShmZona   q;
@@ -13441,12 +12942,12 @@ static int ftruncate_zona(int fd, off_t lung)
         /* Un file: il kernel lo sa fare dal 0.233 (SYS_FTRUNCATE). */
         if (E_SHMFD(fd)) { errno = EBADF; return -1; }
         if (lung < 0)    { errno = EINVAL; return -1; }
-        if (FUORI_32(lung)) { errno = EFBIG; return -1; }
-        return (int)err_posix(_syscall2(SYS_FTRUNCATE, (uint32_t)fd, (uint32_t)lung));
+        return tronca_64(SYS_FTRUNCATE, SYS_FTRUNCATE64, (uint32_t)fd, lung);
     }
     if (lung < 0) { errno = EINVAL; return -1; }
+    if (lung > TETTO_31) { errno = EFBIG; return -1; }
     if (z->virt) {
-        if ((unsigned long)lung > z->byte) { errno = EINVAL; return -1; }
+        if ((unsigned long long)lung > z->byte) { errno = EINVAL; return -1; }
         return 0;
     }
     if (lung == 0) return 0;
@@ -14448,45 +13949,54 @@ int execvp(const char *file, char *const argv[])
     return -2;      /* -ENOENT: nessuna directory di ricerca lo contiene */
 }
 
-/* execl, execlp: the list into a vector, then execv/execvp (64 at most). */
-#define EXECL_MAX 64
-static int lista_argv(const char *arg, __builtin_va_list ap, char **v)
-{
-    int n = 0;
-
-    v[n++] = (char *)arg;
-    while (arg != NULL) {
-        if (n >= EXECL_MAX) return -1;
-        arg = __builtin_va_arg(ap, const char *);
-        v[n++] = (char *)arg;
-    }
-    return 0;
-}
+/* execl, execlp, execle: the list counted, then copied into a vector on the
+ * stack as long as it is (no ceiling). execle's environment follows the NULL. */
+#define LISTA_ARGV(v, ap, arg)                                                  \
+    do {                                                                        \
+        __builtin_va_list ap2_;                                                 \
+        int               n_ = 1, i_;                                           \
+                                                                                \
+        __builtin_va_copy(ap2_, ap);                                            \
+        if (arg) while (__builtin_va_arg(ap2_, char *)) n_++;                   \
+        __builtin_va_end(ap2_);                                                 \
+        v = (char **)__builtin_alloca((size_t)(n_ + 1) * sizeof(char *));       \
+        v[0] = (char *)arg;                                                     \
+        if (arg) for (i_ = 1; i_ <= n_; i_++) v[i_] = __builtin_va_arg(ap, char *); \
+    } while (0)
 
 int execl(const char *path, const char *arg, ...)
 {
-    char *v[EXECL_MAX + 1];
+    char **v;
     __builtin_va_list ap;
-    int r;
 
     __builtin_va_start(ap, arg);
-    r = lista_argv(arg, ap, v);
+    LISTA_ARGV(v, ap, arg);
     __builtin_va_end(ap);
-    if (r < 0) { errno = E2BIG; return -1; }
     return execv(path, v);
 }
 
 int execlp(const char *file, const char *arg, ...)
 {
-    char *v[EXECL_MAX + 1];
+    char **v;
     __builtin_va_list ap;
-    int r;
 
     __builtin_va_start(ap, arg);
-    r = lista_argv(arg, ap, v);
+    LISTA_ARGV(v, ap, arg);
     __builtin_va_end(ap);
-    if (r < 0) { errno = E2BIG; return -1; }
     return execvp(file, v);
+}
+
+int execve(const char *path, char *const argv[], char *const envp[]);
+int execle(const char *path, const char *arg, ...)
+{
+    char **v, **env;
+    __builtin_va_list ap;
+
+    __builtin_va_start(ap, arg);
+    LISTA_ARGV(v, ap, arg);
+    env = __builtin_va_arg(ap, char **);
+    __builtin_va_end(ap);
+    return execve(path, v, env);
 }
 
 int getconf(const char *key, char *buf, size_t size)
@@ -14958,13 +14468,40 @@ void *sbrk(int incr)
     return (void *)(uintptr_t)(uint32_t)r;      /* non il segno: sopra i 2 GB r e' negativo */
 }
 
+/* The new position, or -errno. The old call while the numbers fit in 31
+ * bits - every kernel and every seccomp policy knows it; EOVERFLOW from it
+ * means the file did not move and the answer is a long one: then the call of
+ * kernel 0.408. */
+static long long posiziona(int fd, long long off, int da)
+{
+    long long dove = 0;
+    int32_t   r;
+
+    if (off <= TETTO_31 && off >= -TETTO_31) {
+        r = _syscall3(SYS_LSEEK, (uint32_t)fd, (uint32_t)off, (uint32_t)da);
+        if (r != -EOVERFLOW) return r;
+    }
+#if defined(__x86_64__)
+    r = _syscall4(SYS_LLSEEK, (uint32_t)fd, (uintptr_t)off, (uint32_t)da, (uintptr_t)&dove);
+#else
+    r = _syscall5(SYS_LLSEEK, (uint32_t)fd, (uint32_t)((unsigned long long)off >> 32),
+                  (uint32_t)off, (uintptr_t)&dove, (uint32_t)da);
+#endif
+    if (r == -38) return -EOVERFLOW;            /* a kernel before 0.408 */
+    return r < 0 ? r : dove;
+}
+
 long lseek(int fd, long offset, int whence)
 {
+    long long r;
+
     if (E_PRESA(fd)) { errno = 29; return -1; }   /* ESPIPE: un socket non ha posizione */
-    if (FUORI_32(offset)) { errno = EOVERFLOW; return -1; }
-    int32_t r = _syscall3(SYS_LSEEK, (uint32_t)fd, (uint32_t)offset,
-                          (uint32_t)whence);
-    if (r < 0) { errno = -r; return -1; }
+#if defined(__x86_64__)
+    r = posiziona(fd, offset, whence);
+#else       /* a position a long cannot tell is EOVERFLOW, and the file stays */
+    r = _syscall3(SYS_LSEEK, (uint32_t)fd, (uint32_t)offset, (uint32_t)whence);
+#endif
+    if (r < 0) { errno = (int)-r; return -1; }
     return (long)r;
 }
 
@@ -14996,6 +14533,7 @@ static void stat_da_grezzo(const Stat *g, struct stat *st)
     st->st_uid     = (uid_t)g->st_uid;
     st->st_gid     = (gid_t)g->st_gid;
     st->st_size    = (off_t)g->st_size;
+    if (sizeof(off_t) == 4 && g->st_size > 0xFFFFFFFFull) st->st_size = (off_t)0x7FFFFFFF;
     /* 512: il settore, l'unita' vera di tutti i filesystem di EX-OS */
     st->st_blksize = 512;
     st->st_blocks  = (blkcnt_t)((g->st_size + 511u) / 512u);
@@ -15017,6 +14555,17 @@ static int stat_kernel(int dirfd, const char *path, void *st, int flag, unsigned
                           (uintptr_t)st, (uintptr_t)(unsigned int)flag, dim);
 }
 
+/* ! A FILE PAST 4 GB AND A 32-BIT off_t (0.408): the kernel says EOVERFLOW,
+ * as POSIX, and a program built on libc.a hears it (_FILE_OFFSET_BITS=64 is
+ * its way out). The system's own programs, on /bin/libc.so, ask stat what a
+ * thing is - rm, cp, find must not stop at a big file - and get the rest of
+ * the answer with the largest size a long can say; ls asks statraw. */
+#if defined(EXOS_LIBC_SO) && !defined(__x86_64__)
+#define STAT_TROPPO(r)  ((r) == -EOVERFLOW)
+#else
+#define STAT_TROPPO(r)  0
+#endif
+
 int stat(const char *path, struct stat *st)
 {
     Stat g;
@@ -15030,7 +14579,7 @@ int stat(const char *path, struct stat *st)
      * creava niente. statraw imposta gia' errno. */
     if (st == NULL) { errno = EFAULT; return -1; }
     r = stat_kernel(-100, path, st, 0, sizeof(*st));
-    if (r != -38) {
+    if (r != -38 && !STAT_TROPPO(r)) {
         if (r < 0) { errno = -r; return -1; }
         return 0;
     }
@@ -15059,7 +14608,7 @@ int lstat(const char *path, struct stat *st)
 
     if (st == NULL) { errno = EFAULT; return -1; }
     r = stat_kernel(-100, path, st, 0x100 /* AT_SYMLINK_NOFOLLOW */, sizeof(*st));
-    if (r != -38) {
+    if (r != -38 && !STAT_TROPPO(r)) {
         if (r < 0) { errno = -r; return -1; }
         return 0;
     }
@@ -15073,6 +14622,7 @@ int lstat(const char *path, struct stat *st)
 int fstat(int fd, struct stat *st)
 {
     long dim;
+    int  r;
 
     /* ! ERA `return -14`, cioe' -EFAULT: l'ultima funzione POSIX rimasta
      * con la convenzione vecchia, sfuggita alla conversione di agosto 2026
@@ -15104,7 +14654,9 @@ int fstat(int fd, struct stat *st)
      * Vedi sys_fstat in kernel/syscall/syscall_impl.c. */
     /* (0.395) the kernel writes the struct itself; on any error the old
      * way below, which knows the console of an older kernel */
-    if (stat_kernel(fd, "", st, 0x1000 /* AT_EMPTY_PATH */, sizeof(*st)) == 0) return 0;
+    r = stat_kernel(fd, "", st, 0x1000 /* AT_EMPTY_PATH */, sizeof(*st));
+    if (r == 0) return 0;
+    if (r == -EOVERFLOW && !STAT_TROPPO(r)) { errno = EOVERFLOW; return -1; }
     {
         Stat g;
 
@@ -15435,59 +14987,63 @@ static int cifra_valore(int c)
     return -1;
 }
 
-/* Il convertitore vero e' a 64 bit e le tre versioni piu' strette gli
- * girano intorno. Non e' generalita' gratuita: TCC chiede strtoull per
- * leggere le costanti intere dei sorgenti che compila, e tenere due
- * copie della stessa scansione — una a 32 bit e una a 64 — vuol dire due
- * posti dove sbagliare il riconoscimento della base. */
-unsigned long long strtoull(const char *s, char **fine, int base)
+/* One converter for the four: `max` is the widest value of the caller's type
+ * (LONG_MAX for strtol, ULONG_MAX for strtoul), and past it the answer is
+ * `max` with ERANGE - it used to wrap and hand out some other number. A
+ * signed negative reaches max + 1. No 64-bit division (libgcc): the product
+ * is made in two halves, and the overflow is in the high one. */
+static unsigned long long converti_intero(const char *s, char **fine, int base,
+                                          unsigned long long max, int con_segno)
 {
-    unsigned long long v = 0;
-    int           neg = 0, cifre = 0;
-    const char   *p = s;
+    unsigned long long v = 0, alto, basso;
+    int                neg = 0, cifre = 0, troppo = 0, c;
+    const char        *p = s;
 
+    if (base < 0 || base == 1 || base > 36) { errno = EINVAL; return 0; }
     while (isspace((unsigned char)*p)) p++;
-
     if (*p == '+' || *p == '-') { neg = (*p == '-'); p++; }
 
-    if ((base == 0 || base == 16) && p[0] == '0' &&
-        (p[1] == 'x' || p[1] == 'X') && cifra_valore((unsigned char)p[2]) >= 0 &&
-        cifra_valore((unsigned char)p[2]) < 16) {
+    if ((base == 0 || base == 16) && p[0] == '0' && (p[1] == 'x' || p[1] == 'X') &&
+        (c = cifra_valore((unsigned char)p[2])) >= 0 && c < 16) {
         p += 2; base = 16;
-    } else if (base == 0 && p[0] == '0') {
-        base = 8;
     } else if (base == 0) {
-        base = 10;
+        base = (p[0] == '0') ? 8 : 10;
     }
 
-    for (;;) {
-        int c = cifra_valore((unsigned char)*p);
-        if (c < 0 || c >= base) break;
-        v = v * (unsigned long long)base + (unsigned long long)c;
-        p++; cifre++;
+    for (; (c = cifra_valore((unsigned char)*p)) >= 0 && c < base; p++, cifre++) {
+        basso = (v & 0xFFFFFFFFull) * (unsigned)base + (unsigned)c;
+        alto  = (v >> 32) * (unsigned)base + (basso >> 32);
+        if (alto >> 32) troppo = 1;
+        v = (alto << 32) | (basso & 0xFFFFFFFFull);
     }
 
-    /* Nessuna cifra: la conversione non e' avvenuta, e `fine` deve
-     * riportare il punto di PARTENZA. Chi controlla `fine == s` e' l'unico
-     * modo di distinguere "zero" da "non era un numero". */
+    /* Nessuna cifra: `fine` riporta il punto di PARTENZA, l'unico modo di
+     * distinguere "zero" da "non era un numero". */
     if (fine) *fine = (char *)(cifre ? p : s);
 
-    return neg ? (unsigned long long)(-(long long)v) : v;
+    if (con_segno && neg) max++;
+    if (troppo || v > max) { errno = ERANGE; return (con_segno && neg) ? 0ull - max : max; }
+    return neg ? 0ull - v : v;
+}
+
+unsigned long long strtoull(const char *s, char **fine, int base)
+{
+    return converti_intero(s, fine, base, ~0ull, 0);
 }
 
 long long strtoll(const char *s, char **fine, int base)
 {
-    return (long long)strtoull(s, fine, base);
+    return (long long)converti_intero(s, fine, base, ~0ull >> 1, 1);
 }
 
 unsigned long strtoul(const char *s, char **fine, int base)
 {
-    return (unsigned long)strtoull(s, fine, base);
+    return (unsigned long)converti_intero(s, fine, base, ~0ul, 0);
 }
 
 long strtol(const char *s, char **fine, int base)
 {
-    return (long)strtoull(s, fine, base);
+    return (long)converti_intero(s, fine, base, ~0ul >> 1, 1);
 }
 
 long atol(const char *s) { return strtol(s, NULL, 10); }
@@ -15877,129 +15433,14 @@ __attribute__((weak))
 double fabs(double v)       { return (v < 0.0) ? -v : v; }
 
 /* =============================================================================
- * Virgola mobile
+ * strtod, strtof, strtold - lib/libc_virgola.c does the work
  *
- * PERCHE' ESISTE QUESTA SEZIONE. Un compilatore deve leggere i letterali
- * numerici dei sorgenti che compila: `float x = 1.5;` passa da strtod, e
- * una strtod che ritorna zero non da' un errore — da' un programma
- * compilato con la costante sbagliata. E' il motivo per cui il kernel ha
- * dovuto imparare a inizializzare la FPU e a salvarne lo stato nel cambio
- * di contesto (kernel/include/fpu.h): senza, due processi che fanno conti
- * in virgola mobile si sovrascrivono i registri x87 a vicenda.
- *
- * QUANTO E' PRECISA. La mantissa si accumula in `double` cifra per cifra
- * e poi si scala per una potenza di dieci. Fino a 15-16 cifre
- * significative il risultato coincide con quello di una libc seria; oltre,
- * l'ultimo bit puo' differire, perche' l'arrotondamento avviene due volte
- * (accumulo e scala) invece che una. Non e' correttamente arrotondata a
- * mezzo ULP come pretende lo standard, e chi ci costruisce sopra un
- * calcolo numerico serio deve saperlo.
- *
- * PERCHE' NON in `unsigned long long`, che sarebbe piu' preciso: la
- * conversione da intero a 64 bit verso double e' una chiamata a
- * __floatundidf di libgcc, e i programmi di EX-OS si linkano con
- * -nostdlib e senza libgcc — la stessa ragione per cui la printf divide
- * con div64() invece che con l'operatore.
- *
- * NON riconosce gli esadecimali del C99 (`0x1p3`) ne' "inf"/"nan". TCC
- * converte i primi da se' (e' l'unica cosa per cui chiama ldexp); il
- * giorno che servissero davvero, il posto e' questo.
+ * Each rounds once, to its own format: strtof through strtod rounded twice.
+ * inf, nan, nan(...) and 0x1.8p3 are read; ERANGE for too big and too small.
  * ============================================================================= */
-
-/* Potenze di dieci ESATTE in doppia precisione: 10^22 e' l'ultima che lo
- * e', perche' 5^23 non entra piu' nei 53 bit di mantissa. Oltre, si
- * moltiplica piu' volte e si accetta l'errore. */
-static const double pot10[] = {
-    1e0,  1e1,  1e2,  1e3,  1e4,  1e5,  1e6,  1e7,  1e8,  1e9,  1e10, 1e11,
-    1e12, 1e13, 1e14, 1e15, 1e16, 1e17, 1e18, 1e19, 1e20, 1e21, 1e22
-};
-#define POT10_MAX  22
-
-static double scala10(double v, int e)
-{
-    if (e > 0) {
-        while (e > POT10_MAX) { v *= pot10[POT10_MAX]; e -= POT10_MAX; }
-        v *= pot10[e];
-    } else if (e < 0) {
-        e = -e;
-        /* Si DIVIDE invece di moltiplicare per 10^-e: le potenze negative
-         * di dieci non sono rappresentabili esattamente, quindi
-         * moltiplicare per una di esse aggiungerebbe un errore in piu'
-         * rispetto a una sola divisione per una potenza esatta. */
-        while (e > POT10_MAX) { v /= pot10[POT10_MAX]; e -= POT10_MAX; }
-        v /= pot10[e];
-    }
-    return v;
-}
-
-double strtod(const char *s, char **fine)
-{
-    const char *p = s;
-    double      v = 0.0;
-    int         neg = 0, cifre = 0, sig = 0, exp10 = 0;
-
-    while (isspace((unsigned char)*p)) p++;
-    if (*p == '+' || *p == '-') { neg = (*p == '-'); p++; }
-
-    /* Parte intera. Oltre la 17esima cifra significativa il valore non
-     * cambia piu' (il double non le distingue): le cifre in piu' si
-     * contano solo come scala, altrimenti l'accumulo perde il controllo. */
-    for (; isdigit((unsigned char)*p); p++) {
-        cifre++;
-        if (sig < 17) { v = v * 10.0 + (double)(*p - '0'); sig++; }
-        else          { exp10++; }
-    }
-
-    if (*p == '.') {
-        p++;
-        for (; isdigit((unsigned char)*p); p++) {
-            cifre++;
-            if (sig < 17) { v = v * 10.0 + (double)(*p - '0'); sig++; exp10--; }
-        }
-    }
-
-    /* Nessuna cifra: non era un numero. `fine` torna al punto di partenza,
-     * che e' l'unico modo che ha il chiamante di accorgersene. */
-    if (cifre == 0) {
-        if (fine) *fine = (char *)s;
-        return 0.0;
-    }
-
-    if (*p == 'e' || *p == 'E') {
-        const char *q = p + 1;
-        int         eneg = 0, ecifre = 0;
-        long        ev = 0;
-
-        if (*q == '+' || *q == '-') { eneg = (*q == '-'); q++; }
-        for (; isdigit((unsigned char)*q); q++) {
-            ecifre++;
-            if (ev < 100000L) ev = ev * 10 + (*q - '0');   /* satura: oltre
-                                        e' comunque infinito o zero */
-        }
-        /* Una 'e' senza cifre dietro NON fa parte del numero: "1e" vale 1
-         * e `fine` deve fermarsi sulla 'e'. */
-        if (ecifre) { exp10 += eneg ? -(int)ev : (int)ev; p = q; }
-    }
-
-    v = scala10(v, exp10);
-    if (fine) *fine = (char *)p;
-    return neg ? -v : v;
-}
-
-/* Le due varianti sono conversioni della stessa scansione. In particolare
- * strtold NON e' piu' precisa di strtod: il risultato passa comunque per
- * un double, quindi si ferma a 53 bit di mantissa invece dei 64 che l'x87
- * saprebbe tenere. E' dichiarato qui perche' chi legge il codice non
- * debba dedurlo. */
-float strtof(const char *s, char **fine)
-{
-    return (float)strtod(s, fine);
-}
-
-long double strtold(const char *s, char **fine)
-{
-    return (long double)strtod(s, fine);
-}
+double      strtod (const char *s, char **fine) { return (double)v_leggi(s, fine, &v_double); }
+float       strtof (const char *s, char **fine) { return (float)v_leggi(s, fine, &v_float); }
+long double strtold(const char *s, char **fine) { return v_leggi(s, fine, &v_lungo); }
 
 /* x * 2^e, per esponenziazione binaria: log2(e) moltiplicazioni invece di
  * e. L'ultima elevazione al quadrato si salta di proposito — servirebbe
@@ -16513,28 +15954,7 @@ wchar_t *wmemset(wchar_t *dst, wchar_t c, size_t n)
     return dst;
 }
 
-/* --- Classificazione, locale "C" -------------------------------------------
- *
- * ! SOPRA IL 127 RISPONDONO SEMPRE NO (e tow* non convertono). Non e'
- * una semplificazione: nella locale "C" e' proprio cosi', ed e' l'unica
- * locale che EX-OS ha. Delegano alle <ctype.h> strette, cosi' la
- * definizione di «lettera» e' UNA SOLA in tutta la libc. */
-
-int iswalnum(wint_t c)  { return (c < 128) ? isalnum((int)c)  : 0; }
-int iswalpha(wint_t c)  { return (c < 128) ? isalpha((int)c)  : 0; }
-int iswblank(wint_t c)  { return (c == L' ' || c == L'\t'); }
-int iswcntrl(wint_t c)  { return (c < 128) ? iscntrl((int)c)  : 0; }
-int iswdigit(wint_t c)  { return (c < 128) ? isdigit((int)c)  : 0; }
-int iswgraph(wint_t c)  { return (c < 128) ? isgraph((int)c)  : 0; }
-int iswlower(wint_t c)  { return (c < 128) ? islower((int)c)  : 0; }
-int iswprint(wint_t c)  { return (c < 128) ? isprint((int)c)  : 0; }
-int iswpunct(wint_t c)  { return (c < 128) ? ispunct((int)c)  : 0; }
-int iswspace(wint_t c)  { return (c < 128) ? isspace((int)c)  : 0; }
-int iswupper(wint_t c)  { return (c < 128) ? isupper((int)c)  : 0; }
-int iswxdigit(wint_t c) { return (c < 128) ? isxdigit((int)c) : 0; }
-
-wint_t towlower(wint_t c) { return (c < 128) ? (wint_t)tolower((int)c) : c; }
-wint_t towupper(wint_t c) { return (c < 128) ? (wint_t)toupper((int)c) : c; }
+#include "libc_unicode.c"    /* iswalpha and family, towupper, wcwidth: every character */
 
 /* --- Numeri ----------------------------------------------------------------
  *
@@ -16608,57 +16028,74 @@ double wcstod(const wchar_t *s, wchar_t **fine)
     return v;
 }
 
-/* --- Formattazione ---------------------------------------------------------
+/* --- Wide printf ------------------------------------------------------------
  *
- * ! %ls E %lc NON SONO SUPPORTATE, e la funzione lo DICE tornando -1 con
- * EILSEQ invece di stampare qualcosa di sbagliato.
- *
- * Il perche': qui si restringe il formato, si chiama vsnprintf() — cioe'
- * l'UNICA implementazione di printf che EX-OS ha, gia' collaudata — e si
- * riallarga il risultato. Funziona per ogni conversione i cui ARGOMENTI
- * sono stretti (%d, %u, %x, %g, %s...). Per %ls e %lc l'argomento e'
- * largo, e restringerlo vorrebbe dire camminare da soli sui varargs: si
- * riscriverebbe printf da capo per due conversioni che nessuno qui usa.
- * FreeBASIC, che e' chi ha portato queste funzioni dentro EX-OS, chiama
- * swprintf solo con %d, %u, %o, %lld, %llu, %llo e %g.
+ * There is ONE printf engine. The format becomes multibyte, the engine writes
+ * multibyte (counting widths in characters, see Uscita.largo), the result is
+ * read back as wide characters. No fixed buffer: until 0.408 a format above
+ * 255 characters or a result above 1023 was refused, and so were %ls and %lc.
  * ============================================================================= */
+static char *w_formatta(const wchar_t *fmt, __builtin_va_list ap, char *corto, size_t dim, int *n)
+{
+    __builtin_va_list copia;
+    char   f_corto[256], *f = f_corto, *out = corto;
+    size_t k = 0, i, l = wcslen(fmt);
 
+    *n = -1;
+    if (l * 4 + 1 > sizeof f_corto && (f = (char *)malloc(l * 4 + 1)) == NULL) return NULL;
+    for (i = 0; i < l; i++) {
+        int b = w_byte(f + k, fmt[i]);
+        if (b < 0) goto male;
+        k += (size_t)b;
+    }
+    f[k] = '\0';
+    __builtin_va_copy(copia, ap);
+    *n = vsn_dentro(corto, dim, f, copia, 1);
+    __builtin_va_end(copia);
+    if (*n >= 0 && (size_t)*n >= dim) {
+        out = (char *)malloc((size_t)*n + 1);
+        if (out == NULL) goto male;
+        __builtin_va_copy(copia, ap);
+        *n = vsn_dentro(out, (size_t)*n + 1, f, copia, 1);
+        __builtin_va_end(copia);
+    }
+    if (f != f_corto) free(f);
+    if (*n < 0) { if (out != corto) free(out); return NULL; }
+    return out;
+male:
+    if (f != f_corto) free(f);
+    *n = -1;
+    return NULL;
+}
+
+/* ! swprintf IS NOT snprintf: without room it returns -1 (the buffer is not
+ * to be read), NOT the length it would have taken. */
 int vswprintf(wchar_t *buf, size_t dim, const wchar_t *fmt, __builtin_va_list ap)
 {
-    char stretto[1024], fmt_stretto[256];
-    int  n, i;
+    char        corto[1024], *s, *p;
+    mbstate_t   st;
+    size_t      k = 0;
+    int         n;
 
-    for (i = 0; fmt[i] != 0; i++) {
-        if ((size_t)i >= sizeof fmt_stretto - 1) { errno = EOVERFLOW; return -1; }
-        if ((unsigned long)fmt[i] > 0xFF)        { errno = EILSEQ;    return -1; }
-        /* Il rifiuto esplicito di %ls / %lc: vedi il commento sopra. */
-        if (fmt[i] == L'%') {
-            const wchar_t *p = &fmt[i] + 1;
-            while (*p && wcschr(L"-+ #0123456789.*hljzt", *p) != NULL) {
-                if (*p == L'l' && (p[1] == L's' || p[1] == L'c')) {
-                    errno = EILSEQ;
-                    return -1;
-                }
-                p++;
-            }
-        }
-        fmt_stretto[i] = (char)(unsigned char)fmt[i];
-    }
-    fmt_stretto[i] = '\0';
-
-    n = vsnprintf(stretto, sizeof stretto, fmt_stretto, ap);
-    if (n < 0) return -1;
-
-    /* ! swprintf NON e' snprintf: quando non ci sta, torna -1 (contenuto
-     * del buffer indeterminato), NON la lunghezza che sarebbe servita.
-     * Sono due contratti diversi, e chi li confonde scrive un ciclo di
-     * riallocazione che non termina mai. */
     if (dim == 0) return -1;
-    if ((size_t)n >= dim) { buf[0] = 0; return -1; }
+    if ((s = w_formatta(fmt, ap, corto, sizeof corto, &n)) == NULL) return -1;
+    memset(&st, 0, sizeof st);
+    for (p = s; p < s + n; ) {
+        size_t r;
 
-    for (i = 0; i < n; i++) buf[i] = (wchar_t)(unsigned char)stretto[i];
-    buf[n] = 0;
-    return n;
+        if (k + 1 >= dim) { errno = EOVERFLOW; goto male; }
+        r = mbrtowc(&buf[k], p, (size_t)(s + n - p), &st);
+        if (r == (size_t)-1 || r == (size_t)-2) { errno = EILSEQ; goto male; }
+        p += r ? r : 1;                     /* a NUL from %c goes through */
+        k++;
+    }
+    buf[k] = 0;
+    if (s != corto) free(s);
+    return (int)k;
+male:
+    if (s != corto) free(s);
+    buf[0] = 0;
+    return -1;
 }
 
 int swprintf(wchar_t *buf, size_t dim, const wchar_t *fmt, ...)
@@ -16893,7 +16330,7 @@ long  timezone = -3600;
 int   daylight = 1;
 char *tzname[2] = { "CET", "CEST" };
 
-void tzset(void) { g_fuso_letto = 0; fuso_aggiorna(); }
+void tzset(void) { g_fuso_letto = 0; tz_adesso(1); }
 
 /* ! MADV_DONTNEED AND MADV_FREE GIVE THE RAM BACK (kernel 0.388, SYS_SCARTA
  * 300, D29): a private anonymous page reads zeros at the next touch, as on
@@ -16935,17 +16372,21 @@ int msync(void *addr, size_t lung, int flag)
 #ifndef EXOS_LIBC_SO
     (void)mappe_riscrivi(addr, lung, 0);
 #endif
-    if (r == -EIO || r == -ENOMEM) { errno = (int)-r; return -1; }
+    if (r == -EIO || r == -ENOMEM || r == -EINVAL) { errno = (int)-r; return -1; }
     return 0;
 }
 
-/* flock sits on the locks of fcntl (kernel 0.291): the whole file, per process
- * and not per open as on Linux, so two descriptors of one program do not
- * exclude each other. */
+/* flock is the kernel's since 0.409 (SYS_FLOCK): the lock is of the open file,
+ * dup and fork share it, two open() exclude each other. An older kernel: made
+ * out of fcntl's locks as before, per process. */
 int flock(int fd, int come)
 {
     KFlock k;
+    long   r;
 
+    if (E_PRESA(fd)) return 0;                  /* nothing to lock */
+    r = punto_eintr(_syscall2(329 /* SYS_FLOCK */, (uint32_t)fd, (uint32_t)come));
+    if (r != -ENOSYS) return (int)err_posix(r);
     if (come & 8 /* LOCK_UN */) k.tipo = 2;
     else if (come & 2 /* LOCK_EX */) k.tipo = 1;
     else if (come & 1 /* LOCK_SH */) k.tipo = 0;
@@ -17018,7 +16459,17 @@ int getrlimit(int risorsa, struct rlimit *r)
         else r->rlim_cur = r->rlim_max = (unsigned long)(uint32_t)k * 1024ul;
         return 0;
     }
-    case 0: case 1: case 2: case 4: case 5: case 6: case 9:
+    case 1: {                                                  /* RLIMIT_FSIZE: the kernel's (0.409) */
+        unsigned long long l[2];
+
+        r->rlim_cur = r->rlim_max = ~0ul;
+        if (_syscall2(SYS_FD_LIMITE, 2, (uintptr_t)l) == 0) {
+            if (l[0] < ~0ul) r->rlim_cur = (unsigned long)l[0];
+            if (l[1] < ~0ul) r->rlim_max = (unsigned long)l[1];
+        }
+        return 0;
+    }
+    case 0: case 2: case 4: case 5: case 6: case 9:
         r->rlim_cur = r->rlim_max = ~0ul;                      /* RLIM_INFINITY */
         return 0;
     default: errno = EINVAL; return -1;
@@ -17041,6 +16492,16 @@ int setrlimit(int risorsa, const struct rlimit *r)
         l[1] = r->rlim_max > 0xFFFFFFFFul ? 0xFFFFFFFFu : (unsigned int)r->rlim_max;
         e = _syscall2(SYS_FD_LIMITE, 1, (uintptr_t)l);
         if (e != -38 /* ENOSYS: an older kernel, as below */) return (int)err_posix(e);
+    }
+    if (risorsa == 1 /* RLIMIT_FSIZE */) {
+        unsigned long long l[2];
+        int32_t            e;
+
+        l[0] = r->rlim_cur == ~0ul ? ~0ull : r->rlim_cur;
+        l[1] = r->rlim_max == ~0ul ? ~0ull : r->rlim_max;
+        e = _syscall2(SYS_FD_LIMITE, 3, (uintptr_t)l);
+        /* an older kernel does not know 3 (EINVAL): as below, taken and not kept */
+        if (e != -EINVAL || l[0] > l[1]) return (int)err_posix(e);
     }
     if (r->rlim_cur > ora.rlim_max || r->rlim_max > ora.rlim_max) {
         errno = 1;                                   /* EPERM: non si allarga */
@@ -17153,41 +16614,31 @@ int getppid(void)
  * at least two pread do not cross. */
 static volatile int g_pread_m = 0;
 
-ssize_t pread(int fd, void *buf, size_t n, long pos)
+static ssize_t a_posizione(int fd, void *buf, size_t n, off64_t pos, int scrivi)
 {
-    int32_t r;
-    long    prima;
+    int32_t   r;
+    long long prima;
 
     if (pos < 0) { errno = EINVAL; return -1; }
-    if (FUORI_32(pos)) return 0;                /* past any file: the end */
-    r = _syscall4(SYS_PREAD, (uint32_t)fd, (uintptr_t)buf, (uint32_t)n, (uint32_t)pos);
+    if (pos > TETTO_31) {
+        /* a kernel before 0.408: past any file it can hold */
+        r = _syscall5(scrivi ? SYS_PWRITE64 : SYS_PREAD64, (uint32_t)fd, (uintptr_t)buf, (uint32_t)n, COPPIA(pos));
+        if (r == -38) { if (!scrivi) return 0; r = -EFBIG; }
+        return err_posix(r);
+    }
+    r = _syscall4(scrivi ? SYS_PWRITE : SYS_PREAD, (uint32_t)fd, (uintptr_t)buf, (uint32_t)n, (uint32_t)pos);
     if (r != -38) return err_posix(r);          /* -ENOSYS: a kernel before 0.277 */
     mutex_prendi(&g_pread_m);
-    prima = lseek(fd, 0, 1);                    /* SEEK_CUR */
-    if (prima < 0 || lseek(fd, pos, 0) < 0) { mutex_lascia(&g_pread_m); return -1; }
-    r = read(fd, buf, n);
-    lseek(fd, prima, 0);
+    prima = posiziona(fd, 0, 1);                /* SEEK_CUR */
+    if (prima < 0 || posiziona(fd, pos, 0) < 0) { mutex_lascia(&g_pread_m); errno = 29 /* ESPIPE */; return -1; }
+    r = scrivi ? write(fd, buf, n) : read(fd, buf, n);
+    posiziona(fd, prima, 0);
     mutex_lascia(&g_pread_m);
     return r;
 }
 
-ssize_t pwrite(int fd, const void *buf, size_t n, long pos)
-{
-    int32_t r;
-    long    prima;
-
-    if (pos < 0) { errno = EINVAL; return -1; }
-    if (FUORI_32(pos)) { errno = EFBIG; return -1; }
-    r = _syscall4(SYS_PWRITE, (uint32_t)fd, (uintptr_t)buf, (uint32_t)n, (uint32_t)pos);
-    if (r != -38) return err_posix(r);
-    mutex_prendi(&g_pread_m);
-    prima = lseek(fd, 0, 1);
-    if (prima < 0 || lseek(fd, pos, 0) < 0) { mutex_lascia(&g_pread_m); return -1; }
-    r = write(fd, buf, n);
-    lseek(fd, prima, 0);
-    mutex_lascia(&g_pread_m);
-    return r;
-}
+ssize_t pread(int fd, void *buf, size_t n, long pos)        { return a_posizione(fd, buf, n, pos, 0); }
+ssize_t pwrite(int fd, const void *buf, size_t n, long pos) { return a_posizione(fd, (void *)buf, n, pos, 1); }
 
 /* fsync is the kernel's since 0.284 (SYS_FSYNC): the file's volume writes
  * out what it keeps and the disk empties its write cache. Before, this
@@ -17489,24 +16940,6 @@ void syslog(int priorita, const char *fmt, ...)
 
 void closelog(void) { g_syslog_nome[0] = '\0'; }
 
-/* Columns of a character: enough for terminals; combining marks 0, the wide
- * East Asian blocks 2, control characters -1. */
-int wcwidth(wchar_t c)
-{
-    unsigned long u = (unsigned long)c;
-
-    if (u == 0) return 0;
-    if (u < 32 || (u >= 0x7F && u < 0xA0)) return -1;
-    if ((u >= 0x300 && u <= 0x36F) || (u >= 0x200B && u <= 0x200F) ||
-        (u >= 0xFE00 && u <= 0xFE0F)) return 0;
-    if ((u >= 0x1100 && u <= 0x115F) || (u >= 0x2E80 && u <= 0xA4CF) ||
-        (u >= 0xAC00 && u <= 0xD7A3) || (u >= 0xF900 && u <= 0xFAFF) ||
-        (u >= 0xFE30 && u <= 0xFE6F) || (u >= 0xFF00 && u <= 0xFF60) ||
-        (u >= 0xFFE0 && u <= 0xFFE6) || (u >= 0x1F300 && u <= 0x1FAFF) ||
-        (u >= 0x20000 && u <= 0x3FFFD)) return 2;
-    return 1;
-}
-
 /* (18/11/2026, VLC's ncurses interface) the columns of n characters, or -1
  * if one of them cannot be printed */
 int wcswidth(const wchar_t *s, size_t n)
@@ -17610,12 +17043,19 @@ int cfsetospeed(struct termios *t, speed_t v)
 int cfsetispeed(struct termios *t, speed_t v) { return v ? cfsetospeed(t, v) : 0; }
 int cfsetspeed(struct termios *t, speed_t v)  { return cfsetospeed(t, v); }
 
-/* ! NO PROCESS GROUPS ON EX-OS: the foreground of a terminal is the pid
- * pty_ctl(PTY_CTL_FG) named. These answer with the caller, which is what a
- * program that asks «am I in the foreground?» needs to go on. */
-int tcgetpgrp(int fd) { return isatty(fd) ? getpid() : -1; }
-int tcsetpgrp(int fd, int pgrp) { (void)pgrp; return isatty(fd) ? 0 : -1; }
-int tcgetsid(int fd)  { return isatty(fd) ? getpid() : -1; }
+/* The foreground group and the session of a terminal: the kernel's (L11).
+ * ENOTTY when it is not the caller's controlling terminal, as Linux. */
+int tcgetpgrp(int fd)
+{
+    int g = 0;
+    return ioctl(fd, 0x540F /* TIOCGPGRP */, &g) < 0 ? -1 : g;
+}
+int tcsetpgrp(int fd, int pgrp) { return ioctl(fd, 0x5410 /* TIOCSPGRP */, &pgrp) < 0 ? -1 : 0; }
+int tcgetsid(int fd)
+{
+    int s = 0;
+    return ioctl(fd, 0x5429 /* TIOCGSID */, &s) < 0 ? -1 : s;
+}
 
 /* The name of a terminal. (kernel 0.318) A pseudo-terminal has one: the
  * slave of pair N is /dev/pts/N, a master /dev/ptmx (as Linux says), which
@@ -17733,10 +17173,11 @@ male:
 }
 
 /* The slave becomes the standard input, output and error of this process,
- * which leads its own session (setsid: on EX-OS every process does). */
+ * which leads a new session on that terminal. */
 int login_tty(int fd)
 {
     setsid();
+    if (ioctl(fd, 0x540E /* TIOCSCTTY */, (void *)0) < 0) return -1;
     if (dup2(fd, 0) < 0 || dup2(fd, 1) < 0 || dup2(fd, 2) < 0) return -1;
     if (fd > 2) close(fd);
     return 0;
@@ -18066,25 +17507,17 @@ int fwide(FILE *f, int modo) { (void)f; return modo; }
 
 int vfwprintf(FILE *f, const wchar_t *fmt, __builtin_va_list ap)
 {
-    wchar_t  corto[512];
-    wchar_t *buf = corto;
-    size_t   dim = 512;
-    int      n;
+    char corto[512], *s;
+    int  n, i, car = 0;
 
-    for (;;) {
-        __builtin_va_list copia;
-        __builtin_va_copy(copia, ap);
-        n = vswprintf(buf, dim, fmt, copia);
-        __builtin_va_end(copia);
-        if (n >= 0 && (size_t)n < dim) break;
-        if (buf != corto) free(buf);
-        dim *= 4;
-        if (dim > 1u << 20 || !(buf = malloc(dim * sizeof(wchar_t)))) return -1;
-    }
-    if (fputws(buf, f) < 0) n = -1;
-    if (buf != corto) free(buf);
-    return n;
+    if (f == NULL || (s = w_formatta(fmt, ap, corto, sizeof corto, &n)) == NULL) return -1;
+    for (i = 0; i < n; i++)                 /* the return counts characters */
+        if (!mb_utf8() || ((unsigned char)s[i] & 0xC0) != 0x80) car++;
+    if (fwrite(s, 1, (size_t)n, f) != (size_t)n) car = -1;
+    if (s != corto) free(s);
+    return car;
 }
+
 int vwprintf(const wchar_t *fmt, __builtin_va_list ap) { return vfwprintf(stdout, fmt, ap); }
 int fwprintf(FILE *f, const wchar_t *fmt, ...)
 {
@@ -18178,15 +17611,26 @@ wchar_t *wcstok(wchar_t *s, const wchar_t *sep, wchar_t **resto)
 
 size_t wcsftime(wchar_t *dst, size_t max, const wchar_t *fmt, const struct tm *tm)
 {
-    char   *ff = largo_in_stretto(fmt);
-    char    corto[512];
-    size_t  n = 0, i;
+    size_t  lf = wcslen(fmt) * 4 + 1;       /* 4: the longest UTF-8 character */
+    char   *ff = (char *)malloc(lf);
+    char   *b = NULL, *nb;
+    size_t  posti = 256, n = 0;
 
-    if (!ff) return 0;
-    if (max > 0) {
-        n = strftime(corto, max < sizeof(corto) ? max : sizeof(corto), ff, tm);
-        for (i = 0; i <= n; i++) dst[i] = (wchar_t)(unsigned char)corto[i];
+    if (ff && wcstombs(ff, fmt, lf) == (size_t)-1) { free(ff); ff = NULL; }
+    /* strftime says 0 both for "no room" and for an empty text: one more try
+     * with more room, up to what max characters can take */
+    while (ff && max > 0) {
+        if (!(nb = (char *)realloc(b, posti))) break;
+        b = nb;
+        if (strftime(b, posti, ff, tm) || posti / 4 > max) {
+            n = mbstowcs(dst, b, max);
+            if (n >= max) n = 0;                 /* no room, or no characters */
+            break;
+        }
+        posti *= 2;
     }
+    if (n == 0 && max > 0) dst[0] = 0;
+    free(b);
     free(ff);
     return n;
 }
@@ -18565,6 +18009,17 @@ int setitimer(int quale, const struct itimerval *nuovo, struct itimerval *vecchi
     return 0;
 }
 
+/* ualarm (4.3BSD): SIGALRM after `us`, then every `ogni` microseconds */
+unsigned int ualarm(unsigned int us, unsigned int ogni)
+{
+    struct itimerval n, v;
+
+    n.it_value.tv_sec     = us / 1000000u;    n.it_value.tv_usec    = us % 1000000u;
+    n.it_interval.tv_sec  = ogni / 1000000u;  n.it_interval.tv_usec = ogni % 1000000u;
+    if (setitimer(0 /* ITIMER_REAL */, &n, &v) < 0) return (unsigned int)-1;
+    return (unsigned int)v.it_value.tv_sec * 1000000u + (unsigned int)v.it_value.tv_usec;
+}
+
 int getitimer(int quale, struct itimerval *ora)
 {
     unsigned int prima[2] = { 0, 0 };
@@ -18578,85 +18033,6 @@ int getitimer(int quale, struct itimerval *ora)
     ms_in_tv(prima[0], &ora->it_value);
     ms_in_tv(prima[1], &ora->it_interval);
     return 0;
-}
-
-static const char *const nomi_mesi[12] = {
-    "january", "february", "march", "april", "may", "june", "july",
-    "august", "september", "october", "november", "december"
-};
-static const char *const nomi_giorni[7] = {
-    "sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"
-};
-
-/* Un numero di al piu' `cifre` cifre, fra min e max. */
-static const char *sp_numero(const char *s, int cifre, int min, int max, int *v)
-{
-    int n = 0, letti = 0;
-
-    while (*s == ' ') s++;
-    while (letti < cifre && *s >= '0' && *s <= '9') { n = n * 10 + (*s++ - '0'); letti++; }
-    if (letti == 0 || n < min || n > max) return 0;
-    *v = n;
-    return s;
-}
-
-/* Un nome dall'elenco, intero o abbreviato alle prime tre lettere. */
-static const char *sp_nome(const char *s, const char *const *nomi, int quanti, int *v)
-{
-    int i;
-
-    for (i = 0; i < quanti; i++) {
-        size_t l = strlen(nomi[i]);
-        if (strncasecmp(s, nomi[i], l) == 0) { *v = i; return s + l; }
-        if (strncasecmp(s, nomi[i], 3) == 0) { *v = i; return s + 3; }
-    }
-    return 0;
-}
-
-char *strptime(const char *s, const char *fmt, struct tm *tm)
-{
-    int v;
-
-    while (*fmt && s) {
-        if (*fmt == ' ' || *fmt == '\t' || *fmt == '\n') {
-            while (*s == ' ' || *s == '\t' || *s == '\n') s++;
-            fmt++;
-            continue;
-        }
-        if (*fmt != '%') {
-            if (*s++ != *fmt++) return 0;
-            continue;
-        }
-        fmt++;
-        switch (*fmt++) {
-            case 'Y': if ((s = sp_numero(s, 4, 0, 9999, &v))) tm->tm_year = v - 1900; break;
-            case 'y': if ((s = sp_numero(s, 2, 0, 99, &v))) tm->tm_year = v < 69 ? v + 100 : v; break;
-            case 'm': if ((s = sp_numero(s, 2, 1, 12, &v))) tm->tm_mon = v - 1; break;
-            case 'd': case 'e': if ((s = sp_numero(s, 2, 1, 31, &v))) tm->tm_mday = v; break;
-            case 'H': if ((s = sp_numero(s, 2, 0, 23, &v))) tm->tm_hour = v; break;
-            case 'M': if ((s = sp_numero(s, 2, 0, 59, &v))) tm->tm_min = v; break;
-            case 'S': if ((s = sp_numero(s, 2, 0, 60, &v))) tm->tm_sec = v; break;
-            case 'j': if ((s = sp_numero(s, 3, 1, 366, &v))) tm->tm_yday = v - 1; break;
-            case 'b': case 'B': case 'h':
-                if ((s = sp_nome(s, nomi_mesi, 12, &v))) tm->tm_mon = v;
-                break;
-            case 'a': case 'A':
-                if ((s = sp_nome(s, nomi_giorni, 7, &v))) tm->tm_wday = v;
-                break;
-            case 'p':
-                if (strncasecmp(s, "am", 2) == 0) { if (tm->tm_hour == 12) tm->tm_hour = 0; s += 2; }
-                else if (strncasecmp(s, "pm", 2) == 0) { if (tm->tm_hour < 12) tm->tm_hour += 12; s += 2; }
-                else s = 0;
-                break;
-            case 'T': s = strptime(s, "%H:%M:%S", tm); break;
-            case 'D': s = strptime(s, "%m/%d/%y", tm); break;
-            case 'R': s = strptime(s, "%H:%M", tm); break;
-            case 'n': case 't': while (*s == ' ' || *s == '\t' || *s == '\n') s++; break;
-            case '%': if (*s++ != '%') s = 0; break;
-            default: return 0;                 /* una conversione che non si sa fare */
-        }
-    }
-    return (char *)s;
 }
 
 /* mlock and its family: SYS_BLOCCA (kernel 0.393, voce 181) - see libc.h.
@@ -21102,18 +20478,19 @@ int socket(int dominio, int tipo, int protocollo)
     int base = tipo & ~(S_SOCK_NONBLOCK | 02000000);
     int fd;
 
+    if (base & ~15 || base > 10) return presa_errore(EINVAL);   /* no such type at all: Linux's order */
     if (dominio == S_AF_NETLINK) return nl_crea(tipo, protocollo);
     (void)protocollo;
     if (dominio == 1 /* AF_UNIX */) {
         long r;
 
-        if (base != S_SOCK_STREAM) return presa_errore(E_PROTONOSUPP);
+        if (base != S_SOCK_STREAM) return presa_errore(94 /* ESOCKTNOSUPPORT */);
         r = unix_k(0 /* UNIXP_CREA */, (int)(tipo & (S_SOCK_NONBLOCK | 02000000)), 0, 0);
         if (r == -ENOSYS) return presa_errore(E_AFNOSUPPORT);   /* a kernel before 0.382 */
         return r < 0 ? presa_errore((int)r) : (int)r;
     }
     if (dominio != S_AF_INET) return presa_errore(E_AFNOSUPPORT);
-    if (base != S_SOCK_STREAM && base != S_SOCK_DGRAM) return presa_errore(E_PROTONOSUPP);
+    if (base != S_SOCK_STREAM && base != S_SOCK_DGRAM) return presa_errore(94);
     if ((fd = presa_permessa(dominio, tipo, protocollo)) < 0) return presa_errore(fd);
     fd = presa_nuova(base);
     if (fd < 0) return presa_errore(fd);
@@ -21131,8 +20508,10 @@ int socketpair(int dominio, int tipo, int protocollo, int sv[2])
     int base = tipo & ~(S_SOCK_NONBLOCK | 02000000);
 
     if (!sv) return presa_errore(EFAULT);
+    if (base & ~15 || base > 10) return presa_errore(EINVAL);
     if (dominio != 1 /* AF_UNIX */) return presa_errore(E_AFNOSUPPORT);
-    if (base != S_SOCK_STREAM || protocollo != 0) return presa_errore(E_PROTONOSUPP);
+    if (base != S_SOCK_STREAM) return presa_errore(94);
+    if (protocollo != 0) return presa_errore(E_PROTONOSUPP);
     return (int)err_posix(_syscall2(SYS_SOCKETPAIR, (uintptr_t)sv,
                                     (uint32_t)(tipo & (S_SOCK_NONBLOCK | 02000000))));
 }
@@ -21152,11 +20531,11 @@ static long unix_io(int numero, int fd, void *buf, size_t n, int flag,
     UnixMsg m;
     long    r;
 
-    if (flag & S_MSG_PEEK) return -E_OPNOTSUPP;    /* nobody asks it yet */
     m.buf   = (unsigned long long)(uintptr_t)buf;
     m.lung  = n > 0x7FFFFFFFu ? 0x7FFFFFFFu : (unsigned int)n;
     m.flags = ((flag & 0x40 /* MSG_DONTWAIT */) ? 1u : 0u) |
-              ((flag & 0x40000000 /* MSG_CMSG_CLOEXEC */) ? 2u : 0u);
+              ((flag & 0x40000000 /* MSG_CMSG_CLOEXEC */) ? 2u : 0u) |
+              ((flag & S_MSG_PEEK) ? 4u : 0u);      /* UNIX_GUARDA, kernel 0.409 */
     m.fds   = (unsigned long long)(uintptr_t)fds;
     m.nfds  = nfds;
     m.presi = 0;
@@ -22101,37 +21480,69 @@ ssize_t recvmsg(int fd, struct msghdr *m, int flag)
     return r;
 }
 
-/* readv/writev per ogni descrittore: un pezzo alla volta, quindi non atomiche
- * — come lo e' gia' write() su una pipe piena. */
-ssize_t readv(int fd, const struct iovec *v, int n)
+/* readv, writev, preadv, pwritev: the kernel's since 0.409 (SYS_VLEGGI 330,
+ * SYS_VSCRIVI 331), one writev is ONE write. They were a write per piece: two
+ * datagrams on UDP, lines of a log cut in half by the others'. A socket goes
+ * through sendmsg and recvmsg: one datagram, one send on TCP. An older kernel
+ * (ENOSYS): a piece at a time as before. */
+static ssize_t vettore(int fd, const struct iovec *v, int n, int scrivi,
+                       unsigned int lo, unsigned int hi)
 {
+    void   *pf;
+    long    r;
     ssize_t tot = 0;
     int     i;
 
-    for (i = 0; i < n; i++) {
-        ssize_t r = read(fd, v[i].iov_base, v[i].iov_len);
+    if (n < 0 || n > 1024 /* IOV_MAX */) { errno = EINVAL; return -1; }
+    if (E_PRESA(fd)) {
+        struct msghdr m;
 
-        if (r < 0) return tot ? tot : r;
-        tot += r;
-        if ((size_t)r < v[i].iov_len) break;
+        if ((lo & hi) != 0xFFFFFFFFu) { errno = 29 /* ESPIPE */; return -1; }
+        memset(&m, 0, sizeof(m));
+        m.msg_iov    = (struct iovec *)v;
+        m.msg_iovlen = n;
+        return scrivi ? sendmsg(fd, &m, 0) : recvmsg(fd, &m, 0);
+    }
+    pf = punto_entra();                 /* a cancellation point, as write */
+    r  = punto_eintr(_syscall5(pn(scrivi ? 331 : 330), (uint32_t)fd, (uintptr_t)v, (uint32_t)n, lo, hi));
+    punto_esci(pf);
+    if (r != -ENOSYS) return (ssize_t)err_posix(r);
+    if ((lo & hi) != 0xFFFFFFFFu) {
+        for (i = 0; i < n; i++) {
+            long    dove = (long)(((unsigned long long)hi << 32) | lo) + tot;
+            ssize_t k = scrivi ? pwrite(fd, v[i].iov_base, v[i].iov_len, dove)
+                               : pread(fd, v[i].iov_base, v[i].iov_len, dove);
+
+            if (k < 0) return tot ? tot : k;
+            tot += k;
+            if ((size_t)k < v[i].iov_len) break;
+        }
+        return tot;
+    }
+    for (i = 0; i < n; i++) {
+        ssize_t k = scrivi ? write(fd, v[i].iov_base, v[i].iov_len)
+                           : read(fd, v[i].iov_base, v[i].iov_len);
+
+        if (k < 0) return tot ? tot : k;
+        tot += k;
+        if ((size_t)k < v[i].iov_len) break;
     }
     return tot;
 }
 
-ssize_t writev(int fd, const struct iovec *v, int n)
+ssize_t readv(int fd, const struct iovec *v, int n)  { return vettore(fd, v, n, 0, ~0u, ~0u); }
+ssize_t writev(int fd, const struct iovec *v, int n) { return vettore(fd, v, n, 1, ~0u, ~0u); }
+
+static ssize_t vettore_a(int fd, const struct iovec *v, int n, int scrivi, long long pos)
 {
-    ssize_t tot = 0;
-    int     i;
-
-    for (i = 0; i < n; i++) {
-        ssize_t r = write(fd, v[i].iov_base, v[i].iov_len);
-
-        if (r < 0) return tot ? tot : r;
-        tot += r;
-        if ((size_t)r < v[i].iov_len) break;
-    }
-    return tot;
+    if (pos < 0) { errno = EINVAL; return -1; }
+    return vettore(fd, v, n, scrivi, (unsigned int)pos, (unsigned int)((unsigned long long)pos >> 32));
 }
+
+ssize_t preadv(int fd, const struct iovec *v, int n, long pos)         { return vettore_a(fd, v, n, 0, pos); }
+ssize_t pwritev(int fd, const struct iovec *v, int n, long pos)        { return vettore_a(fd, v, n, 1, pos); }
+ssize_t preadv64(int fd, const struct iovec *v, int n, long long pos)  { return vettore_a(fd, v, n, 0, pos); }
+ssize_t pwritev64(int fd, const struct iovec *v, int n, long long pos) { return vettore_a(fd, v, n, 1, pos); }
 
 /* --- chiudere --------------------------------------------------------------------- */
 
@@ -22286,7 +21697,7 @@ int getsockopt(int fd, int livello, int nome, void *val, unsigned int *len)
         case 30: v = (int)a;        break;  /* SO_ACCEPTCONN */
         case 39: v = 1;             break;  /* SO_DOMAIN: AF_UNIX */
         case 38: v = 0;             break;  /* SO_PROTOCOL */
-        case 7: case 8: v = 4096;   break;  /* SO_SNDBUF, SO_RCVBUF: the pipe's ring (PIPE_DIM) */
+        case 7: case 8: v = 65536;  break;  /* SO_SNDBUF, SO_RCVBUF: the pipe's ring (PIPE_DIM) */
         default: return presa_errore(E_NOPROTOOPT);
         }
         if (*len > sizeof(v)) *len = sizeof(v);
@@ -23041,16 +22452,53 @@ const char *inet_ntop(int famiglia, const void *src, char *dst, unsigned int n)
     return dst;
 }
 
+/* inet_aton as BSD wrote it: one to four numbers, decimal, 0 octal, 0x hex;
+ * the last one fills all the bytes left ("127.1" is 127.0.0.1). It ends at
+ * the first blank. inet_pton is the strict one. */
 int inet_aton(const char *s, struct in_addr *out)
 {
-    return inet_pton(S_AF_INET, s, &out->s_addr) == 1;
+    unsigned int a = 0, resto = 0xFFFFFFFFu;
+    int          k;
+
+    if (s == NULL) return 0;
+    for (k = 0; ; k++) {
+        unsigned int base = 10, v = 0;
+        int          c;
+
+        if (!isdigit((unsigned char)*s)) return 0;
+        if (*s == '0') {
+            base = 8;
+            if (s[1] == 'x' || s[1] == 'X') {
+                base = 16; s += 2;
+                if (!isxdigit((unsigned char)*s)) return 0;
+            }
+        }
+        while ((c = cifra_valore((unsigned char)*s)) >= 0 && c < (int)base) {
+            if (v > (0xFFFFFFFFu - (unsigned)c) / base) return 0;
+            v = v * base + (unsigned)c;
+            s++;
+        }
+        if (*s == '.') {
+            if (k == 3 || v > 255) return 0;
+            a |= v << (24 - 8 * k);
+            resto >>= 8;
+            s++;
+            continue;
+        }
+        if (*s != '\0' && !isspace((unsigned char)*s)) return 0;
+        if (v > resto) return 0;
+        a |= v;
+        break;
+    }
+    if (out) out->s_addr = __builtin_bswap32(a);
+    return 1;
 }
 
 unsigned int inet_addr(const char *s)
 {
-    unsigned int a;
+    struct in_addr a;
 
-    return inet_pton(S_AF_INET, s, &a) == 1 ? a : 0xFFFFFFFFu;
+    return inet_aton(s, &a) ? a.s_addr : 0xFFFFFFFFu;
 }
 
 char *inet_ntoa(struct in_addr a)
@@ -24634,21 +24082,20 @@ int __exos_wait4_u(int pid, int *stato, int opzioni, struct rusage *uso)   /* D4
     return __exos_waitpid_u(pid, stato, opzioni);
 }
 
-int setsid(void)        { return getpid(); }
-int getsid(int pid)     { return pid == 0 ? getpid() : pid; }
-int getpgid(int pid)    { return pid == 0 ? getpid() : pid; }   /* no groups: its own */
-int getpgrp(void)       { return getpid(); }                    /* the same, POSIX form */
-/* setpgid: every process already leads its own group, so making it so
- * (setpgid(0, 0), setpgid(pid, pid): what the openssl program's server mode
- * does) succeeds; joining another group cannot be done */
-int setpgid(int pid, int pgid)
+/* The kernel's own since 0.409 (listabug L11): until then these answered by
+ * themselves, "every process leads its own", and lied to every shell. */
+int setsid(void)                { return err_posix(_syscall1(SYS_SETSID, 0)); }
+int getsid(int pid)             { return err_posix(_syscall1(SYS_GETSID, (uint32_t)pid)); }
+int getpgid(int pid)            { return err_posix(_syscall1(SYS_GETPGID, (uint32_t)pid)); }
+int getpgrp(void)               { return getpgid(0); }
+int setpgid(int pid, int pgid)  { return err_posix(_syscall2(SYS_SETPGID, (uint32_t)pid, (uint32_t)pgid)); }
+int setpgrp(void)               { return setpgid(0, 0); }
+int killpg(int gruppo, int sig)
 {
-    int me = getpid();
-    if (pid == 0) pid = me;
-    if (pgid == 0) pgid = pid;
-    if (pgid == pid) return 0;
-    errno = EPERM;
-    return -1;
+    if (gruppo < 0) { errno = EINVAL; return -1; }
+    /* ! NOT kill(-1): group 1 is a group, -1 is everybody */
+    if (gruppo == 1) { errno = ESRCH; return -1; }
+    return kill(-gruppo, sig);
 }
 
 /* ! NO SYSCALL TELLS THE PENDING SIGNALS, so sigpending says none (17
@@ -25202,73 +24649,33 @@ int fstatfs(int fd, struct statfs *v)
  * The *64 functions (25 October 2026, MariaDB at 32 bit): what lseek, pread,
  * pwrite, ftruncate, truncate, fseeko, ftello, mmap, stat, lstat and fstat
  * are in a program compiled with _FILE_OFFSET_BITS=64 (EXOS_LFS in libc.h).
- * ! THE KERNEL KEEPS 2 GB PER FILE (32-bit positions in the VFS, on both
- * architectures): a position it cannot hold is refused here, never cut. A
- * read there finds the end of the file (no file is that long), a write or
- * a size there is EFBIG, a seek EOVERFLOW (POSIX's answer when the result
- * does not fit; here it is the kernel that does not fit it). At 64 bit a
- * long holds anything the kernel can answer and nothing is refused here.
+ * Whole 64-bit positions since kernel 0.408 (listabug K10); before it the
+ * VFS kept 2 GB per file, and an older kernel still answers so: a read past
+ * it finds the end, a write or a size is EFBIG, a seek EOVERFLOW.
  * ----------------------------------------------------------------------------- */
-#define POS_MAX64   2147483647LL        /* what the kernel's int32 holds */
-
-static int pos_va(off64_t pos)
-{
-    return pos >= 0 && pos <= POS_MAX64;
-}
-
 off64_t lseek64(int fd, off64_t off, int da)
 {
-    if (off > POS_MAX64 || off < -POS_MAX64) { errno = EOVERFLOW; return -1; }
-    return lseek(fd, (long)off, da);
+    long long r;
+
+    if (E_PRESA(fd)) { errno = 29; return -1; }     /* ESPIPE */
+    r = posiziona(fd, off, da);
+    if (r < 0) { errno = (int)-r; return -1; }
+    return r;
 }
 
-ssize_t pread64(int fd, void *buf, size_t n, off64_t pos)
+ssize_t pread64(int fd, void *buf, size_t n, off64_t pos)        { return a_posizione(fd, buf, n, pos, 0); }
+ssize_t pwrite64(int fd, const void *buf, size_t n, off64_t pos) { return a_posizione(fd, (void *)buf, n, pos, 1); }
+int     ftruncate64(int fd, off64_t lung)                        { return ftruncate_64(fd, lung); }
+int     truncate64(const char *path, off64_t lung)
 {
-    if (pos < 0) { errno = EINVAL; return -1; }
-    if (!pos_va(pos)) return 0;
-    if ((off64_t)n > POS_MAX64 - pos) n = (size_t)(POS_MAX64 - pos);
-    return pread(fd, buf, n, (long)pos);
+    return tronca_64(SYS_TRUNCATE, SYS_TRUNCATE64, (uintptr_t)path, lung);
 }
-
-ssize_t pwrite64(int fd, const void *buf, size_t n, off64_t pos)
+off64_t ftello64(FILE *f)                       { return ftell_64(f); }
+int     fseeko64(FILE *f, off64_t off, int da)  { return fseek_64(f, off, da); }
+void   *mmap64(void *addr, size_t lung, int prot, int flags, int fd, off64_t off)
 {
-    if (pos < 0) { errno = EINVAL; return -1; }
-    if (!pos_va(pos) || (off64_t)n > POS_MAX64 - pos) { errno = EFBIG; return -1; }
-    return pwrite(fd, buf, n, (long)pos);
-}
-
-int ftruncate64(int fd, off64_t lung)
-{
-    if (lung < 0) { errno = EINVAL; return -1; }
-    if (!pos_va(lung)) { errno = EFBIG; return -1; }
-    return ftruncate(fd, (off_t)lung);
-}
-
-int truncate64(const char *path, off64_t lung)
-{
-    if (lung < 0) { errno = EINVAL; return -1; }
-    if (!pos_va(lung)) { errno = EFBIG; return -1; }
-    return truncate(path, (unsigned int)lung);
-}
-
-off64_t ftello64(FILE *f)
-{
-    return (off64_t)ftell(f);
-}
-
-int fseeko64(FILE *f, off64_t off, int da)
-{
-    if (off > POS_MAX64 || off < -POS_MAX64) { errno = EOVERFLOW; return -1; }
-    return fseek(f, (long)off, da);
-}
-
-void *mmap64(void *addr, size_t lung, int prot, int flags, int fd, off64_t off)
-{
-    if (off < 0 || (fd >= 0 && !(flags & MAP_ANONYMOUS) && !pos_va(off))) {
-        errno = EINVAL;
-        return MAP_FAILED;
-    }
-    return mmap(addr, lung, prot, flags, fd, (long)off);
+    if (off < 0) { errno = EINVAL; return MAP_FAILED; }
+    return mmap_64(addr, lung, prot, flags, fd, off);
 }
 
 static void stat_a_64(const struct stat *s, struct stat64 *d)
@@ -25443,6 +24850,13 @@ int clock_nanosleep(int orologio, int flag, const struct timespec *req, struct t
     if (clock_gettime(orologio, &ora) != 0) return EINVAL;
     if (!(flag & TIMER_ABSTIME_))
         return nanosleep(req, rem) == 0 ? 0 : errno;
+    if (orologio == 1 || orologio == 7) {   /* the kernel's own clock: one sleep, no drift */
+        int e;
+
+        if (req->tv_sec < 0) return 0;
+        e = dormi_fine((unsigned long long)req->tv_sec, (unsigned int)req->tv_nsec, 1, NULL);
+        if (e >= 0) return e;
+    }
     for (;;) {
         struct timespec resta;
         long long       s;

@@ -11195,6 +11195,7 @@ tools/netinst/velocita tolto da netinst.
          prima di pubblicarlo. ASLR/PIE dopo, non ora.
       J. TIMER FINE (4.2): APIC in un colpo solo dove c'e', PIT a 100 Hz
          dove manca: 10 ms di risoluzione pesano su audio, video, wserver.
+         FATTO (0.409): voce 200.
       K. Poi, i grandi: allocatore a classi per kmalloc (3.1), buddy e zone
          fisiche per il PMM (3.2), OOM che sceglie il processo piu' grosso
          (3.3: oggi muore chi fa il fault, paging.c ~2292), I/O APIC con
@@ -11336,6 +11337,85 @@ tools/netinst/velocita tolto da netinst.
       segnale giusto, e il kernel restare in piedi. Per la 194 il punto 4
       serve comunque: con piu' processori nel kernel il programma puo'
       cambiare o togliere la pagina fra il controllo e l'uso.
+
+  203. LISTABUG K15 E SSHD: CIO' CHE SI BATTE IN ANTICIPO, L'USCITA CHE ASPETTA
+      UN TASTO (23/12/2026).
+      FATTO (0.409). K15: kbd.drv 0.018 tiene le righe battute mentre un
+      comando gira e le da' come tasti a chi legge.
+      Trovato cercando lo stesso guasto su ssh: li' non si perdeva niente,
+      era sshd che chiedeva alla rete 400 volte prima di dire "per ora
+      niente", e l'uscita della shell partiva solo al byte dopo del client;
+      e i byte arrivati mentre aspettava l'esito di un invio li buttava.
+      sshd 0.005. Provato in QEMU a 32 e 64 bit, non ancora sul ferro.
+
+  202. LISTABUG, LA LIBC: CARATTERI, REGEX, FUSI E DATE (l'utente, in
+      listabug.txt: L7 "Fai la A", L8 "Fai B", L10 "fai B", L15 L17 L20
+      "procedi").
+      FATTO (0.409, 23/12/2026).
+      L7: tabelle di Unicode 18.0, fatte da tools/unicode-tabelle.py
+      (lib/libc_unicode.c). Per una versione nuova si rilancia lo script.
+      L8: TZ come regola POSIX o come file di zoneinfo (lib/libc_tempo.c),
+      pacchetto nuovo tzdata (tools/tzdata-exos). time() segue sempre il
+      fuso del sistema, mai TZ.
+      L10: il motore e' TRE, da musl 1.2.6, licenza BSD a due clausole, con
+      le nostre correzioni segnate "EX-OS:" (lib/libc_regex.c).
+      L15, L17, L20: strftime, strptime, fnmatch, wcwidth, socket.
+      CAMBIA: mktime guarda tm_isdst nell'ora di ottobre che c'e' due volte
+      (0 = la seconda, come glibc; prima sempre la prima).
+      Provato in QEMU a 32 e 64 bit (tools/prova_testo.sh), non sul ferro.
+      RESTA: provare netupdate -install:tzdata dal repository; ricostruire i
+      programmi di terzi con la libc statica dentro.
+
+  201. I DISCHI NVMe (AGENTE-2, 23/12/2026: un PC fatto per UEFI spesso non ha
+      altro disco, e EX-OS partiva dalla chiavetta senza trovare dove
+      installarsi).
+      FATTA (0.409, 23/12/2026): kernel/block/nvme.c e nvme.h (nuovi), hd0-hd3
+      in ata.c; una coda, un comando per volta; blocchi da 512 e da 4096, con
+      le tabelle MBR e GPT contate nei blocchi del disco (mbr.c, gpt.c); un
+      comando senza risposta riaccende il controller e si ripete; spegnimento
+      come da specifica. ! Il numero di interrupt del BIOS si prova: sbagliato
+      e condiviso con la rete fermava la macchina. discoirq.c: una linea che
+      non suona mai si lascia dopo 32 comandi (vale per AHCI e IDE).
+      Provato in QEMU, 32 e 64 bit: tools/prova_nvme.sh (dati, GPT a 4096,
+      installazione, avvio, UEFI); a mano 72 comandi persi e 72 ripresi, un
+      settore guasto, tre numeri di interrupt.
+      RESTA: un disco vero. L'avvio UEFI dal disco e' la voce 192.
+
+  200. LISTABUG K8 K10 K11 L11: IL TIMER FINE, I FILE OLTRE 2 GB, I GRUPPI DI
+      PROCESSI (l'utente, in listabug.txt: K8 "fai B", K10 "Procedi ma
+      controlla se ce una via piu efficiente che copre tutto", K11 "procedi",
+      L11 "Fai A").
+      FATTO (0.409, 23/12/2026).
+      K8, e' la voce 179 J: ogni attesa ha la sua scadenza in microsecondi e
+      il timer dell'APIC suona per la piu' vicina (kernel/sched/tempofine.c);
+      dove l'APIC non c'e' resta il battito, mai in anticipo. timerfine = 0 in
+      kernel.cfg torna com'era. ! usleep(1000) ora dura 1 ms: i driver che
+      contavano su 10 sono stati ritoccati uno per uno.
+      Il battito del PIT dice quando e' stato ascoltato, non quando e' nato:
+      preso per buono, l'orologio saltava fino a 50 us e svegliava prima.
+      Dove il TSC va sempre alla stessa velocita' l'orologio e' lui e i
+      battiti lo tirano al massimo di 488 ppm: una raffica di battiti in
+      ritardo (host carico) faceva finire usleep(10 ms) dopo 1,1 ms.
+      K10: posizioni a 64 bit in tutta la catena, chiamate 333-337.
+      K11: SEEK_DATA e SEEK_HOLE su ext2/3/4.
+      L11: gruppi e sessioni nel kernel (kernel/sched/sessioni.c), 338-341.
+      Trovati strada facendo e corretti: O_NONBLOCK sul master di un pty,
+      il byte del tipo nelle cartelle di ext2 rev 0, un collegamento
+      rinominato che diventava file; prova_ssh.sh batteva nella scrivania.
+      Provato in QEMU a 32 e 64 bit, non ancora sul ferro.
+      RESTA: SIGSTOP, SIGTSTP (Ctrl+Z), SIGTTIN e SIGTTOU non fermano
+      nessuno: manca lo stato "fermo" di un processo (bg, fg, jobs).
+
+  199. LISTABUG, LA LIBC: NUMERI, SCANF, PRINTF, MALLOC (l'utente, 23/12/2026:
+      "tu puoi lavorarci anche coordinati con loro").
+      FATTO (0.409): L1 L2 L3 L5 L6 L9 L13 L14 L16 L18 L19 di listabug.txt.
+      L1 e L2 con codice nostro (lib/libc_virgola.c): musl e' MIT e l'utente
+      vuole codice di terzi solo con la nostra stessa licenza. Trovato dalla
+      prova: a 32 bit malloc da 2 GB in su dava a sbrk un numero negativo e
+      abbassava la cima dello heap sotto il programma; ora ENOMEM.
+      Provato: tools/prova_numeri.sh, 78 righe su 78 uguali a Linux in QEMU a
+      32 e 64 bit, libc statica e condivisa; la statica anche sul .253.
+      Resta: scanf di "0x." (glibc lo accetta, non e' un numero): voluto.
 
   198. NETUPDATE TIENE GLI ELENCHI IN 2 MB FISSI (trovato il 23/12/2026 sul
       .253, 0.395 -> 0.406): app/base.txt a 64 bit era 2192063 byte, per i
@@ -11907,6 +11987,11 @@ tools/netinst/velocita tolto da netinst.
       DIFETTO VICINO: il commento "Risoluzione della console..." sopra
       svga = in kernel.cfg del .253 e' ripetuto quattro volte: chi riscrive
       la riga svga duplica il commento a ogni scelta.
+      FATTA (23/12/2026). La causa era gia' chiusa dalla voce 184: Applica
+      cambia il modo dal vivo e fa scrivere la riga al driver della scheda
+      (nv50.drv -install LxA); sul .253 la riga ora dice 1280x1024.
+      svga.drv 0.010: il commento sopra svga = resta uno solo, e se
+      avvio.sh accende un driver a un altro modo lo dice, col comando.
 
   182. GTK 4 HA UN OVERHEAD ALTO, E' LENTISSIMO (l'utente, 16/12/2026: "GTK4
       sembra avere un elevato overhead, e' lentissimo, metti in coda che

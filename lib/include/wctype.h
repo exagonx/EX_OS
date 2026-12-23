@@ -11,20 +11,11 @@
  *
  * <wctype.h> — classificare un carattere largo.
  *
- * ! NELLA LOCALE "C" SOPRA IL 127 E' SEMPRE NO. Non e' una scorciatoia:
- * e' proprio cio' che dice lo standard per la locale "C", che e' l'unica
- * che EX-OS ha (vedi setlocale in lib/libc.c). Un `iswalpha(L'à')` che
- * rispondesse si' racconterebbe di un supporto Unicode che non c'e'.
- *
- * Le implementazioni delegano alle sorelle strette di <ctype.h>, cosi' la
- * definizione di «lettera» in tutta la libc e' UNA SOLA.
- *
- * ! wctype_t E LE MACRO PER NOME NON CI SONO. `wctype("alpha")` e
- * `iswctype()` servono a chi sceglie la classe a tempo di esecuzione
- * leggendola da una locale — cosa che qui non puo' succedere, perche' di
- * locale ce n'e' una sola e si conosce a priori. Dichiararle senza
- * scriverle sposterebbe l'errore dalla riga che le chiama a un
- * "undefined reference" a valle di tutto il lavoro.
+ * Every character of Unicode, with the answers of glibc's C.UTF-8 (listabug
+ * L7, 23 December 2026: lib/libc_unicode.c, tables made by
+ * tools/unicode-tabelle.py). ! ABOVE 127 ONLY WHEN LC_CTYPE IS UTF-8, as on
+ * Linux: setlocale(LC_ALL, "") with LANG=C.UTF-8 (the desktop sets it); in
+ * "C" what is above 127 is no letter and has no other case.
  * ============================================================================= */
 
 #ifndef EXOS_WCTYPE_H
@@ -55,7 +46,7 @@ wint_t towlower(wint_t c);
 wint_t towupper(wint_t c);
 
 /* Le classi e le trasformazioni per nome («alpha», «tolower»), come le vuole
- * <cwctype> della libstdc++ quando ha wchar_t. Solo in libc.a. Un valore e'
+ * <cwctype> della libstdc++ quando ha wchar_t. Un valore e'
  * l'indice della classe, 0 se il nome non e' noto. */
 typedef unsigned int wctype_t;
 typedef unsigned int wctrans_t;

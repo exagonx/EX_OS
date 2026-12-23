@@ -62,6 +62,7 @@
 #include "isr.h"        /* the edge lines, for the lock's wait (0.324) */
 #include "kmalloc.h"    /* the list and the per-processor tables, as long as needed (0.319) */
 #include "tsc.h"        /* how long the lock was held (0.360) */
+#include "tempofine.h"  /* the fine timer (0.409) */
 
 /* ! UGUALE A SMP_TRAMP_BASE di smp_tramp.asm. E' la pagina 0x8000-0x8FFF, che
  * pmm_init tiene fuori dal giro perche' ci ha lavorato Stage 2: qui la si
@@ -91,6 +92,12 @@
 #define VETTORE_MESSAGGIO   0xF1u   /* un messaggio da un altro processore */
 #define VETTORE_TLB         0xF2u   /* drop your TLB (0.321): smp_tlb_spazio */
 
+#define VETTORE_FINE        0xF3u   /* the fine timer of the boot processor (0.409) */
+
+#define APIC_LVT_LINT0      0x350
+#define APIC_LVT_LINT1      0x360
+#define LVT_EXTINT          0x700u
+#define LVT_NMI             0x400u
 #define LVT_MASCHERATO      0x00010000u
 #define LVT_PERIODICO       0x00020000u
 #define TIMER_DIVIDE_16     0x3u
@@ -118,6 +125,7 @@ extern void     smp_spurio(void);
 extern void     smp_isr_battito(void);
 extern void     smp_isr_messaggio(void);
 extern void     smp_irq_tlb(void);
+extern void     smp_irq_fine(void);
 #endif
 
 /* The list starts with one entry, the processor we boot on, in static
@@ -882,6 +890,11 @@ static volatile uint32_t g_ordine_1[2];
 static volatile uint32_t *g_ordine_n = &g_ordine_1[0], *g_ordine_pila = &g_ordine_1[1];
 extern void smp_ap_salta(uintptr_t pila, uintptr_t funzione);
 
+static volatile uint32_t g_fine_scatti;
+static int               g_fine_c_e;
+
+uint32_t smp_fine_scatti(void) { return g_fine_scatti; }
+
 /* Timer e messaggi di un processore in piu', dagli stub di isr_stubs.asm:
  * possono arrivare mentre gira un programma, quindi col telaio intero e il
  * lucchetto gia' preso. */
@@ -897,6 +910,12 @@ void smp_ap_irq(InterruptFrame *f)
          * arrivato un attimo prima che il lucchetto si accendesse e' entrato
          * senza prenderlo, e non deve toccare lo scheduler. */
         if (g_smp_lavora && g_bkl_tiene[cpu_n()]) sched_battito_cpu();
+    } else if (f->int_no == VETTORE_FINE) {
+        g_fine_scatti++;
+        apic_scrivi(APIC_FATTO, 0);
+        /* before the scheduler starts, only smp_fine_avvia's own shot; from
+         * another processor, "arm it": tempo_guarda does both */
+        if (g_fine_c_e && !sched_fermo()) tempo_guarda();
     } else {
         SmpCpu  *io = io_sono();
         uint32_t i  = (uint32_t)(io - g_smp.cpu);
@@ -1377,4 +1396,107 @@ void smp_init(int accendi)
 
     klog(LOG_INFO, "SMP: %u processori (%s), %u in piu' accesi, %u dei quali lavorano",
          g_smp.n, nome_fonte(g_smp.fonte), g_smp.fermi, g_lavorano);
+}
+
+/* =============================================================================
+ * THE FINE TIMER'S SHOT (0.409, voce 179 J; who uses it: sched/tempofine.c)
+ *
+ * The boot processor's own APIC timer, idle since its speed was measured, in
+ * one-shot mode. With several processors smp_init has already turned that APIC
+ * on; with one it is done here, and the PIC must keep coming through it.
+ * ============================================================================= */
+
+/* The local APIC with a single processor. 0 = done. */
+static int apic_solo(void)
+{
+    uint32_t a = 0, b = 0, c = 0, d = 0, basso, alto, l0, l1, sp, da;
+    uint64_t t0;
+
+    if (!cpuid_disponibile() || cpuid_max() < 1) return -1;
+    cpuid(1, &a, &b, &c, &d);
+    /* ! FROM THE PENTIUM PRO: the Pentium has no register that says where the
+     * APIC is, and its writes come with an erratum of their own. */
+    if (!(d & (1u << 9)) || !(d & (1u << 5)) || ((a >> 8) & 0xFu) < 6u) return -1;
+    __asm__ volatile ("rdmsr" : "=a"(basso), "=d"(alto) : "c"(MSR_APIC_BASE));
+    if (!(basso & APIC_BASE_ACCESO) || (basso & APIC_BASE_X2) || (alto & 0xFu)) return -1;
+    g_apic = (uintptr_t)paging_mappa_apic(basso & 0xFFFFF000u);
+    sp = apic_leggi(APIC_SPURIO);
+#ifndef __x86_64__
+    idt_set_gate(VETTORE_SPURIO, (uint32_t)smp_spurio, 0x08, 0x8E);
+#endif
+    if (sp & APIC_SPURIO_ACCESO) return 0;      /* the BIOS did it: the PIC passes already */
+
+    /* ! TURNED ON, THE APIC MASKS ITS TWO PINS, and the PIC sits behind the
+     * first: put back at once, interrupts off, or not one key comes in. */
+    interrupts_disable();
+    apic_scrivi(APIC_SPURIO, APIC_SPURIO_ACCESO | VETTORE_SPURIO);
+    l0 = apic_leggi(APIC_LVT_LINT0);
+    l1 = apic_leggi(APIC_LVT_LINT1);
+    apic_scrivi(APIC_LVT_LINT0, LVT_EXTINT);
+    apic_scrivi(APIC_LVT_LINT1, LVT_NMI);
+    interrupts_enable();
+
+    /* does the clock still beat? Measured with the TSC: g_ticks is the accused */
+    for (da = g_ticks, t0 = tsc_leggi(); g_ticks - da < 2 && tsc_ms(tsc_leggi() - t0) < 100u; )
+        __asm__ volatile ("pause");
+    if (g_ticks - da >= 2) return 0;
+    interrupts_disable();
+    apic_scrivi(APIC_LVT_LINT0, l0);
+    apic_scrivi(APIC_LVT_LINT1, l1);
+    apic_scrivi(APIC_SPURIO, sp);
+    g_apic = 0;
+    interrupts_enable();
+    klog(LOG_WARN, "TEMPO: con l'APIC acceso l'orologio si ferma: rimesso com'era");
+    return -1;
+}
+
+void smp_fine_avvia(void)
+{
+    static const char *const male = "TEMPO: %s, le attese finiscono al battito di 10 ms";
+    uint32_t per_tick, da;
+
+    if (!tsc_c_e())                          { klog(LOG_INFO, male, "niente TSC"); return; }
+    if (!(read_eflags() & 0x200u))           return;
+    if (g_apic == 0 && apic_solo() != 0)     { klog(LOG_INFO, male, "niente APIC locale"); return; }
+    per_tick = g_smp.timer_per_tick;
+    if (per_tick == 0) per_tick = misura_timer();
+    if (per_tick < 100u)                     { klog(LOG_WARN, male, "il timer dell'APIC non conta"); return; }
+    g_smp.timer_per_tick = per_tick;
+
+#ifndef __x86_64__
+    idt_set_gate(VETTORE_FINE, (uint32_t)smp_irq_fine, 0x08, 0x8E);
+#endif
+    apic_scrivi(APIC_PRIORITA, 0);
+    apic_scrivi(APIC_TIMER_DIVIDE, TIMER_DIVIDE_16);
+    apic_scrivi(APIC_LVT_TIMER, VETTORE_FINE);      /* one shot */
+    apic_scrivi(APIC_TIMER_INIZIO, per_tick / 10u);
+    for (da = g_ticks; g_fine_scatti == 0 && g_ticks - da < 5; ) __asm__ volatile ("pause");
+    if (g_fine_scatti == 0) {
+        apic_scrivi(APIC_LVT_TIMER, LVT_MASCHERATO | VETTORE_FINE);
+        klog(LOG_WARN, male, "lo scatto dell'APIC non arriva");
+        return;
+    }
+    g_fine_c_e = 1;
+    klog(LOG_INFO, "TEMPO: attese al microsecondo, timer dell'APIC a %u conteggi per ms", per_tick / 10u);
+}
+
+/* Interrupts off. */
+void smp_fine_arma(uint32_t us)
+{
+    if (!g_fine_c_e) return;                        /* the next beat will do */
+    if (cpu_n() != 0) {
+        uint32_t i, giri = 100000;
+
+        /* its APIC, not ours: "come and look" */
+        for (i = 0; i < g_smp.n && g_smp.cpu[i].stato != SMP_CPU_AVVIO; i++) ;
+        if (i >= g_smp.n) return;
+        apic_scrivi(APIC_ICR_ALTO, (uint32_t)g_smp.cpu[i].apic_id << 24);
+        apic_scrivi(APIC_ICR_BASSO, VETTORE_FINE);
+        while ((apic_leggi(APIC_ICR_BASSO) & ICR_IN_VOLO) && --giri)
+            __asm__ volatile ("pause");
+        return;
+    }
+    if (us > 10000u) us = 10000u;
+    apic_scrivi(APIC_TIMER_INIZIO,
+                (uint32_t)tempo_dividi((uint64_t)us * g_smp.timer_per_tick, 10000u, NULL) + 1u);
 }

@@ -70,7 +70,7 @@
 #include "pci_proto.h"
 
 /* +0.001 a ogni modifica: `es1371.drv -version` la stampa. */
-EX_VERSIONE("es1371.drv", "0.005");
+EX_VERSIONE("es1371.drv", "0.006");   /* 0.006: naps that last what they say (voce 179 J) */
 
 /* =============================================================================
  * I registri, come spiazzamenti dalla base I/O (BAR0, 64 byte)
@@ -444,7 +444,7 @@ static int es_sonda(AudioInfo *info)
          * tutto silenziato, e «tutto silenziato» somiglia moltissimo a «il
          * driver non funziona». */
         ac97_scrivi(0x00, 0x0000);      /* reset */
-        usleep(1000);
+        usleep(20000);   /* the 10 ms tick used to give it this time (0.409) */
         ac97_scrivi(0x02, 0x0000);      /* master: 0 = massimo, non minimo */
         ac97_scrivi(0x18, 0x0808);      /* PCM out */
     } else {

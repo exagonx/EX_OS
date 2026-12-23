@@ -271,7 +271,7 @@ typedef struct {
  * cioe' sopra qualunque cosa il compilatore avesse messo dopo. Il sintomo era
  * «video_info non risponde», che non somiglia per niente a una scrittura fuori
  * limite. Chi aggiunge una syscall aggiorna anche questo. */
-#define SYSCALL_COUNT   329     /* the highest is SYS_GETGROUPS = 328 */
+#define SYSCALL_COUNT   343     /* the highest is SYS_DORMI = 342 */
 
 /* =============================================================================
  * Codici errno
@@ -308,6 +308,7 @@ typedef struct {
 #define EROFS       30      /* filesystem montato in sola lettura */
 #define ENODEV      19      /* dispositivo assente */
 #define EFBIG       27      /* file troppo grande per l'operazione */
+#define EOVERFLOW   75      /* il risultato non sta nel tipo chiesto */
 #define ESPIPE      29      /* qui: file frammentato, non mappabile a un intervallo */
 #define ENOTTY      25      /* ioctl su un descrittore che non è un terminale */
 #define ETIMEDOUT   110     /* attesa scaduta senza che l'evento arrivasse */
@@ -446,6 +447,7 @@ typedef struct {
 #define SYS_UNIX_RICEVI    278
 #define UNIX_NONBLOCCA     0x1      /* MSG_DONTWAIT */
 #define UNIX_CLOEXEC       0x2      /* MSG_CMSG_CLOEXEC: what arrives has it */
+#define UNIX_GUARDA        0x4      /* MSG_PEEK (0.409): all of it stays there */
 #define UNIX_TRONCATI      0x100    /* RICEVI: more arrived than fds had room
                                      * for, the rest closed (MSG_CTRUNC) */
 #define UNIX_PRESE         0x200    /* RICEVI: among fds there are sockets of
@@ -802,6 +804,12 @@ typedef struct {
     uint32_t cur;
     uint32_t max;
 } FdLimite;
+
+/* ebx = 2 read / 3 set (0.409, listabug K9): RLIMIT_FSIZE, in bytes */
+typedef struct {
+    uint64_t cur, max;
+} FsizeLimite;
+#define FSIZE_INFINITO  (~(uint64_t)0)
 
 /* =============================================================================
  * Accessi I/O a 16 e 32 bit — servono al bus PCI, non sono un lusso
@@ -1297,6 +1305,43 @@ extern uint8_t g_bios_bassa[BIOS_BASSA_BYTE];
  * asks, too few are EINVAL. fork, spawn, exec and threads keep them. */
 #define SYS_SETGROUPS     327
 #define SYS_GETGROUPS     328
+
+/* 0.409, listabug K3 and L4: flock(fd, how) of the open file; readv and preadv,
+ * writev and pwritev as (fd, pieces, n, position low, high), ~0 ~0 = the
+ * file's own position. See syscall_impl.c. */
+#define SYS_FLOCK         329
+#define SYS_VLEGGI        330
+#define SYS_VSCRIVI       331
+
+/* Positions and sizes of 64 bits (0.408, listabug K10). As Linux's calls of
+ * each architecture, so that a seccomp policy written there fits:
+ *              32 bit                               64 bit
+ *   LLSEEK     fd, high, low, int64_t *to, whence   fd, offset, whence, int64_t *to
+ *   PREAD64    fd, buf, n, low, high                fd, buf, n, position
+ *   PWRITE64   the same                             the same
+ *   FTRUNCATE64 fd, low, high                       fd, size
+ *   TRUNCATE64 path, low, high                      path, size
+ * LLSEEK gives 0 and the new position in *to. The old LSEEK answers
+ * EOVERFLOW, and does not move, when the result does not fit in 31 bits: the
+ * libc asks that one first, and this one after. */
+#define SYS_LLSEEK        333
+#define SYS_PREAD64       334
+#define SYS_PWRITE64      335
+#define SYS_FTRUNCATE64   336
+#define SYS_TRUNCATE64    337
+
+/* Process groups and sessions (L11), as Linux: SETPGID ebx = pid (0 = me),
+ * ecx = group (0 = that pid); GETPGID and GETSID ebx = pid (0 = me); SETSID
+ * nothing, gives the new session. kernel/sched/sessioni.c. */
+#define SYS_SETPGID       338
+#define SYS_GETPGID       339
+#define SYS_SETSID        340
+#define SYS_GETSID        341
+/* SYS_DORMI (342, 0.409): sleep to the microsecond. ebx = const uint32_t[4]:
+ * the seconds (low, high), the ns, 1 = an instant of CLOCK_MONOTONIC instead
+ * of a length; ecx = uint32_t[3] or 0: what was left (seconds low, high, ns)
+ * when a signal cuts it short -> 0, EINTR, EINVAL, EFAULT. Never early. */
+#define SYS_DORMI         342
 
 /* SYS_BIGLIETTO (0.397, vsftpd): a TCP or UDP socket that travels with
  * SCM_RIGHTS. ebx = BIGLIETTO_*: see kernel/include/biglietto.h. */
@@ -1812,6 +1857,9 @@ typedef struct {
 /* 0.348 (18/11/2026, Qt's forkfd): say who ended and leave it a zombie, the
  * next wait takes it (waitid's WNOWAIT, Linux's number) */
 #define WNOWAIT     0x01000000
+/* every option there is (WUNTRACED, WCONTINUED, __WNOTHREAD, __WALL, __WCLONE
+ * too: nothing to do for them); any other is EINVAL */
+#define WAIT_NOTE   (WNOHANG | 0x2u | 0x8u | WNOWAIT | 0xE0000000u)
 
 /* DUPLICATA A MANO in lib/include/libc.h e lib/libc.c. */
 typedef struct {
@@ -1835,6 +1883,7 @@ typedef struct {
 #define O_NOFOLLOW  0x20000  /* (0.382) ELOOP if the last name is a symbolic link */
 #define O_TRUNC     0x0200
 #define O_APPEND    0x0400
+#define O_NOCTTY    0x0100  /* this terminal does not become mine (L11) */
 #define O_NONBLOCK  0x0800
 #define O_ASYNC     0x2000   /* SIGIO when ready (0.394, D67): kernel/include/asincrono.h */
 /* ! FD_CLOEXEC LIVES HERE, as this bit of `flags` (0.349): every place that
@@ -1874,6 +1923,7 @@ typedef struct {
 #define ENOLCK      37
 #define F_GETLK     5   /* chi tiene il lucchetto: arg = KFlock* */
 #define F_SETLK     6   /* prende o lascia, EAGAIN se e' di un altro */
+#define F_GETPIPE_SZ 1032
 #define F_SETLKW    7   /* come F_SETLK, ma aspetta */
 #define F_SETFL     4   /* O_APPEND, O_NONBLOCK and O_ASYNC (0.394) */
 #define F_SETOWN    8   /* who gets SIGIO: pid, -pgid (0.394, D67) */
@@ -1908,6 +1958,8 @@ typedef struct {
 #define MAP_PRIVATE     0x02
 #define MAP_ANONYMOUS   0x20
 #define MAP_FIXED       0x10
+/* (0.408) MmapParams.offset counts pages, as Linux's mmap2: past 4 GB */
+#define MAP_IN_PAGINE   0x40000000
 
 /* =============================================================================
  * Struttura stat (per sys_stat)
@@ -2403,6 +2455,7 @@ int32_t sys_ioctl(InterruptFrame *f);
 int32_t sys_exec(InterruptFrame *f);
 int32_t sys_sched_yield(InterruptFrame *f);
 int32_t sys_sleep(InterruptFrame *f);
+int32_t sys_dormi(InterruptFrame *f);
 int32_t sys_sbrk(InterruptFrame *f);
 int32_t sys_getcwd(InterruptFrame *f);
 int32_t sys_chdir(InterruptFrame *f);
@@ -2414,6 +2467,11 @@ int32_t sys_stat_vecchia(InterruptFrame *f);
 int32_t sys_ftruncate(InterruptFrame *f);
 int32_t sys_lseek(InterruptFrame *f);
 int32_t sys_pread(InterruptFrame *f);
+int32_t sys_llseek(InterruptFrame *f);
+int32_t sys_pread64(InterruptFrame *f);
+int32_t sys_pwrite64(InterruptFrame *f);
+int32_t sys_ftruncate64(InterruptFrame *f);
+int32_t sys_truncate64(InterruptFrame *f);
 int32_t sys_pwrite(InterruptFrame *f);
 int32_t sys_readdir(InterruptFrame *f);
 int32_t sys_getenv(InterruptFrame *f);
@@ -2476,6 +2534,9 @@ int32_t sys_console_setfg(InterruptFrame *f);
 int32_t sys_console_grafica(InterruptFrame *f);
 int32_t sys_fd_riserva(InterruptFrame *f);
 int32_t sys_fd_limite(InterruptFrame *f);
+int32_t sys_flock(InterruptFrame *f);       /* 329-331, 0.409 */
+int32_t sys_vleggi(InterruptFrame *f);
+int32_t sys_vscrivi(InterruptFrame *f);
 int32_t sys_fsync(InterruptFrame *f);
 int32_t sys_statfs(InterruptFrame *f);     /* voce 131 */
 int32_t sys_tempi(InterruptFrame *f);      /* 0.373 */

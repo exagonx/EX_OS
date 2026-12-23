@@ -25,7 +25,8 @@
 /* The key of a file in the cache (0.371): read once (vfs_fstat), then the
  * lookups need no VFS. */
 typedef struct {
-    uint32_t ident, dim;
+    uint32_t ident;
+    uint64_t dim;
     int64_t  mtime;
 } FcChiave;
 

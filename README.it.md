@@ -4,7 +4,7 @@
 
 **Scarica le ISO:** <http://exagonx.altervista.org/exos>
 
-**Versione:** 0.408
+**Versione:** 0.409
 **Autore:** Graziano Falcone <exagonx@hotmail.com>
 **Licenza:** GNU General Public License v2 (GPL-2.0)
 **Architettura:** x86 a 32 bit (dal Pentium MMX in su) e x86-64, dagli stessi sorgenti
@@ -40,7 +40,7 @@ più sotto.
 | | |
 |---|---|
 | **Sistema** | più processori (SMP), memoria virtuale, fili POSIX, segnali, pty, console virtuali (Alt+F1…F5), utenti e login, avvio silenzioso, spegnimento ACPI |
-| **Dischi** | FAT12/16/32 con i nomi lunghi, ext2, ext3 ed ext4 in lettura e scrittura; CD e DVD (ISO 9660 e Joliet); IDE, AHCI e chiavette USB |
+| **Dischi** | FAT12/16/32 con i nomi lunghi, ext2, ext3 ed ext4 in lettura e scrittura; CD e DVD (ISO 9660 e Joliet); IDE, AHCI, NVMe e chiavette USB |
 | **Scrivania** | ExWin: program manager, file manager, terminale, editor (anche RTF), navigatore, visualizzatore di immagini, disegno, ambiente di sviluppo `exide`, giochi, gestore dei pacchetti ExPackage |
 | **Rete** | TCP/IP con DHCP e DNS, `telnet`/`telnetd`, `ssh`/`sshd`, `ftp`, TLS con OpenSSL; ogni connessione cresce con le richieste, senza tetti fissi |
 | **Aggiornamenti** | `netupdate` scarica dal repository solo quello che è cambiato, un'applicazione alla volta, e controlla l'impronta di ogni file |
@@ -121,14 +121,14 @@ Dentro EX-OS gli stessi manuali sono in `/doc/manuali` (dal CD:
 
 ## Ultime novità
 
+- [Il comando dopo si può scrivere mentre il primo gira; ssh mostra subito ciò che il programma stampa](manuali/novita.it.md#si-può-scrivere-il-comando-dopo-mentre-il-primo-gira-ssh-mostra-subito-quello-che-il-programma-stampa-kbddrv-0018-sshd-0005-kernel-0409--testato-in-qemu)
+- [I dischi NVMe si vedono, si installano e si avviano](manuali/novita.it.md#i-dischi-nvme-si-vedono-si-installano-e-si-avviano-tabelle-gpt-e-mbr-sui-dischi-con-blocchi-da-4096-kernel-0409-svgadrv-0010-voci-201-e-183--testato-in-qemu) — *testato in QEMU*
+- [Le attese durano quello che dicono; i file passano i 2 GB; gruppi di processi veri](manuali/novita.it.md#le-attese-durano-quello-che-dicono-i-file-passano-i-2-gb-gruppi-di-processi-e-sessioni-veri-kernel-0409-ext4mod-0016-sh-0023-ls-0007--testato-in-qemu) — *testato in QEMU*
+- [Pipe da 64 KB, flock del file aperto, writev in una scrittura sola, ulimit -f rispettato](manuali/novita.it.md#le-pipe-tengono-64-kb-flock-segue-il-file-aperto-writev-è-una-scrittura-sola-ulimit--f-vale-davvero-kernel-0409-voce-198--testato-in-qemu) — *testato in QEMU*
+- [I numeri con la virgola esatti come su Linux; scanf e printf complete; una malloc enorme non fa più cadere un programma a 32 bit](manuali/novita.it.md#i-numeri-con-la-virgola-si-leggono-e-si-scrivono-esatti-scanf-completa-malloc-non-fa-più-cadere-un-programma-a-32-bit-kernel-0409-listabugtxt--testato-in-qemu) — *testato in QEMU*
+- [Le lettere accentate sono lettere; TZ sceglie il fuso; regex e date come su Linux](manuali/novita.it.md#le-lettere-accentate-sono-lettere-tz-sceglie-il-fuso-le-regex-come-su-linux-strftime-e-strptime-complete-kernel-0409-tzdata-2026f--testato-in-qemu) — *testato in QEMU*
 - [La macchina poteva fermarsi all'avvio; il menu Avvio mostra subito i programmi installati](manuali/novita.it.md#allavvio-la-macchina-non-si-ferma-più-per-la-coda-dei-processi-spezzata-il-menu-avvio-mostra-subito-i-programmi-appena-installati-kernel-0408-pm-0041--testato-in-qemu) — *testato in QEMU*
 - [Un programma qualunque poteva fermare la macchina a 64 bit; una chiavetta rovinata non blocca più i file](manuali/novita.it.md#un-programma-qualunque-non-ferma-più-la-macchina-a-64-bit-una-chiavetta-rovinata-non-blocca-più-i-file-netupdate-legge-elenchi-di-ogni-dimensione-kernel-0407-ext4mod-0015-netupdate-0064-voce-198--testato-in-qemu) — *testato in QEMU*
-- [Chi aspetta il disco dorme; a macchina libera un interrupt sveglia subito, non al battito dopo](manuali/novita.it.md#chi-aspetta-il-disco-dorme-e-un-interrupt-sveglia-subito-letture-e-risposte-più-rapide-a-macchina-libera-kernel-0406-voce-194--testato-in-qemu) — *testato in QEMU*
-- [I programmi PIE partono; i gruppi supplementari; chown con -1 corretto](manuali/novita.it.md#i-programmi-pie-partono-i-gruppi-supplementari-degli-utenti-chown-e-gli-errori-come-su-linux-kernel-0404-voce-189--testato-in-qemu) — *testato in QEMU*
-- [Le chiavette USB molto più veloci; lo schermo a 640x480 anche senza VESA](manuali/novita.it.md#le-chiavette-usb-leggono-e-scrivono-molto-più-in-fretta-lo-schermo-a-640x480-anche-senza-vesa-kernel-0403-xhcidrv-0011-ehcidrv-0008-ohcidrv-0015-uhcidrv-0011-svgadrv-0009-voci-184-e-196--testato-in-qemu) — *testato in QEMU*
-- [Il codice messo nei dati non si esegue più (NX, SMEP, UMIP); corretta una read() che fermava la macchina](manuali/novita.it.md#il-codice-messo-nei-dati-non-si-esegue-più-un-programma-qualunque-poteva-fermare-la-macchina-con-una-read-kernel-0399-0402-voci-179-e-193--testato-in-qemu) — *testato in QEMU*
-- [I dischi e le chiavette GPT si leggono; install su una chiavetta non scrive più sul primo disco](manuali/novita.it.md#i-dischi-gpt-si-leggono-install-su-una-chiavetta-non-scrive-più-sul-primo-disco-kernel-0400-voce-179--testato-in-qemu) — *testato in QEMU*
-- [L'avvio UEFI a 64 bit, da CD e da chiavetta; tastiera, mouse, chiavette e hub insieme sull'USB 3](manuali/novita.it.md#lavvio-uefi-a-64-bit-il-cd-parte-da-bios-e-da-uefi-usb64uefiimg-per-le-chiavette-tastiera-mouse-chiavette-e-hub-insieme-sullusb-3-kernel-0398-xhcidrv-0010-kbddrv-0016-pcidrv-0003-voce-192--testato-in-qemu) — *testato in QEMU*
 
 Tutte le altre, dalla più recente: [Novità](manuali/novita.it.md).
 

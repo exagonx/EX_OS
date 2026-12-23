@@ -312,6 +312,12 @@ smp_irq_messaggio:
     push dword 0xF1         ; VETTORE_MESSAGGIO
     jmp smp_irq_comune
 
+global smp_irq_fine
+smp_irq_fine:
+    push dword 0
+    push dword 0xF3         ; VETTORE_FINE (0.409)
+    jmp smp_irq_comune
+
 smp_irq_comune:
     pushad
     mov ax, ds

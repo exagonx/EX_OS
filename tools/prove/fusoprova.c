@@ -51,14 +51,14 @@ static void locale(const char *nome, time_t t, int h, int mi, int s, long off, c
 }
 
 /* mktime of a local time must give that instant */
-static void indietro(const char *nome, int a, int mo, int g, int h, int mi, time_t atteso)
+static void indietro(const char *nome, int a, int mo, int g, int h, int mi, int legale, time_t atteso)
 {
     struct tm t;
     time_t    x;
     char      d[120];
 
     memset(&t, 0, sizeof(t));
-    t.tm_year = a - 1900; t.tm_mon = mo - 1; t.tm_mday = g; t.tm_hour = h; t.tm_min = mi;
+    t.tm_year = a - 1900; t.tm_mon = mo - 1; t.tm_mday = g; t.tm_hour = h; t.tm_min = mi; t.tm_isdst = legale;
     x = mktime(&t);
     snprintf(d, sizeof(d), "%04d-%02d-%02d %02d:%02d locale -> %lld (atteso %lld)",
              a, mo, g, h, mi, (long long)x, (long long)atteso);
@@ -113,10 +113,12 @@ int main(int argc, char **argv)
         locale("marzo-dopo",       utc(2026, 3, 29, 1, 0, 0),    3, 0, 0, 7200, "CEST");
         locale("ottobre-prima",    utc(2026, 10, 25, 0, 59, 59), 2, 59, 59, 7200, "CEST");
         locale("ottobre-dopo",     utc(2026, 10, 25, 1, 0, 0),   2, 0, 0, 3600, "CET");
-        indietro("mktime-inverno", 2026, 1, 15, 13, 0,  utc(2026, 1, 15, 12, 0, 0));
-        indietro("mktime-estate",  2026, 7, 1, 14, 0,   utc(2026, 7, 1, 12, 0, 0));
-        indietro("mktime-doppia",  2026, 10, 25, 2, 30, utc(2026, 10, 25, 0, 30, 0));
-        indietro("mktime-manca",   2026, 3, 29, 2, 30,  utc(2026, 3, 29, 1, 30, 0));
+        indietro("mktime-inverno", 2026, 1, 15, 13, 0, 0, utc(2026, 1, 15, 12, 0, 0));
+        indietro("mktime-estate",  2026, 7, 1, 14, 0, 0, utc(2026, 7, 1, 12, 0, 0));
+        /* the hour that is there twice: tm_isdst chooses, as in glibc (0.409) */
+        indietro("mktime-doppia",  2026, 10, 25, 2, 30, -1, utc(2026, 10, 25, 0, 30, 0));
+        indietro("mktime-doppia-0", 2026, 10, 25, 2, 30, 0, utc(2026, 10, 25, 1, 30, 0));
+        indietro("mktime-manca",   2026, 3, 29, 2, 30, 0, utc(2026, 3, 29, 1, 30, 0));
         {
             time_t e = utc(2026, 7, 1, 12, 0, 0);
             strftime(z, sizeof(z), "%H:%M %z %Z", localtime(&e));

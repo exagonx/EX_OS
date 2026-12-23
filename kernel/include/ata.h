@@ -82,6 +82,8 @@ typedef struct {
      * dove lo si era visto prima, se lo si era visto. */
     uint8_t  ahci;
     uint8_t  solo_ahci;     /* 1 = seen only on the AHCI controller, never on IDE (0.362) */
+    uint8_t  nvme;          /* k + 1 = NVMe's disk k (kernel/block/nvme.c), no ATA at all */
+    uint8_t  sh;            /* its own block is 512 << sh bytes: partition tables count in those */
 } AtaDevice;
 
 /* I dischi gia' visti dai registri IDE di un controller che e' anche AHCI

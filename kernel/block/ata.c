@@ -66,6 +66,7 @@
 #include "sched.h"      /* g_ticks */
 #include "kmalloc.h"
 #include "ahci.h"
+#include "nvme.h"
 #include "power.h"
 #include "smp.h"      /* bkl_fai_passare: clock waits on processor 1 (0.320) */
 #include "tsc.h"      /* the PIO copy yields by time (0.362) */
@@ -464,7 +465,7 @@ void ata_irq_prepara(void)
 
         for (i = 0; i < ATA_MAX_DEVICES; i++) {
             const AtaDevice *d = ata_get_device(i);
-            if (d != NULL && d->presente && !d->ahci && d->canale == c && d->tipo == ATA_TYPE_ATA) uso = 1;
+            if (d != NULL && d->presente && !d->ahci && !d->nvme && d->canale == c && d->tipo == ATA_TYPE_ATA) uso = 1;
         }
         if (!uso || g_can[c].bm == 0) continue;
         if (g_can[c].irq == 0 && c < 2) g_can[c].irq = (uint8_t)(14 + c);
@@ -1168,6 +1169,12 @@ static void ahci_riempi(int idx, int k)
     d->clippato       = 0;
 }
 
+static void ata_testo(char *d, const char *s, uint32_t max)
+{
+    while (max > 1 && *s) { *d++ = *s++; max--; }
+    *d = '\0';
+}
+
 void ata_dma_spegni(void)
 {
     if (g_dma_rotto) return;
@@ -1186,6 +1193,8 @@ int ata_init(void)
         g_dev[idx].tipo     = ATA_TYPE_NONE;
         g_dev[idx].ahci     = 0;
         g_dev[idx].solo_ahci = 0;
+        g_dev[idx].nvme     = 0;
+        g_dev[idx].sh       = 0;
     }
 
     /* ! IL BUS MASTER SI CERCA PRIMA DEL RILEVAMENTO, non dopo: ata_rileva()
@@ -1255,6 +1264,40 @@ int ata_init(void)
         }
     }
 
+    /* And NVMe's, the only ones in many a PC made for UEFI: a free place
+     * too. No IDENTIFY words here: name and size come from their own. */
+    {
+        int n = nvme_cerca(), k;
+
+        for (k = 0; k < n; k++) {
+            AtaDevice *d;
+
+            for (idx = 0; idx < ATA_MAX_DEVICES; idx++)
+                if (g_dev[idx].tipo == ATA_TYPE_NONE) break;
+            if (idx == ATA_MAX_DEVICES) {
+                klog(LOG_WARN, "ATA: i quattro posti sono presi: un disco NVMe resta fuori");
+                break;
+            }
+            d = &g_dev[idx];
+            d->presente = 1;
+            d->tipo     = ATA_TYPE_ATA;
+            d->canale   = 0;
+            d->unita    = 0;
+            d->nvme     = (uint8_t)(k + 1);
+            d->lba48    = 1;
+            d->sh       = (uint8_t)nvme_sh(k);
+            d->hpa      = 0;
+            d->clippato = 0;
+            d->settori  = d->settori_nativi = nvme_settori(k);
+            ata_testo(d->modello,  nvme_modello(k),  sizeof(d->modello));
+            ata_testo(d->seriale,  nvme_seriale(k),  sizeof(d->seriale));
+            ata_testo(d->firmware, nvme_firmware(k), sizeof(d->firmware));
+            g_trovati++;
+            klog(LOG_INFO, "ATA: hd%d e' NVMe: '%s' %u MB", idx, d->modello,
+                 (uint32_t)(d->settori / 2048));
+        }
+    }
+
     if (g_trovati == 0) {
         klog(LOG_INFO, "ATA: nessun disco rigido trovato");
     }
@@ -1301,7 +1344,7 @@ int ata_passa_ad_ahci(void)
         for (idx = 0; idx < ATA_MAX_DEVICES; idx++) {
             int j = 0;
 
-            if (g_dev[idx].tipo != tipo || g_dev[idx].ahci) continue;
+            if (g_dev[idx].tipo != tipo || g_dev[idx].ahci || g_dev[idx].nvme) continue;
             while (seriale[j] && seriale[j] == g_dev[idx].seriale[j]) j++;
             if (seriale[j] || g_dev[idx].seriale[j]) continue;
 
@@ -1333,7 +1376,7 @@ int ata_passa_ad_ahci(void)
             g_canale_ceduto[c ^ 1] = 1;     /* the pair: same controller */
         }
         for (idx = 0; idx < ATA_MAX_DEVICES; idx++)
-            if (g_dev[idx].presente && !g_dev[idx].ahci && g_dev[idx].canale < 8 &&
+            if (g_dev[idx].presente && !g_dev[idx].ahci && !g_dev[idx].nvme && g_dev[idx].canale < 8 &&
                 g_canale_ceduto[g_dev[idx].canale])
                 klog(LOG_WARN, "ATA: %s sul canale %d resta fuori: il controller "
                      "parla AHCI e da li' non si e' presentato",
@@ -1575,6 +1618,7 @@ static int ata_rw(int indice, uint64_t lba, uint32_t n, void *buf, int scrivi)
     /* Un disco dell'AHCI non passa dai registri IDE: da qui in giu' e' tutto
      * per gli altri. */
     if (d->ahci) return ahci_rw(d->ahci - 1, lba, n, buf, scrivi);
+    if (d->nvme) return nvme_rw(d->nvme - 1, lba, n, buf, scrivi);
 
     canale = d->canale;
     unita  = d->unita;
@@ -1994,6 +2038,7 @@ static int ata_flush_uno(const AtaDevice *d)
     int      st;
 
     if (d->ahci) return ahci_flush(d->ahci - 1);
+    if (d->nvme) return nvme_flush(d->nvme - 1);
 
     io = base_io(d->canale);
 
@@ -2027,7 +2072,7 @@ static int ata_flush_nl(int indice)
 
     klog(LOG_WARN, "ATA: FLUSH CACHE fallito sul disco %d: azzero e ci riprovo una volta",
          indice);
-    if (!d->ahci) ata_reset_canale(d->canale);
+    if (!d->ahci && !d->nvme) ata_reset_canale(d->canale);
     if (ata_flush_uno(d) == 0) {
         klog(LOG_INFO, "ATA: FLUSH CACHE riuscito al secondo tentativo sul disco %d", indice);
         return 0;

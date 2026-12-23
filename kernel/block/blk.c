@@ -1519,7 +1519,7 @@ int blk_scansiona(int i)
         g_dev[k]->usato = 0;
     }
 
-    if (mbr_leggi_da(leggi_blk, &i, padre->settori, &tab) != 0) return ERR(EIO);
+    if (mbr_leggi_da(leggi_blk, &i, padre->settori, 0, &tab) != 0) return ERR(EIO);
 
     /* ! NESSUNA TABELLA NON E' UN ERRORE, ED E' IL CASO NORMALE. Quasi tutte
      * le chiavette sono un filesystem che comincia al settore 0, e i floppy

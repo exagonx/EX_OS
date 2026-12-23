@@ -1349,6 +1349,30 @@ if [ -f /bin/dmesg ]; then
         echo "    CPU e' recente accendilo nel BIOS (Execute Disable, XD o NX)."
     fi
 fi
+# listabug K8: the fine timer that could not start (0.409)
+if [ -f /bin/dmesg ]; then
+    /bin/dmesg | grep "le attese finiscono al battito" > /dev/null
+    if [ $? = 0 ]; then
+        echo "  - Le attese dei programmi finiscono ogni 10 ms e non al microsecondo:"
+        echo "    questa macchina non ha un timer adatto (dmesg, riga TEMPO). Va lo"
+        echo "    stesso, come prima della 0.409: niente da fare."
+    fi
+fi
+# listabug K15: what is typed early is kept (kbd.drv 0.018); sshd 0.005
+if [ -f /dev/kbd.drv ]; then
+    /dev/kbd.drv -version | grep "0\.01[0-7]" > /dev/null
+    if [ $? = 0 ]; then
+        echo "  - kbd.drv e' di prima della 0.018: un comando scritto mentre un altro"
+        echo "    gira va perso. netupdate -check -yes"
+    fi
+fi
+if [ -f /bin/sshd ]; then
+    /bin/sshd -version | grep "0\.00[1-4]" > /dev/null
+    if [ $? = 0 ]; then
+        echo "  - sshd e' di prima della 0.005: con ssh l'uscita dei comandi aspetta un"
+        echo "    tasto. netupdate -check -yes"
+    fi
+fi
 # voce 194: the disk's interrupt line closed because of another card (0.406)
 if [ -f /bin/dmesg ]; then
     /bin/dmesg | grep "suona a vuoto" > /dev/null

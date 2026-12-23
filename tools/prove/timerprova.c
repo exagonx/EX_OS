@@ -120,6 +120,9 @@ static int lavora_fino(int sig, long ms)
 
 int main(void)
 {
+    /* taken now: the first pthread_self() later could get a dead thread's number */
+    pthread_t io_filo = pthread_self();
+
     siginfo_t          si;
     struct sigaction   sa;
     struct sigevent    ev;
@@ -283,7 +286,7 @@ int main(void)
     timer_delete(tm);
     dormi(50);
     prima = g_filo_conta;
-    esito(prima >= 5 && !pthread_equal(g_filo_chi, pthread_self()),
+    esito(prima >= 5 && !pthread_equal(g_filo_chi, io_filo),
           "SIGEV_THREAD: la funzione in un altro filo, a ogni scadenza", prima);
     dormi(200);
     esito(g_filo_conta == prima, "SIGEV_THREAD: niente dopo timer_delete", g_filo_conta);

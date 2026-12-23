@@ -112,6 +112,13 @@
  * never set it, so nothing changes for them. */
 #define SPAWN_F_SOTTOFONDO   0x00000004u
 
+/* (L11) The child leads a process group of its own, as a shell with job
+ * control wants for each command: Ctrl+C reaches all of it. With STESSO it
+ * joins the group the last SPAWN_F_GRUPPO made: the rings of a pipeline.
+ * An older kernel masks bits it does not know: nothing changes there. */
+#define SPAWN_F_GRUPPO        0x00000008u
+#define SPAWN_F_GRUPPO_STESSO 0x00000010u
+
 #define SPAWN_MAX_AZIONI     4
 #define SPAWN_RED_PATH_MAX   128
 

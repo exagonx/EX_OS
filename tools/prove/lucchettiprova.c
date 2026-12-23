@@ -69,8 +69,11 @@ static int altro(const char *f)
                             l.l_len == 10 && l.l_pid > 0, "non lo dice");
     l.l_type = F_WRLCK; l.l_whence = SEEK_SET; l.l_start = 50; l.l_len = 1;
     esito("getlk-libero", fcntl(fd, F_GETLK, &l) == 0 && l.l_type == F_UNLCK, "non libero");
-    /* flock is whole file: the writer of 0-9 stands in the way */
-    esito("flock-nb", flock(fd, LOCK_EX | LOCK_NB) < 0, "preso");
+    /* flock and fcntl do not see each other, as on Linux (kernel 0.409): the
+     * writer of 0-9 is not in the way. It was, when the libc made flock out
+     * of fcntl's locks, and this line asked for that */
+    esito("flock-nb", flock(fd, LOCK_EX | LOCK_NB) == 0, "rifiutato");
+    flock(fd, LOCK_UN);
     /* leaving the middle of 10-19 keeps both ends */
     esito("meta-lasciata", prendi(fd, F_SETLK, F_UNLCK, 13, 2) == 0, "unlock");
     /* the other fd of this process closing drops all our locks on the file */

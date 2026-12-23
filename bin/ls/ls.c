@@ -74,7 +74,18 @@
 #include "libc.h"
 
 /* +0.001 a ogni modifica: `ls -version` la stampa. Vedi EX_VERSIONE in libc.h. */
-EX_VERSIONE("ls", "0.006");
+EX_VERSIONE("ls", "0.007");
+
+/* A size past what this libc's off_t says (32 bit, 2 GB): statraw has it in
+ * 64 bits on every kernel (0.408, listabug K10). */
+static unsigned long long misura(const char *percorso, const struct stat *st)
+{
+    Stat raw;
+
+    if (sizeof(st->st_size) == 4 && (st->st_size < 0 || st->st_size == 0x7FFFFFFF) &&
+        statraw(percorso, &raw) == 0) return raw.st_size;
+    return (unsigned long long)st->st_size;
+}
 
 /* Il blocco per chiamata e' LISTDIR_MAX_BATCH e non un numero scelto qui:
  * il kernel non ne consegna di piu' comunque, e chiederne 32 per poi
@@ -405,7 +416,7 @@ static void stampa_lungo(const char *dir, const DirEntry *e)
      * tutte. Resta il trattino al posto della dimensione, per la ragione
      * scritta in stampa_dettagli. */
     if (e->is_dir) printf("%10s  %s  %s\n", "-", quando, e->name);
-    else           printf("%10ld  %s  %s\n", (long)st.st_size, quando, e->name);
+    else           printf("%10llu  %s  %s\n", misura(percorso, &st), quando, e->name);
 }
 
 static void stampa_dettagli(const char *dir, const DirEntry *e, int con_attributi)
@@ -450,7 +461,7 @@ static void stampa_dettagli(const char *dir, const DirEntry *e, int con_attribut
      * chiederebbe chi guarda, che vuole sapere quanto pesa il contenuto. Un
      * trattino dice «la domanda non si applica»; uno zero direbbe il falso. */
     if (e->is_dir) printf("%10s  %s\n", "-", e->name);
-    else           printf("%10ld  %s\n", (long)st.st_size, e->name);
+    else           printf("%10llu  %s\n", misura(percorso, &st), e->name);
 }
 
 /* =============================================================================

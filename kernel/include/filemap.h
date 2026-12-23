@@ -43,6 +43,10 @@ paddr_t  fm_pagina_lettura(int h, uint32_t idx, int *c_e);
  * negative error. May sleep. */
 int      fm_riscrivi(struct FmFile *o, uint32_t da, uint32_t a);
 
+/* The dirty pages of the file of handle h (lseek SEEK_DATA: a page written
+ * through a mapping is data, even while its block is still a hole). */
+void     fm_riscrivi_di(int h);
+
 /* Every object's dirty pages (sync, the periodic writeback). */
 void     fm_riscrivi_tutti(void);
 
@@ -53,7 +57,7 @@ void     fm_periodica(void);
 /* read() and write() see the mapped pages (vfs_read, vfs_write): after a
  * read the bytes of pages an object holds replace the disk's, after a write
  * the written bytes go into them too. Nothing at all while no object exists. */
-void     fm_dopo_lettura(int h, void *buf, uint32_t n, uint32_t off);
-void     fm_dopo_scrittura(int h, const void *buf, uint32_t n, uint32_t off);
+void     fm_dopo_lettura(int h, void *buf, uint32_t n, uint64_t off);
+void     fm_dopo_scrittura(int h, const void *buf, uint32_t n, uint64_t off);
 
 #endif /* FILEMAP_H */

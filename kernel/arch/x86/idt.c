@@ -203,8 +203,10 @@ void idt_install(void)
     idt_set_gate(0,  (uint32_t)isr0,  0x08, IGATE0);
     idt_set_gate(1,  (uint32_t)isr1,  0x08, IGATE0);
     idt_set_gate(2,  (uint32_t)isr2,  0x08, IGATE0);
-    idt_set_gate(3,  (uint32_t)isr3,  0x08, IGATE0);
-    idt_set_gate(4,  (uint32_t)isr4,  0x08, IGATE0);
+    /* ! int3 AND into BELONG TO THE PROGRAM (0.409, listabug K12): with DPL 0
+     * a breakpoint was a protection fault, SIGSEGV instead of SIGTRAP */
+    idt_set_gate(3,  (uint32_t)isr3,  0x08, 0xEE);
+    idt_set_gate(4,  (uint32_t)isr4,  0x08, 0xEE);
     idt_set_gate(5,  (uint32_t)isr5,  0x08, IGATE0);
     idt_set_gate(6,  (uint32_t)isr6,  0x08, IGATE0);
     idt_set_gate(7,  (uint32_t)isr7,  0x08, IGATE0);

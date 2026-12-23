@@ -69,7 +69,7 @@
 
 /* +0.001 a ogni modifica: `svga.drv -version` la stampa. Vedi
  * EX_VERSIONE in libc.h. */
-EX_VERSIONE("svga.drv", "0.009");   /* 0.009: vga, 640x480 in 16 colours by registers (voce 184 E);
+EX_VERSIONE("svga.drv", "0.010");   /* 0.010: one comment over svga = in kernel.cfg, not one more at every change, and says when avvio.sh starts the card at another mode (voce 183); 0.009: vga, 640x480 in 16 colours by registers (voce 184 E);
                                      * 0.008: -servizio, the VBE modes changed live through the video BIOS in x86emu, -ferma, -install LxA (voce 184 step D); 0.007: "testo" turns the boot logo's graphics off too (LOGOMODE, voce 150) */
 
 #define PERC_MAX  256
@@ -268,12 +268,27 @@ static int leggi_cfg(char *dst, int max)
     return -1;
 }
 
+/* The comment this program puts above the entry. ! AT EVERY CHANGE THE OLD
+ * ENTRIES WENT AWAY AND THEIR COMMENTS STAYED (0.010): the .253 had four in a
+ * row over one svga = . They all go, one comes back with the entry. */
+#define COMM_1 "# Risoluzione della console. La imposta Stage 2"
+#define COMM_2 "# prima del modo protetto; la cambia `/dev/svga.drv`."
+
+static int riga_e_commento(const char *r)
+{
+    size_t n = strlen(r);
+
+    while (n && (r[n - 1] == ' ' || r[n - 1] == '\t' || r[n - 1] == '\r')) n--;
+    return (n == sizeof(COMM_1) - 1 && strncmp(r, COMM_1, n) == 0) ||
+           (n == sizeof(COMM_2) - 1 && strncmp(r, COMM_2, n) == 0);
+}
+
 static int scrivi_cfg(const char *valore)
 {
     static char testo[CFG_MAX];
     static char nuovo[CFG_MAX];
     char bak[PERC_MAX];
-    int  fd, n, i = 0, o = 0, in_kernel = 0, fatto = 0, visto_kernel = 0;
+    int  fd, n, i = 0, o = 0, in_kernel = 0, fatto = 0, visto_kernel = 0, commento = 0;
 
     /* ! SI SOSTITUISCE L'ESTENSIONE, NON SE NE AGGIUNGE UNA.
      * "kernel.cfg.bak" ha due punti e su FAT non e' un nome 8.3 valido: la
@@ -321,8 +336,11 @@ static int scrivi_cfg(const char *valore)
             if (in_kernel) visto_kernel = 1;
         }
 
+        if (in_kernel && riga_e_commento(riga + k)) { commento = 1; continue; }
+
         if (in_kernel && !fatto && riga[k] != '#' && riga_e_svga(riga)) {
-            o += snprintf(nuovo + o, CFG_MAX - o, "svga      = %s\n", valore);
+            o += snprintf(nuovo + o, CFG_MAX - o, "%ssvga      = %s\n",
+                          commento ? COMM_1 "\n" COMM_2 "\n" : "", valore);
             fatto = 1;
             continue;
         }
@@ -731,6 +749,29 @@ static int c_e_dedicato(void)
         if (avvio_ha_riga(g_dedicati[i]) || avvio_ha_riga(d)) return 1;
     }
     return 0;
+}
+
+/* ! TWO PLACES SAY THE MODE, AND THE LAST ONE WINS (voce 183): Stage 2 sets
+ * svga =, then avvio.sh starts the card's driver with its own LxA. Whoever
+ * wrote 1280x1024 here got 1024x768 at the boot and not a word why. */
+static void dice_riga_diversa(const char *voluto)
+{
+    FILE *f = fopen("/boot/avvio.sh", "r");
+    char  r[RIGA_MAX], drv[48], modo[32];
+
+    if (!f) return;
+    while (fgets(r, sizeof(r), f)) {
+        const char *b = r, *n;
+
+        while (*b == ' ' || *b == '\t') b++;
+        if (*b == '#' || sscanf(b, "%47s -avvio %31s", drv, modo) != 2) continue;
+        if (modo[0] < '1' || modo[0] > '9' || !strchr(modo, 'x') || strcmp(modo, voluto) == 0) continue;
+        n = strrchr(drv, '/');
+        n = n ? n + 1 : drv;
+        printf("\n  ! /boot/avvio.sh accende %s a %s, e vale quello.\n", n, modo);
+        printf("    Per averlo anche li':  /dev/%s -install %s\n", n, voluto);
+    }
+    fclose(f);
 }
 
 static int servizio(void)
@@ -1218,6 +1259,8 @@ int main(int argc, char **argv)
         if (prova) unlink(PROVA_F);
         return 1;
     }
+
+    if (modo > 0) dice_riga_diversa(voluto);
 
     /* ! IL RIAVVIO SI DICE FORTE. Chi ha appena scritto `/dev/svga.drv
      * 800x600` si aspetta di vedere lo schermo cambiare, e non cambia niente:

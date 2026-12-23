@@ -16,6 +16,7 @@
 #include "utente.h"
 #include "extaskbar_abi.h"
 #include "sched.h"
+#include "sessioni.h"
 #include "seccomp.h"
 #include "condivise.h"   /* SYS_SO_MAPPA (0.351) */
 #include "vga.h"   /* vga_solo_seriale: SYS_TRACCIA's lines */
@@ -34,7 +35,9 @@ static const uint8_t g_chiuse[SYSCALL_COUNT] = {
     [SYS_ATTIVITA] = 1, [SYS_EVENTFD] = 1, [SYS_INOTIFY_CREA] = 1,
     [SYS_LOGO] = 1, [SYS_GETUID] = 1, [SYS_SETUID] = 1, [SYS_FCHMOD] = 1,
     [SYS_FCHOWN] = 1, [SYS_FSYNC] = 1, [SYS_FTRUNCATE] = 1, [SYS_LSEEK] = 1,
-    [SYS_UMASK] = 1, [SYS_SETGROUPS] = 1, [SYS_GETGROUPS] = 1,
+    [SYS_FTRUNCATE64] = 1, [SYS_SETPGID] = 1, [SYS_GETPGID] = 1,
+    [SYS_SETSID] = 1, [SYS_GETSID] = 1,
+    [SYS_UMASK] = 1, [SYS_SETGROUPS] = 1, [SYS_GETGROUPS] = 1, [SYS_FLOCK] = 1,
 };
 
 int syscall_verify_zona(const void *ptr, uintptr_t size)
@@ -78,7 +81,7 @@ static int tr_percorso(uint32_t num)
 {
     return num == SYS_OPEN || num == SYS_STAT || num == SYS_CHDIR || num == SYS_EXEC ||
            num == SYS_READDIR || num == SYS_MKDIR || num == SYS_RMDIR || num == SYS_UNLINK ||
-           num == SYS_RENAME || num == SYS_TRUNCATE || num == SYS_CHMOD || num == SYS_STATFS;
+           num == SYS_RENAME || num == SYS_TRUNCATE || num == SYS_TRUNCATE64 || num == SYS_CHMOD || num == SYS_STATFS;
 }
 
 static void tr_riga(Process *p, uint32_t num, InterruptFrame *frame, int32_t ret)
@@ -207,7 +210,8 @@ uscita:
 
         klog(LOG_INFO, "SYSCALL: PID %u interrotto, esce", p ? p->pid : 0);
         vfs_sync();
-        proc_esci_segnale(130, 2);  /* SIGINT: 128 + 2 for SYS_WAITPID, as Unix reports a Ctrl+C */
+        /* 128 + the signal for SYS_WAITPID, as a Unix shell says it: 130 = Ctrl+C */
+        proc_esci_segnale(128 + (int32_t)p->interrotto, (int)p->interrotto);
     }
 
     /* Signals sent to this thread (kill, raise, pthread_kill) come out here,
@@ -276,6 +280,7 @@ void syscall_init(void)
     syscall_table[SYS_EXEC]        = sys_exec;
     syscall_table[SYS_SCHED_YIELD] = sys_sched_yield;
     syscall_table[SYS_SLEEP]       = sys_sleep;
+    syscall_table[SYS_DORMI]       = sys_dormi;
     syscall_table[SYS_SBRK]        = sys_sbrk_gruppo;
     syscall_table[SYS_GETCWD]      = sys_getcwd;
     syscall_table[SYS_CHDIR]       = sys_chdir;
@@ -289,6 +294,11 @@ void syscall_init(void)
     syscall_table[SYS_LSEEK]       = sys_lseek;
     syscall_table[SYS_PREAD]       = sys_pread;
     syscall_table[SYS_PWRITE]      = sys_pwrite;
+    syscall_table[SYS_LLSEEK]      = sys_llseek;
+    syscall_table[SYS_PREAD64]     = sys_pread64;
+    syscall_table[SYS_PWRITE64]    = sys_pwrite64;
+    syscall_table[SYS_FTRUNCATE64] = sys_ftruncate64;
+    syscall_table[SYS_TRUNCATE64]  = sys_truncate64;
     syscall_table[SYS_READDIR]     = sys_readdir;
     syscall_table[SYS_GETENV]      = sys_getenv;
     syscall_table[SYS_MKDIR]       = sys_mkdir;
@@ -423,6 +433,13 @@ void syscall_init(void)
     syscall_table[SYS_GETRESGID]      = sys_getresgid;
     syscall_table[SYS_SETGROUPS]      = sys_setgroups;      /* 0.404, supplementary groups */
     syscall_table[SYS_GETGROUPS]      = sys_getgroups;
+    syscall_table[SYS_FLOCK]          = sys_flock;          /* 0.409, listabug K3 */
+    syscall_table[SYS_VLEGGI]         = sys_vleggi;         /* and L4 */
+    syscall_table[SYS_VSCRIVI]        = sys_vscrivi;
+    syscall_table[SYS_SETPGID]        = sys_setpgid;        /* L11, sessioni.c */
+    syscall_table[SYS_GETPGID]        = sys_getpgid;
+    syscall_table[SYS_SETSID]         = sys_setsid;
+    syscall_table[SYS_GETSID]         = sys_getsid;
     syscall_table[SYS_MMIO_MAP64]     = sys_mmio_map64_gruppo; /* 0.398 */
     syscall_table[SYS_BIGLIETTO]      = sys_biglietto;      /* 0.397, sockets over SCM_RIGHTS */
     syscall_table[SYS_IOPERM]         = sys_ioperm;         /* 0.389, voce 173 */

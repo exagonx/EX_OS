@@ -63,8 +63,8 @@ int ext2_rmdir   (int mnt, const char *percorso);
 int ext2_unlink  (int mnt, const char *percorso);
 int ext2_rename  (int mnt, const char *da, const char *a);
 int ext2_write   (int mnt, const char *percorso, const void *buf, uint32_t size,
-                  uint32_t offset);
-int ext2_truncate(int mnt, const char *percorso, uint32_t nuova_dim);
+                  uint64_t offset);
+int ext2_truncate(int mnt, const char *percorso, uint64_t nuova_dim);
 int ext2_tempi   (int mnt, const char *percorso, uint32_t atime, uint32_t mtime,
                   uint32_t quali);
 int ext2_symlink (int mnt, const char *percorso, const char *dest, uint32_t uid, uint32_t gid);

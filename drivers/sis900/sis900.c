@@ -69,7 +69,7 @@
 
 /* +0.001 a ogni modifica: `sis900.drv -version` la stampa. Vedi
  * EX_VERSIONE in libc.h. */
-EX_VERSIONE("sis900.drv", "0.023");   /* 0.023: every SiS 900 of the bus, rete0..N (voce 101) */
+EX_VERSIONE("sis900.drv", "0.024");   /* 0.024: naps that last what they say (voce 179 J); 0.023: every SiS 900 of the bus, rete0..N (voce 101) */
 
 #define SIS_VENDITORE   0x1039
 #define SIS_900         0x0900
@@ -946,7 +946,7 @@ static int mac_dalla_eeprom(void)
             reg_scrivi(SIS_MII, EE_DONE);
             return 0;
         }
-        usleep(1);
+        usleep(100);
     }
 
     reg_scrivi(SIS_MII, EE_DONE);

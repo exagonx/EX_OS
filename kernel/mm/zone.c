@@ -149,7 +149,7 @@ ancora:
     }
 }
 
-int zona_aggiungi(Process *p, uint32_t va, uint32_t pagine, int h, uint32_t off,
+int zona_aggiungi(Process *p, uint32_t va, uint32_t pagine, int h, uint64_t off,
                   uint32_t pg_flags)
 {
     ProcZona z;
@@ -173,7 +173,7 @@ int zona_aggiungi(Process *p, uint32_t va, uint32_t pagine, int h, uint32_t off,
     return 0;
 }
 
-int zona_aggiungi_scrivibile(Process *p, uint32_t va, uint32_t pagine, int h, uint32_t off,
+int zona_aggiungi_scrivibile(Process *p, uint32_t va, uint32_t pagine, int h, uint64_t off,
                              uint32_t pg_flags)
 {
     ProcZona z;
@@ -364,6 +364,18 @@ static void intorno(Process *p, const ProcZona *z, uint32_t pagina, uint32_t da,
     }
 }
 
+/* ! A PAGE WHOLLY PAST THE END OF THE FILE IS SIGBUS (0.409, listabug K7), as
+ * Linux: it was a page of zeros, and a program whose file somebody had cut
+ * took them for data. The last, partial page is still there with its zeros.
+ * ! Asked only where the disk would be anyway: a page the cache already has
+ * is mapped without a look at the VFS, and one mapped before the cut stays. */
+static int oltre_la_fine(const ProcZona *z, uint32_t idx)
+{
+    VfsStat st;
+
+    return vfs_fstat(z->handle, &st) == 0 && (uint64_t)idx * PAGE_SIZE >= st.dimensione;
+}
+
 int zona_carica(Process *p, uint32_t va)
 {
     Process *c = proc_spazio_capo(p);
@@ -384,6 +396,7 @@ int zona_carica(Process *p, uint32_t va)
 
     gen = c->zone_gen;
     idx = (z.file_off + (pagina - z.vstart)) / PAGE_SIZE;
+    if (z.fm && oltre_la_fine(&z, idx)) return 2;
     if (z.fm) {
         /* MAP_SHARED for writing: the object's frame, never a copy */
         fm_ancora(z.fm);
@@ -405,6 +418,7 @@ int zona_carica(Process *p, uint32_t va)
                  "e' chiuso", p->pid, pagina, z.handle);
             return 0;
         }
+        if (oltre_la_fine(&z, idx)) { vfs_close(z.handle); return 2; }
         fr = fc_leggi(&z.chiave, z.handle, idx,
                       (z.file_off + (da - z.vstart)) / PAGE_SIZE,
                       (z.file_off + (a - z.vstart)) / PAGE_SIZE);
@@ -421,7 +435,7 @@ int zona_carica(Process *p, uint32_t va)
     /* the list moved while we read: still the same zone page? */
     if (letto && c->zone_gen != gen &&
         (!trova(c, pagina, &z2) || z2.handle != z.handle || z2.fm != z.fm ||
-         z2.file_off + (pagina - z2.vstart) != idx * PAGE_SIZE)) {
+         z2.file_off + (pagina - z2.vstart) != (uint64_t)idx * PAGE_SIZE)) {
         pmm_free_page(fr);
         return 1;               /* the fault comes again, and decides */
     }
@@ -449,8 +463,8 @@ void zone_racconta(Process *p, uint32_t va)
         const ProcZona *z = &c->zone[i];
 
         if (va >= z->vstart && va < z->vend) {
-            klog(LOG_ERROR, "PF:   zona 0x%08x..0x%08x file+0x%x handle %d rif %d%s   <-- QUI",
-                 z->vstart, z->vend, z->file_off, z->handle, vfs_rif(z->handle),
+            klog(LOG_ERROR, "PF:   zona 0x%08x..0x%08x file pagina %u handle %d rif %d%s   <-- QUI",
+                 z->vstart, z->vend, (uint32_t)(z->file_off / PAGE_SIZE), z->handle, vfs_rif(z->handle),
                  z->fm ? " condivisa" : "");
             return;
         }
@@ -462,8 +476,8 @@ void zone_racconta(Process *p, uint32_t va)
         uint32_t k = i ? ia : is;
 
         if (k == 0xFFFFFFFFu) continue;
-        klog(LOG_ERROR, "PF:   nessuna zona qui; %s: 0x%08x..0x%08x file+0x%x handle %d rif %d",
-             i ? "dopo" : "prima", c->zone[k].vstart, c->zone[k].vend, c->zone[k].file_off,
+        klog(LOG_ERROR, "PF:   nessuna zona qui; %s: 0x%08x..0x%08x file pagina %u handle %d rif %d",
+             i ? "dopo" : "prima", c->zone[k].vstart, c->zone[k].vend, (uint32_t)(c->zone[k].file_off / PAGE_SIZE),
              c->zone[k].handle, vfs_rif(c->zone[k].handle));
     }
 }

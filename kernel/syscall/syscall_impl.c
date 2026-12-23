@@ -21,7 +21,9 @@
 #include "sha256.h"
 #include "tsc.h"     /* SYS_MONOTONO (voce 182) */
 #include "sched.h"
+#include "tempofine.h"
 #include "gruppi.h"
+#include "sessioni.h"
 #include "seccomp.h"
 #include "gdt.h"         /* the TSS I/O bitmap, SYS_IOPORT_DIRETTO (0.324) */
 #include "pmm.h"
@@ -358,7 +360,55 @@ static int32_t resolve_path(const char *in, char *out, uint32_t max)
  * into `out`, and never read again. ! Checked first and read later (until
  * 0.400) another thread could swap it in between: the kernel verified one
  * path and opened another bloody one (voce 179 A, TOCTOU). */
+/* What the last piece of a path was BEFORE it was put in order (0.409,
+ * listabug K5 and K6): "file/" and "folder/." lose there exactly what Linux
+ * looks at. rmdir("folder/.") used to delete the folder. */
+#define CODA_BARRA  1u      /* ends with '/' */
+#define CODA_PUNTO  2u      /* the last name is "." */
+#define CODA_DUE    4u      /* ".." */
+#define NOME_MAX    255u    /* one name, as every filesystem here */
+
+/* 0, or -ENAMETOOLONG for a single name too long (it was EIO) */
+static int32_t percorso_coda(const char *p, uint32_t *coda)
+{
+    uint32_t n = 0, ult = 0, i, c = 0;
+
+    for (i = 0; p[i]; i++) {
+        if (p[i] == '/') { n = 0; continue; }
+        if (n++ == 0) ult = i;
+        if (n > NOME_MAX) return ERR(ENAMETOOLONG);
+    }
+    if (i > 0 && p[i - 1] == '/') c |= CODA_BARRA;
+    if (p[ult] == '.') {
+        if (p[ult + 1] == '\0' || p[ult + 1] == '/') c |= CODA_PUNTO;
+        else if (p[ult + 1] == '.' && (p[ult + 2] == '\0' || p[ult + 2] == '/')) c |= CODA_DUE;
+    }
+    *coda = c;
+    return 0;
+}
+
+/* "x/" and "x/." want x to be a folder. What is not there is not judged:
+ * mkdir("new/") is right, and who opens it says ENOENT by itself. */
+static int32_t percorso_cartella(const char *abs, uint32_t coda)
+{
+    VfsStat st;
+
+    if (!(coda & (CODA_BARRA | CODA_PUNTO))) return 0;
+    if (vfs_stat_utente(abs, &st) == 0 && !st.is_dir) return ERR(ENOTDIR);
+    return 0;
+}
+
+static int32_t risolvi_coda(const char *u, char *out, uint32_t max, uint32_t *coda);
+
 static int32_t risolvi_utente(const char *u, char *out, uint32_t max)
+{
+    uint32_t coda;
+    int32_t  r = risolvi_coda(u, out, max, &coda);
+
+    return r != 0 ? r : percorso_cartella(out, coda);
+}
+
+static int32_t risolvi_coda(const char *u, char *out, uint32_t max, uint32_t *coda)
 {
     const char *rad = radice_corrente();
     const char *cwd;
@@ -367,6 +417,9 @@ static int32_t risolvi_utente(const char *u, char *out, uint32_t max)
     int         n;
 
     if (max < 2 || copia_da_utente(&primo, u, 1) != 0) return ERR(EFAULT);
+    /* ! NO NAME IS NOT "HERE" (0.409): open("") opened the current folder,
+     * and a program with an empty variable went to work on it */
+    if (primo == '\0') return ERR(ENOENT);
     if (primo == '/') {
         if (rad[0] == '/' && rad[1] != '\0') while (*rad && i < max - 1) out[i++] = *rad++;
         if (*rad && i >= max - 1) return ERR(ENAMETOOLONG);
@@ -379,10 +432,9 @@ static int32_t risolvi_utente(const char *u, char *out, uint32_t max)
      * '/' gone in between would glue the name to the chroot's root */
     if (i + 2u > max) return ERR(ENAMETOOLONG);
     out[i] = primo;
-    if (primo != '\0') {
-        n = stringa_da_utente(out + i + 1, u + 1, max - i - 1);
-        if (n < 0) return (int32_t)n;
-    }
+    n = stringa_da_utente(out + i + 1, u + 1, max - i - 1);
+    if (n < 0) return (int32_t)n;
+    if ((n = percorso_coda(out + i, coda)) != 0) return (int32_t)n;
     path_normalizza_in(out, radice_corrente());
     return 0;
 }
@@ -545,7 +597,7 @@ static int32_t dev_pty_nome(const char *p)
  * now held across PROCESSES, so a holder that is gone (it cannot be, a
  * syscall ends before its process does - but if it ever is) must not lock
  * the file for everybody else forever: a dead holder is taken over. */
-static uint32_t *fd_pos(FileDescriptor *d)
+static uint64_t *fd_pos(FileDescriptor *d)
 {
     VfsPosizione *v = (d->type == FD_FILE) ? vfs_posizione((int)d->inode) : NULL;
 
@@ -596,6 +648,13 @@ static void fd_posizione_lascia(FileDescriptor *d, int era_mio)
 
 static void unix_orfani_via(void);     /* SCM_RIGHTS, see UnixAllegato */
 
+/* a memfd's bytes at a 64-bit position (0.408): it ends before 4 GB */
+static int32_t shm_a(uint32_t h, uint64_t pos, void *buf, uint32_t n, int scrivi)
+{
+    if (pos > 0xFFFFFFFFull) return scrivi ? ERR(EFBIG) : 0;
+    return shmfd_copia((int)h, (uint32_t)pos, buf, n, scrivi);
+}
+
 /* The count of a read or a write, cut where the program's memory ends: as
  * Linux, what fits goes through, and -EFAULT (0 here) only if nothing does. */
 static int conto_utente(const void *buf, uint32_t *count, int scrivi)
@@ -614,6 +673,35 @@ static int conto_utente(const void *buf, uint32_t *count, int scrivi)
     return 1;
 }
 
+/* =============================================================================
+ * RLIMIT_FSIZE (0.409, listabug K9): `ulimit -f` was a promise nobody kept.
+ *
+ * A write that starts past the limit is SIGXFSZ and EFBIG, one that crosses
+ * it is cut there, as Linux. Kept in the descriptor table (sched.h), so it is
+ * the program's and not the thread's; fork, spawn and exec keep it.
+ * ============================================================================= */
+#define SIGXFSZ_    25
+
+static int32_t limite_supera(Process *p)
+{
+    interrupts_disable();
+    segnali_manda_locked(p, SIGXFSZ_);
+    interrupts_enable();
+    return ERR(EFBIG);
+}
+
+static int32_t limite_file(Process *p, uint64_t pos, uint32_t *count)
+{
+    uint64_t l = p->fdt->fsize;
+
+    if (l == FSIZE_INFINITO || *count == 0) return 0;
+    if (pos >= l) return limite_supera(p);
+    if (*count > l - pos) *count = (uint32_t)(l - pos);
+    return 0;
+}
+
+static int32_t leggi_da(Process *proc, int32_t fd, char *buf, uint32_t count);
+
 int32_t sys_read(InterruptFrame *frame)
 {
     int32_t   fd    = (int32_t)FR_A1(frame);
@@ -623,6 +711,12 @@ int32_t sys_read(InterruptFrame *frame)
 
     if (fd < 0 || fd >= FD_N(proc))                     return ERR(EBADF);
     if (!conto_utente(buf, &count, 1))                   return ERR(EFAULT);
+    return leggi_da(proc, fd, buf, count);
+}
+
+/* the read itself: `buf` is checked already, or is the kernel's (readv) */
+static int32_t leggi_da(Process *proc, int32_t fd, char *buf, uint32_t count)
+{
     if (FDV(proc, fd).type == FD_UNUSED)                return ERR(EBADF);
     if (FDV(proc, fd).type == FD_NULL) {
         if (FDV(proc, fd).inode == DEVN_ZERO) {
@@ -641,7 +735,7 @@ int32_t sys_read(InterruptFrame *frame)
         int32_t r;
 
         if ((FDV(proc, fd).flags & 3u) == O_WRONLY) return ERR(EBADF);
-        r = shmfd_copia((int)FDV(proc, fd).inode, *fd_pos(&FDV(proc, fd)), buf, count, 0);
+        r = shm_a(FDV(proc, fd).inode, *fd_pos(&FDV(proc, fd)), buf, count, 0);
         if (r > 0) *fd_pos(&FDV(proc, fd)) += (uint32_t)r;
         return r;
     }
@@ -652,7 +746,7 @@ int32_t sys_read(InterruptFrame *frame)
      * quindi le sue funzioni sono simboli globali del kernel). */
     if (FDV(proc, fd).type == FD_STDIN || FDV(proc, fd).type == FD_TTY) {
         extern int drv_read(void *buf, size_t n);
-        uint32_t fg = sched_console_fg(proc->console);
+        int32_t fg = sched_console_fg(proc->console);
 
         /* ! O_NONBLOCK (0.389, voce 173): nothing waiting = EAGAIN, as
          * Linux - FreeBASIC's INKEY reads so and returned only at a key */
@@ -693,7 +787,7 @@ int32_t sys_read(InterruptFrame *frame)
          * of a process, and a thread's pid is its own. VLC's text interface
          * reads the keyboard from a thread of its own: poll said ready, the
          * read said end of input, and the keys stayed for the shell. */
-        if (fg != 0 && fg != proc->pid && fg != proc->tgid) return 0;
+        if (!fg_ammette(fg, proc)) return 0;    /* or a group: L11 */
 
         int32_t n = drv_read(buf, count);
         return n;
@@ -729,7 +823,8 @@ int32_t sys_read(InterruptFrame *frame)
     /* Le due estremita' di un pty. Sono due strade diverse e non una con un
      * flag: vedi FD_PTY_M in sched.h. */
     if (FDV(proc, fd).type == FD_PTY_M)
-        return pty_leggi_master((int)FDV(proc, fd).inode, buf, count);
+        return pty_leggi_master((int)FDV(proc, fd).inode, buf, count,
+                                (FDV(proc, fd).flags & O_NONBLOCK) != 0);
     if (FDV(proc, fd).type == FD_PTY_S) {
         if ((FDV(proc, fd).flags & 3u) == O_WRONLY) return ERR(EBADF);
         return pty_leggi_slave((int)FDV(proc, fd).inode, buf, count,
@@ -747,7 +842,7 @@ int32_t sys_read(InterruptFrame *frame)
         {
             FileDescriptor *d   = &FDV(proc, fd);
             int             mio = fd_posizione_prendi(d);
-            uint32_t       *pos = fd_pos(d);
+            uint64_t       *pos = fd_pos(d);
             int32_t         n   = vfs_read((int)d->inode, buf, count, *pos);
 
             if (n >= 0) *pos += (uint32_t)n;
@@ -919,7 +1014,7 @@ int32_t sys_extaskbar(InterruptFrame *frame)
 }
 
 /* A blocking write() on a pipe or a unix end goes on until every byte is in
- * (0.388, as Linux): pipe_scrivi takes at most one buffer per call. A
+ * (0.388, as Linux): pipe_scrivi takes what fits now. A
  * signal or the reader gone stops it: what was written, if any, else the
  * error. Non-blocking: one call, whole up to PIPE_BUF or EAGAIN. */
 static int32_t scrivi_flusso(int h, const void *buf, uint32_t n, int nonblocca)
@@ -944,16 +1039,25 @@ static int32_t scrivi_flusso(int h, const void *buf, uint32_t n, int nonblocca)
  *
  * Ritorna: byte scritti, o errore negativo
  * ============================================================================= */
+static int32_t scrivi_su(Process *proc, int32_t fd, const char *buf, uint32_t count);
+
 int32_t sys_write(InterruptFrame *frame)
 {
     int32_t        fd    = (int32_t)FR_A1(frame);
     const char    *buf   = (const char *)FR_A2(frame);
     uint32_t       count = UT_CONTO(FR_A3(frame));
     Process       *proc  = proc_get_current();
-    uint32_t       i;
 
     if (fd < 0 || fd >= FD_N(proc))          return ERR(EBADF);
     if (!conto_utente(buf, &count, 0))      return ERR(EFAULT);
+    return scrivi_su(proc, fd, buf, count);
+}
+
+/* the write itself: `buf` is checked already, or is the kernel's (writev) */
+static int32_t scrivi_su(Process *proc, int32_t fd, const char *buf, uint32_t count)
+{
+    uint32_t       i;
+
     if (FDV(proc, fd).type == FD_UNUSED)     return ERR(EBADF);
     if (FDV(proc, fd).type == FD_NULL) {
         /* what is written to the random device is stirred into the pool,
@@ -966,7 +1070,7 @@ int32_t sys_write(InterruptFrame *frame)
         int32_t r;
 
         if ((FDV(proc, fd).flags & 3u) == O_RDONLY) return ERR(EBADF);
-        r = shmfd_copia((int)FDV(proc, fd).inode, *fd_pos(&FDV(proc, fd)), (void *)buf, count, 1);
+        r = shm_a(FDV(proc, fd).inode, *fd_pos(&FDV(proc, fd)), (void *)buf, count, 1);
         if (r > 0) *fd_pos(&FDV(proc, fd)) += (uint32_t)r;
         return r;
     }
@@ -1047,11 +1151,14 @@ int32_t sys_write(InterruptFrame *frame)
         {
             FileDescriptor *d   = &FDV(proc, fd);
             int             mio = fd_posizione_prendi(d);
-            uint32_t       *pos = fd_pos(d);
+            uint64_t       *pos = fd_pos(d);
             int32_t         n;
 
-            if (d->flags & O_APPEND) n = vfs_accoda((int)d->inode, buf, count, pos);
-            else                     n = vfs_write((int)d->inode, buf, count, *pos);
+            if (d->flags & O_APPEND) {
+                n = vfs_accoda((int)d->inode, buf, count, pos, proc->fdt->fsize);
+                if (n == ERR(EFBIG) && *pos >= proc->fdt->fsize) n = limite_supera(proc);
+            } else if ((n = limite_file(proc, *pos, &count)) == 0)
+                n = vfs_write((int)d->inode, buf, count, *pos);
             if (n >= 0) *pos += (uint32_t)n;
             fd_posizione_lascia(d, mio);
             return n;
@@ -1101,28 +1208,35 @@ int32_t sys_open(InterruptFrame *frame)
     /* Risolvi eventuali percorsi relativi contro la directory corrente */
     {
         char abs[PERCORSO_MAX];
-        int32_t e = risolvi_utente(path, abs, sizeof(abs));
+        uint32_t coda;
+        int32_t  e = risolvi_coda(path, abs, sizeof(abs), &coda);
 
+        /* O_CREAT makes files, and "new/" cannot be one: as Linux */
+        if (e == 0 && (flags & O_CREAT) && (coda & (CODA_BARRA | CODA_PUNTO | CODA_DUE))) e = ERR(EISDIR);
+        if (e == 0) e = percorso_cartella(abs, coda);
         if (e != 0) {
             FDV(proc, free_fd).type = FD_UNUSED;
             fd_rilasciato(proc, free_fd);
             return e;
         }
         /* ! /dev/tty (0.389, voce 173): the controlling terminal, by the
-         * rule /proc's tty_nr uses - a pty's slave among fds 0-2, else the
-         * process's console. Every process has one: never ENXIO here. */
+         * rule /proc's tty_nr uses. Since L11 the real one, wherever fds 0-2
+         * point; a program without (a daemon after setsid) is ENXIO. */
         if (nome_e(abs, "/dev/tty")) {
-            int k;
+            uint32_t tty = tty_di_controllo(proc);
 
-            for (k = 0; k < 3 && k < FD_N(proc); k++)
-                if (FDV(proc, k).type == FD_PTY_S) break;
-            if (k < 3 && k < FD_N(proc)) {
-                pty_apri_riferimento((int)FDV(proc, k).inode, 0);
+            if (tty == 0 || (TTY_E_PTY(tty) && !pty_esiste(tty - 0x10000u))) {
+                FDV(proc, free_fd).type = FD_UNUSED;
+                fd_rilasciato(proc, free_fd);
+                return ERR(ENXIO);
+            }
+            if (TTY_E_PTY(tty)) {
+                pty_apri_riferimento((int)(tty - 0x10000u), 0);
                 FDV(proc, free_fd).type = FD_PTY_S;
-                FDV(proc, free_fd).inode = FDV(proc, k).inode;
+                FDV(proc, free_fd).inode = tty - 0x10000u;
             } else {
                 FDV(proc, free_fd).type = FD_TTY;
-                FDV(proc, free_fd).inode = proc->console;
+                FDV(proc, free_fd).inode = tty - 1u;
             }
             FDV(proc, free_fd).flags       = (uint32_t)flags;
             FDV(proc, free_fd).offset      = 0;
@@ -1185,6 +1299,9 @@ int32_t sys_open(InterruptFrame *frame)
                 FDV(proc, free_fd).offset      = 0;
                 FDV(proc, free_fd).inode       = (uint32_t)h;
                 FDV(proc, free_fd).driver_data = NULL;
+                FDV(proc, free_fd).flags      &= ~(uint32_t)O_NOCTTY;
+                /* the first terminal a session leader opens is its own (L11) */
+                if (n != -1 && !(flags & O_NOCTTY)) sessione_prende_tty(proc, TTY_PTY(h));
                 return free_fd;
             }
         }
@@ -1369,6 +1486,7 @@ static void unix_allegato_via(UnixAllegato *a)
 {
     uint32_t i;
 
+    pipe_allegato_aspetta(&a->t);
     for (i = 0; i < a->t.n; i++) fd_riferimento_via(&a->d[i]);
     unix_volo_rendi(a);
     kfree(a);
@@ -1969,6 +2087,7 @@ int32_t sys_unix_manda(InterruptFrame *frame)
                                     m.nfds * sizeof(FileDescriptor));
         if (a == NULL) return ERR(ENOMEM);
         a->t.n = 0;
+        a->t.mani = 0;
         a->uid = proc->uid;
         a->contati = proc->uid != 0 ? m.nfds : 0;
         if (a->contati) unix_volo(proc->uid, 0)->n += a->contati;
@@ -2006,7 +2125,53 @@ int32_t sys_unix_manda(InterruptFrame *frame)
                         (m.flags & UNIX_NONBLOCCA) || (d->flags & O_NONBLOCK),
                         a ? &a->t : NULL);
     if (r <= 0 && a) unix_allegato_via(a);     /* not taken: still ours */
+    /* a blocking send ends when all is in, as write (0.409): one trip of the
+     * ring was all it did, and the libc's sendmsg returned a piece */
+    if (r > 0 && (uint32_t)r < m.lung && !(m.flags & UNIX_NONBLOCCA) && !(d->flags & O_NONBLOCK)) {
+        int32_t q = scrivi_flusso((int)d->inode2, (const uint8_t *)(uintptr_t)m.buf + r,
+                                  m.lung - (uint32_t)r, 0);
+
+        if (q > 0) r += q;
+    }
     unix_orfani_via();
+    return r;
+}
+
+/* MSG_PEEK (0.409, listabug L12): the bytes stay, and the descriptors of the
+ * first one come out in copy, as on Linux: whoever peeks twice gets them
+ * twice. ! A socket of ip.drv cannot: its ticket is one and says who owns the
+ * connection. It is not given (MSG_CTRUNC) and waits for the real read. */
+static int32_t unix_guarda(FileDescriptor *d, const UnixMsg *m, UnixMsg *um)
+{
+    Process      *proc = proc_get_current();
+    PipeAllegato *pa   = NULL;
+    uint32_t      i, presi = 0;
+    int           troncati = 0;
+    int32_t       r = pipe_sbircia((int)d->inode, (void *)(uintptr_t)m->buf, m->lung,
+                                   (m->flags & UNIX_NONBLOCCA) || (d->flags & O_NONBLOCK), &pa);
+
+    if (pa) {
+        UnixAllegato *a = (UnixAllegato *)pa;
+
+        for (i = 0; i < a->t.n; i++) {
+            int nfd = -1;
+
+            if (a->d[i].type != FD_SERVIZIO && presi < m->nfds) nfd = find_free_fd(proc);
+            if (nfd < 0) { troncati = 1; continue; }
+            if (fd_riferimento(&a->d[i]) < 0) {
+                FDV(proc, nfd).type = FD_UNUSED;
+                fd_rilasciato(proc, nfd);
+                troncati = 1;
+                continue;
+            }
+            FDV(proc, nfd) = a->d[i];
+            if (m->flags & UNIX_CLOEXEC) FDV(proc, nfd).flags |= O_CLOEXEC;
+            ((int32_t *)(uintptr_t)m->fds)[presi++] = nfd;
+        }
+        pipe_allegato_molla(pa);
+    }
+    um->presi = presi;
+    if (troncati) um->flags |= UNIX_TRONCATI;
     return r;
 }
 
@@ -2026,8 +2191,10 @@ int32_t sys_unix_ricevi(InterruptFrame *frame)
     if (m.nfds > UNIX_FDS_MAX) m.nfds = UNIX_FDS_MAX;
     if (m.nfds && !syscall_verify_scrivi((void *)(uintptr_t)m.fds, m.nfds * sizeof(int32_t)))
         return ERR(EFAULT);
+    if (m.flags & UNIX_GUARDA) return unix_guarda(d, &m, um);
     r = pipe_leggi_con((int)d->inode, (void *)(uintptr_t)m.buf, m.lung,
                        (m.flags & UNIX_NONBLOCCA) || (d->flags & O_NONBLOCK), &pa);
+    if (pa) pipe_allegato_aspetta(pa);          /* somebody may be looking at it */
     um->presi = 0;
     if (pa) {                           /* SCM_RIGHTS: numbers of its own */
         Process      *proc = proc_get_current();
@@ -2149,6 +2316,18 @@ int32_t sys_fd_limite(InterruptFrame *frame)
     FdTabella *t    = proc->fdt;
     FdLimite   l;
 
+    if (op == 2 || op == 3) {                   /* RLIMIT_FSIZE (0.409) */
+        FsizeLimite *uf = (FsizeLimite *)FR_A2(frame), lf;
+
+        if (!syscall_verify_scrivi(uf, sizeof(FsizeLimite))) return ERR(EFAULT);
+        if (op == 2) { uf->cur = t->fsize; uf->max = t->fsize_max; return 0; }
+        lf = *uf;
+        if (lf.cur > lf.max) return ERR(EINVAL);
+        if (lf.max > t->fsize_max && proc->uid != 0) return ERR(EPERM);
+        t->fsize_max = lf.max;
+        t->fsize     = lf.cur;
+        return 0;
+    }
     if (!syscall_verify_scrivi(u, sizeof(FdLimite))) return ERR(EFAULT);
     if (op == 0) {
         u->cur = t->limite;
@@ -2343,6 +2522,42 @@ static int32_t fd_lucchetto(Process *p, int fd, uint32_t cmd, KFlock *u)
     }
 }
 
+/* =============================================================================
+ * SYS_FLOCK (329, 0.409, listabug K3) - ebx = fd, ecx = LOCK_SH 1, LOCK_EX 2,
+ * LOCK_UN 8, with LOCK_NB 4
+ *
+ * ! THE OWNER IS THE OPEN FILE, not the process: two open() of one program
+ * exclude each other, dup and fork share the lock, closing ANOTHER
+ * descriptor of the file leaves it alone. Until 0.407 the libc made it out of
+ * fcntl's locks and got all three wrong. The VFS handle is the open file
+ * description (vfs_dup), so its position's address is the owner's name; the
+ * locks go with the handle's last close. flock and fcntl do not see each
+ * other, as on Linux.
+ * ============================================================================= */
+int32_t sys_flock(InterruptFrame *frame)
+{
+    Process *proc = proc_get_current();
+    int      fd   = (int)FR_A1(frame);
+    uint32_t come = FR_A2(frame);
+    int      h, r, tipo;
+
+    if (fd < 0 || fd >= FD_N(proc) || FDV(proc, fd).type == FD_UNUSED) return ERR(EBADF);
+    switch (come & ~4u) {
+    case 1u: tipo = F_RDLCK; break;
+    case 2u: tipo = F_WRLCK; break;
+    case 8u: tipo = F_UNLCK; break;
+    default: return ERR(EINVAL);
+    }
+    if (FDV(proc, fd).type != FD_FILE) return 0;    /* nothing to lock, as fcntl's */
+    h = (int)FDV(proc, fd).inode;
+    for (;;) {
+        r = vfs_flock(h, proc->pid, tipo);
+        if (r != ERR(EAGAIN) || (come & 4u)) return r;
+        if (proc_da_interrompere()) return ERR(EINTR);
+        sched_sleep(10);                            /* as fd_lucchetto, and why */
+    }
+}
+
 int32_t sys_fcntl(InterruptFrame *frame)
 {
     Process *proc = proc_get_current();
@@ -2357,6 +2572,9 @@ int32_t sys_fcntl(InterruptFrame *frame)
         return fd_lucchetto(proc, fd, cmd, (KFlock *)(uintptr_t)FR_A3(frame));
 
     switch (cmd) {
+    case F_GETPIPE_SZ:                  /* 0.409: fixed, F_SETPIPE_SZ is not there */
+        return (FDV(proc, fd).type == FD_PIPE_R || FDV(proc, fd).type == FD_PIPE_W)
+               ? (int32_t)PIPE_DIM : ERR(EBADF);
     case F_DUPFD:
     case F_DUPFD_CLOEXEC: {
         /* "il piu' basso libero da `arg` in su", che non e' find_free_fd:
@@ -2471,6 +2689,7 @@ static int32_t attendi_figlio(InterruptFrame *frame, int unix_)
     Process  *current  = proc_get_current();
     uint32_t  i;
 
+    if (options & ~WAIT_NOTE) return ERR(EINVAL);
     if (status && !syscall_verify_scrivi(status, sizeof(int32_t)))
         return ERR(EFAULT);
 
@@ -2510,9 +2729,10 @@ static int32_t attendi_figlio(InterruptFrame *frame, int unix_)
 
                 if (pa == NULL || pa->tgid != current->tgid) continue;
             }
-            /* 0 and < -1 are process groups: EX-OS has none, every child
-             * is in the caller's */
             if (pid_wait > 0 && (int32_t)p->pid != pid_wait) continue;
+            /* 0: the children in my group; -n: those in group n (L11) */
+            if (pid_wait == 0 && p->pgid != gruppo_di(current)) continue;
+            if (pid_wait < -1 && p->pgid != (uint32_t)-pid_wait) continue;
 
             if (p->state != PROC_ZOMBIE) { figli_vivi++; continue; }
 
@@ -2658,6 +2878,7 @@ int32_t sys_fork(InterruptFrame *frame)
     figlio->rgid = capo->rgid; figlio->sgid = capo->sgid;
     gruppi_eredita(figlio, capo);
     figlio->console    = io->console;
+    sessione_eredita(figlio, capo);                 /* L11 */
     figlio->sottofondo = io->sottofondo;
     kstrcpy(figlio->cwd, capo->cwdt ? capo->cwdt : capo->cwd, sizeof(figlio->cwd));
     kstrcpy(figlio->radice, capo->radicet ? capo->radicet : "", sizeof(figlio->radice));
@@ -2705,6 +2926,8 @@ int32_t sys_fork(InterruptFrame *frame)
     n = FD_N(io);
     figlio->fdt_mia.limite     = io->fdt->limite;
     figlio->fdt_mia.limite_max = io->fdt->limite_max;
+    figlio->fdt_mia.fsize      = io->fdt->fsize;
+    figlio->fdt_mia.fsize_max  = io->fdt->fsize_max;
     if (n > 0 && fd_assicura(figlio, n - 1) < 0) { r = ERR(ENOMEM); goto via; }
     for (fd = 0; fd < n; fd++) {
         FileDescriptor d = FDV(io, fd);
@@ -2927,7 +3150,8 @@ int32_t sys_attesa_dormi(InterruptFrame *frame)
     }
 
     proc_attesa_metti(self, (uint32_t)dove);   /* voce 22: into its bucket */
-    self->block_until = ms ? (g_ticks + (ms + 9) / 10 + 1) : 0;
+    self->block_until = 0;
+    self->scade_us    = ms ? tempo_fra((uint64_t)ms * 1000u) : 0;
 
     sched_block(PROC_BLOCKED);              /* riaccende lui le interruzioni */
 
@@ -2996,7 +3220,8 @@ int32_t sys_attesa_dormi_comune(InterruptFrame *frame)
     if (*(volatile int32_t *)dove != atteso) { interrupts_enable(); return ERR(EAGAIN); }
     if (self->scuoti) { self->scuoti = 0; interrupts_enable(); return ERR(EINTR); }
     proc_attesa_metti_comune(self, fis);
-    self->block_until = ms ? (g_ticks + (ms + 9) / 10 + 1) : 0;
+    self->block_until = 0;
+    self->scade_us    = ms ? tempo_fra((uint64_t)ms * 1000u) : 0;
     sched_block(PROC_BLOCKED);
     interrupts_disable();
     proc_attesa_togli(self);
@@ -3135,7 +3360,7 @@ int32_t sys_console_setfg(InterruptFrame *frame)
     int32_t  e    = primo_piano_permesso(proc, pid);
 
     if (e != 0) return e;
-    sched_set_console_fg(proc->console, pid);
+    sched_set_console_fg(proc->console, fg_nomina(proc, pid));
     return 0;
 }
 
@@ -3226,8 +3451,14 @@ int32_t sys_console_ctrlc(InterruptFrame *frame)
 
     if (self == NULL || self->uid != 0) return ERR(EPERM);
     if (console >= VGA_N_CONSOLE) return ERR(EINVAL);
-    pid = sched_console_ctrlc(console);
-    if (pid == 0) return 0;
+    {
+        int32_t fg = sched_console_ctrlc(console);
+
+        if (fg == 0) return 0;
+        /* a group: one of its programs stands for it, sys_interrompi takes
+         * them all (L11) */
+        pid = fg > 0 ? (uint32_t)fg : gruppo_portavoce((uint32_t)-fg);
+    }
     p = proc_get_by_pid(pid);
     if (p == NULL || p->state == PROC_ZOMBIE) {
         sched_set_console_ctrlc(console, 0);
@@ -3394,6 +3625,7 @@ static int32_t mmap_dentro(InterruptFrame *frame, uint32_t *pagine)
 {
     MmapParams *p    = (MmapParams *)FR_A1(frame);
     Process    *proc = proc_get_current();
+    uint64_t    da_file;                /* the offset in the file */
     uint32_t    pages;
     uint32_t    vaddr;
     uint32_t    i;
@@ -3402,6 +3634,11 @@ static int32_t mmap_dentro(InterruptFrame *frame, uint32_t *pagine)
     if (!syscall_verify_ptr(p, sizeof(MmapParams))) return ERR(EFAULT);
 
     if (p->length == 0) return ERR(EINVAL);
+    /* (0.409, listabug K7) before MAP_FIXED takes anything away */
+    if (!(p->flags & (MAP_SHARED | MAP_PRIVATE))) return ERR(EINVAL);
+    if (!(p->flags & MAP_ANONYMOUS) &&
+        (p->fd < 0 || p->fd >= FD_N(proc) || FDV(proc, p->fd).type == FD_UNUSED)) return ERR(EBADF);
+    da_file = (p->flags & MAP_IN_PAGINE) ? (uint64_t)p->offset * PAGE_SIZE : p->offset;
 
     pages = ALIGN_UP(p->length, PAGE_SIZE) / PAGE_SIZE;
     *pagine = pages;
@@ -3499,7 +3736,7 @@ static int32_t mmap_dentro(InterruptFrame *frame, uint32_t *pagine)
         }
         if ((p->prot & PROT_WRITE) && (FDV(proc, p->fd).flags & 3u) == O_RDONLY)
             return ERR(EACCES);
-        if (p->offset & (PAGE_SIZE - 1)) return ERR(EINVAL);
+        if ((p->offset & (PAGE_SIZE - 1)) || (p->flags & MAP_IN_PAGINE)) return ERR(EINVAL);
         r = shmfd_mappa((int)FDV(proc, p->fd).inode, proc, vaddr, pages,
                         p->offset / PAGE_SIZE,
                         pg_flags | ((FDV(proc, p->fd).flags & 3u) == O_RDONLY
@@ -3536,10 +3773,10 @@ static int32_t mmap_dentro(InterruptFrame *frame, uint32_t *pagine)
         (p->prot & (PROT_READ | PROT_WRITE | PROT_EXEC))) {
         int h = (int)FDV(proc, p->fd).inode;
 
-        if (p->offset & (PAGE_SIZE - 1)) return ERR(EINVAL);
+        if (da_file & (PAGE_SIZE - 1)) return ERR(EINVAL);
         if ((FDV(proc, p->fd).flags & 3u) == O_WRONLY) return ERR(EACCES);
         {
-            int32_t r = zona_aggiungi(proc, vaddr, pages, h, p->offset,
+            int32_t r = zona_aggiungi(proc, vaddr, pages, h, da_file,
                                       (pg_flags & ~(uint32_t)PG_WRITABLE) |
                                       ((p->prot & PROT_WRITE) ? PG_COW : 0u));
 
@@ -3568,9 +3805,9 @@ static int32_t mmap_dentro(InterruptFrame *frame, uint32_t *pagine)
         int     h = (int)FDV(proc, p->fd).inode;
         int32_t r;
 
-        if (p->offset & (PAGE_SIZE - 1)) return ERR(EINVAL);
+        if (da_file & (PAGE_SIZE - 1)) return ERR(EINVAL);
         if ((FDV(proc, p->fd).flags & 3u) != O_RDWR) return ERR(EACCES);
-        r = zona_aggiungi_scrivibile(proc, vaddr, pages, h, p->offset,
+        r = zona_aggiungi_scrivibile(proc, vaddr, pages, h, da_file,
                                      pg_flags | PG_WRITABLE);
         if (r != 0) {
             klog(LOG_WARN, "SYSCALL mmap: PID %u, file fd %d scrivibile: zona di %u "
@@ -3787,6 +4024,10 @@ int32_t sys_ioctl(InterruptFrame *frame)
      * ioctl on it said ENOTTY, so isatty() was false in a telnet session. */
     if (FDV(proc, fd).type == FD_PTY_S || FDV(proc, fd).type == FD_PTY_M) {
         uint32_t dim = 0;
+        int32_t  ses = sessione_ioctl(proc, TTY_PTY(FDV(proc, fd).inode),
+                                      FDV(proc, fd).type == FD_PTY_M, request, arg);
+
+        if (ses != 1) return ses;           /* tcsetpgrp and the like (L11) */
         switch (request) {
             case PTY_TCGETS: case PTY_TCSETS: case PTY_TCSETSW: case PTY_TCSETSF:
                 dim = sizeof(PtyTermios); break;
@@ -3833,6 +4074,12 @@ int32_t sys_ioctl(InterruptFrame *frame)
     if (!is_tty) {
         klog(LOG_DEBUG, "SYSCALL ioctl(fd=%d, req=0x%x): non e' un terminale", fd, request);
         return ERR(ENOTTY);
+    }
+
+    {
+        int32_t ses = sessione_ioctl(proc, TTY_CONSOLE(proc->console), 0, request, arg);
+
+        if (ses != 1) return ses;           /* L11 */
     }
 
     /* TIOCGWINSZ di Linux, tenuta perché qualcuno potrebbe già usarla.
@@ -4063,7 +4310,11 @@ int32_t sys_console_info(InterruptFrame *frame)
     out->totale   = VGA_N_CONSOLE;
     out->mia      = proc->console;
     out->visibile = vga_visible_console();
-    out->fg       = sched_console_fg(proc->console);
+    {   /* a pid as ever: a group is named by its leader's (L11) */
+        int32_t fg = sched_console_fg(proc->console);
+
+        out->fg = (uint32_t)(fg < 0 ? -fg : fg);
+    }
     return 0;
 }
 
@@ -4589,6 +4840,7 @@ static int32_t exec_con_argv(const char *kpath, char **uargv, char **uenvp)
     kfree(sb);
     /* (0.388) the old program's handlers and timers do not survive it */
     segnali_dopo_exec(proc);
+    if (proc_spazio_capo(proc)) proc_spazio_capo(proc)->exec_fatta = 1;     /* L11 */
     seccomp_dopo_exec(proc);            /* D42: the filters stay, a TRAP's registers not */
     proc->suid = proc->uid;             /* POSIX exec: saved = effective (0.397) */
     proc->sgid = proc->gid;
@@ -4693,7 +4945,8 @@ int32_t sys_spawn(InterruptFrame *frame)
          * su un file: la scriveva a video. */
         if (magia == SPAWN_EXTRA_MAGIA) {
             quanti = sizeof(SpawnExtra);
-            noti   = SPAWN_F_CONSOLE | SPAWN_F_UTENTE | SPAWN_F_SOTTOFONDO;
+            noti   = SPAWN_F_CONSOLE | SPAWN_F_UTENTE | SPAWN_F_SOTTOFONDO |
+                     SPAWN_F_GRUPPO | SPAWN_F_GRUPPO_STESSO;
         } else if (magia == SPAWN_EXTRA_MAGIA_V1) {
             quanti = SPAWN_EXTRA_V1_BYTE;
             noti   = SPAWN_F_V1;
@@ -4813,6 +5066,14 @@ return ERR(ENOMEM); }
      * continuare a lavorare — e a disegnare sul proprio schermo — mentre
      * l'utente e' passato altrove con Alt+Fn. */
     child->console = parent->console;
+    sessione_eredita(child, parent);                /* L11 */
+    if (ha_extra && (kex.flag & SPAWN_F_GRUPPO)) {
+        Process *capo_ = proc_spazio_capo(parent) ? proc_spazio_capo(parent) : parent;
+
+        /* one more ring of a pipeline, or a group of its own */
+        if ((kex.flag & SPAWN_F_GRUPPO_STESSO) && capo_->gruppo_ultimo) child->pgid = capo_->gruppo_ultimo;
+        else child->pgid = capo_->gruppo_ultimo = child->pid;
+    }
     child->sottofondo = parent->sottofondo ||
                         (ha_extra && (kex.flag & SPAWN_F_SOTTOFONDO) != 0);
 
@@ -4865,6 +5126,8 @@ return ERR(ENOMEM); }
     {
         int sfd;
 
+        child->fdt->fsize     = parent->fdt->fsize;     /* ulimit -f (0.409) */
+        child->fdt->fsize_max = parent->fdt->fsize_max;
         for (sfd = 0; sfd < 3; sfd++) {
             int alla_console = 0;
 
@@ -5255,6 +5518,15 @@ uint32_t usp       = res.user_stack_top;
         }
     }
 
+    /* ! BORN ON THE SLAVE OF A PAIR NOBODY OWNS, IT LEADS A SESSION THERE
+     * (L11): what telnetd, sshd and the terminal's window do with spawn,
+     * where Unix has fork, setsid and open. */
+    if (FD_N(child) > 0 && FDV(child, 0).type == FD_PTY_S) {
+        TtySessione *t = pty_sessione((int)FDV(child, 0).inode);
+
+        if (t != NULL && t->sessione == 0) sessione_nuova(child, TTY_PTY(FDV(child, 0).inode));
+    }
+
     /* (@EXTASKBAR) A NEW SESSION IS NOT A BACKGROUND JOB, even when the
      * one who opens it is: telnetd runs with '&', and the shell it starts on
      * a pseudo-terminal must print to that terminal, not to extaskbar. So the
@@ -5310,25 +5582,37 @@ int32_t sys_sched_yield(InterruptFrame *frame)
  * ============================================================================= */
 int32_t sys_sleep(InterruptFrame *frame)
 {
-    uint32_t ms = FR_A1(frame);
+    /* PROC_BLOCKED and not PROC_SLEEPING (tempo_dormi, 0.409): a kill wakes
+     * it at once, with no slices of 100 ms to look around in. */
+    return tempo_dormi(tempo_fra((uint64_t)FR_A1(frame) * 1000u)) ? ERR(EINTR) : 0;
+}
 
-    /* ! IN SLICES (0.302): proc_interrompi wakes PROC_BLOCKED, not
-     * PROC_SLEEPING, so kill -9 on a program in sleep(100) had no effect until
-     * it woke. Waking the sleeper itself would also cut short the hardware
-     * delays of the kernel, which use the same sched_sleep. */
-    /* One deadline for the whole sleep (voce 27): with a +1 per slice a
-     * sleep(1000) would last 100 ms more. Slices of 10 ticks at most. */
-    uint32_t fino = g_ticks + (ms + 9u) / 10u + 1u;
+/* SYS_DORMI (342, 0.409): nanosleep, and clock_nanosleep on an instant of
+ * CLOCK_MONOTONIC. See syscall.h. */
+int32_t sys_dormi(InterruptFrame *frame)
+{
+    const uint32_t *u    = (const uint32_t *)FR_A1(frame);
+    uint32_t       *dopo = (uint32_t *)FR_A2(frame);
+    uint32_t        k[4], ns;
+    uint64_t        s, fino, ora;
 
-    for (;;) {
-        uint32_t ora   = g_ticks;
-        int32_t  resto = (int32_t)(fino - ora);
-
-        if (resto <= 0) break;
-        sched_dormi_fino(ora + (resto < 10 ? (uint32_t)resto : 10u));
-        if (proc_da_interrompere()) return ERR(EINTR);
+    if (!syscall_verify_ptr(u, sizeof(k))) return ERR(EFAULT);
+    if (dopo != NULL && !syscall_verify_scrivi(dopo, 3 * sizeof(uint32_t))) return ERR(EFAULT);
+    k[0] = u[0]; k[1] = u[1]; k[2] = u[2]; k[3] = u[3];
+    if (k[2] >= 1000000000u || (k[1] >> 31) || (k[3] & ~1u)) return ERR(EINVAL);
+    s = ((uint64_t)k[1] << 32) | k[0];
+    if (s > 0xFFFFFFFFFFull) s = 0xFFFFFFFFFFull;       /* 34 thousand years */
+    fino = s * 1000000u + (k[2] + 999u) / 1000u;
+    if (!(k[3] & 1u)) fino = tempo_fra(fino);
+    if (!tempo_dormi(fino)) return 0;
+    if (dopo != NULL && !(k[3] & 1u)) {
+        ora = tempo_us();
+        s   = tempo_dividi(fino > ora ? fino - ora : 0, 1000000u, &ns);
+        dopo[0] = (uint32_t)s;
+        dopo[1] = (uint32_t)(s >> 32);
+        dopo[2] = ns * 1000u;
     }
-    return 0;
+    return ERR(EINTR);
 }
 
 /* =============================================================================
@@ -5496,7 +5780,9 @@ int32_t sys_getcwd(InterruptFrame *frame)
          * "(unreachable)", glibc ENOENT */
         if (cwd == NULL) return ERR(ENOENT);
         len = kstrlen(cwd);
-        if (len + 1 > size) return ERR(EINVAL);
+        /* ERANGE: "a bigger one" (0.409). With EINVAL whoever grows its
+         * buffer until it fits gave up at the first try */
+        if (len + 1 > size) return ERR(ERANGE);
 
         kstrcpy(buf, cwd, size);
     }
@@ -5533,7 +5819,7 @@ int32_t sys_chdir(InterruptFrame *frame)
          * un "non trovato". */
         {
             int r = vfs_stat_utente(abs, &st);
-            if (r == ERR(EACCES)) return r;
+            if (r == ERR(EACCES) || r == ERR(ENOTDIR) || r == ERR(ELOOP)) return r;
             if (r != 0) {
                 klog(LOG_DEBUG, "SYSCALL chdir('%s'): non trovato", abs);
                 return ERR(ENOENT);
@@ -5541,7 +5827,7 @@ int32_t sys_chdir(InterruptFrame *frame)
         }
         if (!st.is_dir) {
             klog(LOG_DEBUG, "SYSCALL chdir('%s'): non e' una directory", abs);
-            return ERR(EINVAL);
+            return ERR(ENOTDIR);
         }
         /* ! cd WANTS x ON THE FOLDER ITSELF (voce 111): until 0.354 any user
          * went into /root/privata 0700 */
@@ -5764,7 +6050,7 @@ static int32_t stat_assoluto(const char *abs, Stat *st)
     if (r != 0) return r;
 
     stat_da_vfs(&vs, st);
-    klog(LOG_DEBUG, "SYSCALL stat('%s') -> %u byte%s", abs, vs.dimensione,
+    klog(LOG_DEBUG, "SYSCALL stat('%s') -> %u byte%s", abs, (uint32_t)vs.dimensione,
          vs.is_dir ? " (directory)" : "");
     return 0;
 }
@@ -5952,6 +6238,8 @@ static int32_t stat_in_libc(const Stat *g, void *utente, uint32_t dim)
 
     if (dim == 100) k = 0; else if (dim == 104) k = 1; else if (dim == 120) k = 2;
     else return ERR(EINVAL);
+    /* (0.408) a 32-bit off_t past 4 GB: POSIX's answer, not the low half */
+    if (k == 0 && g->st_size > 0xFFFFFFFFull) return ERR(EOVERFLOW);
     o = pos[k];
     for (i = 0; i < sizeof(b); i++) b[i] = 0;
     /* st_dev 0: the volume is already inside st_ident (stat_interno) */
@@ -6016,9 +6304,13 @@ static int32_t percorso_at(int32_t dirfd, const char *path, char *abs, uint32_t 
     if (lb == 0 || abs[lb - 1] != '/') abs[lb++] = '/';
     r = stringa_da_utente(abs + lb, path, max - lb);
     if (r < 0) return r;
-    path_normalizza_in(abs, radice_corrente());
-    r = 0;
-    return r;
+    {
+        uint32_t coda;
+
+        if ((r = percorso_coda(abs + lb, &coda)) != 0) return r;
+        path_normalizza_in(abs, radice_corrente());
+        return percorso_cartella(abs, coda);
+    }
 }
 
 int32_t sys_statat(InterruptFrame *frame)
@@ -6133,30 +6425,37 @@ int32_t sys_getdents64(InterruptFrame *frame)
 /* SYS_FTRUNCATE (109, kernel 0.233): ebx = fd, ecx = la misura nuova.
  * SQLite tronca i suoi file (giornale, WAL) per descrittore, e Firefox ne
  * apre una dozzina. */
-int32_t sys_ftruncate(InterruptFrame *frame)
+static int32_t tronca_fd(int32_t fd, uint64_t dim)
 {
-    int32_t  fd   = (int32_t)FR_A1(frame);
-    uint32_t dim  = FR_A2(frame);
     Process *proc = proc_get_current();
 
     if (fd < 0 || fd >= FD_N(proc))             return ERR(EBADF);
     if (FDV(proc, fd).type == FD_UNUSED)        return ERR(EBADF);
+    if ((int64_t)dim < 0)                       return ERR(EINVAL);
     if (FDV(proc, fd).type == FD_SHM) {         /* memory: its size (0.358) */
         if ((FDV(proc, fd).flags & 3u) == O_RDONLY) return ERR(EINVAL);
-        return shmfd_misura((int)FDV(proc, fd).inode, dim);
+        if (dim > 0xFFFFFFFFull) return ERR(EFBIG);
+        return shmfd_misura((int)FDV(proc, fd).inode, (uint32_t)dim);
     }
     if (FDV(proc, fd).type != FD_FILE)          return ERR(EINVAL);
     if ((FDV(proc, fd).flags & 3u) == O_RDONLY) return ERR(EINVAL);   /* POSIX: EINVAL or EBADF */
+    if (dim > proc->fdt->fsize) {               /* growing past it; cutting is always allowed */
+        VfsStat vs;
+
+        if (vfs_fstat((int)FDV(proc, fd).inode, &vs) == 0 && dim > vs.dimensione) return limite_supera(proc);
+    }
     return (int32_t)vfs_ftruncate((int)FDV(proc, fd).inode, dim);
 }
 
-static int32_t lseek_dentro(InterruptFrame *frame)
+int32_t sys_ftruncate(InterruptFrame *frame)
+{ return tronca_fd((int32_t)FR_A1(frame), (uint32_t)FR_A2(frame)); }
+
+/* The new position in *esito, 64 bits (0.408). `tetto`: the highest the
+ * caller can hear of, EOVERFLOW above it and the file does not move. */
+static int32_t lseek_dentro(Process *proc, int32_t fd, int64_t offset, uint32_t whence,
+                            int64_t tetto, int64_t *esito)
 {
-    int32_t  fd     = (int32_t)FR_A1(frame);
-    int32_t  offset = (int32_t)FR_A2(frame);
-    uint32_t whence = FR_A3(frame);
-    Process *proc   = proc_get_current();
-    uint32_t new_off;
+    int64_t base, nuova;
 
     if (fd < 0 || fd >= FD_N(proc))      return ERR(EBADF);
     if (FDV(proc, fd).type == FD_UNUSED) return ERR(EBADF);
@@ -6164,57 +6463,100 @@ static int32_t lseek_dentro(InterruptFrame *frame)
 
     switch (whence) {
         case 0: /* SEEK_SET */
-            if (offset < 0) return ERR(EINVAL);
-            new_off = (uint32_t)offset;
+            base = 0;
             break;
         case 1: /* SEEK_CUR */
-            /* Un offset negativo non deve poter scendere sotto zero: su
-             * interi senza segno diventerebbe una posizione enorme, e la
-             * lettura successiva fallirebbe con un errore che non
-             * assomiglia alla causa. */
-            if (offset < 0 && (uint32_t)(-offset) > *fd_pos(&FDV(proc, fd)))
-                return ERR(EINVAL);
-            new_off = *fd_pos(&FDV(proc, fd)) + (uint32_t)offset;
+            base = (int64_t)*fd_pos(&FDV(proc, fd));
             break;
         case 2: {
-            /* SEEK_END — la dimensione si chiede al VFS, che la sa per
-             * ogni filesystem montato. E' il posizionamento con cui ogni
-             * programma misura un file prima di leggerlo, e finche'
-             * rispondeva ENOSYS nessuna libc poteva offrire un ftell()
-             * sulla fine. */
+            /* SEEK_END: the VFS knows the size, on every volume. It is how
+             * every program measures a file before reading it. */
             VfsStat vs;
             int32_t r = 0;
 
             if (FDV(proc, fd).type == FD_SHM) vs.dimensione = shmfd_byte((int)FDV(proc, fd).inode);
             else r = vfs_fstat((int)FDV(proc, fd).inode, &vs);
             if (r != 0) return r;
-            if (offset < 0 && (uint32_t)(-offset) > vs.dimensione)
-                return ERR(EINVAL);
+            base = (int64_t)vs.dimensione;
+            break;
+        }
+        case 3:         /* SEEK_DATA */
+        case 4: {       /* SEEK_HOLE (0.409, listabug K11) */
+            uint64_t dove = 0;
+            int32_t  r;
 
-            new_off = vs.dimensione + (uint32_t)offset;
+            if (offset < 0) return ERR(ENXIO);
+            if (FDV(proc, fd).type == FD_SHM) {
+                dove = shmfd_byte((int)FDV(proc, fd).inode);
+                if ((uint64_t)offset >= dove) return ERR(ENXIO);
+                if (whence == 3) dove = (uint64_t)offset;
+            } else if ((r = vfs_cerca_buco((int)FDV(proc, fd).inode, (uint64_t)offset,
+                                           whence == 4, &dove)) != 0) return r;
+            base = (int64_t)dove;
+            offset = 0;
             break;
         }
         default:
             return ERR(EINVAL);
     }
 
-    *fd_pos(&FDV(proc, fd)) = new_off;
-    return (int32_t)new_off;
+    /* base is never negative: only the sum can pass the top */
+    if (offset > 0 && base > 0x7FFFFFFFFFFFFFFFll - offset) return ERR(EOVERFLOW);
+    nuova = base + offset;
+    if (nuova < 0)     return ERR(EINVAL);
+    if (nuova > tetto) return ERR(EOVERFLOW);
+    *fd_pos(&FDV(proc, fd)) = (uint64_t)nuova;
+    *esito = nuova;
+    return 0;
 }
 
 /* SEEK_CUR and SEEK_END read the position and write it back: under the
  * position lock, like read and write (see fd_posizione_prendi). */
-int32_t sys_lseek(InterruptFrame *frame)
+static int32_t lseek_chiuso(int32_t fd, int64_t offset, uint32_t whence, int64_t tetto, int64_t *esito)
 {
-    int32_t  fd   = (int32_t)FR_A1(frame);
     Process *proc = proc_get_current();
     int32_t  r;
     int      mio;
 
-    if (fd < 0 || fd >= FD_N(proc) || FDV(proc, fd).type != FD_FILE) return lseek_dentro(frame);
+    if (fd < 0 || fd >= FD_N(proc) || FDV(proc, fd).type != FD_FILE)
+        return lseek_dentro(proc, fd, offset, whence, tetto, esito);
     mio = fd_posizione_prendi(&FDV(proc, fd));
-    r = lseek_dentro(frame);
+    r = lseek_dentro(proc, fd, offset, whence, tetto, esito);
     fd_posizione_lascia(&FDV(proc, fd), mio);
+    return r;
+}
+
+int32_t sys_lseek(InterruptFrame *frame)
+{
+    int64_t dove = 0;
+    int32_t r = lseek_chiuso((int32_t)FR_A1(frame), (int32_t)FR_A2(frame), FR_A3(frame),
+                             0x7FFFFFFFll, &dove);
+
+    return r != 0 ? r : (int32_t)dove;
+}
+
+/* A 64-bit value in two registers at 32 bit, in one at 64 (syscall.h) */
+#if defined(__x86_64__)
+#define COPPIA(bassa, alta) ((uint64_t)(bassa))
+#else
+#define COPPIA(bassa, alta) (((uint64_t)(uint32_t)(alta) << 32) | (uint32_t)(bassa))
+#endif
+
+int32_t sys_llseek(InterruptFrame *frame)
+{
+#if defined(__x86_64__)
+    int64_t  offset = (int64_t)FR_A2(frame);
+    uint32_t whence = (uint32_t)FR_A3(frame);
+#else
+    int64_t  offset = (int64_t)COPPIA(FR_A3(frame), FR_A2(frame));
+    uint32_t whence = (uint32_t)FR_A5(frame);
+#endif
+    int64_t *a = (int64_t *)FR_A4(frame), dove = 0;
+    int32_t  r;
+
+    if (!syscall_verify_scrivi(a, sizeof(*a))) return ERR(EFAULT);
+    r = lseek_chiuso((int32_t)FR_A1(frame), offset, whence, 0x7FFFFFFFFFFFFFFFll, &dove);
+    if (r == 0) *a = dove;
     return r;
 }
 
@@ -6233,29 +6575,208 @@ int32_t sys_lseek(InterruptFrame *frame)
  * and it is the «wrong read once in fifteen» of 19 October. Here the
  * position is not touched at all: vfs_read takes it as an argument.
  * ============================================================================= */
-static int32_t a_posizione(InterruptFrame *frame, int scrivi)
+static int32_t a_posizione(InterruptFrame *frame, uint64_t pos, int scrivi)
 {
     int32_t   fd    = (int32_t)FR_A1(frame);
     void     *buf   = (void *)FR_A2(frame);
     uint32_t  count = UT_CONTO(FR_A3(frame));
-    uint32_t  pos   = (uint32_t)FR_A4(frame);
     Process  *proc  = proc_get_current();
 
+    if ((int64_t)pos < 0)                     return ERR(EINVAL);
     if (fd < 0 || fd >= FD_N(proc))          return ERR(EBADF);
     if (!conto_utente(buf, &count, !scrivi))  return ERR(EFAULT);
     if (FDV(proc, fd).type == FD_UNUSED)     return ERR(EBADF);
     if (FDV(proc, fd).type != FD_FILE && FDV(proc, fd).type != FD_SHM) return ERR(ESPIPE);
     if ((FDV(proc, fd).flags & 3u) == (scrivi ? O_RDONLY : O_WRONLY)) return ERR(EBADF);
     if (FDV(proc, fd).type == FD_SHM)        /* memfd (D45) */
-        return shmfd_copia((int)FDV(proc, fd).inode, pos, buf, count, scrivi);
+        return shm_a(FDV(proc, fd).inode, pos, buf, count, scrivi);
 
+    if (scrivi) {
+        int32_t e = limite_file(proc, pos, &count);
+
+        if (e != 0) return e;
+    }
     vm_precarica_utente(IN_NUMERO(buf), count);
     return scrivi ? vfs_write((int)FDV(proc, fd).inode, buf, count, pos)
                   : vfs_read((int)FDV(proc, fd).inode, buf, count, pos);
 }
 
-int32_t sys_pread(InterruptFrame *frame)  { return a_posizione(frame, 0); }
-int32_t sys_pwrite(InterruptFrame *frame) { return a_posizione(frame, 1); }
+/* =============================================================================
+ * SYS_VLEGGI (330), SYS_VSCRIVI (331): readv, writev, preadv, pwritev (0.409,
+ * listabug L4)
+ *
+ * ebx = fd, ecx = the pieces {base, len}, edx = how many (0..1024), esi and
+ * edi = the position, low and high half; both ~0 = the file's own.
+ *
+ * ! ONE writev IS ONE WRITE. The libc did one write per piece: four processes
+ * appending lines to one log cut each other's in half. Here a file's pieces
+ * go under one turn of the VFS lock (vfs_scrivi_pezzi), nothing copied; for
+ * everything else (pipes, unix ends, ptys) they are gathered in chunks of
+ * PIPE_BUF, so what POSIX calls atomic is.
+ *
+ * A socket of ip.drv never comes here: the libc makes a sendmsg of it, one
+ * datagram.
+ * ============================================================================= */
+#define VETT_MAX    1024u           /* IOV_MAX */
+
+/* the program's list, copied once, checked and cut where its memory ends.
+ * *out is kmalloc'd (NULL if there is nothing to do); 0 or -errno */
+static int32_t vettore_prendi(uintptr_t u, int32_t n, int scrivi_mem, VfsPezzo **out,
+                              uint32_t *quanti, uint32_t *totale)
+{
+    VfsPezzo *v;
+    uint32_t  i, k = 0, tot = 0;
+
+    *out = NULL; *quanti = 0; *totale = 0;
+    if (n < 0 || (uint32_t)n > VETT_MAX) return ERR(EINVAL);
+    if (n == 0) return 0;
+    v = (VfsPezzo *)kmalloc((uint32_t)n * sizeof(VfsPezzo));
+    if (v == NULL) return ERR(ENOMEM);
+    if (copia_da_utente(v, (const void *)u, (uintptr_t)n * sizeof(VfsPezzo)) != 0) { kfree(v); return ERR(EFAULT); }
+    for (i = 0; i < (uint32_t)n; i++)           /* a length "below zero" anywhere */
+        if (v[i].n > (uintptr_t)-1 / 2) { kfree(v); return ERR(EINVAL); }
+    for (i = 0; i < (uint32_t)n; i++) {
+        uint32_t q = UT_CONTO(v[i].n), c;
+
+        if (q > UT_CONTO_MAX - tot) q = UT_CONTO_MAX - tot;
+        if (q == 0) continue;
+        c = q;
+        if (!conto_utente((const void *)v[i].p, &c, scrivi_mem)) {
+            if (tot == 0) { kfree(v); return ERR(EFAULT); }
+            break;
+        }
+        v[k].p = v[i].p;
+        v[k].n = c;
+        k++;
+        tot += c;
+        if (c < q) break;
+    }
+    if (k == 0) { kfree(v); return 0; }
+    *out = v; *quanti = k; *totale = tot;
+    return 0;
+}
+
+static int32_t vettore_file(Process *proc, int32_t fd, const VfsPezzo *v, uint32_t n,
+                            uint32_t tot, int scrivi, int a_pos, uint64_t dove)
+{
+    FileDescriptor *d = &FDV(proc, fd);
+    int             h = (int)d->inode, mio = 0;
+    uint32_t        i;
+    uint64_t        pos, *mia = NULL;
+    int32_t         r = 0;
+
+    if ((d->flags & 3u) == (scrivi ? O_RDONLY : O_WRONLY)) return ERR(EBADF);
+    for (i = 0; i < n; i++) vm_precarica_utente(v[i].p, (uint32_t)v[i].n);
+    if (!a_pos) { mio = fd_posizione_prendi(d); mia = fd_pos(d); }
+    pos = a_pos ? dove : *mia;
+    if (scrivi) {
+        int in_fondo = !a_pos && (d->flags & O_APPEND);
+
+        if (in_fondo || (r = limite_file(proc, pos, &tot)) == 0)
+            r = vfs_scrivi_pezzi(h, v, n, tot, &pos, in_fondo, proc->fdt->fsize);
+        if (r == ERR(EFBIG) && in_fondo && pos >= proc->fdt->fsize) r = limite_supera(proc);
+        if (r > 0) pos += (uint32_t)r;
+    } else {
+        uint32_t fatto = 0;
+
+        for (i = 0; i < n; i++) {
+            r = vfs_read(h, (void *)v[i].p, (uint32_t)v[i].n, pos);
+            if (r < 0) break;
+            fatto += (uint32_t)r;
+            pos   += (uint32_t)r;
+            if ((uint32_t)r < (uint32_t)v[i].n) break;
+        }
+        if (r >= 0 || fatto > 0) r = (int32_t)fatto;
+    }
+    if (!a_pos) {
+        if (r >= 0) *mia = pos;
+        fd_posizione_lascia(d, mio);
+    }
+    return r;
+}
+
+/* not a file: through a buffer of the kernel's */
+static int32_t vettore_flusso(Process *proc, int32_t fd, const VfsPezzo *v, uint32_t n,
+                              uint32_t tot, int scrivi)
+{
+    FDType   t = FDV(proc, fd).type;
+    uint32_t dim, i = 0, dentro = 0, fatto = 0;
+    int32_t  r = 0;
+    char    *k;
+
+    /* A read waits ONCE, so a terminal fills the first piece and that is a
+     * short read; pipes and counters go through the buffer. */
+    if (!scrivi && t != FD_PIPE_R && t != FD_UNIX && t != FD_EVENTFD && t != FD_INOTIFY)
+        return leggi_da(proc, fd, (char *)v[0].p, (uint32_t)v[0].n);
+    dim = scrivi ? PIPE_BUF : PIPE_DIM;
+    if (dim > tot) dim = tot;
+    k = (char *)kmalloc(dim);
+    if (k == NULL) return ERR(ENOMEM);
+    if (!scrivi) {
+        r = leggi_da(proc, fd, k, dim);
+        for (; r > 0 && fatto < (uint32_t)r; i++) {
+            uint32_t q = (uint32_t)v[i].n;
+
+            if (q > (uint32_t)r - fatto) q = (uint32_t)r - fatto;
+            if (copia_a_utente((void *)v[i].p, k + fatto, q) != 0) { r = ERR(EFAULT); break; }
+            fatto += q;
+        }
+        kfree(k);
+        return r;
+    }
+    while (fatto < tot) {
+        uint32_t c = 0;
+
+        while (c < dim && i < n) {
+            uint32_t q = (uint32_t)v[i].n - dentro;
+
+            if (q > dim - c) q = dim - c;
+            if (copia_da_utente(k + c, (const void *)(v[i].p + dentro), q) != 0) {
+                kfree(k);
+                return fatto ? (int32_t)fatto : ERR(EFAULT);
+            }
+            c += q;
+            dentro += q;
+            if (dentro == (uint32_t)v[i].n) { i++; dentro = 0; }
+        }
+        r = scrivi_su(proc, fd, k, c);
+        if (r < 0) break;
+        fatto += (uint32_t)r;
+        if ((uint32_t)r < c) break;
+    }
+    kfree(k);
+    return fatto ? (int32_t)fatto : r;
+}
+
+static int32_t vettore(InterruptFrame *frame, int scrivi)
+{
+    Process  *proc = proc_get_current();
+    int32_t   fd   = (int32_t)FR_A1(frame), r;
+    uint32_t  lo   = (uint32_t)FR_A4(frame), hi = (uint32_t)FR_A5(frame), n, tot;
+    int       a_pos = !(lo == 0xFFFFFFFFu && hi == 0xFFFFFFFFu);
+    VfsPezzo *v;
+
+    if (fd < 0 || fd >= FD_N(proc) || FDV(proc, fd).type == FD_UNUSED) return ERR(EBADF);
+    if (a_pos && (hi & 0x80000000u)) return ERR(EINVAL);
+    if (a_pos && FDV(proc, fd).type != FD_FILE) return ERR(ESPIPE);
+    r = vettore_prendi((uintptr_t)FR_A2(frame), (int32_t)FR_A3(frame), !scrivi, &v, &n, &tot);
+    if (v == NULL) return r;
+    r = FDV(proc, fd).type == FD_FILE
+        ? vettore_file(proc, fd, v, n, tot, scrivi, a_pos, ((uint64_t)hi << 32) | lo)
+        : vettore_flusso(proc, fd, v, n, tot, scrivi);
+    kfree(v);
+    return r;
+}
+
+int32_t sys_vleggi(InterruptFrame *frame)  { return vettore(frame, 0); }
+int32_t sys_vscrivi(InterruptFrame *frame) { return vettore(frame, 1); }
+
+int32_t sys_pread(InterruptFrame *frame)  { return a_posizione(frame, (uint32_t)FR_A4(frame), 0); }
+int32_t sys_pwrite(InterruptFrame *frame) { return a_posizione(frame, (uint32_t)FR_A4(frame), 1); }
+int32_t sys_ftruncate64(InterruptFrame *frame)
+{ return tronca_fd((int32_t)FR_A1(frame), COPPIA(FR_A2(frame), FR_A3(frame))); }
+int32_t sys_pread64(InterruptFrame *frame)  { return a_posizione(frame, COPPIA(FR_A4(frame), FR_A5(frame)), 0); }
+int32_t sys_pwrite64(InterruptFrame *frame) { return a_posizione(frame, COPPIA(FR_A4(frame), FR_A5(frame)), 1); }
 
 /* =============================================================================
  * SYS_READDIR (141) -- Elenca il contenuto di una directory
@@ -6308,7 +6829,10 @@ int32_t sys_readdir(InterruptFrame *frame)
      * fat12_readdir_path(NULL), che intendeva la root: con il VFS un
      * percorso vuoto non individuerebbe alcun montaggio, quindi la cwd
      * va resa esplicita qui. */
-    if (path) {
+    char primo = '\0';
+
+    if (path && copia_da_utente(&primo, path, 1) != 0) return ERR(EFAULT);
+    if (primo != '\0') {                       /* "" too: this call is ours, not POSIX's */
         int32_t e = risolvi_utente(path, kpath, sizeof(kpath));
 
         if (e != 0) return e;
@@ -6328,7 +6852,7 @@ int32_t sys_readdir(InterruptFrame *frame)
     for (i = 0; i < fcount; i++) {
         DirEntry de;
         kstrcpy(de.name, ventries[i].nome, DIRENT_NAME_MAX);
-        de.size   = ventries[i].dimensione;
+        de.size   = ventries[i].dimensione > 0xFFFFFFFFull ? 0xFFFFFFFFu : (uint32_t)ventries[i].dimensione;
         /* L'identita' del file, che diventa d_ino nella readdir() della
          * libc. Vedi DirEntry in kernel/include/syscall.h per cosa costava
          * lo zero che c'era prima. */
@@ -6566,11 +7090,15 @@ int32_t sys_rmdir(InterruptFrame *frame)
 {
     const char *path = (const char *)FR_A1(frame);
     char        abs[PERCORSO_MAX];
+    uint32_t    coda;
     int         r;
 
     {
-        int32_t e_ = risolvi_utente(path, abs, sizeof(abs));
+        int32_t e_ = risolvi_coda(path, abs, sizeof(abs), &coda);
 
+        if (e_ == 0 && (coda & CODA_PUNTO)) e_ = ERR(EINVAL);       /* listabug K6 */
+        if (e_ == 0 && (coda & CODA_DUE))   e_ = ERR(ENOTEMPTY);
+        if (e_ == 0) e_ = percorso_cartella(abs, coda);
         if (e_ != 0) return e_;
     }
 
@@ -8057,23 +8585,24 @@ int32_t sys_blkwrite(InterruptFrame *frame)
  * Allungare non alloca niente: lo spazio in mezzo diventa un buco che si
  * legge come zeri. Accorciare libera i blocchi in coda.
  * ============================================================================= */
-int32_t sys_truncate(InterruptFrame *frame)
+static int32_t tronca_nome(const char *path, uint64_t dim)
 {
-    const char *path = (const char *)FR_A1(frame);
-    uint32_t    dim  = FR_A2(frame);
-    char        abs[PERCORSO_MAX];
-    int         r;
+    char    abs[PERCORSO_MAX];
+    int32_t r;
 
-    {
-        int32_t e_ = risolvi_utente(path, abs, sizeof(abs));
-
-        if (e_ != 0) return e_;
-    }
-
+    if ((int64_t)dim < 0) return ERR(EINVAL);
+    if ((r = risolvi_utente(path, abs, sizeof(abs))) != 0) return r;
     r = vfs_truncate(abs, dim);
-    klog(LOG_INFO, "SYSCALL truncate('%s', %u) -> %d", abs, dim, r);
-    return (int32_t)r;
+    klog(LOG_INFO, "SYSCALL truncate('%s', %u MB + %u) -> %d", abs, (uint32_t)(dim >> 20),
+         (uint32_t)dim & 0xFFFFFu, r);
+    return r;
 }
+
+int32_t sys_truncate(InterruptFrame *frame)
+{ return tronca_nome((const char *)FR_A1(frame), (uint32_t)FR_A2(frame)); }
+
+int32_t sys_truncate64(InterruptFrame *frame)
+{ return tronca_nome((const char *)FR_A1(frame), COPPIA(FR_A2(frame), FR_A3(frame))); }
 
 /* =============================================================================
  * SYS_REBOOT (88) -- Spegne, riavvia o ferma il sistema
@@ -9521,7 +10050,7 @@ int32_t sys_pty_ctl(InterruptFrame *frame)
      * Everything else stays ENOTTY: a console has no size to set here and
      * no line discipline of the kernel's. */
     if ((FDV(proc, fd).type == FD_STDIN || FDV(proc, fd).type == FD_TTY) && cmd == PTY_CTL_FG) {
-        sched_set_console_ctrlc(proc->console, arg);
+        sched_set_console_ctrlc(proc->console, fg_nomina(proc, arg));
         return 0;
     }
     if (FDV(proc, fd).type != FD_PTY_M && FDV(proc, fd).type != FD_PTY_S)
@@ -9583,7 +10112,13 @@ int32_t sys_interrompi(InterruptFrame *frame)
      * modifica. Senza il risveglio, chi aspetta un tasto resterebbe BLOCKED
      * col flag alzato — cioe' Ctrl+C funzionerebbe solo battendo qualcos'altro
      * dopo, che e' il modo piu' sconcertante di funzionare. */
-    proc_interrompi(pid);
+    /* the keyboard driver after its question: the whole group the console
+     * named, or make dies and its compilers go on (L11) */
+    if (self->is_driver && p->console < VGA_N_CONSOLE && gruppo_di(p) != 0 &&
+        sched_console_ctrlc(p->console) == -(int32_t)gruppo_di(p))
+        gruppo_interrompi(gruppo_di(p));
+    else
+        proc_interrompi(pid);
 
     klog(LOG_INFO, "SYSCALL interrompi(%u) da PID %u", pid, self->pid);
     return 0;
@@ -9745,26 +10280,14 @@ int32_t sys_bios_bassa(InterruptFrame *frame)
  * ============================================================================= */
 int32_t sys_monotono(InterruptFrame *frame)
 {
-    static uint32_t u_sec, u_ns;           /* the last answer: a floor */
     uint32_t *u = (uint32_t *)FR_A1(frame);
-    uint32_t  t = g_ticks, sec, ns;
+    uint32_t  us;
 
     if (!syscall_verify_scrivi(u, 2 * sizeof(uint32_t))) return ERR(EFAULT);
-    /* ! ALL IN 32 BITS (no __udivdi3 at 32): seconds from the ticks, the
-     * rest under one second - 99 ticks and 9999 us stay below 10^9 ns */
-    sec = t / 100u;
-    ns  = (t % 100u) * 10000000u;
-    if (tsc_c_e()) {
-        uint64_t ora = tsc_leggi(), base = g_tick_tsc;
-        uint32_t us = ora > base ? tsc_us(ora - base) : 0;
-
-        if (us > 9999u) us = 9999u;
-        ns += us * 1000u;
-    }
-    if (sec < u_sec || (sec == u_sec && ns < u_ns)) { sec = u_sec; ns = u_ns; }
-    u_sec = sec; u_ns = ns;
-    u[0] = sec;
-    u[1] = ns;
+    /* the same clock the deadlines are kept in (0.409): who sleeps 1 ms and
+     * measures it never finds less */
+    u[0] = (uint32_t)tempo_dividi(tempo_us(), 1000000u, &us);
+    u[1] = us * 1000u;
     return 0;
 }
 
@@ -10291,7 +10814,10 @@ static int poll_guarda(Process *self, struct pollfd *v)
                 v->revents = POLLNVAL;
                 return 1;
             }
-            if (spazio > 0)  pronto |= POLLOUT;
+            /* ! "WRITABLE" IS A WHOLE PIPE_BUF (0.409), as Linux: with one free
+             * byte a non-blocking write of 100 is EAGAIN, and poll swore it
+             * was ready, round and round */
+            if (spazio >= PIPE_BUF)  pronto |= POLLOUT;
             /* Nessuno legge piu': una write darebbe EPIPE, e saperlo subito
              * e' il motivo per cui si sta guardando. */
             if (lettori == 0) pronto |= POLLERR;
@@ -10353,7 +10879,7 @@ static int poll_guarda(Process *self, struct pollfd *v)
                 return 1;
             }
             if (quanti > 0)                    pronto |= POLLIN;
-            if (spazio > 0 && lettori > 0)     pronto |= POLLOUT;
+            if (spazio >= PIPE_BUF && lettori > 0) pronto |= POLLOUT;
             if (scrittori == 0 || lettori == 0) pronto |= POLLIN | POLLHUP;
             break;
         }
@@ -10468,7 +10994,8 @@ int32_t sys_poll(InterruptFrame *frame)
     Process       *self = proc_get_current();
     struct pollfd  k_corti[POLL_MAX];
     struct pollfd *k = k_corti;
-    uint32_t       i, scadenza = 0;
+    uint32_t       i;
+    uint64_t       scadenza = 0;            /* 0 vuol dire «nessuna scadenza» */
     int32_t        pronti = 0;
 
     /* ! MORE THAN POLL_MAX SINCE KERNEL 0.282 (no fixed ceilings): a longer
@@ -10491,19 +11018,10 @@ int32_t sys_poll(InterruptFrame *frame)
         }
     }
 
-    /* ms < 0 e' l'attesa senza fine; ms == 0 e' un'occhiata e via. Il PIT
-     * batte a 100 Hz, quindi si arrotonda per eccesso: una scadenza sotto i
-     * 10 ms non e' rappresentabile, e renderla 0 vorrebbe dire trasformare
-     * un'attesa breve in un'attesa eterna. */
-    if (ms > 0) {
-        uint32_t tick = ((uint32_t)ms + 9) / 10;
-        if (tick == 0) tick = 1;
-        scadenza = g_ticks + tick;
-        if (scadenza == 0) scadenza = 1;    /* 0 vuol dire «nessuna scadenza» */
-    }
+    /* ms < 0 e' l'attesa senza fine; ms == 0 e' un'occhiata e via. */
+    if (ms > 0) scadenza = tempo_fra((uint64_t)(uint32_t)ms * 1000u);
 
     for (;;) {
-        uint32_t risveglio;
         int      tutte;
 
         interrupts_disable();
@@ -10512,7 +11030,7 @@ int32_t sys_poll(InterruptFrame *frame)
         for (i = 0; i < n; i++) pronti += poll_guarda(self, &k[i]);
 
         if (pronti > 0 || ms == 0) { interrupts_enable(); break; }
-        if (scadenza != 0 && g_ticks >= scadenza) {
+        if (scadenza != 0 && tempo_us() >= scadenza) {
             interrupts_enable();
             pronti = 0;                     /* scaduta: nessuno era pronto */
             break;
@@ -10526,14 +11044,8 @@ int32_t sys_poll(InterruptFrame *frame)
          * ad aspettare era uno solo. Sovrascriverlo farebbe dormire per
          * sempre l'altro, che e' molto peggio di un risveglio ogni 10 ms qui.
          * Il caso e' raro e il ripiego resta corretto: si guarda di nuovo. */
-        risveglio = scadenza;
-        if (!tutte) {
-            uint32_t presto = g_ticks + 1;
-            if (presto == 0) presto = 1;
-            if (risveglio == 0 || presto < risveglio) risveglio = presto;
-        }
-
-        self->block_until = risveglio;
+        self->block_until = tutte ? 0 : (g_ticks + 1u ? g_ticks + 1u : 1u);
+        self->scade_us    = scadenza;
         sched_block(PROC_BLOCKED);          /* riabilita IF al risveglio */
 
         /* ! IL POSTO SI LASCIA SUBITO, e prima di rifare il giro. Restare
@@ -11030,18 +11542,43 @@ static int32_t con_lo_spazio(int32_t (*fai)(InterruptFrame *), InterruptFrame *f
 int32_t sys_mmap_gruppo(InterruptFrame *f)       { return con_lo_spazio(sys_mmap, f); }
 int32_t sys_munmap_gruppo(InterruptFrame *f)     { return con_lo_spazio(sys_munmap, f); }
 
+/* is there anything at va? In RAM, promised, in the swap, or to be read from
+ * a file: *pte is what the table says */
+static int pagina_c_e(Process *proc, Process *capo, vaddr_t va, uintptr_t *pte)
+{
+    uint32_t k;
+
+    *pte = paging_pte_leggi(proc->page_directory, va);
+    if (*pte != 0) return 1;
+    if (capo == NULL) return 0;
+    for (k = 0; k < capo->n_vma; k++)
+        if (va >= capo->vma[k].vstart && va < capo->vma[k].vend) return 1;
+    return zona_contiene(capo, (uint32_t)va);
+}
+
 static int32_t sys_msync(InterruptFrame *frame)
 {
-    uint32_t addr   = FR_A1(frame) & 0xFFFFF000u;
-    uint32_t length = FR_A2(frame) + (FR_A1(frame) & 0xFFFu);
-    uint32_t pages  = ALIGN_UP(length, PAGE_SIZE) / PAGE_SIZE;
-    int      r;
+    uint32_t addr   = FR_A1(frame);
+    uint32_t length = FR_A2(frame);
+    uint32_t come   = FR_A3(frame);
+    uint32_t pages  = length / PAGE_SIZE + ((length & (PAGE_SIZE - 1)) != 0);
+    Process *proc   = proc_get_current();
+    uint32_t i;
+    int      r, buco = 0;
+
+    /* (0.409, listabug K7) MS_ASYNC 1, MS_INVALIDATE 2, MS_SYNC 4 */
+    if ((addr & (PAGE_SIZE - 1)) || (come & ~7u) || (come & 5u) == 5u) return ERR(EINVAL);
 
     if (addr < USER_SPACE_BASE || addr >= USER_SPACE_END) return ERR(ENOMEM);
     if (pages > (USER_SPACE_END - addr) / PAGE_SIZE) return ERR(ENOMEM);
     if (pages == 0) return 0;
-    r = zona_riscrivi(proc_get_current(), addr, pages);
-    return r < 0 ? ERR(EIO) : 0;
+    for (i = 0; i < pages && !buco; i++) {
+        uintptr_t pte;
+
+        buco = !pagina_c_e(proc, proc_spazio_capo(proc), addr + i * PAGE_SIZE, &pte);
+    }
+    r = zona_riscrivi(proc, addr, pages);       /* what is there, hole or not: as Linux */
+    return r < 0 ? ERR(EIO) : buco ? ERR(ENOMEM) : 0;
 }
 
 int32_t sys_msync_gruppo(InterruptFrame *f)      { return con_lo_spazio(sys_msync, f); }
@@ -11069,7 +11606,7 @@ static int32_t sys_residenti(InterruptFrame *frame)
     uint32_t  pages  = ALIGN_UP(length, PAGE_SIZE) / PAGE_SIZE;
     Process  *proc   = proc_get_current();
     Process  *capo   = proc_spazio_capo(proc);
-    uint32_t  i, k;
+    uint32_t  i;
 
     if (addr & (PAGE_SIZE - 1)) return ERR(EINVAL);
     if (pages == 0) return 0;
@@ -11077,16 +11614,9 @@ static int32_t sys_residenti(InterruptFrame *frame)
         pages > (USER_SPACE_END - addr) / PAGE_SIZE) return ERR(ENOMEM);
     if (!syscall_verify_scrivi(vec, pages)) return ERR(EFAULT);
     for (i = 0; i < pages; i++) {
-        vaddr_t   va  = addr + i * PAGE_SIZE;
-        uintptr_t pte = paging_pte_leggi(proc->page_directory, va);
-        int       c_e = pte != 0;
+        uintptr_t pte;
 
-        if (!c_e && capo) {
-            for (k = 0; k < capo->n_vma && !c_e; k++)
-                c_e = va >= capo->vma[k].vstart && va < capo->vma[k].vend;
-            if (!c_e) c_e = zona_contiene(capo, (uint32_t)va);
-        }
-        if (!c_e) return ERR(ENOMEM);
+        if (!pagina_c_e(proc, capo, addr + i * PAGE_SIZE, &pte)) return ERR(ENOMEM);
         vec[i] = (pte & PG_PRESENT) ? 1u : 0u;
     }
     return 0;

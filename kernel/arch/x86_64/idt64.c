@@ -83,6 +83,8 @@ void idt64_installa(void)
 
     for (i = 0; i < 256; i++) porta((uint8_t)i, 0x8E, 0);
     porta(8, 0x8E, 1);                      /* il doppio errore, sulla sua pila */
+    porta(3, 0xEE, 0);                      /* int3 from ring 3, SIGTRAP (0.409) */
+    porta(4, 0xEE, 0);
     /* ! A TRAP GATE, AS AT 32 BIT (kernel/arch/x86/idt.c): the system calls
      * run with interrupts on. With 0xEE, an interrupt gate, every syscall
      * ran with IF=0 and a wait on g_ticks never ended: `system -load` hung
@@ -153,7 +155,7 @@ void isr64_gestisci(InterruptFrame *f)
     if (n < 32)                 isr_handler(f);
     else if (n < 48)            irq_handler(f);     /* il fine-interrupt lo manda lui */
     else if (n == 0x80)         syscall_handler(f);
-    else if (n == 0xF0 || n == 0xF1) smp_ap_irq(f);     /* APIC timer, messages */
+    else if (n == 0xF0 || n == 0xF1 || n == 0xF3) smp_ap_irq(f);  /* APIC timer, messages, fine timer */
 }
 
 void idt_install(void) { idt64_installa(); }

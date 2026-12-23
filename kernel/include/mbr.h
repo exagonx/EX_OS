@@ -125,7 +125,10 @@ void mbr_aggiungi(TabellaPartizioni *t, uint8_t attiva, uint8_t tipo,
  * mbr_leggi_da() in kernel/block/mbr.c. */
 typedef int (*MbrLettore)(void *ctx, uint64_t lba, uint32_t n, uint8_t *sett);
 
-int mbr_leggi_da(MbrLettore leggi, void *ctx, uint64_t settori,
+/* `sh`: the disk's own block is 512 << sh bytes. ! THE TABLE COUNTS IN THOSE,
+ * everything here in 512: read as they are, on a disk of 4096 the partitions
+ * begin at an eighth of the way, in the middle of somebody else's files. */
+int mbr_leggi_da(MbrLettore leggi, void *ctx, uint64_t settori, uint32_t sh,
                  TabellaPartizioni *out);
 
 int mbr_leggi(int indice, TabellaPartizioni *out);

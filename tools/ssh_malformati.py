@@ -138,8 +138,9 @@ class Ssh:
                                u32(80) + u32(24) + u32(0) + u32(0) + s(b"")))
         self.manda(bytes([98]) + u32(0) + s(b"shell") + b"\1")
 
-    def raccogli(self, secondi):
-        """CHANNEL_DATA bytes until the time runs out or the connection closes"""
+    def raccogli(self, secondi, fino=None):
+        """CHANNEL_DATA bytes until `fino` shows up, the time runs out or the
+        connection closes"""
         dati = b""
         fine = time.time() + secondi
         self.c.settimeout(1)
@@ -152,6 +153,7 @@ class Ssh:
                 break
             if r[0] == 94: dati += r[9:]
             if r[0] in (96, 97): break
+            if fino and fino in dati: break
         return dati
 
 
@@ -197,10 +199,22 @@ x.entra()
 x.autentica()
 x.shell()
 x.manda(bytes([94]) + u32(0) + s(b"echo pro\"\"va42\n"))
-d = x.raccogli(12)
+d = x.raccogli(12, b"prova42")
 esito(b"prova42" in d, "sessione intera in modalita' rigida (kex-strict): %d byte" % len(d))
 x.c.close()
 time.sleep(2)
+
+# 1b. what the shell prints comes by itself, without a key from the client
+# (sshd 0.005: until 0.004 the prompt waited for the next byte typed)
+x = Ssh()
+x.entra()
+x.autentica()
+x.shell()
+t = time.time()
+d = x.raccogli(6, b"> ")
+esito(b"> " in d, "l'invito arriva da solo, dopo %.2f s" % (time.time() - t))
+x.c.close()
+esito(vivo(), "sshd risponde alla prossima")
 
 # 2. (a) USERAUTH_REQUEST with a name 0x7FFFFFF0 bytes long
 x = Ssh(strict=False)
@@ -222,7 +236,7 @@ x.entra()
 x.autentica()
 x.shell(bytes([98]) + u32(0) + s(b"pty-req") + b"\1" + u32(0xFFFFFFF8) + b"xterm")
 x.manda(bytes([94]) + u32(0) + s(b"echo do\"\"po25\n"))
-d = x.raccogli(12)
+d = x.raccogli(12, b"dopo25")
 esito(b"dopo25" in d, "(b) pty-req bugiardo ignorato, la shell parte (%d byte)" % len(d))
 x.c.close()
 esito(vivo(), "(b) sshd risponde alla prossima")

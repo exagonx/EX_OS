@@ -10,7 +10,9 @@
  * ! THE LOOP IS STILL THERE, AND STILL THE ONE THAT DECIDES. The interrupt only
  * says "look again"; every sleep also ends at the next tick. A line that never
  * fires (a wrong number in the PCI register, a firmware that routes to the
- * I/O APIC only) costs what it always cost, not a hang.
+ * I/O APIC only) is not a hang. ! BUT EVERY COMMAND SLEPT UP TO THE TICK, 10 ms
+ * for what an SSD does in 0.1: after DI_MUTI commands like that in a row, with
+ * not one ring, the line is given up and we look, as before it existed.
  *
  * ! ONE COMMAND AT A TIME: the disk lock (ata_prendi) is one for all the
  * disks, so there is one sleeper.
@@ -26,7 +28,8 @@
 #include "idt.h"
 #include "discoirq.h"
 
-#define DI_MAX       8u         /* 4 IDE channels and an AHCI fit */
+#define DI_MAX       16u        /* 6 IDE channels, an AHCI and 4 NVMe fit */
+#define DI_MUTI      32u
 #define DI_VUOTI     2000u      /* that many for nothing within a second: closed */
 
 static struct { DiscoServi servi; const char *nome; uint8_t irq; } g_di[DI_MAX];
@@ -37,6 +40,9 @@ static uint32_t          g_vuoti[16], g_vuoti_dal[16], g_conto[16];
 static volatile uint32_t g_atteso;          /* this command will ring */
 static volatile uint32_t g_segno;           /* it came since disco_irq_prepara */
 static volatile uint32_t g_dorme;           /* the sleeper's pid */
+static volatile uint32_t g_suonato;         /* it rang for this command */
+static uint32_t          g_a_vuoto;         /* this command slept a whole tick */
+static uint8_t           g_ultimo, g_muti[16];
 
 int disco_irq_aggiungi(uint32_t irq, DiscoServi servi, const char *nome)
 {
@@ -77,7 +83,7 @@ int disco_irq_arrivato(uint8_t irq)
 
         g_conto[irq]++;
         g_vuoti[irq] = 0;
-        g_segno = 1;
+        g_segno = g_suonato = 1;
         g_dorme = 0;
         if (pid) sched_unblock_locked(pid);
         return 1;
@@ -103,6 +109,16 @@ int disco_irq_arrivato(uint8_t irq)
  * run, it would come out slower than the old crap. */
 void disco_irq_prepara(uint8_t irq)
 {
+    /* how did the last one go? */
+    if (g_suonato) g_muti[g_ultimo] = 0;
+    else if (g_a_vuoto && disco_irq_linea(g_ultimo) && ++g_muti[g_ultimo] >= DI_MUTI) {
+        g_aperte &= (uint16_t)~(1u << g_ultimo);
+        if (irq_proprietario(g_ultimo) == 0) pic_mask_irq(g_ultimo);
+        klog(LOG_WARN, "DISCO: IRQ%u non suona mai (il numero del BIOS e' sbagliato?): "
+             "il disco si guarda a tempo", g_ultimo);
+    }
+    g_suonato = g_a_vuoto = 0;
+    g_ultimo  = irq & 15u;
     g_segno  = 0;
     g_atteso = (uint32_t)disco_irq_linea(irq);
     /* ! A FAST DISK ENDS BEFORE IT RINGS: the loop has seen the end and
@@ -132,6 +148,7 @@ int disco_irq_dormi(void)
     interrupts_disable();
     p->block_until = 0;                 /* or the next wait inherits it */
     if (g_dorme == p->pid) g_dorme = 0;
+    if (!g_segno) g_a_vuoto = 1;
     g_segno = 0;
     interrupts_enable();
     return 1;

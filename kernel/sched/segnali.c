@@ -49,7 +49,7 @@
  *     happens anyway, and is accepted.
  *   - A signal whose default is to terminate, sent to ANOTHER process that
  *     does not catch it, goes through proc_interrompi — the Ctrl+C path —
- *     so the exit code is 130 whatever the signal.
+ *     and says which signal since 0.409 (it was 130 for all).
  *   - One bit per signal: two sends before a delivery are one signal, as
  *     POSIX allows for non-realtime signals. The siginfo of the first one
  *     stays with it (0.388, segna): si_code, si_pid, si_uid, si_value.
@@ -72,6 +72,7 @@
 
 #include "kernel.h"
 #include "sched.h"
+#include "tempofine.h"
 #include "seccomp.h"
 #include "vga.h"
 #include "kmalloc.h"
@@ -150,15 +151,14 @@ typedef struct SegTimer {
     uint32_t attende;           /* SIGEV_ATTESA: the thread asleep in TIMER_ATTENDI */
     uint32_t scatti;            /* SIGEV_ATTESA: fired, not taken yet */
     uint64_t valore;
-    uint32_t scade;             /* TM_MURO: the g_ticks of this lap */
-    uint64_t oltre;             /* TM_MURO: ticks after this lap (a long timer) */
+    uint64_t scade;             /* TM_MURO: the tempo_us it fires at */
     uint64_t resta;             /* TM_CPU: ticks of processor time still to run */
-    uint64_t passo;             /* the interval in ticks, 0 = once */
+    uint64_t passo;             /* the interval, 0 = once: us (TM_MURO), ticks (TM_CPU) */
     uint32_t superi, superi_ultimo;
 } SegTimer;
 #define TM_MURO  0
 #define TM_CPU   1
-#define TM_GIRO  0x40000000u    /* the longest lap: g_ticks compared as int32 */
+#define TM_FIATO 50u            /* us between two shots of one timer, at least */
 
 static volatile uint32_t g_timer_cpu;        /* armed processor-time timers */
 
@@ -453,7 +453,7 @@ static void tr_segnale(Process *p, int sig, int32_t codice, uint64_t ip, uint32_
             for (s = " zona="; *s; s++) vga_solo_seriale(*s);
             tr_esa(z->vstart);
             for (s = " file+"; *s; s++) vga_solo_seriale(*s);
-            tr_esa(ip - z->vstart + z->file_off);
+            tr_esa((uint32_t)(ip - z->vstart + z->file_off));
             for (s = " ino="; *s; s++) vga_solo_seriale(*s);
             tr_esa(z->chiave.ident);
             break;
@@ -770,7 +770,8 @@ void segnali_riavvia(InterruptFrame *f, uint32_t num)
 
     if (p == NULL) return;
     if (num != SYS_READ && num != SYS_WRITE && num != SYS_WAITPID &&
-        num != SYS_FCNTL && num != SYS_IPC_RECV_SEG_R)
+        num != SYS_FCNTL && num != SYS_IPC_RECV_SEG_R &&
+        num != SYS_FLOCK && num != SYS_VLEGGI && num != SYS_VSCRIVI)
         return;
     capo = capo_di(p);
     if (capo == NULL) return;
@@ -815,7 +816,7 @@ static Process *manda_locked(Process *p, int sig, const SegDato *d)
     /* (0.388) a blocked one stays pending, as Linux: sigwait takes it */
     if (tipo == SEG_PREDEFINITO && predefinito_ignora(sig) && !(p->seg_bloccati & BIT(sig))) return NULL;
     if (tipo == SEG_PREDEFINITO && !(p->seg_bloccati & BIT(sig))) {
-        proc_interrompi_locked(p->pid);
+        proc_interrompi_sig_locked(p->pid, sig);
         return NULL;
     }
     segna(p, sig, d);
@@ -839,48 +840,47 @@ void segnali_manda_con_locked(Process *p, int sig, const SegDato *d)
  *
  * Up to 0.316 alarm() in the libc did nothing and returned 0: Redis's
  * watchdog, `timeout`, and every "alarm(N) around a read" waited for ever.
- * Each leader keeps when its alarm fires (allarme_tick) and the interval
- * (allarme_passo). The tick looks only when the nearest one is due
+ * Each leader keeps when its alarm fires (allarme_us) and the interval
+ * (allarme_passo). tempo_guarda looks only when the nearest one is due
  * (g_allarme_prossimo): with no alarm it costs one comparison, and a scan of
- * the process table happens once per alarm that fires. Ticks are 10 ms, as
- * sched_sleep counts them.
+ * the process table happens once per alarm that fires. In microseconds since
+ * 0.409 (tempofine.c), never early.
  * ============================================================================= */
 static volatile uint32_t g_allarmi_armati = 0;
-static volatile uint32_t g_allarme_prossimo = 0;
+static uint64_t g_allarme_prossimo = 0;
 
-static uint32_t ms_in_tick(uint32_t ms)
+/* one more deadline. Interrupts OFF */
+static void allarme_nota(uint64_t scade)
 {
-    uint32_t t = (ms + 9u) / 10u;
-
-    return t ? t : 1u;
+    if (g_allarmi_armati == 0 || scade < g_allarme_prossimo) g_allarme_prossimo = scade;
+    g_allarmi_armati++;          /* an upper bound: the scan counts them again */
+    tempo_avvisa(scade);
 }
 
+static int32_t manda_tanti(Process *self, int32_t pid, int sig, int32_t codice);
 static void timer_scatta(Process *capo, SegTimer *t, uint32_t id);
-static void muro_giro(SegTimer *t, uint64_t tick);
+static uint32_t giro_dopo(uint64_t *scade, uint64_t passo, uint64_t ora);
 
-void segnali_allarmi_tick(void)
+uint64_t segnali_allarmi_guarda(uint64_t ora)
 {
-    uint32_t k, prossimo = 0, armati = 0, ora = g_ticks;
+    uint32_t k, armati = 0;
+    uint64_t prossimo = 0;
 
-    if (g_allarmi_armati == 0 || (int32_t)(ora - g_allarme_prossimo) < 0) return;
+    if (g_allarmi_armati == 0) return 0;
+    if (ora < g_allarme_prossimo) return g_allarme_prossimo;
     for (k = 0; k < g_proc_posti; k++) {
         Process *p = PROC_POSTO(k);
 
-        if (p->allarme_tick == 0) continue;
-        if (p->state == PROC_UNUSED || p->state == PROC_ZOMBIE) { p->allarme_tick = 0; continue; }
-        if ((int32_t)(ora - p->allarme_tick) >= 0) {
-            if (p->allarme_passo) {
-                p->allarme_tick += p->allarme_passo;
-                if ((int32_t)(ora - p->allarme_tick) >= 0) p->allarme_tick = ora + p->allarme_passo;
-                if (p->allarme_tick == 0) p->allarme_tick = 1;
-            } else {
-                p->allarme_tick = 0;
-            }
+        if (p->allarme_us == 0) continue;
+        if (p->state == PROC_UNUSED || p->state == PROC_ZOMBIE) { p->allarme_us = 0; continue; }
+        if (ora >= p->allarme_us) {
+            if (p->allarme_passo) (void)giro_dopo(&p->allarme_us, p->allarme_passo, ora);
+            else                  p->allarme_us = 0;
             segnali_manda_locked(p, SIGALRM_);
         }
-        if (p->allarme_tick != 0) {
+        if (p->allarme_us != 0) {
             armati++;
-            if (prossimo == 0 || (int32_t)(p->allarme_tick - prossimo) < 0) prossimo = p->allarme_tick;
+            if (prossimo == 0 || p->allarme_us < prossimo) prossimo = p->allarme_us;
         }
     }
     /* the POSIX timers on the wall clocks (0.388), the same way */
@@ -893,22 +893,24 @@ void segnali_allarmi_tick(void)
             SegTimer *t = &p->timer[i];
 
             if (!t->usato || !t->armato || t->tipo != TM_MURO) continue;
-            if ((int32_t)(ora - t->scade) >= 0) {
-                if (t->oltre) muro_giro(t, t->oltre);           /* a long one: next lap */
-                else {
-                    if (t->passo) muro_giro(t, t->passo);
-                    else t->armato = 0;
-                    timer_scatta(p, t, i);
-                }
+            if (ora >= t->scade) {
+                uint32_t persi = 0;
+
+                if (t->passo) persi = giro_dopo(&t->scade, t->passo, ora);
+                else          t->armato = 0;
+                timer_scatta(p, t, i);
+                /* the laps gone by meanwhile are overruns, as POSIX counts them */
+                if (t->in_coda) t->superi = persi < 0x7FFFFFFFu - t->superi ? t->superi + persi : 0x7FFFFFFFu;
             }
             if (t->usato && t->armato) {
                 armati++;
-                if (prossimo == 0 || (int32_t)(t->scade - prossimo) < 0) prossimo = t->scade;
+                if (prossimo == 0 || t->scade < prossimo) prossimo = t->scade;
             }
         }
     }
     g_allarme_prossimo = prossimo;
     g_allarmi_armati   = armati;
+    return prossimo;
 }
 
 /* SYS_ALLARME (264): ebx = ms to the first signal (0 = off), ecx = the
@@ -927,22 +929,20 @@ int32_t sys_allarme(InterruptFrame *frame)
     if (prima != NULL && !syscall_verify_scrivi(prima, sizeof(vecchio))) return ERR(EFAULT);
 
     interrupts_disable();
-    if (capo->allarme_tick != 0) {
-        int32_t resta = (int32_t)(capo->allarme_tick - g_ticks);
+    if (capo->allarme_us != 0) {
+        uint64_t ora = tempo_us();
 
-        vecchio[0] = resta > 0 ? (uint32_t)resta * 10u : 1u;
-        vecchio[1] = capo->allarme_passo * 10u;
+        vecchio[0] = capo->allarme_us > ora
+                   ? (uint32_t)tempo_dividi(capo->allarme_us - ora + 999u, 1000u, NULL) : 1u;
+        vecchio[1] = (uint32_t)tempo_dividi(capo->allarme_passo, 1000u, NULL);
     }
     if (ms == 0) {
-        capo->allarme_tick  = 0;
+        capo->allarme_us    = 0;
         capo->allarme_passo = 0;
     } else {
-        capo->allarme_tick  = g_ticks + ms_in_tick(ms);
-        if (capo->allarme_tick == 0) capo->allarme_tick = 1;
-        capo->allarme_passo = passo ? ms_in_tick(passo) : 0;
-        if (g_allarmi_armati == 0 || (int32_t)(capo->allarme_tick - g_allarme_prossimo) < 0)
-            g_allarme_prossimo = capo->allarme_tick;
-        g_allarmi_armati++;      /* an upper bound: the scan counts them again */
+        capo->allarme_us    = tempo_fra((uint64_t)ms * 1000u);
+        capo->allarme_passo = (uint64_t)passo * 1000u;
+        allarme_nota(capo->allarme_us);
     }
     interrupts_enable();
 
@@ -955,21 +955,30 @@ int32_t sys_allarme(InterruptFrame *frame)
  *
  * On the leader, a table that grows (no ceiling) and is reused by id. A wall
  * clock timer (REALTIME, MONOTONIC, BOOTTIME...) is checked with the alarms
- * at the tick; a processor-time one (PROCESS_CPUTIME, THREAD_CPUTIME, a
+ * in microseconds; a processor-time one (PROCESS_CPUTIME, THREAD_CPUTIME, a
  * pthread_getcpuclockid id) counts down at each tick its process or thread
- * runs (segnali_cpu_tick). Ticks are 10 ms, as alarm()'s. A timer whose
+ * runs (segnali_cpu_tick), 10 ms at a time. A timer whose
  * signal is still pending when it fires again counts an overrun instead
  * (timer_getoverrun), as POSIX. The libc's SIGEV_THREAD is SIGEV_ATTESA: a
  * thread of the libc sleeps in TIMER_ATTENDI, no signal is used.
  * ============================================================================= */
-static void muro_giro(SegTimer *t, uint64_t tick)
+/* The next lap of a periodic one, counted from the lap that is over and not
+ * from now, or it would run slower and slower. Returns the laps skipped.
+ * ! WITH TM_FIATO TO BREATHE: an interval of 1 us would fire again before the
+ * handler is over, and the machine would do fuck all else. */
+static uint32_t giro_dopo(uint64_t *scade, uint64_t passo, uint64_t ora)
 {
-    uint32_t giro = tick > TM_GIRO ? TM_GIRO : (uint32_t)tick;
+    uint64_t n;
 
-    if (giro == 0) giro = 1;
-    t->oltre = tick > TM_GIRO ? tick - TM_GIRO : 0;
-    t->scade = g_ticks + giro;
-    if (t->scade == 0) t->scade = 1;
+    *scade += passo;
+    if (*scade >= ora + TM_FIATO) return 0;
+    if (passo >> 32) {                          /* over an hour, and late: once is enough */
+        while (*scade < ora + TM_FIATO) *scade += passo;
+        return 1;
+    }
+    n = tempo_dividi(ora + TM_FIATO - *scade + passo - 1u, (uint32_t)passo, NULL);
+    *scade += n * passo;
+    return n > 0x7FFFFFFFu ? 0x7FFFFFFFu : (uint32_t)n;
 }
 
 /* Interrupts OFF */
@@ -1067,14 +1076,22 @@ static int32_t in_tick(int64_t s, int64_t ns, uint64_t *t)
     return 0;
 }
 
-static void da_tick(uint64_t t, int64_t *s, int64_t *ns)
+/* the same into microseconds, for the wall clocks */
+static int32_t in_us(int64_t s, int64_t ns, uint64_t *t)
 {
-    uint32_t hi = (uint32_t)(t >> 32), lo = (uint32_t)t, r = hi % 100u;
+    if (s < 0 || ns < 0 || ns >= 1000000000LL) return ERR(EINVAL);
+    if ((uint64_t)s > 0x000000FFFFFFFFFFull) s = 0x000000FFFFFFFFFFLL;   /* past 2^40 s: never */
+    *t = (uint64_t)s * 1000000u + ((uint32_t)ns + 999u) / 1000u;
+    return 0;
+}
 
-    /* t / 100 in two 32-bit steps (no __udivdi3 here) */
-    __asm__ ("divl %4" : "=a"(lo), "=d"(r) : "0"(lo), "1"(r), "rm"(100u));
-    *s  = (int64_t)(((uint64_t)(hi / 100u) << 32) | lo);
-    *ns = (int64_t)r * 10000000LL;
+/* back, from what this kind of timer counts */
+static void da_conto(const SegTimer *t, uint64_t n, int64_t *s, int64_t *ns)
+{
+    uint32_t r;
+
+    *s  = (int64_t)tempo_dividi(n, t->tipo == TM_CPU ? 100u : 1000000u, &r);
+    *ns = (int64_t)r * (t->tipo == TM_CPU ? 10000000LL : 1000LL);
 }
 
 /* what is left and the interval. Interrupts OFF */
@@ -1085,9 +1102,9 @@ static void timer_resta(const SegTimer *t, uint64_t *resta, uint64_t *passo)
     if (!t->armato) return;
     if (t->tipo == TM_CPU) { *resta = t->resta; return; }
     {
-        int32_t d = (int32_t)(t->scade - g_ticks);
+        uint64_t ora = tempo_us();
 
-        *resta = (d > 0 ? (uint64_t)d : 1u) + t->oltre;
+        *resta = t->scade > ora ? t->scade - ora : 1u;
     }
 }
 
@@ -1209,12 +1226,18 @@ int32_t sys_timer(InterruptFrame *frame)
 
     case TIMER_IMPOSTA:
         k = *c;
-        r = in_tick(k.val_s, k.val_ns, &val);
-        if (r == 0) r = in_tick(k.int_s, k.int_ns, &inter);
-        if (r < 0) return r;
         interrupts_disable();
         t = timer_di(capo, id);
         if (t == NULL) { interrupts_enable(); return ERR(EINVAL); }
+        prova = *t;                 /* its kind: the unit it counts in */
+        if (t->tipo == TM_CPU) {
+            r = in_tick(k.val_s, k.val_ns, &val);
+            if (r == 0) r = in_tick(k.int_s, k.int_ns, &inter);
+        } else {
+            r = in_us(k.val_s, k.val_ns, &val);
+            if (r == 0) r = in_us(k.int_s, k.int_ns, &inter);
+        }
+        if (r < 0) { interrupts_enable(); return r; }
         timer_resta(t, &resta, &passo);
         timer_disarma(t);
         t->passo = val ? inter : 0;
@@ -1223,15 +1246,13 @@ int32_t sys_timer(InterruptFrame *frame)
             t->armato = 1;
             if (t->tipo == TM_CPU) { t->resta = val; g_timer_cpu++; }
             else {
-                muro_giro(t, val);
-                if (g_allarmi_armati == 0 || (int32_t)(t->scade - g_allarme_prossimo) < 0)
-                    g_allarme_prossimo = t->scade;
-                g_allarmi_armati++;      /* an upper bound: the scan counts them again */
+                t->scade = tempo_fra(val);
+                allarme_nota(t->scade);
             }
         }
         interrupts_enable();
-        da_tick(resta, &c->vec_val_s, &c->vec_val_ns);
-        da_tick(passo, &c->vec_int_s, &c->vec_int_ns);
+        da_conto(&prova, resta, &c->vec_val_s, &c->vec_val_ns);
+        da_conto(&prova, passo, &c->vec_int_s, &c->vec_int_ns);
         return 0;
 
     case TIMER_LEGGI:
@@ -1242,11 +1263,12 @@ int32_t sys_timer(InterruptFrame *frame)
         timer_resta(t, &resta, &passo);
         r = (int32_t)t->superi_ultimo;
         k.orologio = t->orologio;
+        prova = *t;
         interrupts_enable();
         if (op == TIMER_SUPERI) { c->superi = r; return 0; }
         c->orologio = k.orologio;
-        da_tick(resta, &c->val_s, &c->val_ns);
-        da_tick(passo, &c->int_s, &c->int_ns);
+        da_conto(&prova, resta, &c->val_s, &c->val_ns);
+        da_conto(&prova, passo, &c->int_s, &c->int_ns);
         return 0;
 
     case TIMER_CANCELLA:
@@ -1364,12 +1386,42 @@ int32_t sys_seg_manda(InterruptFrame *frame)
     Process *self = proc_get_current();
     Process *p;
     SegDato  d;
-    int32_t  r = bersaglio(self, pid, sig, &p);
+    int32_t  r;
 
+    if ((int32_t)pid < 0) return manda_tanti(self, (int32_t)pid, sig, SI_USER_);
+    r = bersaglio(self, pid, sig, &p);
     if (r < 0) return r;
     if (sig == 0) return 0;
     dato_di(&d, p->tgid == self->tgid ? SI_TKILL_ : SI_USER_, self);
     return manda(self, p, sig, &d);
+}
+
+/* kill(-1) and kill(-group), L11: every program there the sender may reach.
+ * 0 if one got it, EPERM if there were only others' programs, ESRCH if
+ * nobody. (kill(0) is kill(-its group), from the libc: 0 is raise's here.)
+ * ! -1 SPARES THE DRIVERS, as Linux spares its kernel threads: they are in
+ * ring 3 here, and root's kill(-1) would take the disk away from under
+ * everybody's arse. Itself too, as Linux. */
+static int32_t manda_tanti(Process *self, int32_t pid, int sig, int32_t codice)
+{
+    uint32_t i, fatti = 0, negati = 0;
+
+    if (self == NULL) return ERR(ESRCH);
+    if (sig < 0 || sig >= 32) return ERR(EINVAL);
+    for (i = 0; i < g_proc_posti; i++) {
+        Process *p = PROC_POSTO(i), *q;
+        SegDato  d;
+
+        if (p->state == PROC_UNUSED || p->state == PROC_ZOMBIE || p->tgid != p->pid) continue;
+        if (p->pid <= 1 || p->nel_kernel) continue;
+        if (pid == -1 ? (p->is_driver || p->pid == self->tgid) : p->pgid != (uint32_t)-pid) continue;
+        if (bersaglio(self, p->pid, sig, &q) < 0) { negati++; continue; }
+        fatti++;
+        if (sig == 0) continue;
+        dato_di(&d, codice, self);
+        (void)manda(self, p, sig, &d);
+    }
+    return fatti ? 0 : negati ? ERR(EPERM) : ERR(ESRCH);
 }
 
 /* SYS_SEG_CODA (0.388): kill and sigqueue with their code and value */
@@ -1388,6 +1440,7 @@ int32_t sys_seg_coda(InterruptFrame *frame)
     k = *c;
     if (k.codice != SI_USER_ && k.codice != SI_QUEUE_ && k.codice != SI_TKILL_)
         return ERR(EINVAL);
+    if ((int32_t)pid < 0) return manda_tanti(self, (int32_t)pid, sig, k.codice);
     r = bersaglio(self, pid, sig, &p);
     if (r < 0) return r;
     /* as Linux: SI_TKILL is tgkill's, inside the program only */
@@ -1441,7 +1494,9 @@ static int32_t manda(Process *self, Process *p, int sig, const SegDato *d)
             interrupts_enable();
             return 0;
         }
-        proc_interrompi(p->pid);
+        interrupts_disable();
+        proc_interrompi_sig_locked(p->pid, sig);
+        interrupts_enable();
         return 0;
     }
 
@@ -1560,14 +1615,15 @@ static int32_t attendi(const uint32_t *insieme, uint32_t ms, SegDato *d)
 {
     Process        *self    = proc_get_current();
     Process        *capo;
-    uint32_t        voluti, pronti, scade;
+    uint32_t        voluti, pronti;
+    uint64_t        scade;
     int             sig;
 
     if (self == NULL) return ERR(ESRCH);
     if (!syscall_verify_ptr(insieme, sizeof(uint32_t))) return ERR(EFAULT);
     voluti = *insieme & ~NON_BLOCCABILI & ~1u;
     if (voluti == 0) return ERR(EINVAL);
-    scade = (ms == 0xFFFFFFFFu) ? 0 : g_ticks + ms / 10 + 1;
+    scade = (ms == 0xFFFFFFFFu) ? 0 : tempo_fra((uint64_t)ms * 1000u);
 
     for (;;) {
         interrupts_disable();
@@ -1593,16 +1649,16 @@ static int32_t attendi(const uint32_t *insieme, uint32_t ms, SegDato *d)
             interrupts_enable();
             return ERR(EINTR);
         }
-        if (ms == 0 || (scade != 0 && (int32_t)(g_ticks - scade) >= 0)) {
+        if (ms == 0 || (scade != 0 && tempo_us() >= scade)) {
             self->seg_attesi = 0;
             interrupts_enable();
             return ERR(EAGAIN);
         }
         self->seg_attesi  = voluti;
-        self->block_until = scade;
+        self->block_until = 0;
+        self->scade_us    = scade;
         sched_block(PROC_BLOCKED);          /* turns interrupts back on */
         self->seg_attesi  = 0;
-        self->block_until = 0;
     }
 }
 

@@ -19,7 +19,7 @@
  * primary table, or of the backup at the end of the disk when the primary is
  * broken: then PT_PROB_GPT_COPIA is set. PT_PROB_GPT_ROTTA and no partitions
  * when neither holds. mbr_leggi_da calls it when it meets a protective MBR. */
-void gpt_leggi_da(MbrLettore leggi, void *ctx, uint64_t settori,
+void gpt_leggi_da(MbrLettore leggi, void *ctx, uint64_t settori, uint32_t sh,
                   TabellaPartizioni *out);
 
 #endif /* GPT_H */

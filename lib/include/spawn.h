@@ -20,8 +20,8 @@
  * ! LE STRUTTURE COINCIDONO con AzioniSp e AttrSp in lib/libc.c.
  *
  * Un solo modo di schedulare: SCHED_OTHER con priorita' 0 (sched.h), le
- * altre politiche sono EINVAL. POSIX_SPAWN_SETPGROUP riesce solo per il
- * proprio gruppo (setpgid), POSIX_SPAWN_SETSID e' setsid. POSIX_SPAWN_USEVFORK
+ * altre politiche sono EINVAL. POSIX_SPAWN_SETPGROUP e'
+ * setpgid(0, gruppo), POSIX_SPAWN_SETSID e' setsid. POSIX_SPAWN_USEVFORK
  * si accetta: e' sempre fork.
  * ============================================================================= */
 #ifndef EXOS_SPAWN_H

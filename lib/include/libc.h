@@ -64,11 +64,9 @@ typedef int                 pid_t;
  * lstat and fstat become their *64 versions (EXOS_LFS: the same name in
  * the source, another symbol in libc.a). Programs compiled without it keep
  * the long they always had, and the libc.so of /bin does not change.
- * ! THE KERNEL IS STILL AT 2 GB PER FILE, on both architectures (positions
- * are 32 bits in the VFS): the *64 functions refuse beyond (EFBIG writing,
- * EOVERFLOW seeking, end of file reading). The type is ready for the day
- * the kernel goes past it; a program compiled today will not need to be
- * compiled again (voce in the queue). At 64 bit off_t is a long anyway:
+ * The kernel holds files past 2 and 4 GB since 0.408 (ext2/3/4: 2 TB, or 16 GB
+ * without extents and with 1 KB blocks; FAT 4 GB); an older one refuses
+ * beyond 2 GB (EFBIG writing, EOVERFLOW seeking, end of file reading). At 64 bit off_t is a long anyway:
  * the *64 names exist there too, as the same functions. */
 #if defined(_FILE_OFFSET_BITS) && _FILE_OFFSET_BITS == 64 && !defined(__x86_64__)
 #define EXOS_OFF64          1
@@ -729,6 +727,7 @@ int     execvp(const char *file, char *const argv[]);
  * (E2BIG beyond); the environment goes along as with execv. */
 int     execl (const char *path, const char *arg, ...);
 int     execlp(const char *file, const char *arg, ...);
+int     execle(const char *path, const char *arg, ...);  /* ..., NULL, envp */
 
 /* =============================================================================
  * Controllo del terminale
@@ -1910,7 +1909,7 @@ int blkwrite(const char *dev, unsigned int lba, unsigned int n, const void *buf)
  * -38 (ENOSYS) sul floppy: fat12.c non ha un troncamento. -30 (EROFS) su
  * un montaggio in sola lettura, -21 (EISDIR) su una directory.
  * ============================================================================= */
-#ifdef EXOS_OFF64
+#if defined(EXOS_OFF64) || defined(__x86_64__)
 int truncate(const char *path, off_t size) EXOS_LFS(truncate);
 #else
 int truncate(const char *path, unsigned int size);
@@ -1931,8 +1930,8 @@ int truncate64(const char *path, off64_t size);
 /* Accettati e tolti dalla libc prima del kernel (i numeri di Linux):
  * O_NOFOLLOW
  * perche' non ci sono collegamenti simbolici da non seguire, O_NOCTTY
- * perche' aprire un terminale non lo fa mai diventare quello di controllo
- * (non ci sono sessioni: vedi setsid). */
+ * (0.409) vale per /dev/pts/N: senza, il primo terminale che apre
+ * chi guida una sessione diventa il suo (vedi setsid). */
 #define O_NOCTTY    0x100
 #define O_NOFOLLOW  0x20000
 /* O_DIRECTORY (1/12/2026): ENOTDIR if not a directory; the libc remembers
@@ -1985,6 +1984,7 @@ int truncate64(const char *path, off64_t size);
 /* struct f_owner_ex: <fcntl.h>. Here its field 'type' reached every program
  * that includes <stdint.h>, and openlibm has a macro with that name. */
 /* memfd seals (kernel 0.396): on a memfd_create(MFD_ALLOW_SEALING) */
+#define F_GETPIPE_SZ 1032       /* 65536 since kernel 0.409; there is no F_SETPIPE_SZ */
 #define F_ADD_SEALS  1033
 #define F_GET_SEALS  1034
 #define F_SEAL_SEAL          0x0001
@@ -2026,6 +2026,8 @@ int lockf64(int fd, int cmd, long long lung);
  * sopra stat_interno() in kernel/fs/vfs.c. E' anche cio' che finisce in
  * st_ino di `struct stat`.
  * ============================================================================= */
+#define SEEK_DATA   3       /* the next data from here, ENXIO if none (K11) */
+#define SEEK_HOLE   4       /* the next hole; the end of the file is one */
 #define SEEK_SET    0
 #define SEEK_CUR    1
 #define SEEK_END    2
@@ -2969,7 +2971,7 @@ typedef struct {
 /* waitid (18/11/2026, kernel 0.348, Qt's forkfd). Only WEXITED reports
  * anything: no process stops or continues on EX-OS. A child killed by a
  * signal ended with 128 + the signal, as waitpid says: CLD_EXITED with that
- * code. P_PGID is every child (there are no process groups, as waitpid). */
+ * code. P_PGID with 0 is the caller's group. */
 typedef enum { P_ALL = 0, P_PID = 1, P_PGID = 2 } idtype_t;
 #define WSTOPPED        0x0002
 #define WEXITED         0x0004
@@ -3235,6 +3237,7 @@ char   *setstate(char *buf);
  * short read, write, waitpid, poll, sleep: EINTR, or the call starts again
  * after the handler if it has SA_RESTART (signal() sets it). */
 unsigned int alarm(unsigned int secondi);
+unsigned int ualarm(unsigned int us, unsigned int ogni);
 #ifndef ITIMER_REAL
 #define ITIMER_REAL     0
 #define ITIMER_VIRTUAL  1
@@ -3407,13 +3410,17 @@ int traccia_syscall(int livello);
  * comes back zeroed (16 October 2026, LLVM's Program.inc). */
 int wait4(int pid, int *stato, int opzioni, struct rusage *uso) __asm__("__exos_wait4_u");
 
-/* Sessions: EX-OS has none. A process is the leader of its own: setsid()
- * and getsid() give its pid (getsid(0) = the caller's). For ported code. */
+/* Process groups and sessions, the kernel's (0.409): fork and spawn inherit
+ * them, kill(-group) and killpg reach all of a group, Ctrl+C the group in the
+ * foreground (tcsetpgrp, <termios.h>). EX-OS has no stopped state: SIGTTIN,
+ * SIGTTOU and SIGTSTP stop nobody. */
 int setsid(void);
 int getsid(int pid);
-int getpgid(int pid);        /* no process groups: the pid itself */
-int getpgrp(void);           /* the same: getpid() */
-int setpgid(int pid, int pgid); /* only to its own group: 0, else EPERM */
+int getpgid(int pid);
+int getpgrp(void);
+int setpgid(int pid, int pgid);
+int setpgrp(void);
+int killpg(int pgrp, int sig);
 
 /* sigpending: always the empty set (no syscall knows the pending ones yet).
  * sigwait, sigtimedwait, sigwaitinfo, sigsuspend: real since kernel 0.279
@@ -5028,7 +5035,7 @@ ssize_t sendmsg(int fd, const struct msghdr *m, int flag);
 ssize_t recvmsg(int fd, struct msghdr *m, int flag);
 #endif
 ssize_t readv(int fd, const struct iovec *v, int n);
-ssize_t writev(int fd, const struct iovec *v, int n);
+ssize_t writev(int fd, const struct iovec *v, int n);     /* one write (kernel 0.409); at most 1024 pieces */
 #ifndef EXOS_SOLO_POSIX    /* third-party code: from <sys/socket.h>, see the end */
 int     shutdown(int fd, int come);
 int     getsockopt(int fd, int livello, int nome, void *val, socklen_t *len);

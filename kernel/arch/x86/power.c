@@ -50,6 +50,7 @@
  * sicuro, con il filesystem sincronizzato e gli interrupt disabilitati.
  * ============================================================================= */
 
+#include "nvme.h"
 #include "kernel.h"
 #include "vfs.h"
 #include "vga.h"
@@ -190,6 +191,7 @@ void power_off(void)
 
     kprintf("  Spegnimento hardware...\n");
     interrupts_disable();
+    nvme_spegni();
     acpi_spegni();         /* a real PC: S5 through the FADT (kernel/arch/x86/acpi.c) */
     power_try_off();       /* the emulators' fixed ports */
 
@@ -322,6 +324,7 @@ void power_reset_ora(void)
     int      i;
 
     interrupts_disable();
+    nvme_spegni();
 
     /* ! FOUR WAYS, MOST RELIABLE FIRST (14 October 2026): the user's MCP77
      * laptop "just hangs" on reboot. 0) the ACPI reset register, when the

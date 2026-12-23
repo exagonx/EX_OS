@@ -13,6 +13,7 @@
 #include "zone.h"
 #include "sched.h"
 #include "gruppi.h"
+#include "sessioni.h"   /* groups, sessions, terminals (L11) */
 #include "seccomp.h"
 #include "fat12.h"   /* fat12_motor_tick: il motore del floppy si ferma dal tick */
 #include "vga.h"   /* VGA_N_CONSOLE: una tabella di primo piano per console */
@@ -30,6 +31,7 @@
 #include "kmalloc.h"
 #include "gdt.h"
 #include "tsc.h"   /* g_tick_tsc (voce 182) */
+#include "tempofine.h" /* deadlines in us (0.409) */
 #include "testo.h" /* testo_tick (0.393) */
 #include "smp.h"   /* cpu_n, il lucchetto del kernel: la tappa 3 */
 #include "cpufreq.h" /* cpufreq_battito: the frequency follows the load (0.311) */
@@ -47,6 +49,7 @@
 
 /* Tick counter globale (100Hz → 1 tick ogni 10ms) */
 volatile uint32_t g_ticks = 0;
+volatile uint32_t g_ticks_giri = 0;
 volatile uint64_t g_tick_tsc;
 
 /* =============================================================================
@@ -650,6 +653,7 @@ int fd_tabella_crea(FdTabella *t)
     t->libero_da  = 0;
     t->limite_max = fd_limite_sistema();
     t->limite     = t->limite_max;
+    t->fsize      = t->fsize_max = ~(uint64_t)0;
     return fd_blocco_in_piu(t);
 }
 
@@ -1134,6 +1138,9 @@ Process *proc_create(const char *name, vaddr_t entry_point,
      * a funzionare: `fdt` punta a `fds`, `tgid` vale `pid`, e le condizioni
      * «sono un filo?» sono false dappertutto senza un solo caso speciale. */
     proc->tgid       = proc->pid;
+    proc->pgid       = proc->sid = proc->pid;   /* fork and spawn copy the parent's */
+    proc->tty        = 0;
+    proc->exec_fatta = proc->gruppo_ultimo = 0;
     proc->fdt        = &proc->fdt_mia;
     proc->cwdt       = proc->cwd;
     proc->radice[0]  = '\0';
@@ -2103,7 +2110,7 @@ void sched_uscita_ring3(void)
         klog(LOG_INFO, "SCHED: PID %u interrotto fuori da una chiamata, esce", io->pid);
         interrupts_enable();
         vfs_sync();
-        proc_esci_segnale(130, 2);  /* SIGINT; 128 + 2 for SYS_WAITPID, as syscall.c */
+        proc_esci_segnale(128 + (int32_t)io->interrotto, (int)io->interrotto);  /* as syscall.c */
     }
     if (io->cambia) {
         io->cambia = 0;
@@ -2184,11 +2191,11 @@ static void sched_irq0_handler(InterruptFrame *frame)
 {
     (void)frame;    /* Non usiamo il frame direttamente */
 
-    g_ticks++;
-    if (tsc_c_e()) g_tick_tsc = tsc_leggi();   /* SYS_MONOTONO's base (voce 182) */
+    if (++g_ticks == 0) g_ticks_giri++;
+    tempo_battito();            /* the clock's base, g_tick_tsc (voce 182) */
     testo_tick();               /* a few pieces of the kernel's code (0.393) */
     guardia_controlla();
-    segnali_allarmi_tick();             /* SIGALRM (0.317): one comparison if none due */
+    tempo_guarda();             /* the deadlines in us, SIGALRM and the timers (0.409) */
 
     /* ! IL MOTORE DEL FLOPPY SI SPEGNE DA QUI, e non da dentro il driver.
      * Il driver, quando servirebbe, e' fermo in attesa o ha appena rinunciato
@@ -2353,12 +2360,26 @@ void sched_block(ProcState reason)
         /* voce 21: every timed wait comes this way */
         if (reason == PROC_SLEEPING)          scadenza_nota(g_current->sleep_until);
         else if (g_current->block_until != 0) scadenza_nota(g_current->block_until);
+        if (g_current->scade_us != 0)         tempo_attende(g_current);
     }
 
+    Process *io   = g_current;          /* back here it may be on another processor */
     Process *next = sched_pick_next();
     sched_switch_to(next);
+    tempo_togli(io);
 
     interrupts_enable();
+}
+
+/* Its deadline came (tempo_guarda): READY, as the scan of the tick does. It
+ * finds out by itself what it was waiting for did not come. Interrupts off. */
+void sched_scaduto_locked(Process *p)
+{
+    if (p->state != PROC_BLOCKED && p->state != PROC_SLEEPING) return;
+    p->block_until = 0;
+    p->state       = PROC_READY;
+    runq_add(p);
+    sveglia_nota(p);
 }
 
 /* sched_unblock_locked — versione interna di sched_unblock().
@@ -2408,33 +2429,33 @@ void sched_unblock_locked(uint32_t pid)
 /* =============================================================================
  * Primo piano per console — vedi il commento in sched.h
  * ============================================================================= */
-static uint32_t g_console_fg[VGA_N_CONSOLE];
+static int32_t g_console_fg[VGA_N_CONSOLE];
 
-uint32_t sched_console_fg(uint32_t console)
+int32_t sched_console_fg(uint32_t console)
 {
     if (console >= VGA_N_CONSOLE) return 0;
     return g_console_fg[console];
 }
 
-void sched_set_console_fg(uint32_t console, uint32_t pid)
+void sched_set_console_fg(uint32_t console, int32_t fg)
 {
     if (console >= VGA_N_CONSOLE) return;
-    g_console_fg[console] = pid;
+    g_console_fg[console] = fg;
 }
 
 /* Who Ctrl+C stops, per console: see sched.h. */
-static uint32_t g_console_ctrlc[VGA_N_CONSOLE];
+static int32_t g_console_ctrlc[VGA_N_CONSOLE];
 
-uint32_t sched_console_ctrlc(uint32_t console)
+int32_t sched_console_ctrlc(uint32_t console)
 {
     if (console >= VGA_N_CONSOLE) return 0;
     return g_console_ctrlc[console];
 }
 
-void sched_set_console_ctrlc(uint32_t console, uint32_t pid)
+void sched_set_console_ctrlc(uint32_t console, int32_t fg)
 {
     if (console >= VGA_N_CONSOLE) return;
-    g_console_ctrlc[console] = pid;
+    g_console_ctrlc[console] = fg;
 }
 
 void sched_unblock(uint32_t pid)
@@ -2447,13 +2468,18 @@ void sched_unblock(uint32_t pid)
 /* Alza il flag e sveglia. Non fa controlli di permesso: quelli stanno in
  * sys_interrompi, perche' chi chiama da dentro il kernel — la disciplina di
  * linea di un pty davanti a un Ctrl+C — non ha un uid con cui confrontarsi. */
-int proc_interrompi_locked(uint32_t pid)
+int proc_interrompi_locked(uint32_t pid) { return proc_interrompi_sig_locked(pid, 2); }
+
+/* ! THE SIGNAL GOES WITH THE FLAG (0.409): every program killed by default
+ * came out dead of SIGINT, kill -TERM and an alarm too. The first one wins,
+ * SIGKILL wins on all. */
+int proc_interrompi_sig_locked(uint32_t pid, int sig)
 {
     Process *p = proc_get_by_pid(pid);
 
     if (p == NULL) return -1;
 
-    p->interrotto = 1;
+    if (p->interrotto == 0 || sig == 9) p->interrotto = (uint32_t)sig;
     if (p->state == PROC_BLOCKED) sched_unblock_locked(pid);
     /* Un nascente non e' in nessuna coda e non si sveglia: proc_kill lo
      * trovera' comunque, perche' guarda lo stato e non la coda. */
@@ -3208,6 +3234,7 @@ void proc_attesa_togli(Process *p)
 {
     uint32_t s;
 
+    tempo_togli(p);             /* who dies asleep leaves this list too (0.409) */
     if (p->attesa_secchio == 0) return;
     s = p->attesa_secchio - 1u;
     if (p->attesa_prec != NULL) p->attesa_prec->attesa_succ = p->attesa_succ;
@@ -3557,8 +3584,8 @@ static void proc_esci(int32_t exit_code, int fatale, int32_t stato_unix)
      * lascerebbe la console con un primo piano che non esiste piu': la
      * shell tornerebbe al prompt e leggerebbe la fine dell'input a ogni
      * tentativo, cioe' un prompt vivo che non accetta piu' un comando. */
-    if (sched_console_fg(g_current->console) == g_current->pid ||
-        (fatale && sched_console_fg(g_current->console) == g_current->tgid)) {
+    if (sched_console_fg(g_current->console) == (int32_t)g_current->pid ||
+        (fatale && sched_console_fg(g_current->console) == (int32_t)g_current->tgid)) {
         /* ! E SE A MORIRE E' UN FILO, IL PRIMO PIANO E' DEL CAPOGRUPPO. Il
          * confronto col proprio pid non lo troverebbe mai, e la console
          * resterebbe con in primo piano un programma che sta per non esserci
@@ -3636,6 +3663,11 @@ static void proc_esci(int32_t exit_code, int fatale, int32_t stato_unix)
      * proc_chiudi_fd(). Con una pipe aperta, ritardarlo e' uno stallo. */
     proc_chiudi_fd(g_current);
 
+    {   /* the program is over: its session, its terminal (L11) */
+        Process *capo = proc_get_by_pid(g_current->tgid);
+
+        sessione_fine_locked(capo ? capo : g_current);
+    }
     ipc_processo_finito(g_current);
     g_current->state     = PROC_ZOMBIE;
     g_proc_count--;

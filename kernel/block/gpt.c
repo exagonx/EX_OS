@@ -84,13 +84,13 @@ static uint8_t tipo_da_guid(const uint8_t *g)
 
 /* The header at sector `qui`. 0 when every number in it holds. */
 static int testata_leggi(MbrLettore leggi, void *ctx, uint64_t settori,
-                         uint64_t qui, uint8_t *b, Testata *t)
+                         uint32_t sh, uint64_t qui, uint8_t *b, Testata *t)
 {
     static const char firma[] = "EFI PART";
     uint64_t byte, lunga;
     uint32_t misura, somma, i;
 
-    if (leggi(ctx, qui, 1, b) != 0) return -1;
+    if (leggi(ctx, qui << sh, 1, b) != 0) return -1;
     for (i = 0; i < 8; i++) if (b[i] != (uint8_t)firma[i]) return -1;
 
     misura = le32(b + 12);
@@ -103,6 +103,11 @@ static int testata_leggi(MbrLettore leggi, void *ctx, uint64_t settori,
     t->primo   = le64(b + 40);
     t->ultimo  = le64(b + 48);
     t->tabella = le64(b + 72);
+    /* its numbers are blocks of the disk; from here on, 512 like the rest */
+    if ((t->primo | t->ultimo | t->tabella) >> 56) return -1;
+    t->primo   <<= sh;
+    t->ultimo    = ((t->ultimo + 1) << sh) - 1;
+    t->tabella <<= sh;
     t->n       = le32(b + 80);
     t->misura  = le32(b + 84);
     t->somma   = le32(b + 88);
@@ -114,7 +119,7 @@ static int testata_leggi(MbrLettore leggi, void *ctx, uint64_t settori,
     /* The entries are outside the usable area and inside the disk. */
     byte  = (uint64_t)t->n * t->misura;
     lunga = (byte + 511u) >> 9;
-    if (t->tabella < 2 || t->tabella >= settori ||
+    if (t->tabella < 2u << sh || t->tabella >= settori ||
         lunga > settori - t->tabella) return -1;
     if (t->tabella <= t->ultimo && t->tabella + lunga > t->primo) return -1;
     /* ! 16 MB is no table: a stick built to keep the kernel reading for hours
@@ -126,7 +131,7 @@ static int testata_leggi(MbrLettore leggi, void *ctx, uint64_t settori,
 /* One reading for the sum and for the partitions; if the sum does not come
  * out the partitions go back. */
 static int voci_leggi(MbrLettore leggi, void *ctx, const Testata *t,
-                      uint8_t *b, TabellaPartizioni *out)
+                      uint32_t sh, uint8_t *b, TabellaPartizioni *out)
 {
     uint32_t resta = t->n * t->misura, c = ~0u, i = 0, k;
     uint64_t lba = t->tabella;
@@ -145,6 +150,9 @@ static int voci_leggi(MbrLettore leggi, void *ctx, const Testata *t,
 
             for (j = 0; j < 16 && v[j] == 0; j++) ;
             if (j == 16) continue;              /* free entry */
+            if ((da | a) >> 56) { out->problemi |= PT_PROB_OLTRE_FINE; continue; }
+            da <<= sh;
+            a    = ((a + 1) << sh) - 1;
 
             if (da < t->primo || a > t->ultimo || da > a) {
                 out->problemi |= PT_PROB_OLTRE_FINE;
@@ -165,23 +173,23 @@ male:
     return -1;
 }
 
-void gpt_leggi_da(MbrLettore leggi, void *ctx, uint64_t settori,
+void gpt_leggi_da(MbrLettore leggi, void *ctx, uint64_t settori, uint32_t sh,
                   TabellaPartizioni *out)
 {
     Testata  t;
     uint8_t *b;
 
-    if (settori < 3) { out->problemi |= PT_PROB_GPT_ROTTA; return; }
+    if (settori >> sh < 3) { out->problemi |= PT_PROB_GPT_ROTTA; return; }
     b = (uint8_t *)kmalloc(PEZZO * 512u);
     if (b == NULL) { out->problemi |= PT_PROB_TRONCATA; return; }
 
     /* ! The backup is looked for on the LAST SECTOR, not where the primary
      * says: whoever is here has a primary that cannot be believed. */
-    if (testata_leggi(leggi, ctx, settori, 1, b, &t) == 0 &&
-        voci_leggi(leggi, ctx, &t, b, out) == 0) {
+    if (testata_leggi(leggi, ctx, settori, sh, 1, b, &t) == 0 &&
+        voci_leggi(leggi, ctx, &t, sh, b, out) == 0) {
         /* the good one */
-    } else if (testata_leggi(leggi, ctx, settori, settori - 1, b, &t) == 0 &&
-               voci_leggi(leggi, ctx, &t, b, out) == 0) {
+    } else if (testata_leggi(leggi, ctx, settori, sh, (settori >> sh) - 1, b, &t) == 0 &&
+               voci_leggi(leggi, ctx, &t, sh, b, out) == 0) {
         out->problemi |= PT_PROB_GPT_COPIA;
         klog(LOG_WARN, "GPT: la tabella principale e' rovinata, uso la copia "
                        "in fondo al disco");

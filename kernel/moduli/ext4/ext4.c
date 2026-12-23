@@ -56,7 +56,7 @@
 
 #include "ext4.h"
 
-#define EXT4MOD_VERSIONE "0.015"
+#define EXT4MOD_VERSIONE "0.016"
 
 const ModuloKernel    *MK = NULL;
 const Ext2Interfaccia *K  = NULL;
@@ -177,7 +177,7 @@ static int op_unlink(int mnt, const char *p)
 static int op_rename(int mnt, const char *da, const char *a)
 { OPERAZIONE(mnt, ext2_rename(mnt, da, a)); }
 
-static int op_truncate(int mnt, const char *p, uint32_t nuova_dim)
+static int op_truncate(int mnt, const char *p, uint64_t nuova_dim)
 { OPERAZIONE(mnt, ext2_truncate(mnt, p, nuova_dim)); }
 
 static int op_symlink(int mnt, const char *p, const char *dest, uint32_t uid, uint32_t gid)
@@ -207,7 +207,7 @@ static int op_xattr(int mnt, const char *p, uint32_t indice, const char *nome,
 #define PEZZO_GIORNALE 262144u
 
 static int op_write(int mnt, const char *p, const void *buf, uint32_t size,
-                    uint32_t offset)
+                    uint64_t offset)
 {
     uint32_t fatti = 0;
     int      r;

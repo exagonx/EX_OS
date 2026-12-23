@@ -46,7 +46,7 @@
 #include "excrypt.h"
 
 /* +0.001 a ogni modifica: `sshd -version` la stampa. Vedi EX_VERSIONE in libc.h. */
-EX_VERSIONE("sshd", "0.004");
+EX_VERSIONE("sshd", "0.005");
 
 /* ! WHAT THE PTY DID NOT TAKE WAITS HERE (0.002, kernel 0.331, analisi voce
  * 53): the master takes what fits in the input and says how much; the rest
@@ -175,6 +175,8 @@ typedef struct {
     int           canale;               /* il canale del client, -1 = nessuno */
     unsigned int  finestra;             /* quanto possiamo ancora mandargli */
     int           chiusa;               /* ip.drv says the TCP is gone (0.004) */
+    int           prenotato;    /* a TCP_RICEVI is out, its data still to come */
+    unsigned int  zitto;        /* ms without a byte, since the last look at the state */
 } Sess;
 
 /* -----------------------------------------------------------------------------
@@ -278,6 +280,32 @@ static unsigned int metti_mpint(unsigned char *p, const unsigned char *n,
 /* -----------------------------------------------------------------------------
  * Il trasporto: byte dentro e fuori dalla connessione
  * --------------------------------------------------------------------------- */
+/* The connection being served: one at a time. */
+static Sess *g_sess;
+
+/* What the client sent, whoever was waiting. ! THE DATA COME WHEN THEY LIKE
+ * (0.005): one landing while sshd waited for the answer to a send was thrown
+ * away as "not mine", and with it a key, or half a packet and the whole damn
+ * session after it. */
+static void dati_arrivati(const unsigned char *buf, unsigned int len)
+{
+    Sess      *s = g_sess;
+    IpTcpDati  d;
+
+    if (s == NULL || len < sizeof(d)) return;
+    memcpy(&d, buf, sizeof(d));
+    if (d.id != (unsigned int)s->id) return;            /* of the one before */
+    s->prenotato = 0;
+    s->zitto = 0;
+    /* (0.004) zero bytes is how ip.drv says "the other side closed" */
+    if (d.len == 0 || d.len > len - sizeof(d) || s->coda_n + d.len > sizeof(s->coda)) {
+        s->chiusa = 1;
+        return;
+    }
+    memcpy(s->coda + s->coda_n, buf + sizeof(d), d.len);
+    s->coda_n += d.len;
+}
+
 static int attendi_ipc(unsigned int tipo, unsigned char *buf, unsigned int *len,
                        unsigned int ms)
 {
@@ -287,6 +315,7 @@ static int attendi_ipc(unsigned int tipo, unsigned char *buf, unsigned int *len,
     for (i = 0; i < 64; i++) {
         if (ipc_recv_timeout(&meta, buf, IPC_MSG_MAX_DATA, ms) < 0) return -1;
         if ((int)meta.sender_pid != pid_ip) continue;
+        if (meta.tipo == IP_MSG_TCP_DATI) dati_arrivati(buf, meta.len);
         if (meta.tipo != tipo) continue;
         if (len) *len = meta.len;
         return 0;
@@ -327,43 +356,42 @@ static int manda(Sess *s, const unsigned char *d, unsigned int n)
 }
 
 /* Porta nella coda almeno `quanti` byte. Rende 0, o -1 se la connessione
- * finisce. */
+ * finisce o se per `ms` non arriva niente: quel che c'e' resta in coda.
+ *
+ * ! IT TRIED 400 TIMES BEFORE SAYING "NOTHING YET" (until 0.005): asked for
+ * 60 ms by the session's loop it sat here up to 24 seconds, and what the
+ * program printed waited for the client's next key. A prompt came out only
+ * after somebody hit Enter, what a joke of a terminal. */
 static int riempi(Sess *s, unsigned int quanti, unsigned int ms)
 {
     unsigned char buf[IPC_MSG_MAX_DATA];
     unsigned int  len;
     IpTcpRif      r;
-    IpTcpDati     d;
-    int           giri;
 
     r.id = (unsigned int)s->id;
 
-    for (giri = 0; s->coda_n < quanti && giri < 400; giri++) {
-        if (ipc_send(pid_ip, IP_MSG_TCP_RICEVI, &r, sizeof(r)) < 0) return -1;
+    while (s->coda_n < quanti) {
+        if (s->chiusa) return -1;
+        if (!s->prenotato) {
+            if (ipc_send(pid_ip, IP_MSG_TCP_RICEVI, &r, sizeof(r)) < 0) return -1;
+            s->prenotato = 1;
+        }
+        if (attendi_ipc(IP_MSG_TCP_DATI, buf, &len, ms) == 0) continue;
 
-        if (attendi_ipc(IP_MSG_TCP_DATI, buf, &len, ms) != 0) {
+        /* silence: now and then, is it still there? */
+        s->zitto += ms;
+        if (s->zitto >= 2000) {
             IpTcpInfo info;
 
+            s->zitto = 0;
             if (ipc_send(pid_ip, IP_MSG_TCP_STATO, &r, sizeof(r)) < 0) return -1;
             if (attendi_ipc(IP_MSG_TCP_INFO, buf, &len, 2000) != 0) return -1;
             memcpy(&info, buf, sizeof(info));
-            if (info.stato != IP_TCP_APERTA) { s->chiusa = 1; return -1; }
-            continue;
+            if (info.stato != IP_TCP_APERTA) s->chiusa = 1;
         }
-
-        if (len < sizeof(d)) return -1;
-        memcpy(&d, buf, sizeof(d));
-        /* (0.004) zero bytes is how ip.drv says "the other side closed"
-         * (tcp_consegna answers at once when the data are over): until today
-         * this looped 400 times for nothing and the session never noticed
-         * the client had gone - the next connection waited forever */
-        if (d.len == 0) { s->chiusa = 1; return -1; }
-        if (s->coda_n + d.len > sizeof(s->coda)) return -1;
-
-        memcpy(s->coda + s->coda_n, buf + sizeof(d), d.len);
-        s->coda_n += d.len;
+        return s->coda_n >= quanti ? 0 : -1;
     }
-    return (s->coda_n >= quanti) ? 0 : -1;
+    return 0;
 }
 
 static void consuma(Sess *s, unsigned int n)
@@ -797,7 +825,7 @@ static int autentica(Sess *s, char *utente, unsigned int max)
         const unsigned char *u, *svc, *met;
         unsigned int un, sn, ln;
 
-        len = pacchetto_ricevi(s, buf, 60000);
+        len = pacchetto_ricevi(s, buf, 120000);     /* who types a password: 2 minutes, as OpenSSH */
         if (len < 1) return -1;
 
         if (buf[0] == SSH_IGNORE || buf[0] == SSH_DEBUG) continue;
@@ -1221,6 +1249,7 @@ static void connessione(int id, const char *shell)
     memset(&s, 0, sizeof(s));
     s.id = id;
     s.canale = -1;
+    g_sess = &s;
 
     /* --- le versioni, in chiaro e terminate da CR LF --- */
     {
@@ -1358,6 +1387,7 @@ int main(int argc, char **argv)
 
         printf("sshd: qualcuno si e' collegato (connessione %d)\n", id);
         connessione(id, shell);
+        g_sess = NULL;                  /* it lived on that stack */
 
         {
             IpTcpRif r;

@@ -103,6 +103,10 @@ typedef struct {
      * waits for it, 0 = the registers are looked at, as before. */
     uint32_t    disco_irq;
 
+    /* `timerfine` (voce 179 J): 1 (default) = the waits end to the
+     * microsecond with the local APIC's timer, 0 = at the 10 ms tick. */
+    uint32_t    timer_fine;
+
     /* ahci: 1 = i dischi che un controller offre sia dai registri IDE sia
      * dall'AHCI passano all'AHCI dopo l'avvio (vedi ata_passa_ad_ahci in
      * kernel/block/ata.c). 0, il predefinito, li lascia dove sono: e' una

@@ -38,8 +38,10 @@
 #include "vfs.h"
 #include "procfs.h"
 #include "sched.h"
+#include "tempofine.h"   /* smp_fine_scatti */
 #include "discoirq.h"
 #include "gruppi.h"
+#include "sessioni.h"
 #include "syscall.h"
 #include "pmm.h"
 #include "swap.h"
@@ -399,6 +401,7 @@ static void f_interrupts(Usc *u)
         if (c == 0) voce(u, "", n, "\n");
         else { voce(u, "", n, " cadute "); voce(u, "", c, "\n"); }   /* 0.341 */
     }
+    if (smp_fine_scatti() != 0) voce(u, "fine: ", smp_fine_scatti(), "\n");   /* 0.409 */
 }
 
 /* /proc/pile (0.314): the kernel stacks, measured (sched.h). First line the
@@ -551,12 +554,14 @@ static uint64_t tempo(const Process *p, int gruppo)
  * names a session's line from it. */
 static uint32_t tty_di(const Process *p)
 {
-    if (fd_aperto(p, 0) && FDV(p, 0).type == FD_PTY_S) {
-        uint32_t n = (uint32_t)FDV(p, 0).inode;
+    uint32_t tty = tty_di_controllo(p);         /* L11: 0 for a daemon */
+
+    if (TTY_E_PTY(tty)) {
+        uint32_t n = tty - 0x10000u;
 
         return (n & 0xFFu) | (136u << 8) | ((n & ~0xFFu) << 12);
     }
-    return (4u << 8) | ((p->console + 1u) & 0xFFu);
+    return tty ? (4u << 8) | (tty & 0xFFu) : 0u;
 }
 
 /* The 52 fields of proc(5). ! THE ORDER IS THE FORMAT: what EX-OS does not keep
@@ -571,9 +576,12 @@ static void f_p_stat(Usc *u, const Process *p, int gruppo)
     testo(u, ") ");
     metti(u, stato_lettera(p));
     voce(u, " ", p->ppid, " ");
-    voce(u, "", p->tgid, " ");
-    voce(u, "", p->tgid, " ");                     /* session */
-    voce(u, "", tty_di(p), " -1 0 0 0 0 0 ");       /* tty_nr (D47) tpgid .. cmajflt */
+    voce(u, "", gruppo_di(p), " ");                 /* the real ones since L11 */
+    voce(u, "", sessione_di(p), " ");
+    voce(u, "", tty_di(p), " ");                    /* tty_nr (D47) */
+    if (tty_di_controllo(p)) voce(u, "", tty_primo_piano(tty_di_controllo(p)), "");
+    else                     testo(u, "-1");        /* tpgid */
+    testo(u, " 0 0 0 0 0 ");                        /* flags .. cmajflt */
     voce(u, "", tempo(p, gruppo), " 0 0 0 ");       /* utime stime cutime cstime */
     {   /* priority nice (0.377): 20 + nice as Linux, nice -20 .. 19 */
         int n = p->priority == PRIO_IDLE ? 19 : p->priority == PRIO_LOW ? 10 :
@@ -690,7 +698,7 @@ static void esa(Usc *u, uint64_t v)
  * a zone none (the kernel keeps no name for a descriptor's file, as in
  * /proc/PID/fd). Every page is executable: x86 without NX.
  * ============================================================================= */
-typedef struct { uint32_t da, a, tipo, off, ino; const char *nome; } MapsVoce;
+typedef struct { uint32_t da, a, tipo, ino; uint64_t off; const char *nome; } MapsVoce;
 typedef struct { MapsVoce *v; uint32_t n, posti; } MapsLista;
 
 static int maps_metti(MapsLista *l, MapsVoce x)
@@ -814,7 +822,9 @@ static void f_p_maps(Usc *u, Process *p)
         metti(u, (v->tipo & PAG_TRATTO_W) ? 'w' : '-');
         metti(u, 'x');
         metti(u, (v->tipo & PAG_TRATTO_S) ? 's' : 'p');
-        metti(u, ' '); esa8(u, v->off); testo(u, " 00:00 ");
+        metti(u, ' ');
+        if (v->off >> 32) esa8(u, (uint32_t)(v->off >> 32));    /* past 4 GB */
+        esa8(u, (uint32_t)v->off); testo(u, " 00:00 ");
         num(u, v->ino);
         if (v->nome) {
             /* the name from column 73, as Linux pads it: 38 characters

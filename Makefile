@@ -6478,6 +6478,8 @@ KERNEL_C_SRC   := $(KERNEL_DIR)/arch/x86/gdt.c \
                   $(KERNEL_DIR)/mm/filemap.c \
                   $(KERNEL_DIR)/sched/sched.c \
                   $(KERNEL_DIR)/sched/gruppi.c \
+                  $(KERNEL_DIR)/sched/sessioni.c \
+                  $(KERNEL_DIR)/sched/tempofine.c \
                   $(KERNEL_DIR)/sched/segnali.c \
                   $(KERNEL_DIR)/ipc/ipc.c \
                   $(KERNEL_DIR)/ipc/pipe.c \
@@ -6502,6 +6504,7 @@ KERNEL_C_SRC   := $(KERNEL_DIR)/arch/x86/gdt.c \
                   $(KERNEL_DIR)/boot/rdlz4.c \
                   $(KERNEL_DIR)/block/ata.c \
                   $(KERNEL_DIR)/block/ahci.c \
+                  $(KERNEL_DIR)/block/nvme.c \
                   $(KERNEL_DIR)/block/discoirq.c \
                   $(KERNEL_DIR)/block/atapi.c \
                   $(KERNEL_DIR)/block/mbr.c \

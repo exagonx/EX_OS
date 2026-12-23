@@ -17,6 +17,7 @@
 #include "pmm.h"
 #include "paging.h"
 #include "sched.h"
+#include "sessioni.h"
 #include "kmalloc.h"
 #include "condivise.h"  /* the interpreter from the cache (0.351) */
 /* Per ERR()/ENOENT: il motivo del fallimento di vfs_open viene reso al
@@ -954,6 +955,9 @@ if (n <= 0) {
      * caricamento riesce vorrebbe dire togliere — o dare — il privilegio a un
      * processo che sta ancora eseguendo un altro programma. */
     if (proc != NULL) proc->is_driver = (uint32_t)percorso_di_driver(path);
+    /* a driver in nobody's group: a kill(0) of who started it, or a Ctrl+C,
+     * must not take the disk away (L11) */
+    if (proc != NULL && proc->is_driver) sessione_nuova(proc, 0);
     /* the new program asks again (0.324); ioperm's ports stay, as Linux (0.389) */
     if (proc != NULL && !proc->io_ioperm) proc->io_diretto = 0;
 

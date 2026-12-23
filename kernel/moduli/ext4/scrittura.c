@@ -19,6 +19,8 @@
 #include "ext4.h"
 #include "ext2_xattr.h"
 
+#define EFBIG 27                /* as syscall.h: ext2_write, ext2_truncate */
+
 /* The mount, for a write: the kernel has already checked (ext2.c); a module
  * that is asked to write a volume the kernel did not open for writing is
  * being called by mistake, and says so. */
@@ -1378,6 +1380,9 @@ static int dir_aggiungi(Ext2Mount *m, int mnt, uint32_t dir_num,
     uint32_t fine    = dir_fine(m);     /* the entries end here: see dir_coda */
     uint32_t off, k;
 
+    /* ! REV 0 HAS NO TYPE BYTE there: it is the high half of the name's length,
+     * and e2fsck calls ours shit ("has filetype set") */
+    if (!(m->incompat & INCOMPAT_FILETYPE)) tipo = 0;
     if (dir_togli_indice(m, mnt, dir_num, dir_inode) != 0) return -1;
 
     for (off = 0; off < dim; off += m->dim_blocco) {
@@ -2145,7 +2150,7 @@ int ext2_mkdir(int mnt, const char *percorso, uint32_t uid, uint32_t gid, uint32
     char       padre[EXT2_PERCORSO_MAX];
     const char *nome;
     uint8_t    pino[128], nino[128];
-    uint32_t   len, pnum, num, blk, gruppo, k;
+    uint32_t   len, pnum, num, blk, gruppo, k, tipo;
     int        r;
 
     if (m == NULL) return -1;
@@ -2157,6 +2162,7 @@ int ext2_mkdir(int mnt, const char *percorso, uint32_t uid, uint32_t gid, uint32
 
     num = alloca_inode(m, gruppo, 1);
     if (num == 0) return -1;
+    tipo = (m->incompat & INCOMPAT_FILETYPE) ? DIRTIPO_DIR : 0u;
 
     blk = alloca_blocco(m, gruppo);
     if (blk == 0) { libera_inode(m, num, 1); return -1; }
@@ -2165,11 +2171,11 @@ int ext2_mkdir(int mnt, const char *percorso, uint32_t uid, uint32_t gid, uint32
      * al blocco. i_size di una directory e' un blocco intero. */
     for (k = 0; k < m->dim_blocco; k++) b_dati[k] = 0;
 
-    p32(b_dati, num);  p16(b_dati + 4, 12); b_dati[6] = 1; b_dati[7] = DIRTIPO_DIR;
+    p32(b_dati, num);  p16(b_dati + 4, 12); b_dati[6] = 1; b_dati[7] = tipo;
     b_dati[8] = '.';
 
     p32(b_dati + 12, pnum); p16(b_dati + 16, m->dim_blocco - 12u);
-    b_dati[18] = 2; b_dati[19] = DIRTIPO_DIR;
+    b_dati[18] = 2; b_dati[19] = tipo;
     b_dati[20] = '.'; b_dati[21] = '.';
 
     /* DUE collegamenti: il nome nel padre e il "." dentro di se'. */
@@ -2290,7 +2296,7 @@ static int rinomina_altrove(Ext2Mount *m, int mnt, const char *da, const char *a
     if (num == 0) return -1;
     if (leggi_inode(m, num, vino) != 0) return -1;
     e_dir = (le16(vino) & MODE_TIPO) == MODE_DIR;
-    tipo  = e_dir ? DIRTIPO_DIR : DIRTIPO_FILE;
+    tipo  = dirtipo_di(le16(vino));
 
     /* A directory cannot go inside itself: "a" into "a/b/c" would cut the
      * whole subtree off the tree. The internal paths are normalised. */
@@ -2385,7 +2391,7 @@ int ext2_rename(int mnt, const char *da, const char *a)
     if (num == 0) return -1;
 
     if (leggi_inode(m, num, vino) != 0) return -1;
-    tipo = ((le16(vino) & MODE_TIPO) == MODE_DIR) ? DIRTIPO_DIR : DIRTIPO_FILE;
+    tipo = dirtipo_di(le16(vino));      /* a link too: it became a file (0.409) */
 
     if (dir_aggiungi(m, mnt, pnum, pino, nom_a, len_a, num, tipo) != 0) return -1;
     if (dir_rimuovi(m, mnt, pnum, pino, nom_da, len_da) == 0) return -1;
@@ -2438,40 +2444,76 @@ int ext2_rmdir(int mnt, const char *percorso)
 }
 
 /* =============================================================================
- * SIZES THIS DRIVER CAN WRITE (0.263)
+ * SIZES THIS DRIVER CAN WRITE (0.263; past 4 GB since 0.408, listabug K10)
  *
- * It counts a file's size in 32 bits. A file already above 4 GB (written
- * by Linux: i_size_high, offset 108, is not zero) is refused - writing it
- * would cut its size to the low half. And a volume without LARGE_FILE may
- * not hold a file of 2 GB or more: e2fsck would report every one.
+ * The size is 64 bits (i_size_high, offset 108). What stops a file is its
+ * map - three levels of pointers, 16 GB with 1 KB blocks - and i_blocks:
+ * 32 bits of 512-byte sectors, 2 TB, and 16 GB are left to the pointers'
+ * own blocks. A file above it has i_blocks_high or huge_file, not written.
  * ============================================================================= */
-static int dimensione_scrivibile(Ext2Mount *m, const uint8_t *inode, uint64_t fine)
+static uint64_t dimensione_massima(const Ext2Mount *m, const uint8_t *inode)
 {
-    uint64_t max = (m->ro_compat & RO_COMPAT_LARGEFILE) ? 0xFFFFFFFFull : 0x7FFFFFFFull;
+    uint64_t max = (2048ull - 16ull) << 30, p = m->punt_per_blocco, mappa;
 
-    if (le32(inode + 108) != 0 || le16(inode + 0x74) != 0) {
-        klog(LOG_WARN, "EXT2: a file above 4 GB is not written by this driver");
-        return 0;
+    if (le32(inode + 32) & INODE_FL_EXTENTS) return max;
+    mappa = (12u + p + p * p + p * p * p) << __builtin_ctz(m->dim_blocco);
+    return mappa < max ? mappa : max;
+}
+
+/* ! A FILE OF 2 GB WANTS large_file IN THE SUPERBLOCK, or e2fsck reports it:
+ * turned on when the first one grows past it, as Linux does, instead of
+ * refusing the write. A revision 0 volume has no feature fields: it becomes
+ * revision 1 with the values it already has (ext4_update_dynamic_rev). */
+static int large_file_accendi(Ext2Mount *m)
+{
+    uint8_t sb[1024];
+
+    if (m->ro_compat & RO_COMPAT_LARGEFILE) return 0;
+    if (super_leggi(m, sb) != 0) return -1;
+    if (le32(sb + 76) == 0) {
+        p32(sb + 76, 1u);
+        p32(sb + 84, 11u);                      /* s_first_ino */
+        p16(sb + 88, 128u);                     /* s_inode_size */
+        p32(sb + 92, 0); p32(sb + 96, 0); p32(sb + 100, 0);
+    }
+    p32(sb + 100, le32(sb + 100) | RO_COMPAT_LARGEFILE);
+    p32(sb + 12, m->blocchi_liberi);
+    p32(sb + 16, m->inode_liberi);
+    somma_super(m, sb);
+    if (super_scrivi(m, sb) != 0) return -1;
+    m->ro_compat |= RO_COMPAT_LARGEFILE;
+    klog(LOG_INFO, "EXT2: large_file turned on: a file goes past 2 GB");
+    return 0;
+}
+
+/* 0 = the file may be written; -1 = not by this driver, whatever the size */
+static int file_scrivibile(const uint8_t *inode)
+{
+    if (le16(inode + 0x74) != 0) {
+        klog(LOG_WARN, "EXT2: a file above 2 TB is not written by this driver");
+        return -1;
     }
     if (le32(inode + 32) & 0x00040000u) {       /* EXT4_HUGE_FILE_FL: i_blocks in blocks */
         klog(LOG_WARN, "ext4: a huge_file inode is not written by this driver");
-        return 0;
+        return -1;
     }
-    if (fine > max) {
-        klog(LOG_WARN, "EXT2: %s: the file would pass %s", "write refused",
-             max == 0xFFFFFFFFull ? "4 GB" : "2 GB (the volume has no large_file)");
-        return 0;
-    }
-    return 1;
+    return 0;
+}
+
+static void misura_metti(uint8_t *inode, uint64_t dim)
+{
+    p32(inode + 4,   (uint32_t)dim);
+    p32(inode + 108, (uint32_t)(dim >> 32));
 }
 
 int ext2_write(int mnt, const char *percorso, const void *buf, uint32_t size,
-               uint32_t offset)
+               uint64_t offset)
 {
     Ext2Mount     *m = prendi_scrivibile(mnt);
     const uint8_t *src = (const uint8_t *)buf;
     uint8_t        inode[128];
-    uint32_t       num, dim, scritti = 0, charge = 0, gruppo;
+    uint32_t       num, scritti = 0, charge = 0, gruppo, giro;
+    uint64_t       dim, max;
     int            esito_ind = 0, in_coda;
 
     if (m == NULL || buf == NULL) return -1;
@@ -2480,11 +2522,16 @@ int ext2_write(int mnt, const char *percorso, const void *buf, uint32_t size,
     num = risolvi(m, mnt, percorso, inode);
     if (num == 0) return -1;
     if ((le16(inode) & MODE_TIPO) != MODE_FILE) return -1;
-    if (!dimensione_scrivibile(m, inode, (uint64_t)offset + size)) return -1;
+    if (file_scrivibile(inode) != 0) return -1;
 
-    dim    = le32(inode + 4);
+    max = dimensione_massima(m, inode);
+    if (offset >= max) return -EFBIG;
+    if (size > max - offset) size = (uint32_t)(max - offset);
+    giro   = (uint32_t)__builtin_ctz(m->dim_blocco);
+    dim    = ext_misura(inode);
+    if (offset + size > 0x7FFFFFFFull && large_file_accendi(m) != 0) return -1;
     gruppo = (num - 1u) / m->inode_per_gruppo;
-    in_coda = (uint64_t)offset + size > dim;
+    in_coda = offset + size > dim;
 
     /* I prenotati di un altro file, o di un altro volume, tornano liberi
      * prima: alloca_blocco li consegnerebbe a questo. */
@@ -2493,9 +2540,9 @@ int ext2_write(int mnt, const char *percorso, const void *buf, uint32_t size,
     /* Vedi «SCRIVERE COSTAVA NOVE COMANDI» in testa al file. Da qui in poi
      * NON SI ESCE CON return: si va a `fine`, che rimette tutto a posto. */
     {
-        uint32_t primo_log  = offset / m->dim_blocco;
-        uint32_t ultimo_log = (offset + size - 1u) / m->dim_blocco;
-        uint32_t gia        = (dim + m->dim_blocco - 1u) / m->dim_blocco;  /* blocchi che il file ha */
+        uint32_t primo_log  = (uint32_t)(offset >> giro);
+        uint32_t ultimo_log = (uint32_t)((offset + size - 1u) >> giro);
+        uint32_t gia        = (uint32_t)((dim + m->dim_blocco - 1u) >> giro);  /* blocchi che il file ha */
         uint32_t servono, voglia;
 
         if (primo_log < gia) primo_log = gia;
@@ -2523,8 +2570,8 @@ int ext2_write(int mnt, const char *percorso, const void *buf, uint32_t size,
     su_dimentica();
 
     while (scritti < size) {
-        uint32_t log = (offset + scritti) / m->dim_blocco;
-        uint32_t in  = (offset + scritti) % m->dim_blocco;
+        uint32_t log = (uint32_t)((offset + scritti) >> giro);
+        uint32_t in  = (uint32_t)(offset + scritti) & (m->dim_blocco - 1u);
         uint32_t q   = m->dim_blocco - in;
         uint32_t blk, k, prima = charge;
         int      nuovo;
@@ -2536,7 +2583,7 @@ int ext2_write(int mnt, const char *percorso, const void *buf, uint32_t size,
          * instead of a bitmap and a descriptor write for every block. Only
          * past the end of the file, where every block is a new one. */
         if (g_pre_n == 0 && (uint64_t)log * m->dim_blocco >= dim) {
-            uint32_t resto = (offset + size - 1u) / m->dim_blocco - log + 1u;
+            uint32_t resto = (uint32_t)((offset + size - 1u) >> giro) - log + 1u;
 
             if (resto >= 2u) {
                 prenota(m, gruppo, resto);
@@ -2614,7 +2661,7 @@ int ext2_write(int mnt, const char *percorso, const void *buf, uint32_t size,
         if (!cambiato) return (int)scritti;
     }
 
-    if (offset + scritti > dim) p32(inode + 4, offset + scritti);
+    if (offset + scritti > dim) misura_metti(inode, offset + scritti);
     p32(inode + 28, le32(inode + 28) + charge * (m->dim_blocco / 512u));
 
     /* ! LA DATA DI MODIFICA SI AGGIORNA QUI, e non dentro scrivi_inode():
@@ -2638,20 +2685,24 @@ int ext2_write(int mnt, const char *percorso, const void *buf, uint32_t size,
     return (int)scritti;
 }
 
-int ext2_truncate(int mnt, const char *percorso, uint32_t nuova_dim)
+int ext2_truncate(int mnt, const char *percorso, uint64_t nuova_dim)
 {
     Ext2Mount *m = prendi_scrivibile(mnt);
     uint8_t    inode[128];
-    uint32_t   num, dim, tenere, coda;
+    uint32_t   num, tenere, coda, giro;
+    uint64_t   dim;
 
     if (m == NULL) return -1;
 
     num = risolvi(m, mnt, percorso, inode);
     if (num == 0) return -1;
     if ((le16(inode) & MODE_TIPO) != MODE_FILE) return -1;
-    if (!dimensione_scrivibile(m, inode, nuova_dim)) return -1;
+    if (file_scrivibile(inode) != 0) return -1;
+    if (nuova_dim > dimensione_massima(m, inode)) return -EFBIG;
 
-    dim = le32(inode + 4);
+    giro = (uint32_t)__builtin_ctz(m->dim_blocco);
+    dim  = ext_misura(inode);
+    if (nuova_dim > 0x7FFFFFFFull && large_file_accendi(m) != 0) return -1;
 
     /* --- ALLUNGARE ---------------------------------------------------
      * Non si allocano blocchi: basta dichiarare la dimensione nuova. Lo
@@ -2660,7 +2711,7 @@ int ext2_truncate(int mnt, const char *percorso, uint32_t nuova_dim)
      * davvero occuperebbe spazio per contenuto che nessuno ha scritto. */
     if (nuova_dim >= dim) {
         if (nuova_dim == dim) return 0;
-        p32(inode + 4, nuova_dim);
+        misura_metti(inode, nuova_dim);
         return scrivi_inode(m, num, inode);
     }
 
@@ -2670,7 +2721,7 @@ int ext2_truncate(int mnt, const char *percorso, uint32_t nuova_dim)
      * con nuova_dim = 1500 e blocchi da 1024 servono DUE blocchi, perche'
      * il secondo contiene i byte da 1024 a 1499. Arrotondare in giu'
      * libererebbe un blocco ancora dentro il file. */
-    tenere = (nuova_dim + m->dim_blocco - 1u) / m->dim_blocco;
+    tenere = (uint32_t)((nuova_dim + m->dim_blocco - 1u) >> giro);
 
     if (pota_inode(m, mnt, num, inode, tenere) != 0) return -1;
 
@@ -2678,9 +2729,9 @@ int ext2_truncate(int mnt, const char *percorso, uint32_t nuova_dim)
      * oltre i_size e nessuno li legge — finche' il file non viene
      * riallungato, e allora ricomparirebbero come contenuto. Un file
      * troncato e poi riesteso deve dare zeri, non i propri dati vecchi. */
-    coda = nuova_dim % m->dim_blocco;
+    coda = (uint32_t)nuova_dim & (m->dim_blocco - 1u);
     if (coda != 0) {
-        uint32_t blk = mappa_blocco(m, mnt, inode, nuova_dim / m->dim_blocco);
+        uint32_t blk = mappa_blocco(m, mnt, inode, (uint32_t)(nuova_dim >> giro));
 
         if (blk != 0) {
             uint32_t k;
@@ -2690,7 +2741,7 @@ int ext2_truncate(int mnt, const char *percorso, uint32_t nuova_dim)
         }
     }
 
-    p32(inode + 4, nuova_dim);
+    misura_metti(inode, nuova_dim);
 
     if (scrivi_inode(m, num, inode) != 0) return -1;
     return super_aggiorna(m);

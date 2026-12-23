@@ -17,8 +17,9 @@
  * in the set taken as itself, '\' to quote (not with FNM_NOESCAPE);
  * FNM_PATHNAME ('/' only matches '/'), FNM_PERIOD (a leading '.', or one
  * after '/' with FNM_PATHNAME, only matches a '.' written in the pattern),
- * FNM_CASEFOLD (GNU). No character classes ([:alpha:]): the locale is C and
- * nobody asked yet; such a set matches nothing rather than something wrong.
+ * FNM_CASEFOLD and FNM_LEADING_DIR (GNU), the classes [:alpha:]... and the
+ * characters of LC_CTYPE, not the bytes (listabug L17, 23 December 2026): '?'
+ * is one accented letter, with the answers of glibc.
  *
  * glob: the pattern is expanded one path component at a time (a directory
  * read with readdir for each component that has a wildcard, the name taken
@@ -32,6 +33,7 @@
 #define FNM_NOESCAPE    0x01
 #define FNM_PATHNAME    0x02
 #define FNM_PERIOD      0x04
+#define FNM_LEADING_DIR 0x08
 #define FNM_CASEFOLD    0x10
 
 typedef struct {
@@ -53,101 +55,140 @@ typedef struct {
 
 static int fnm_minuscola(int c, int flags)
 {
-    if ((flags & FNM_CASEFOLD) && c >= 'A' && c <= 'Z') return c - 'A' + 'a';
-    return c;
+    return (flags & FNM_CASEFOLD) ? (int)towlower((wint_t)c) : c;
 }
 
-/* One set "[...]" against c. *p points after '['; on return, after ']'.
- * Returns 1 match, 0 no match, -1 not a set (no closing ']': '[' is itself). */
+/* One character of the pattern, a '\' before it taken off; -1 at the end. */
+static int fnm_letto(const char **pp, int flags)
+{
+    wchar_t c;
+    int     l;
+
+    if (**pp == '\\' && !(flags & FNM_NOESCAPE)) (*pp)++;
+    l = u_leggi(&c, *pp);
+    if (l == 0) return -1;
+    *pp += l;
+    return (int)c;
+}
+
+/* One set "[...]" against c. *pp points after '['; on return, after ']'.
+ * 1 match, 0 no match, -1 not a set (no closing ']': '[' is itself), -2 a
+ * class that does not exist: nothing matches. */
 static int fnm_insieme(const char **pp, int c, int flags)
 {
     const char *p = *pp;
-    int nega = 0, preso = 0, primo = 1;
+    int nega = 0, preso = 0, primo = 1, storto = 0;
+    int pieno = c;                              /* the classes see the real case, as in glibc */
 
     if (*p == '!' || *p == '^') { nega = 1; p++; }
     c = fnm_minuscola(c, flags);
-    for (;;) {
+    for (;; primo = 0) {
         int a, b;
 
         if (*p == '\0') return -1;
         if (*p == ']' && !primo) { p++; break; }
-        primo = 0;
         if (*p == '[' && p[1] == ':') {
-            /* a class: skipped, matches nothing (see the top) */
-            const char *f = strstr(p + 2, ":]");
-            if (!f) return -1;
-            p = f + 2;
-            continue;
+            char        nome[16];
+            const char *f = p + 2;
+            size_t      n = 0;
+
+            while (*f >= 'a' && *f <= 'z' && n < sizeof(nome) - 1) nome[n++] = *f++;
+            nome[n] = '\0';
+            if (f[0] == ':' && f[1] == ']') {
+                unsigned int k = wctype(nome);
+
+                if (!k) storto |= !preso;
+                else if (iswctype((wint_t)pieno, k)) preso = 1;
+                p = f + 2;
+                continue;
+            }                                   /* otherwise '[' is itself */
         }
-        if (*p == '\\' && !(flags & FNM_NOESCAPE) && p[1]) p++;
-        a = (unsigned char)*p++;
+        if (*p == '[' && (p[1] == '=' || p[1] == '.')) {        /* of one character */
+            wchar_t w;
+            char    q = p[1];
+            int     l = u_leggi(&w, p + 2);
+
+            if (l == 0) return -1;
+            if (p[2 + l] != q || p[3 + l] != ']') { storto |= !preso; a = -1; p += 2 + l; }
+            else { a = (int)w; p += 4 + l; }
+        } else a = fnm_letto(&p, flags);
+        if (a < 0) { if (*p) continue; return -1; }
         b = a;
         if (*p == '-' && p[1] != ']' && p[1] != '\0') {
             p++;
-            if (*p == '\\' && !(flags & FNM_NOESCAPE) && p[1]) p++;
-            b = (unsigned char)*p++;
+            if (*p == '[' && p[1] == '.') {
+                wchar_t w;
+                int     l = u_leggi(&w, p + 2);
+
+                if (l == 0) return -1;
+                if (p[2 + l] != '.' || p[3 + l] != ']') { storto |= !preso; p += 2 + l; continue; }
+                b = (int)w; p += 4 + l;
+            } else if ((b = fnm_letto(&p, flags)) < 0) return -1;
         }
-        a = fnm_minuscola(a, flags);
-        b = fnm_minuscola(b, flags);
-        if ((flags & FNM_PATHNAME) && c == '/') continue;
-        if (c >= a && c <= b) preso = 1;
+        if (c >= fnm_minuscola(a, flags) && c <= fnm_minuscola(b, flags)) preso = 1;
     }
     *pp = p;
-    return preso != nega;
+    return storto ? -2 : preso != nega;
 }
 
-static int fnm_da(const char *p, const char *s, const char *inizio, int flags)
+/* ! NO RECURSION AND NO POWERS: when something does not match, only the last
+ * '*' takes one character more. The ones before it cannot help, and with
+ * FNM_PATHNAME those before a '/' neither. The old one called itself for
+ * every character of every '*': "a*a*a*a*b" could eat the damn afternoon. */
+static int fnm_da(const char *p, const char *s, int flags)
 {
+    const char *inizio = s, *stella_p = NULL, *stella_s = NULL;
+
     for (;;) {
-        int c = (unsigned char)*s;
-        int periodo = (flags & FNM_PERIOD) && c == '.' &&
-                      (s == inizio || ((flags & FNM_PATHNAME) && s[-1] == '/'));
+        wchar_t w;
+        int     l = u_leggi(&w, s), c = (int)w, r;
+        int     periodo = (flags & FNM_PERIOD) && c == '.' &&
+                          (s == inizio || ((flags & FNM_PATHNAME) && s[-1] == '/'));
+        int     barra = (flags & FNM_PATHNAME) && c == '/';
 
         switch (*p) {
         case '\0':
-            return c == '\0' ? 0 : FNM_NOMATCH;
+            if (l == 0 || ((flags & FNM_LEADING_DIR) && c == '/')) return 0;
+            goto indietro;
         case '?':
-            if (c == '\0' || periodo) return FNM_NOMATCH;
-            if ((flags & FNM_PATHNAME) && c == '/') return FNM_NOMATCH;
-            p++; s++;
+            if (l == 0 || periodo || barra) goto indietro;
+            p++; s += l;
             continue;
         case '*':
+            if (periodo) goto indietro;
             while (*p == '*') p++;
-            if (periodo) return FNM_NOMATCH;
-            if (*p == '\0') {
-                if (flags & FNM_PATHNAME) return strchr(s, '/') ? FNM_NOMATCH : 0;
-                return 0;
-            }
-            for (;;) {
-                if (fnm_da(p, s, inizio, flags & ~FNM_PERIOD) == 0) return 0;
-                if (*s == '\0') return FNM_NOMATCH;
-                if ((flags & FNM_PATHNAME) && *s == '/') return FNM_NOMATCH;
-                s++;
-            }
+            stella_p = p; stella_s = s;
+            continue;
         case '[': {
             const char *q = p + 1;
-            int r;
 
-            if (c == '\0' || periodo) return FNM_NOMATCH;
+            if (l == 0) goto indietro;
             r = fnm_insieme(&q, c, flags);
-            if (r < 0) {                        /* a lone '[' */
-                if (c != '[') return FNM_NOMATCH;
-                p++; s++;
-                continue;
-            }
-            if (!r) return FNM_NOMATCH;
-            p = q; s++;
+            if (r == -2) return FNM_NOMATCH;
+            if (r == -1) break;                 /* a lone '[' */
+            if (!r || periodo || barra) goto indietro;
+            p = q; s += l;
             continue;
         }
         case '\\':
-            if (!(flags & FNM_NOESCAPE) && p[1]) p++;
-            /* fall through */
-        default:
-            if (fnm_minuscola((unsigned char)*p, flags) != fnm_minuscola(c, flags))
-                return FNM_NOMATCH;
-            p++; s++;
+            if (!(flags & FNM_NOESCAPE) && p[1] == '\0') return FNM_NOMATCH;
+            break;
+        }
+        {                                       /* a character as it is */
+            const char *q = p;
+
+            r = fnm_letto(&q, *p == '\\' ? flags : flags | FNM_NOESCAPE);
+            if (l == 0 || fnm_minuscola(r, flags) != fnm_minuscola(c, flags)) goto indietro;
+            p = q; s += l;
+            if (barra) stella_p = NULL;
             continue;
         }
+    indietro:
+        if (!stella_p) return FNM_NOMATCH;
+        l = u_leggi(&w, stella_s);
+        if (l == 0 || ((flags & FNM_PATHNAME) && *stella_s == '/')) return FNM_NOMATCH;
+        stella_s += l;
+        p = stella_p; s = stella_s;
     }
 }
 
@@ -156,7 +197,7 @@ __attribute__((weak))
 int fnmatch(const char *modello, const char *nome, int flags)
 {
     if (!modello || !nome) return FNM_NOMATCH;
-    return fnm_da(modello, nome, nome, flags);
+    return fnm_da(modello, nome, flags);
 }
 
 /* --- glob ------------------------------------------------------------------- */

@@ -22,7 +22,7 @@ struct Process;
 
 typedef struct ProcZona {
     uint32_t vstart, vend;      /* pages [vstart, vend) of the space */
-    uint32_t file_off;          /* the file's offset at vstart, page aligned */
+    uint64_t file_off;          /* the file's offset at vstart, page aligned */
     uint32_t pg_flags;          /* PG_PRESENT | PG_USER, never PG_WRITABLE */
     int      handle;            /* the file, held open (vfs_dup) */
     FcChiave chiave;            /* its key in filecache.c, read at mmap */
@@ -32,11 +32,11 @@ typedef struct ProcZona {
 /* `pagine` pages at `va`, from offset `off` of the file open on `h` (kept with
  * a vfs_dup of its own). 0, or -ENOMEM. Any zone already there is replaced. */
 int  zona_aggiungi(struct Process *p, uint32_t va, uint32_t pagine, int h,
-                   uint32_t off, uint32_t pg_flags);
+                   uint64_t off, uint32_t pg_flags);
 /* The same for MAP_SHARED with writing (0.388, D20a): its pages are the
  * file's object's (mm/filemap.c), mapped writable and shared. */
 int  zona_aggiungi_scrivibile(struct Process *p, uint32_t va, uint32_t pagine, int h,
-                              uint32_t off, uint32_t pg_flags);
+                              uint64_t off, uint32_t pg_flags);
 /* msync: the dirty pages of the writable zones over [va, va + pagine pages)
  * back to their files. 0 or a negative error. */
 int  zona_riscrivi(struct Process *p, uint32_t va, uint32_t pagine);

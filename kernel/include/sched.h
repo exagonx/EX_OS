@@ -415,7 +415,7 @@ typedef enum {
 typedef struct {
     FDType      type;
     uint32_t    flags;
-    uint32_t    offset;         /* Posizione corrente nel file */
+    uint64_t    offset;         /* Posizione corrente nel file */
     uint32_t    inode;          /* Numero cluster FAT12 o ID device */
     uint32_t    inode2;         /* FD_UNIX: the pipe this end writes into */
     void       *driver_data;    /* Dati privati del driver */
@@ -463,6 +463,7 @@ typedef struct {
     uint32_t   libero_da;           /* no free descriptor below this */
     uint32_t   limite;              /* RLIMIT_NOFILE, soft: no fd >= limite */
     uint32_t   limite_max;          /* RLIMIT_NOFILE, hard */
+    uint64_t   fsize, fsize_max;    /* RLIMIT_FSIZE, bytes (0.409); ~0 = none */
 } FdTabella;
 
 /* How many descriptor numbers the table has room for now, and one entry.
@@ -541,6 +542,11 @@ typedef struct Process {
     /* --- Identità --- */
     uint32_t        pid;                    /* Process ID (univoco) */
     uint32_t        ppid;                   /* Parent PID */
+    /* (L11) the program's group, session and controlling terminal: valid on
+     * the leader of the threads. See sessioni.h. */
+    uint32_t        pgid, sid, tty;
+    uint32_t        exec_fatta;             /* it called exec: setpgid is EACCES */
+    uint32_t        gruppo_ultimo;          /* the group its last SPAWN_F_GRUPPO made */
     char            name[PROCESS_NAME_LEN]; /* Nome processo */
 
     /* --- Stato --- */
@@ -853,7 +859,7 @@ typedef struct Process {
      * per sempre. Il flag si alza, il processo si sveglia, la sua attesa rende
      * -EINTR, e il controllo lo fa syscall_handler PRIMA di tornare in ring 3.
      * ========================================================================= */
-    uint32_t        interrotto;
+    uint32_t        interrotto;         /* the signal it dies of, 0 = none (0.409) */
 
     /* =========================================================================
      * SIGNALS (kernel 0.227) — see kernel/sched/segnali.c
@@ -880,10 +886,10 @@ typedef struct Process {
     uint32_t        seg_sospeso;            /* in sigsuspend: seg_salvata comes back */
     uint32_t        seg_salvata;            /*   after the handler (see segnali.c) */
     /* SIGALRM (kernel 0.317): alarm/setitimer(ITIMER_REAL), on the leader.
-     * allarme_tick = the g_ticks it fires at, 0 = off; allarme_passo = the
-     * interval in ticks, 0 = once. fork does not copy it (POSIX). */
-    uint32_t        allarme_tick;
-    uint32_t        allarme_passo;
+     * allarme_us = the tempo_us it fires at, 0 = off; allarme_passo = the
+     * interval in us, 0 = once. fork does not copy it (POSIX). */
+    uint64_t        allarme_us;
+    uint64_t        allarme_passo;
     /* (0.388, D29) the siginfo of each pending signal (segna in segnali.c),
      * and the POSIX timers on the leader: a table that grows, freed when
      * the slot is (proc_reap), emptied by exec */
@@ -956,6 +962,11 @@ typedef struct Process {
      * per scadenza lo scopre ricontrollando la propria condizione e
      * trovandola ancora falsa — vedi ipc_recv_timeout in kernel/ipc/ipc.c. */
     uint32_t        block_until;
+    /* (0.409) the same in microseconds of tempo_us, 0 = none: set just before
+     * sched_block, which clears it on the way back. See tempofine.c. */
+    uint64_t        scade_us;
+    struct Process *fine_succ, *fine_prec;
+    uint8_t         fine_in;
     uint32_t        created_tick;           /* Tick alla creazione */
 
     /* --- Lista scheduler --- */
@@ -1247,7 +1258,7 @@ int  segnali_interrompono(const Process *p);
 void segnali_manda_locked(Process *p, int sig);
 void segnali_manda_con_locked(Process *p, int sig, const SegDato *d);   /* 0.394, D67 */
 /* the alarms that are due (the tick, interrupts OFF) */
-void segnali_allarmi_tick(void);
+uint64_t segnali_allarmi_guarda(uint64_t ora);     /* the next deadline, 0 = none */
 void segnali_cpu_tick(Process *p);          /* 0.388: CPU-clock timers, after ticks_total++ */
 void segnali_dopo_exec(Process *p);         /* 0.388: caught -> default, timers gone */
 void segnali_timer_libera(Process *p);      /* 0.388: the slot goes */
@@ -1351,6 +1362,7 @@ int      proc_interrotto(void);
 /* Alza il flag di interruzione su `pid` e lo sveglia. Senza controlli di
  * permesso: li fa chi la chiama da una syscall. */
 int      proc_interrompi(uint32_t pid);
+int      proc_interrompi_sig_locked(uint32_t pid, int sig);  /* dies of that signal (0.409) */
 int      proc_interrompi_locked(uint32_t pid);  /* per chi ha gia' il cli */
 
 /* =============================================================================
@@ -1370,8 +1382,9 @@ int      proc_interrompi_locked(uint32_t pid);  /* per chi ha gia' il cli */
  * il comportamento di prima che i job esistessero — necessario perché il
  * sistema funzioni anche prima che una shell abbia detto la sua.
  * ============================================================================= */
-uint32_t sched_console_fg(uint32_t console);
-void     sched_set_console_fg(uint32_t console, uint32_t pid);
+/* a pid, or minus a group: see sessioni.h (L11) */
+int32_t  sched_console_fg(uint32_t console);
+void     sched_set_console_fg(uint32_t console, int32_t fg);
 
 /* Who Ctrl+C stops on a text console (@TASTI-SISTEMA, 28 September 2026).
  *
@@ -1382,9 +1395,10 @@ void     sched_set_console_fg(uint32_t console, uint32_t pid);
  * SYS_PTY_CTL(PTY_CTL_FG) with the child it waits for, or 0 at the prompt.
  * On a console stdin that second call used to answer ENOTTY; now it lands
  * here, and the keyboard driver reads it with SYS_CONSOLE_CTRLC. */
-uint32_t sched_console_ctrlc(uint32_t console);
-void     sched_set_console_ctrlc(uint32_t console, uint32_t pid);
+int32_t  sched_console_ctrlc(uint32_t console);
+void     sched_set_console_ctrlc(uint32_t console, int32_t fg);
 void     sched_unblock_locked(uint32_t pid); /* Come sopra, ma il chiamante deve già avere cli attivo (uso da contesto IRQ, es. ipc.c) */
+void     sched_scaduto_locked(struct Process *p);   /* tempofine.c: its deadline came */
 void     sched_sleep(uint32_t ms);      /* Dorme per ms millisecondi */
 void     sched_dormi_fino(uint32_t fino); /* Dorme fino al tick fino */
 
@@ -1407,5 +1421,6 @@ extern volatile uint32_t g_ticks;
 /* (0.393, voce 182) the TSC read at the last tick: SYS_MONOTONO adds the
  * cycles since it. Written by IRQ0 under the kernel's lock. */
 extern volatile uint64_t g_tick_tsc;
+extern volatile uint32_t g_ticks_giri;  /* the high half of g_ticks: 497 days each */
 
 #endif /* SCHED_H */

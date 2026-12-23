@@ -76,7 +76,10 @@
 #include "attese.h"
 #include "asincrono.h"
 
+#include "pmm.h"
+
 void *memset(void *dst, int c, uint32_t n);
+void *memcpy(void *dst, const void *src, size_t n);
 
 /* =============================================================================
  * ! EVERY WAITER IS REMEMBERED (kernel 0.313, fork, voce 33)
@@ -115,8 +118,90 @@ typedef struct {
      * open() wakes even if the writer came and went; who waits in open() */
     uint32_t  fifo, gen_l, gen_s;
     Attese    att_apertura;
-    uint8_t   buf[PIPE_DIM];                /* ! last: pipe_crea clears up to it */
+    /* the ring, in pieces that come and go (0.409): byte x of it is in
+     * pag[x / PIPE_PAG]. NULL = no byte there now */
+    uint8_t  *pag[PIPE_PAGINE];
 } Pipe;
+
+/* =============================================================================
+ * THE RING IS 64 KB AND AN EMPTY PIPE HOLDS NONE OF IT (0.409, listabug K4)
+ *
+ * It was one buffer of 4 KB inside the Pipe: a program that wrote 5000 bytes
+ * into its own pipe before reading them slept for ever, on Linux 65536 go in.
+ * Now a page comes when a byte is written there and goes when its last byte
+ * is read.
+ *
+ * ! THE POOL. Pages are given back with interrupts off, from proc_exit too,
+ * where kfree has no business: they go on a list (the link is their first
+ * word) and the next writer takes them from there. What is over
+ * PIPE_SCORTA_MAX goes to kmalloc from pipe_sfoltisci, interrupts on.
+ *
+ * ! NOT ALL THE RAM: past 1/16 of it in pipes, whoever writes finds a pipe
+ * of PIPE_BUF bytes again, as Linux past pipe-user-pages-soft. A user with a
+ * thousand full pipes nobody reads would eat the damn machine.
+ * ============================================================================= */
+#define PIPE_SCORTA_MAX 32u
+
+static uint8_t  *g_scorta;          /* the pool */
+static uint32_t  g_scorta_n;
+static uint32_t  g_pagine;          /* the pages in the pipes, not in the pool */
+
+static uint32_t capienza(void)
+{
+    return g_pagine > pmm_get_total_pages() / 16u ? PIPE_BUF : PIPE_DIM;
+}
+
+static uint32_t spazio_di(const Pipe *p)
+{
+    uint32_t c = capienza();
+
+    return p->quanti < c ? c - p->quanti : 0;
+}
+
+/* interrupts off, these three */
+static void pagina_metti_in_scorta(uint8_t *b)
+{
+    *(uint8_t **)b = g_scorta;
+    g_scorta = b;
+    g_scorta_n++;
+}
+
+static uint8_t *pagina_dalla_scorta(void)
+{
+    uint8_t *b = g_scorta;
+
+    if (b) { g_scorta = *(uint8_t **)b; g_scorta_n--; }
+    return b;
+}
+
+static void pagina_via(Pipe *p, uint32_t i)
+{
+    if (p->pag[i] == NULL) return;
+    pagina_metti_in_scorta(p->pag[i]);
+    p->pag[i] = NULL;
+    g_pagine--;
+}
+
+static void pagine_tutte_via(Pipe *p)
+{
+    uint32_t i;
+
+    for (i = 0; i < PIPE_PAGINE; i++) pagina_via(p, i);
+}
+
+/* interrupts ON */
+static void pipe_sfoltisci(void)
+{
+    while (g_scorta_n > PIPE_SCORTA_MAX) {
+        uint8_t *b;
+
+        interrupts_disable();
+        b = g_scorta_n > PIPE_SCORTA_MAX ? pagina_dalla_scorta() : NULL;
+        interrupts_enable();
+        if (b == NULL) return;
+        kfree(b);
+    }
+}
 
 /* the attachments nobody will read, until the caller frees them (pipe.h) */
 static PipeAllegato *g_orfani;
@@ -162,6 +247,7 @@ static void pipe_libera_se_orfana(Pipe *p)
 {
     if (p->lettori == 0 && p->scrittori == 0) {
         allegati_via_locked(p);
+        pagine_tutte_via(p);
         p->usata  = 0;
         p->testa  = 0;
         p->quanti = 0;
@@ -220,7 +306,7 @@ int pipe_crea(void)
         /* all in use: one more, allocated with interrupts on */
         nuova = (Pipe *)kmalloc(sizeof(Pipe));
         if (nuova == NULL) break;
-        memset(nuova, 0, sizeof(Pipe) - PIPE_DIM);   /* no waiters, no arrays */
+        memset(nuova, 0, sizeof(Pipe));      /* no waiters, no arrays, no pages */
         nuova->usata = 0;
         if (g_pipe_n >= g_pipe_dir_posti) {
             uint32_t posti = g_pipe_dir_posti ? g_pipe_dir_posti * 2u : 16u;
@@ -384,6 +470,7 @@ void pipe_chiudi_lettore(int h)
     interrupts_disable();
     pipe_chiudi_lettore_locked(h);
     interrupts_enable();
+    pipe_sfoltisci();
 }
 
 void pipe_chiudi_scrittore(int h)
@@ -391,6 +478,7 @@ void pipe_chiudi_scrittore(int h)
     interrupts_disable();
     pipe_chiudi_scrittore_locked(h);
     interrupts_enable();
+    pipe_sfoltisci();
 }
 
 int32_t pipe_disponibili(int h)
@@ -416,7 +504,7 @@ int32_t pipe_stato_locked(int h, uint32_t *quanti, uint32_t *spazio,
     if (p == NULL) return -EBADF;
 
     if (quanti)    *quanti    = p->quanti;
-    if (spazio)    *spazio    = PIPE_DIM - p->quanti;
+    if (spazio)    *spazio    = spazio_di(p);
     if (lettori)   *lettori   = p->spenta_let ? 0 : p->lettori;
     if (scrittori) *scrittori = p->spenta_scr ? 0 : p->scrittori;
     return 0;
@@ -431,7 +519,7 @@ int32_t pipe_spegni(int h, int scrittura)
     p = pipe_da_handle(h);
     if (p == NULL) { interrupts_enable(); return -EBADF; }
     if (scrittura) p->spenta_scr = 1;
-    else { p->spenta_let = 1; p->testa = (p->testa + p->quanti) % PIPE_DIM; p->quanti = 0; }
+    else { p->spenta_let = 1; p->testa = 0; p->quanti = 0; pagine_tutte_via(p); }
     attese_sveglia_locked(&p->att_lettori);
     attese_sveglia_locked(&p->att_scrittori);
     asinc_evento_locked(AS_PIPE_DATI, (uint32_t)h);
@@ -460,22 +548,25 @@ void pipe_attesa_togli_locked(int h, int per_lettura, uint32_t pid)
     attese_togli(per_lettura ? &p->att_lettori : &p->att_scrittori, pid);
 }
 
-int32_t pipe_leggi(int h, void *buf, uint32_t n, int nonblocca)
-{
-    return pipe_leggi_con(h, buf, n, nonblocca, NULL);
-}
+/* =============================================================================
+ * Reading. One bounce at a time (PIPE_TRANCHE), as many as there are bytes:
+ * the first may wait, the others take what is there and never wait.
+ *
+ * `salta` < 0 takes the bytes; >= 0 only looks at them (MSG_PEEK, listabug
+ * L12), from that distance from the first one.
+ * ============================================================================= */
+#define ATT_SI       0      /* wait for the first byte */
+#define ATT_NO       1      /* -EAGAIN instead */
+#define ATT_SEGUITO  2      /* not the first piece: 0 instead */
 
-int32_t pipe_leggi_con(int h, void *buf, uint32_t n, int nonblocca,
-                       PipeAllegato **ap)
+static int32_t leggi_tranche(int h, uint8_t *dst, uint32_t n, int attesa,
+                             int32_t salta, PipeAllegato **ap)
 {
-    Pipe     *p;
-    uint8_t  *dst = (uint8_t *)buf;
-    uint8_t   appoggio[PIPE_TRANCHE];
-    uint32_t  presi = 0, i;
-    PipeAllegato *preso = NULL;
+    Pipe         *p;
+    uint8_t       appoggio[PIPE_TRANCHE];
+    uint32_t      presi, fatti, x, oltre = salta > 0 ? (uint32_t)salta : 0;
+    PipeAllegato *a;
 
-    if (ap) *ap = NULL;
-    if (n == 0) return 0;
     if (n > PIPE_TRANCHE) n = PIPE_TRANCHE;
 
     for (;;) {
@@ -488,7 +579,8 @@ int32_t pipe_leggi_con(int h, void *buf, uint32_t n, int nonblocca,
         /* (0.382) this end said shutdown(SHUT_RD): the end of data */
         if (p->spenta_let) { interrupts_enable(); return 0; }
 
-        if (p->quanti > 0) break;               /* c'e' roba: si esce col cli */
+        if (p->quanti > oltre) break;           /* c'e' roba: si esce col cli */
+        if (attesa == ATT_SEGUITO) { interrupts_enable(); return 0; }
 
         /* ! VUOTA E SENZA SCRITTORI = FINE DEI DATI. Vuota CON scrittori =
          * si aspetta. E' la distinzione su cui si regge tutto. */
@@ -498,16 +590,16 @@ int32_t pipe_leggi_con(int h, void *buf, uint32_t n, int nonblocca,
          * fcntl and ignored here: Valkey reads its child-info pipe that way
          * while it still holds the write end itself, and after BGSAVE the
          * server slept for ever (voce 33 i). */
-        if (nonblocca) { interrupts_enable(); return -EAGAIN; }
+        if (attesa == ATT_NO) { interrupts_enable(); return -EAGAIN; }
 
         cur = proc_get_current();
         if (cur == NULL) { interrupts_enable(); return -EAGAIN; }
 
         if (!attese_metti(&p->att_lettori, cur->pid)) {
-            Attese *a = &p->att_lettori;
+            Attese *at = &p->att_lettori;
 
             interrupts_enable();
-            if (!attese_cresci(a)) return -ENOMEM;
+            if (!attese_cresci(at)) return -ENOMEM;
             continue;                           /* and check again, IF off */
         }
         sched_block(PROC_BLOCKED);              /* riabilita IF al risveglio */
@@ -519,47 +611,234 @@ int32_t pipe_leggi_con(int h, void *buf, uint32_t n, int nonblocca,
         if (proc_da_interrompere()) return ERR(EINTR);
     }
 
-    /* Qui: interrupt disabilitati, p valido, p->quanti > 0.
+    /* Qui: interrupt disabilitati, p valido, c'e' roba.
      * ! La copia dall'anello avviene ADESSO, non dopo: uno scrittore
      * potrebbe sovrascrivere questi byte appena rilasciamo il lucchetto. */
     /* What travels with the bytes (pipe.h): the attachment of the first byte
      * comes with this read, and the read stops before the next one. */
-    if (p->all_testa) {
-        uint32_t      letti = p->scritti - p->quanti;
-        PipeAllegato *a     = p->all_testa;
+    if ((a = p->all_testa) != NULL) {
+        uint32_t letti = p->scritti - p->quanti;
 
-        if (a->pos == letti) {
-            preso        = a;
-            p->all_testa = a->dopo;
-            if (p->all_testa == NULL) p->all_coda = NULL;
-            preso->dopo  = NULL;
-            a = p->all_testa;
+        if (a->pos == letti && oltre == 0) {
+            if (attesa == ATT_SEGUITO) { interrupts_enable(); return 0; }
+            if (salta >= 0) {                   /* only looked at: it stays */
+                if (ap) { a->mani++; *ap = a; }
+            } else {
+                p->all_testa = a->dopo;
+                if (p->all_testa == NULL) p->all_coda = NULL;
+                a->dopo = NULL;
+                if (ap) *ap = a;
+                else { a->dopo = g_orfani; g_orfani = a; }  /* read() throws descriptors away */
+            }
+            a = salta >= 0 ? a->dopo : p->all_testa;
+        } else if (a->pos == letti) a = a->dopo;    /* a look further in */
+        if (a) {
+            uint32_t fin_li = a->pos - letti;
+
+            if (fin_li <= oltre) { interrupts_enable(); return 0; }
+            if (fin_li - oltre < n) n = fin_li - oltre;
         }
-        if (a && a->pos - letti < n) n = a->pos - letti;
     }
-    if (preso && ap == NULL) {          /* read() throws descriptors away */
-        preso->dopo = g_orfani;
-        g_orfani    = preso;
-        preso       = NULL;
-    }
-    if (ap) *ap = preso;
 
-    presi = (n < p->quanti) ? n : p->quanti;
-    for (i = 0; i < presi; i++) {
-        appoggio[i] = p->buf[(p->testa + i) % PIPE_DIM];
-    }
-    p->testa   = (p->testa + presi) % PIPE_DIM;
-    p->quanti -= presi;
+    presi = p->quanti - oltre;
+    if (n < presi) presi = n;
+    x = (p->testa + oltre) % PIPE_DIM;
+    for (fatti = 0; fatti < presi; ) {
+        uint32_t i = x / PIPE_PAG, dentro = x % PIPE_PAG, q = PIPE_PAG - dentro;
 
-    attese_sveglia_locked(&p->att_scrittori);   /* si e' liberato spazio */
-    if (presi) asinc_evento_locked(AS_PIPE_SPAZIO, (uint32_t)h);
+        if (q > presi - fatti) q = presi - fatti;
+        memcpy(appoggio + fatti, p->pag[i] + dentro, q);
+        fatti += q;
+        x = (x + q) % PIPE_DIM;
+        /* ! A FULL RING ENDS WHERE IT STARTS: the tail may already be back in
+         * this very page, before us, and freeing it shredded those bytes
+         * (4 writers, 297 broken lines of 800, never published) */
+        if (salta < 0 && dentro + q == PIPE_PAG && p->quanti - fatti <= PIPE_DIM - PIPE_PAG)
+            pagina_via(p, i);
+    }
+    if (salta < 0) {
+        p->testa   = x;
+        p->quanti -= presi;
+        if (p->quanti == 0) { pagina_via(p, x / PIPE_PAG); p->testa = 0; }
+        attese_sveglia_locked(&p->att_scrittori);   /* si e' liberato spazio */
+        if (presi) asinc_evento_locked(AS_PIPE_SPAZIO, (uint32_t)h);
+    }
     interrupts_enable();
 
     /* La memoria UTENTE si tocca solo qui, a interrupt abilitati: puo'
      * essere su una pagina non ancora presente. */
-    for (i = 0; i < presi; i++) dst[i] = appoggio[i];
-
+    memcpy(dst, appoggio, presi);
     return (int32_t)presi;
+}
+
+static int32_t leggi_tutto(int h, uint8_t *dst, uint32_t n, int nonblocca,
+                           int guarda, PipeAllegato **ap)
+{
+    uint32_t tot = 0;
+
+    if (ap) *ap = NULL;
+    if (n == 0) return 0;
+    if (n > PIPE_DIM) n = PIPE_DIM;
+    for (;;) {
+        int32_t r = leggi_tranche(h, dst + tot, n - tot,
+                                  tot ? ATT_SEGUITO : nonblocca ? ATT_NO : ATT_SI,
+                                  guarda ? (int32_t)tot : -1, tot ? NULL : ap);
+
+        if (r < 0) return tot ? (int32_t)tot : r;
+        tot += (uint32_t)r;
+        if (r == 0 || tot >= n) break;
+    }
+    if (!guarda) pipe_sfoltisci();
+    return (int32_t)tot;
+}
+
+int32_t pipe_leggi(int h, void *buf, uint32_t n, int nonblocca)
+{
+    return leggi_tutto(h, (uint8_t *)buf, n, nonblocca, 0, NULL);
+}
+
+int32_t pipe_leggi_con(int h, void *buf, uint32_t n, int nonblocca,
+                       PipeAllegato **ap)
+{
+    return leggi_tutto(h, (uint8_t *)buf, n, nonblocca, 0, ap);
+}
+
+int32_t pipe_sbircia(int h, void *buf, uint32_t n, int nonblocca, PipeAllegato **ap)
+{
+    return leggi_tutto(h, (uint8_t *)buf, n, nonblocca, 1, ap);
+}
+
+void pipe_allegato_molla(PipeAllegato *a)
+{
+    interrupts_disable();
+    a->mani--;
+    interrupts_enable();
+}
+
+void pipe_allegato_aspetta(const PipeAllegato *a)
+{
+    while (*(volatile const uint32_t *)&a->mani != 0) sched_yield();
+}
+
+/* =============================================================================
+ * Writing, a bounce at a time too. Up to PIPE_BUF it goes in whole or waits
+ * (POSIX); more than that may be taken in pieces, the caller goes on
+ * (syscall_impl.c: scrivi_flusso).
+ * ============================================================================= */
+static int32_t scrivi_tranche(int h, const uint8_t *src, uint32_t n, uint32_t serve,
+                              int attesa, PipeAllegato *a)
+{
+    Pipe     *p;
+    uint8_t   appoggio[PIPE_TRANCHE];
+    uint8_t  *mie[2] = { NULL, NULL };      /* pages in hand: a piece touches two */
+    uint32_t  messi = 0, fatti, x;
+    int32_t   r;
+
+    if (n > PIPE_TRANCHE) n = PIPE_TRANCHE;
+
+    /* Si legge dalla memoria utente PRIMA di prendere il lucchetto, per lo
+     * stesso motivo per cui in lettura si scrive dopo averlo rilasciato. */
+    memcpy(appoggio, src, n);
+
+    for (;;) {
+        Process *cur;
+        uint32_t spazio;
+
+        interrupts_disable();
+        p = pipe_da_handle(h);
+        if (p == NULL) { r = -EBADF; goto fuori; }
+
+        /* ! NESSUN LETTORE = EPIPE, non attesa: quei byte non li leggera'
+         * nessuno mai. (0.382) or shut down */
+        if (p->lettori == 0 || p->spenta_let || p->spenta_scr) {
+            r = attesa == ATT_SEGUITO ? 0 : -EPIPE;
+            goto fuori;
+        }
+
+        spazio = spazio_di(p);
+        if (spazio >= serve) {
+            uint32_t primo, ultimo, k, mancano = 0;
+
+            messi  = n < spazio ? n : spazio;
+            x      = (p->testa + p->quanti) % PIPE_DIM;
+            primo  = x / PIPE_PAG;
+            ultimo = ((x + messi - 1u) % PIPE_DIM) / PIPE_PAG;
+            for (k = 0; k < 2; k++) {
+                uint32_t i = k ? ultimo : primo;
+
+                if (p->pag[i] != NULL || (k && ultimo == primo)) continue;
+                if (mie[mancano] == NULL) mie[mancano] = pagina_dalla_scorta();
+                mancano++;
+            }
+            if ((mancano < 1 || mie[0]) && (mancano < 2 || mie[1])) break;  /* IF off */
+
+            /* ! kmalloc WITH INTERRUPTS ON, then all over again: the pipe
+             * may have changed under us, or be gone */
+            interrupts_enable();
+            for (k = 0; k < mancano; k++)
+                if (mie[k] == NULL && (mie[k] = (uint8_t *)kmalloc(PIPE_PAG)) == NULL) {
+                    interrupts_disable();
+                    r = attesa == ATT_SEGUITO ? 0 : -ENOMEM;
+                    goto fuori;
+                }
+            continue;
+        }
+
+        if (attesa == ATT_SEGUITO) { r = 0; goto fuori; }
+        if (attesa == ATT_NO)      { r = -EAGAIN; goto fuori; }     /* vedi leggi_tranche */
+
+        cur = proc_get_current();
+        if (cur == NULL) { r = -EAGAIN; goto fuori; }
+
+        if (!attese_metti(&p->att_scrittori, cur->pid)) {
+            Attese *at = &p->att_scrittori;
+
+            interrupts_enable();
+            if (!attese_cresci(at)) { interrupts_disable(); r = -ENOMEM; goto fuori; }
+            continue;
+        }
+        sched_block(PROC_BLOCKED);
+        if (proc_da_interrompere()) { interrupts_disable(); r = ERR(EINTR); goto fuori; }
+    }
+
+    /* Qui: interrupt disabilitati, p valido, c'e' spazio, le pagine anche.
+     * ! I byte entrano nell'anello PRIMA che `quanti` salga: alzare il
+     * contatore per primo mostrerebbe al lettore memoria non ancora
+     * scritta. */
+    for (fatti = 0; fatti < messi; ) {
+        uint32_t i = x / PIPE_PAG, dentro = x % PIPE_PAG, q = PIPE_PAG - dentro;
+
+        if (q > messi - fatti) q = messi - fatti;
+        if (p->pag[i] == NULL) {
+            uint32_t k = mie[0] ? 0 : 1;
+
+            p->pag[i] = mie[k];
+            mie[k] = NULL;
+            g_pagine++;
+        }
+        memcpy(p->pag[i] + dentro, appoggio + fatti, q);
+        fatti += q;
+        x = (x + q) % PIPE_DIM;
+    }
+    if (a) {                            /* with the first byte (pipe.h) */
+        a->pos  = p->scritti;
+        a->dopo = NULL;
+        a->mani = 0;
+        if (p->all_coda) p->all_coda->dopo = a; else p->all_testa = a;
+        p->all_coda = a;
+    }
+    p->scritti += messi;
+    p->quanti  += messi;
+
+    attese_sveglia_locked(&p->att_lettori);     /* sono arrivati dati */
+    asinc_evento_locked(AS_PIPE_DATI, (uint32_t)h);
+    r = (int32_t)messi;
+
+fuori:                                          /* IF off: what is left in hand */
+    if (mie[0]) pagina_metti_in_scorta(mie[0]);
+    if (mie[1]) pagina_metti_in_scorta(mie[1]);
+    interrupts_enable();
+    return r;
 }
 
 int32_t pipe_scrivi(int h, const void *buf, uint32_t n, int nonblocca)
@@ -570,81 +849,19 @@ int32_t pipe_scrivi(int h, const void *buf, uint32_t n, int nonblocca)
 int32_t pipe_scrivi_con(int h, const void *buf, uint32_t n, int nonblocca,
                         PipeAllegato *a)
 {
-    Pipe          *p;
     const uint8_t *src = (const uint8_t *)buf;
-    uint8_t        appoggio[PIPE_TRANCHE];
-    uint32_t       messi = 0, i, inizio, spazio, serve;
+    uint32_t       tot = 0, serve = n <= PIPE_BUF ? n : 1u;
 
     if (n == 0) return 0;
-    /* up to PIPE_BUF it goes in whole or waits (POSIX); a bigger write may
-     * be taken in pieces, the caller goes on (sys_write: scrivi_flusso) */
-    serve = n <= PIPE_DIM ? n : 1u;
-    if (n > PIPE_TRANCHE) n = PIPE_TRANCHE;
-
-    /* Si legge dalla memoria utente PRIMA di prendere il lucchetto, per lo
-     * stesso motivo per cui in lettura si scrive dopo averlo rilasciato. */
-    for (i = 0; i < n; i++) appoggio[i] = src[i];
-
     for (;;) {
-        Process *cur;
+        int32_t r = scrivi_tranche(h, src + tot, n - tot, tot ? 1u : serve,
+                                   tot ? ATT_SEGUITO : nonblocca ? ATT_NO : ATT_SI,
+                                   tot ? NULL : a);
 
-        interrupts_disable();
-        p = pipe_da_handle(h);
-        if (p == NULL) { interrupts_enable(); return -EBADF; }
-
-        /* ! NESSUN LETTORE = EPIPE, non attesa: quei byte non li leggera'
-         * nessuno mai. Su Unix arriverebbe anche SIGPIPE; EX-OS non ha i
-         * segnali, quindi chi non controlla il ritorno di write() non se
-         * ne accorge. Limite noto. */
-        if (p->lettori == 0 || p->spenta_let || p->spenta_scr) {
-            interrupts_enable();
-            return -EPIPE;                      /* (0.382) or shut down */
-        }
-
-        if (PIPE_DIM - p->quanti >= serve) break;   /* room: out with IF off */
-
-        if (nonblocca) { interrupts_enable(); return -EAGAIN; }  /* vedi pipe_leggi */
-
-        cur = proc_get_current();
-        if (cur == NULL) { interrupts_enable(); return -EAGAIN; }
-
-        if (!attese_metti(&p->att_scrittori, cur->pid)) {
-            Attese *a = &p->att_scrittori;
-
-            interrupts_enable();
-            if (!attese_cresci(a)) return -ENOMEM;
-            continue;
-        }
-        sched_block(PROC_BLOCKED);
-        if (proc_da_interrompere()) return ERR(EINTR);   /* vedi pipe_leggi */
+        if (r < 0) return tot ? (int32_t)tot : r;
+        tot += (uint32_t)r;
+        if (r == 0 || tot >= n) break;
     }
-
-    /* Qui: interrupt disabilitati, p valido, c'e' spazio.
-     * ! A WRITE BIGGER THAN THE BUFFER GOES IN PIECES: this call takes what
-     * fits and returns, the reader takes the first bytes, sys_write calls
-     * again (scrivi_flusso). Up to PIPE_BUF it went in whole, see `serve`.
-     *
-     * ! I byte entrano nell'anello PRIMA che `quanti` salga: alzare il
-     * contatore per primo mostrerebbe al lettore memoria non ancora
-     * scritta. */
-    spazio = PIPE_DIM - p->quanti;
-    messi  = (n < spazio) ? n : spazio;
-    inizio = (p->testa + p->quanti) % PIPE_DIM;
-    for (i = 0; i < messi; i++) {
-        p->buf[(inizio + i) % PIPE_DIM] = appoggio[i];
-    }
-    if (a) {                            /* with the first byte (pipe.h) */
-        a->pos  = p->scritti;
-        a->dopo = NULL;
-        if (p->all_coda) p->all_coda->dopo = a; else p->all_testa = a;
-        p->all_coda = a;
-    }
-    p->scritti += messi;
-    p->quanti  += messi;
-
-    attese_sveglia_locked(&p->att_lettori);     /* sono arrivati dati */
-    if (messi) asinc_evento_locked(AS_PIPE_DATI, (uint32_t)h);
-    interrupts_enable();
-
-    return (int32_t)messi;
+    pipe_sfoltisci();
+    return (int32_t)tot;
 }

@@ -242,6 +242,10 @@ static void cfg_apply_key(KernelConfig *cfg, const char *section,
             cfg->disco_irq = (value[0] != '0');
             return;
         }
+        if (cfg_strcmp(key, "timerfine") == 0) {
+            cfg->timer_fine = (value[0] != '0');
+            return;
+        }
         if (cfg_strcmp(key, "smp") == 0) {
             cfg->smp = 2;
             if (value[0] >= '0' && value[0] <= '9') {
@@ -438,6 +442,7 @@ static void cfg_valori_base(void)
     g_config.acpi = 1;           /* default: /dev/acpi.mod (voce 149) */
     g_config.ata_dma      = 1;   /* default: il DMA si usa. Vedi cfg.h */
     g_config.disco_irq    = 1;   /* voce 194 */
+    g_config.timer_fine   = 1;   /* voce 179 J */
     g_config.smp          = 2;   /* default: every processor works (voce 92) */
     g_config.ahci         = 0;   /* default: i dischi restano dove sono. Vedi cfg.h */
     g_config.mount_attesa = 15;  /* seconds for a CD of [mount] at boot (cfg.h) */

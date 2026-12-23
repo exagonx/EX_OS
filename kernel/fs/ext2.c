@@ -507,6 +507,7 @@ static uint32_t mappa_blocco(Ext2Mount *m, int mnt, const uint8_t *inode,
         return le32(b_ind + (n % ppb) * 4u);
     }
     n -= ppb * ppb;
+    if (n / (ppb * ppb) >= ppb) return 0;       /* past what three levels hold (0.408) */
 
     /* --- indiretto triplo ---
      * Serve davvero: con blocchi da 1024 il doppio indiretto si ferma a
@@ -1058,7 +1059,7 @@ int ext2_stat(int mnt, const char *percorso, Ext2DirEntry *out)
 
     out->nome[0]     = '\0';
     out->inode       = ino;
-    out->dimensione  = le32(inode + 4);
+    out->dimensione  = ext_misura(inode);
     out->is_dir      = ((le16(inode) & MODE_TIPO) == MODE_DIR) ? 1 : 0;
     /* i_mtime sta all'offset 16 dell'inode ed e' un tempo Unix. */
     /* the FAT-style date is local time, as on FAT (0.340) */
@@ -1246,7 +1247,7 @@ int ext2_readdir(int mnt, const char *percorso, Ext2DirEntry *out,
                     uint8_t sub[128];
                     if (leggi_inode(m, vino, sub) == 0) {
                         o->is_dir     = ((le16(sub) & MODE_TIPO) == MODE_DIR);
-                        o->dimensione = le32(sub + 4);
+                        o->dimensione = ext_misura(sub);
                         o->modo       = le16(sub);      /* a link: DT_LNK (0.382) */
                     } else {
                         o->is_dir     = (tipo == DIRTIPO_DIR);
@@ -1269,13 +1270,130 @@ int ext2_readdir(int mnt, const char *percorso, Ext2DirEntry *out,
     return (int)scritti;
 }
 
+/* =============================================================================
+ * SEEK_DATA AND SEEK_HOLE (listabug K11)
+ *
+ * tratto(): what logical block n is (its physical block, 0 = hole) and in
+ * *resto how many blocks from n on are KNOWN to be the same, never less than
+ * 1. ! A HOLE IS JUMPED, NOT WALKED: a sparse disk image of a terabyte is
+ * 268 million blocks of bugger all, and asking the map for each of them
+ * would hold the VFS for minutes. A missing pointer block says how much it
+ * would have covered; in an extent tree the next entry says where the hole
+ * ends. Without data on the disk nothing is read more than once per call.
+ * ============================================================================= */
+static uint32_t estesi_tratto(Ext2Mount *m, const uint8_t *inode, uint32_t n, uint32_t *resto)
+{
+    const uint8_t *nodo = inode + 40u;
+    uint32_t       spazio = 60u, livelli = 0;
+    uint32_t       prossimo = 0xFFFFFFFFu;      /* where the hole must end */
+
+    for (;;) {
+        uint32_t voci, prof, i, scelta;
+        const uint8_t *e;
+
+        if (le16(nodo) != EXTENT_MAGIC) { g_mappa_errore = 1; return 0; }
+        voci = le16(nodo + 2);
+        prof = le16(nodo + 6);
+        if (12u + voci * 12u > spazio) { g_mappa_errore = 1; return 0; }
+        scelta = voci;
+        for (i = 0; i < voci; i++) {
+            uint32_t primo = le32(nodo + 12u + i * 12u);
+
+            if (primo <= n) { scelta = i; continue; }
+            if (primo < prossimo) prossimo = primo;
+            break;
+        }
+        *resto = prossimo - n;
+        if (scelta == voci) return 0;           /* before the first one, or empty */
+        e = nodo + 12u + scelta * 12u;
+        if (prof == 0) {
+            uint32_t primo = le32(e), lung = le16(e + 4);
+            int      vuoto = lung > 32768u;     /* allocated, never written */
+
+            if (vuoto) lung -= 32768u;
+            if (n - primo >= lung) return 0;
+            *resto = lung - (n - primo);
+            return vuoto ? 0 : 1;               /* only "there is data" matters */
+        }
+        if (le16(e + 8) != 0 || le32(e + 4) == 0 || ++livelli > 5u ||
+            leggi_blocco(m, le32(e + 4), b_ext) != 0) { g_mappa_errore = 1; return 0; }
+        nodo   = b_ext;
+        spazio = m->dim_blocco;
+    }
+}
+
+static uint32_t tratto(Ext2Mount *m, int mnt, const uint8_t *inode, uint32_t n, uint32_t *resto)
+{
+    uint32_t ppb = m->punt_per_blocco;
+    uint64_t copre;                     /* blocks under the pointer looked at */
+    uint32_t p, liv;
+
+    *resto = 1;
+    if (le32(inode + 32u) & INODE_FL_EXTENTS) return estesi_tratto(m, inode, n, resto);
+    if (n < 12u) return le32(inode + 40u + n * 4u);
+    n -= 12u;
+    copre = ppb;
+    for (liv = 0; liv < 3u && n >= copre; liv++) { n -= (uint32_t)copre; copre *= ppb; }
+    if (liv == 3u) { *resto = 0xFFFFFFFFu; return 0; }
+    p = le32(inode + 40u + (12u + liv) * 4u);
+    for (;;) {
+        if (p == 0) {
+            uint64_t q = copre - n;
+
+            *resto = q > 0xFFFFFFFFull ? 0xFFFFFFFFu : (uint32_t)q;
+            return 0;
+        }
+        if (copre == 1u) return p;
+        if (leggi_indiretto(m, mnt, p) != 0) { g_mappa_errore = 1; return 0; }
+        copre >>= __builtin_ctz(ppb);
+        p = le32(b_ind + (n >> __builtin_ctzll(copre)) * 4u);
+        n &= (uint32_t)copre - 1u;
+    }
+}
+
+int ext2_cerca_buco(int mnt, const char *percorso, uint64_t da, int buco, uint64_t *dove)
+{
+    Ext2Mount *m = prendi(mnt);
+    uint8_t    inode[128];
+    uint32_t   giro, n;
+    uint64_t   dim, blocchi;
+
+    if (m == NULL || risolvi(m, mnt, percorso, inode) == 0 ||
+        (le16(inode) & MODE_TIPO) != MODE_FILE) return ERR(EIO);
+    dim = ext_misura(inode);
+    if (da >= dim) return ERR(ENXIO);
+    if (le32(inode + 32u) & INODE_FL_INLINE) { *dove = buco ? dim : da; return 0; }
+    giro    = (uint32_t)__builtin_ctz(m->dim_blocco);
+    blocchi = (dim + m->dim_blocco - 1u) >> giro;
+    if (blocchi > 0xFFFFFFFFull) blocchi = 0xFFFFFFFFull;
+
+    g_mappa_errore = 0;
+    for (n = (uint32_t)(da >> giro); n < blocchi; ) {
+        uint32_t resto, blk = tratto(m, mnt, inode, n, &resto);
+
+        if (g_mappa_errore) return ERR(EIO);
+        if ((blk == 0) == (buco != 0)) {
+            uint64_t qui = (uint64_t)n << giro;
+
+            *dove = qui > da ? qui : da;        /* da may be inside block n */
+            return 0;
+        }
+        if (resto >= blocchi - n) break;
+        n += resto;
+    }
+    if (!buco) return ERR(ENXIO);
+    *dove = dim;                                /* the hole after the end */
+    return 0;
+}
+
 int ext2_read(int mnt, const char *percorso, void *buf, uint32_t size,
-              uint32_t offset)
+              uint64_t offset)
 {
     Ext2Mount *m = prendi(mnt);
     uint8_t    inode[128];
     uint8_t   *dst = (uint8_t *)buf;
-    uint32_t   ino, dim, letti = 0;
+    uint32_t   ino, letti = 0, giro;
+    uint64_t   dim;
     int        errore = 0;
 
     if (m == NULL || buf == NULL) return -1;
@@ -1289,15 +1407,17 @@ int ext2_read(int mnt, const char *percorso, void *buf, uint32_t size,
         return -1;
     }
 
-    dim = le32(inode + 4);
-    if (le32(inode + 108u) != 0) dim = 0xFFFFFFFFu;  /* above 4 GB: the first 4 GB */
+    /* (0.408) all of it; a logical block is 32 bits, a damaged size stops there */
+    giro = (uint32_t)__builtin_ctz(m->dim_blocco);
+    dim  = ext_misura(inode);
+    if ((dim >> giro) > 0xFFFFFFFEull) dim = 0xFFFFFFFEull << giro;
     if (offset >= dim) return 0;
-    if (size > dim - offset) size = dim - offset;
+    if (size > dim - offset) size = (uint32_t)(dim - offset);
 
     g_mappa_errore = 0;
     while (letti < size) {
-        uint32_t log  = (offset + letti) / m->dim_blocco;
-        uint32_t in   = (offset + letti) % m->dim_blocco;
+        uint32_t log  = (uint32_t)((offset + letti) >> giro);
+        uint32_t in   = (uint32_t)(offset + letti) & (m->dim_blocco - 1u);
         uint32_t q    = m->dim_blocco - in;
         uint32_t blk, k;
 
@@ -1507,10 +1627,10 @@ int ext2_unlink(int mnt, const char *p)
 int ext2_rename(int mnt, const char *da, const char *a)
 { VIA_NOMI(rename(mnt, da, a)); }
 
-int ext2_write(int mnt, const char *p, const void *buf, uint32_t size, uint32_t offset)
+int ext2_write(int mnt, const char *p, const void *buf, uint32_t size, uint64_t offset)
 { VIA_MODULO(write(mnt, p, buf, size, offset)); }
 
-int ext2_truncate(int mnt, const char *p, uint32_t nuova_dim)
+int ext2_truncate(int mnt, const char *p, uint64_t nuova_dim)
 { VIA_MODULO(truncate(mnt, p, nuova_dim)); }
 
 int ext2_tempi(int mnt, const char *p, uint32_t atime, uint32_t mtime, uint32_t quali)
@@ -1639,7 +1759,7 @@ int ext2_estensioni(int mnt, const char *percorso, uint32_t *lba,
     if ((le16(inode) & MODE_TIPO) != MODE_FILE) return -1;
 
     dim = le32(inode + 4);
-    if (dim == 0) return -1;
+    if (dim == 0 || le32(inode + 108) != 0) return -1;
 
     spb         = m->dim_blocco / 512u;
     n_blocchi   = (dim + m->dim_blocco - 1u) / m->dim_blocco;

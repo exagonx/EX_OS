@@ -4,7 +4,7 @@
 
 **Download the ISOs:** <http://exagonx.altervista.org/exos>
 
-**Version:** 0.408
+**Version:** 0.409
 **Author:** Graziano Falcone <exagonx@hotmail.com>
 **License:** GNU General Public License v2 (GPL-2.0)
 **Architecture:** x86 32-bit (Pentium MMX and up) and x86-64, from the same sources
@@ -40,7 +40,7 @@ other. The only differences are the ones the hardware makes, listed below.
 | | |
 |---|---|
 | **System** | several processors (SMP), virtual memory, POSIX threads, signals, ptys, virtual consoles (Alt+F1…F5), users and login, quiet boot, ACPI power-off |
-| **Disks** | FAT12/16/32 with long names, ext2, ext3 and ext4 read and write; CDs and DVDs (ISO 9660 and Joliet); IDE, AHCI and USB keys |
+| **Disks** | FAT12/16/32 with long names, ext2, ext3 and ext4 read and write; CDs and DVDs (ISO 9660 and Joliet); IDE, AHCI, NVMe and USB keys |
 | **Desktop** | ExWin: program manager, file manager, terminal, editor (RTF too), browser, image viewer, painting, the `exide` development environment, games, the ExPackage package manager |
 | **Network** | TCP/IP with DHCP and DNS, `telnet`/`telnetd`, `ssh`/`sshd`, `ftp`, TLS with OpenSSL; every connection grows with demand, no fixed ceilings |
 | **Updates** | `netupdate` downloads from the repository only what changed, one application at a time, and checks the hash of every file |
@@ -121,14 +121,14 @@ Inside EX-OS the same manuals are in `/doc/manuali` (from the CD:
 
 ## Latest changes
 
+- [Type the next command while the first one runs; ssh shows at once what a program prints](manuali/novita.md#type-the-next-command-while-the-first-one-runs-ssh-shows-at-once-what-a-program-prints-kbddrv-0018-sshd-0005-kernel-0409--tested-in-qemu)
+- [NVMe disks are seen, installed on and started from](manuali/novita.md#nvme-disks-are-seen-installed-on-and-started-from-gpt-and-mbr-tables-on-disks-with-4096-byte-blocks-kernel-0409-svgadrv-0010-voci-201-and-183--tested-in-qemu) — *tested in QEMU*
+- [Waits last what they say; files go past 2 GB; real process groups](manuali/novita.md#waits-last-what-they-say-files-go-past-2-gb-real-process-groups-and-sessions-kernel-0409-ext4mod-0016-sh-0023-ls-0007--tested-in-qemu) — *tested in QEMU*
+- [Pipes of 64 KB, flock of the open file, writev as one write, ulimit -f obeyed](manuali/novita.md#pipes-hold-64-kb-flock-follows-the-open-file-writev-is-one-write-ulimit--f-is-obeyed-kernel-0409-voce-198--tested-in-qemu) — *tested in QEMU*
+- [Floating-point numbers exact as on Linux; complete scanf and printf; a huge malloc no longer brings a program down at 32 bit](manuali/novita.md#floating-point-numbers-are-read-and-written-exactly-a-complete-scanf-malloc-no-longer-brings-a-program-down-at-32-bit-kernel-0409-listabugtxt--tested-in-qemu) — *tested in QEMU*
+- [Accented letters are letters; TZ chooses the zone; regular expressions and dates as on Linux](manuali/novita.md#accented-letters-are-letters-tz-chooses-the-time-zone-regular-expressions-as-on-linux-strftime-and-strptime-complete-kernel-0409-tzdata-2026f--tested-in-qemu) — *tested in QEMU*
 - [The machine could stop while starting; the Start menu shows installed programs at once](manuali/novita.md#the-machine-no-longer-stops-while-starting-because-of-a-broken-process-queue-the-start-menu-shows-newly-installed-programs-at-once-kernel-0408-pm-0041--tested-in-qemu) — *tested in QEMU*
 - [Any program could stop the machine at 64 bit; a damaged stick no longer blocks the files](manuali/novita.md#no-program-stops-the-machine-any-more-at-64-bit-a-damaged-stick-no-longer-blocks-the-files-netupdate-reads-lists-of-any-size-kernel-0407-ext4mod-0015-netupdate-0064-voce-198--tested-in-qemu) — *tested in QEMU*
-- [Whoever waits for the disk sleeps; on an idle machine an interrupt wakes at once, not at the next tick](manuali/novita.md#whoever-waits-for-the-disk-sleeps-and-an-interrupt-wakes-at-once-quicker-reads-and-answers-on-an-idle-machine-kernel-0406-voce-194--tested-in-qemu) — *tested in QEMU*
-- [PIE programs start; supplementary groups; chown with -1 fixed](manuali/novita.md#pie-programs-start-the-users-supplementary-groups-chown-and-the-errors-as-on-linux-kernel-0404-voce-189--tested-in-qemu) — *tested in QEMU*
-- [USB sticks much faster; the screen at 640x480 without VESA too](manuali/novita.md#usb-sticks-read-and-write-much-faster-the-screen-at-640x480-without-vesa-too-kernel-0403-xhcidrv-0011-ehcidrv-0008-ohcidrv-0015-uhcidrv-0011-svgadrv-0009-voci-184-and-196--tested-in-qemu) — *tested in QEMU*
-- [Code put into data no longer runs (NX, SMEP, UMIP); a read() that stopped the machine is fixed](manuali/novita.md#code-put-into-data-no-longer-runs-any-program-could-stop-the-machine-with-one-read-kernel-0399-0402-voci-179-and-193--tested-in-qemu) — *tested in QEMU*
-- [GPT disks and sticks are read; install on a USB stick no longer writes to the first disk](manuali/novita.md#gpt-disks-are-read-install-on-a-usb-stick-no-longer-writes-to-the-first-disk-kernel-0400-voce-179--tested-in-qemu) — *tested in QEMU*
-- [64-bit UEFI boot, from CD and stick; keyboard, mouse, sticks and hubs together on USB 3](manuali/novita.md#64-bit-uefi-boot-the-cd-starts-from-bios-and-from-uefi-usb64uefiimg-for-the-sticks-keyboard-mouse-sticks-and-hubs-together-on-usb-3-kernel-0398-xhcidrv-0010-kbddrv-0016-pcidrv-0003-item-192--tested-in-qemu) — *tested in QEMU*
 
 All the others, newest first: [What's new](manuali/novita.md).
 

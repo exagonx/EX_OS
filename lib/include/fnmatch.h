@@ -10,8 +10,10 @@
  * =============================================================================
  *
  * <fnmatch.h> -- a name against a shell pattern (5 November 2026). The code
- * is in lib/libc_glob.c, static libc only (ported software). No character
- * classes ([:alpha:]): such a set matches nothing. The numbers are glibc's.
+ * is in lib/libc_glob.c. Characters as LC_CTYPE says, classes ([:alpha:])
+ * included. The numbers are BSD's, not glibc's
+ * (NOESCAPE and PATHNAME the other way round): the installed programs were
+ * built with these.
  * ============================================================================= */
 #ifndef EXOS_FNMATCH_H
 #define EXOS_FNMATCH_H
@@ -24,6 +26,7 @@ extern "C" {
 #define FNM_NOESCAPE    0x01
 #define FNM_PATHNAME    0x02
 #define FNM_PERIOD      0x04
+#define FNM_LEADING_DIR 0x08    /* GNU: "a" also matches "a/b" */
 #define FNM_CASEFOLD    0x10
 #define FNM_FILE_NAME   FNM_PATHNAME
 

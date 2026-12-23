@@ -52,6 +52,7 @@ static int32_t numero(uint32_t num)
     case SYS_LSEEK:       return LNR_lseek;         /* (fd, off, whence) */
     case SYS_PREAD:       return LNR_pread64;       /* (fd, buf, n, pos) */
     case SYS_PWRITE:      return LNR_pwrite64;
+    case SYS_FLOCK:       return LNR_flock;         /* (fd, how), 0.409 */
     case SYS_GETCWD:      return LNR_getcwd;        /* (buf, size) */
     case SYS_CHDIR:       return LNR_chdir;
     case SYS_RMDIR:       return LNR_rmdir;
@@ -72,7 +73,12 @@ static int32_t numero(uint32_t num)
     case SYS_INOTIFY_TOGLI:  return LNR_inotify_rm_watch;  /* (fd, wd) */
     case SYS_EXEC:        return LNR_execve;        /* (path, argv, envp) */
     case SYS_TIME:        return LNR_time;          /* (out): a pointer, as time(2) */
+    case SYS_PREAD64:     return LNR_pread64;       /* 0.408: Linux's registers on both */
+    case SYS_PWRITE64:    return LNR_pwrite64;
 #if defined(__x86_64__)
+    case SYS_LLSEEK:      return LNR_lseek;
+    case SYS_FTRUNCATE64: return LNR_ftruncate;
+    case SYS_TRUNCATE64:  return LNR_truncate;
     case SYS_FSTAT:       return LNR_fstat;         /* (fd, st) */
     case SYS_FCNTL:       return LNR_fcntl;         /* (fd, cmd, arg) */
     case SYS_GETUID:      return LNR_getuid;
@@ -84,12 +90,19 @@ static int32_t numero(uint32_t num)
     case SYS_SETGROUPS:   return LNR_setgroups;     /* (n, list), 0.404 */
     case SYS_GETGROUPS:   return LNR_getgroups;
     case SYS_CHOWN:       return LNR_chown;         /* (path, uid, gid) */
+    case SYS_SETPGID:     return LNR_setpgid;       /* L11 */
+    case SYS_GETPGID:     return LNR_getpgid;
+    case SYS_SETSID:      return LNR_setsid;
+    case SYS_GETSID:      return LNR_getsid;
     case SYS_FCHOWN:      return LNR_fchown;
 #else
     /* glibc at 32 bit calls the 64-bit-file and 32-bit-id ones: a policy
      * for i386 names those. fstat: glibc 2.41 goes fstatat64(fd, "",
      * AT_EMPTY_PATH) after statx's ENOSYS; fstat64 is the same act and the
      * one Firefox lets through without its broker (CASES_FOR_fstat) */
+    case SYS_LLSEEK:      return LNR__llseek;
+    case SYS_FTRUNCATE64: return LNR_ftruncate64;
+    case SYS_TRUNCATE64:  return LNR_truncate64;
     case SYS_FSTAT:       return LNR_fstat64;
     case SYS_FCNTL:       return LNR_fcntl64;
     case SYS_GETUID:      return LNR_getuid32;
@@ -101,6 +114,10 @@ static int32_t numero(uint32_t num)
     case SYS_SETGROUPS:   return LNR_setgroups32;
     case SYS_GETGROUPS:   return LNR_getgroups32;
     case SYS_CHOWN:       return LNR_chown32;
+    case SYS_SETPGID:     return LNR_setpgid;       /* L11 */
+    case SYS_GETPGID:     return LNR_getpgid;
+    case SYS_SETSID:      return LNR_setsid;
+    case SYS_GETSID:      return LNR_getsid;
     case SYS_FCHOWN:      return LNR_fchown32;
 #endif
     }
@@ -117,7 +134,7 @@ static int32_t numero(uint32_t num)
 #define SO_ACCEPTCONN_L    30u
 #define MSG_DONTWAIT_L     0x40u
 #define SIGSET_L           8u               /* the kernel sigset_t: 64 signals */
-#define RLIMIT_NOFILE_L    7u
+#define RLIMIT_NOFILE_L    ((uint32_t)FR_A1(f) >= 2u ? 1u : 7u)     /* 2, 3: FSIZE (0.409) */
 
 /* the calls that carry a time: i386's glibc 2.41 tries the _time64 one
  * first (measured in Debian's libc.so.6: clock_gettime 403 before 265,
@@ -497,6 +514,20 @@ void seccomp_vista(const InterruptFrame *f, uint32_t num, SeccompDati *d)
         }
         break;
     }
+    case SYS_VLEGGI:
+    case SYS_VSCRIVI: {
+        /* (fd, pieces, n, low, high): the position is ~0 ~0 for readv and
+         * writev, which have none */
+        uint64_t fd = (uint64_t)FR_A1(f), v = (uint64_t)FR_A2(f), n = (uint64_t)FR_A3(f);
+        uint32_t lo = (uint32_t)FR_A4(f), hi = (uint32_t)FR_A5(f);
+        int      sua = lo == 0xFFFFFFFFu && hi == 0xFFFFFFFFu;
+
+        zero_da(d, 0);
+        d->nr = num == SYS_VLEGGI ? (sua ? LNR_readv : LNR_preadv) : (sua ? LNR_writev : LNR_pwritev);
+        d->args[0] = fd; d->args[1] = v; d->args[2] = n;
+        if (!sua) { d->args[3] = lo; d->args[4] = hi; }
+        break;
+    }
     case SYS_FD_LIMITE: {
         /* (0 read / 1 set, &FdLimite): RLIMIT_NOFILE. setrlimit is
          * prlimit64(0, res, new, NULL) at 32 and 64; getrlimit prlimit64 at
@@ -504,7 +535,7 @@ void seccomp_vista(const InterruptFrame *f, uint32_t num, SeccompDati *d)
         uint64_t p = (uint64_t)FR_A2(f);
 
         zero_da(d, 0);
-        if ((uint32_t)FR_A1(f) != 0) {
+        if ((uint32_t)FR_A1(f) & 1u) {
             d->nr = LNR_prlimit64;
             d->args[1] = RLIMIT_NOFILE_L; d->args[2] = p;
         } else {
@@ -599,6 +630,7 @@ void seccomp_vista(const InterruptFrame *f, uint32_t num, SeccompDati *d)
         d->args[1] = d->args[2] = d->args[3] = d->args[4] = d->args[5] = 0;
         break;
     case SYS_SLEEP:
+    case SYS_DORMI:
         /* (ms): nanosleep(req, rem), whose pointers no policy reads */
         d->nr = LNR_nanosleep;
         d->args[0] = d->args[1] = d->args[2] = d->args[3] = d->args[4] = d->args[5] = 0;

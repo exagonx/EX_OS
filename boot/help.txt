@@ -1447,6 +1447,12 @@ file su ext2 sono in UTC, su FAT in ora locale, come le scrive Windows.
                                /boot/fuso.cfg; date -server: torna a
                                pool.ntp.org)
 
+Un programma solo con un altro fuso: la variabile TZ, senza toccare
+l'orologio ne' /boot/fuso.cfg.
+  TZ=America/New_York      vuole il pacchetto tzdata (netupdate
+                           -install:tzdata, i file in /exos/share/zoneinfo)
+  TZ=EST5EDT,M3.2.0,M11.1.0    la regola scritta per intero, senza file
+
 Senza /boot/fuso.cfg vale UTC+1 con l'ora legale. Da un CD il file non si
 scrive: il fuso nuovo vale fino allo spegnimento.
 
@@ -1574,6 +1580,37 @@ sistema: `system -unload`, `chkdsk -r`, `system -load` - oppure
 l'avvio, prima di montarla.
 
 [problemi guasti]
+CON ssh L'INVITO O L'USCITA DI UN COMANDO COMPAIONO SOLO DOPO UN TASTO, con
+  sshd fino alla 0.004: premi Invio. Dalla 0.005 arrivano da soli.
+  Rimedio: netupdate -check, poi riavvia.
+UN COMANDO SCRITTO MENTRE UN ALTRO GIRA SI VEDE E NON PARTE, alla console, con
+  kbd.drv fino alla 0.017: riscrivilo all'invito. Dalla 0.018 parte da solo.
+UN DISCO NVMe (SSD M.2 o PCI Express) NON SI VEDE, fino alla 0.408: non c'era il
+  driver. Dalla 0.409 e' un hd come gli altri. Se manca ancora, dmesg lo dice
+  alla riga "NVMe:": "sopra i 4 GB" vuol dire spegnere "Above 4G Decoding" nel
+  BIOS o usare il sistema a 64 bit; nessuna riga, il BIOS lo tiene in modo RAID
+  (Intel RST/VMD): metti AHCI o NVMe.
+HAI SCELTO UNA RISOLUZIONE CON svga.drv E AL RIAVVIO NE TORNA UN'ALTRA: la decide
+  il driver della scheda acceso da /boot/avvio.sh, che arriva dopo. Dalla 0.010
+  svga.drv lo dice col comando da dare (es. nv50.drv -install 1280x1024).
+LE LETTERE ACCENTATE DIVENTANO "?" O NON SI TROVANO CON UNA REGEX, L'ORA DI UN
+  PROGRAMMA NON SEGUE TZ, fino alla 0.408: aggiorna con netupdate -check. I
+  programmi di terzi con la libc dentro vanno aggiornati anche loro. Se dopo
+  TZ=Europe/Rome da' l'ora UTC mancano i dati dei fusi: netupdate
+  -install:tzdata (TZ=CET-1CEST,M3.5.0,M10.5.0/3 va anche senza).
+UN PROGRAMMA O UN DRIVER SI COMPORTA MALE DOPO L'AGGIORNAMENTO ALLA 0.409
+  (tastiera, audio, USB, attese troppo corte): metti timerfine = 0 in
+  /boot/kernel.cfg e riavvia, le attese tornano sul battito di 10 ms. Se cosi'
+  va bene, segnalalo con l'uscita di dmesg (le righe "TEMPO:").
+UN FILE NON CRESCE OLTRE 2 GB (EFBIG, "file troppo grande") fino alla 0.408:
+  aggiorna con netupdate -check. Su FAT il limite resta 4 GB: per file piu'
+  grandi serve ext2, ext3 o ext4.
+CTRL+C FERMA UN COMANDO E LO SCRIPT CONTINUA, fino alla 0.408 (sh prima della
+  0.023): premi ancora Ctrl+C. Dalla 0.409 lo ferma tutto.
+UN PROGRAMMA A 32 BIT CADE CON "page fault" DOPO UNA malloc ENORME, o scrivendo
+  un numero con centinaia di decimali, fino alla 0.408: la libc sbagliava.
+  Dalla 0.409 malloc risponde NULL (ENOMEM). Rimedio: netupdate -check; un
+  programma statico compilato da te va ricompilato.
 UN PROGRAMMA INSTALLATO CON NETUPDATE NON COMPARE NEL MENU AVVIO, con pm fino
   alla 0.040: la scrivania legge il menu solo quando parte. Avvio, Esci, e
   rientra. Dalla 0.041 il menu si rilegge da solo quando lo apri.
@@ -2102,6 +2139,20 @@ salva o carica piu' niente, e la shell non lancia comandi. Un filo aveva preso
 il disco e il kernel lo restituiva a nome di un altro processo. Dalla 0.322 non
 capita piu': netupdate -check -yes. Se la macchina e' ferma: riavvia col tasto
 d'accensione, e prima di aggiornare puoi mettere  smp = 1  nella sezione
+
+UN PROGRAMMA FINISCE CON "File size limit exceeded" (SIGXFSZ) o scrive un file
+piu' corto del dovuto, dal kernel 0.409: chi lo ha lanciato ha messo un limite
+alla dimensione dei file (setrlimit, RLIMIT_FSIZE), che prima non contava. Si
+toglie dov'e' stato messo; senza limite non cambia niente.
+
+UN PROGRAMMA FINISCE CON SIGBUS leggendo un file mappato (mmap), dal kernel
+0.409: il file e' piu' corto di quanto il programma crede, di solito perche' un
+altro lo ha accorciato. Prima leggeva zeri senza accorgersene.
+
+UN PROGRAMMA RESTA FERMO SU flock(), dal kernel 0.409: apre due volte lo stesso
+file e blocca tutti e due i descrittori. Come su Linux il secondo aspetta il
+primo; prima passava.
+
 [kernel] di /boot/kernel.cfg (un processore solo al lavoro).
 
 UN PROGRAMMA LANCIATO CON `cpu -x` O `cpu -R` VA PIU' PIANO DEL SOLITO: e'

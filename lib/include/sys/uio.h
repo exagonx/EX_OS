@@ -17,5 +17,18 @@
 #define EXOS_SYS_UIO_H
 
 #include "../libc.h"
+#include "types.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+/* (kernel 0.409) at a position, without moving the file's */
+ssize_t preadv(int fd, const struct iovec *v, int n, off_t pos) EXOS_LFS(preadv);
+ssize_t pwritev(int fd, const struct iovec *v, int n, off_t pos) EXOS_LFS(pwritev);
+ssize_t preadv64(int fd, const struct iovec *v, int n, off64_t pos);
+ssize_t pwritev64(int fd, const struct iovec *v, int n, off64_t pos);
+#ifdef __cplusplus
+}
+#endif
 
 #endif /* EXOS_SYS_UIO_H */
