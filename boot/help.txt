@@ -1574,6 +1574,12 @@ sistema: `system -unload`, `chkdsk -r`, `system -load` - oppure
 l'avvio, prima di montarla.
 
 [problemi guasti]
+UN PROGRAMMA INSTALLATO CON NETUPDATE NON COMPARE NEL MENU AVVIO, con pm fino
+  alla 0.040: la scrivania legge il menu solo quando parte. Avvio, Esci, e
+  rientra. Dalla 0.041 il menu si rilegge da solo quando lo apri.
+KERNEL PANIC "#GP" O MACCHINA FERMA DURANTE L'AVVIO, una volta ogni tanto, con
+  il kernel fino alla 0.407: riavvia e aggiorna con netupdate -check. Corretto
+  nella 0.408.
 KERNEL PANIC "#GP" A 64 BIT MENTRE GIRA UN PROGRAMMA QUALUNQUE, fino alla
   0.406: il suo gestore di segnale tornava a un indirizzo impossibile. Dalla
   0.407 finisce solo il programma. Rimedio: netupdate -check.

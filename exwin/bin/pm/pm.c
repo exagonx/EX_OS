@@ -42,7 +42,7 @@
 #include "video_proto.h"      /* the card's modes, now (voce 184) */
 
 /* +0.001 a ogni modifica: `pm -version` la stampa. Vedi EX_VERSIONE in libc.h. */
-#define VERSIONE_APP "0.040"   /* 0.040: the Video panel changes the mode now through the card's driver, no reboot (exwin.so 0.047, wserver 0.032, voce 184); the desktop and the taskbar follow a new screen size (EXM_SCREEN); 0.039: a window that asks for attention blinks in the taskbar until it gets the keyboard (exwin.so 0.045, wserver 0.031, exirc voce 166); 0.038: deleting from the desktop does not follow a symbolic link into its folder (kernel 0.382); 0.037: the row of the Start menu under the pointer lights up as with the arrows; 0.036: <root=1> in the menu, the password asked before starting (voce 152); 0.035: la misura del puntatore in Impostazioni > Scrivania (voce 139 D14) */
+#define VERSIONE_APP "0.041"   /* 0.041: the Start menu follows its file: a program installed with the desktop open is there at once; 0.040: the Video panel changes the mode now through the card's driver, no reboot (exwin.so 0.047, wserver 0.032, voce 184); the desktop and the taskbar follow a new screen size (EXM_SCREEN); 0.039: a window that asks for attention blinks in the taskbar until it gets the keyboard (exwin.so 0.045, wserver 0.031, exirc voce 166); 0.038: deleting from the desktop does not follow a symbolic link into its folder (kernel 0.382); 0.037: the row of the Start menu under the pointer lights up as with the arrows; 0.036: <root=1> in the menu, the password asked before starting (voce 152); 0.035: la misura del puntatore in Impostazioni > Scrivania (voce 139 D14) */
 EX_VERSIONE("pm", VERSIONE_APP);
 
 #define BARRA_H     28
@@ -202,25 +202,6 @@ static ExIcon icona_nodo(ExAppNode *a)
     return (ExIcon)((uintptr_t)a->data - 1u);
 }
 
-static void icone_chiudi(ExAppNode *in)
-{
-    ExAppNode *c;
-
-    for (c = in->first; c; c = c->next) {
-        if (c->group) icone_chiudi(c);
-        else if ((uintptr_t)c->data > 1u) ex_icon_close((ExIcon)((uintptr_t)c->data - 1u));
-        c->data = 0;
-    }
-}
-
-static void menu_libera(ExAppMenu *m)
-{
-    if (!m) return;
-    icone_chiudi(&m->menu);
-    icone_chiudi(&m->hidden);
-    ex_appmenu_free(m);
-}
-
 /* ! SI CERCA IN DUE POSTI, E L'ORDINE CONTA: su un sistema installato
  * l'albero sta in /exwin; avviando dal CD sta sotto /cdrom quando la radice
  * non e' il CD. In ognuno prima il .cfg, poi il vecchio .txt.
@@ -287,6 +268,78 @@ static ExAppMenu *menu_leggi(void)
     return m;
 }
 
+/* The .cfg as it was when g_am was read from it: changed, menu_rileggi. */
+static struct { long long quando; unsigned long misura, ino; } g_am_file;
+
+static int menu_file(long long *quando, unsigned long *misura, unsigned long *ino)
+{
+    struct stat st;
+
+    if (!g_elenco || stat(g_elenco, &st) != 0) return 0;
+    *quando = (long long)st.st_mtime;
+    *misura = (unsigned long)st.st_size;
+    *ino    = (unsigned long)st.st_ino;
+    return 1;
+}
+
+static void menu_segna(void)
+{
+    if (!menu_file(&g_am_file.quando, &g_am_file.misura, &g_am_file.ino))
+        memset(&g_am_file, 0, sizeof(g_am_file));
+}
+
+static ExAppNode *nodo_uguale(ExAppNode *in, const ExAppNode *a)
+{
+    ExAppNode *c, *r;
+
+    for (c = in->first; c; c = c->next) {
+        if (c->group) { if ((r = nodo_uguale(c, a)) != 0) return r; continue; }
+        if (!c->data && c->icon && a->icon && c->path && a->path &&
+            strcmp(c->icon, a->icon) == 0 && strcmp(c->path, a->path) == 0) return c;
+    }
+    return 0;
+}
+
+/* The icons already open go to the same programs of the new menu. */
+static void icone_passa(ExAppMenu *nuovo, ExAppNode *in)
+{
+    ExAppNode *c, *n;
+
+    for (c = in->first; c; c = c->next) {
+        if (c->group) { icone_passa(nuovo, c); continue; }
+        if ((uintptr_t)c->data <= 1u) continue;
+        n = nodo_uguale(&nuovo->menu, c);
+        if (!n) n = nodo_uguale(&nuovo->hidden, c);
+        if (n) { n->data = c->data; c->data = 0; }
+    }
+}
+
+/* ! THE MENU WAS READ ONCE, AT START (0.041): whoever installed a program with
+ * the desktop open looked for it in its group and there was fuck all until the
+ * next login (FileZilla, 23 December 2026; the line was in the file). Now the
+ * file is looked at each time the menu opens. ! AN OPEN ICON IS NOT CLOSED: the
+ * taskbar draws the same one for the program's windows. A file that does not
+ * read leaves the menu there was. */
+static void menu_rileggi(void)
+{
+    long long     q;
+    unsigned long m, i;
+    ExAppMenu    *n;
+
+    if (g_menu || g_da_cdrom || !menu_file(&q, &m, &i)) return;
+    if (q == g_am_file.quando && m == g_am_file.misura && i == g_am_file.ino) return;
+    n = menu_leggi();
+    menu_segna();
+    if (g_menu_errore[0]) { ex_appmenu_free(n); return; }
+    if (g_am) {
+        icone_passa(n, &g_am->menu);
+        icone_passa(n, &g_am->hidden);
+        ex_appmenu_free(g_am);
+    }
+    g_am = n;
+    log_seriale("pm: il menu e' cambiato, riletto");
+}
+
 /* The menu at start. ! THE OLD .txt BECOMES THE .cfg the first time (voce
  * 140): the user's items kept, the .txt renamed .old. Not from the CD, which
  * is read-only. */
@@ -315,6 +368,7 @@ static void elenco_carica(void)
             ex_appmenu_free(v);
         }
     }
+    menu_segna();
 }
 
 /* =============================================================================
@@ -602,8 +656,7 @@ static int gest_salva(void)
     }
     if (g_da_txt) { rename(EX_APPMENU_TXT, EX_APPMENU_TXT ".old"); g_da_txt = 0; }
     menu_chiudi();
-    menu_libera(g_am);
-    g_am = menu_leggi();
+    menu_rileggi();
     g_ed_cambiato = 0;
     snprintf(t, sizeof(t), "Salvato in %s: il menu e' gia' quello nuovo.", g_elenco);
     gest_dico(t);
@@ -1371,6 +1424,7 @@ static void menu_apri(void)
     int        righe = 0, riga = 0, h;
 
     if (g_menu) { menu_chiudi(); return; }   /* premuto due volte: si chiude */
+    menu_rileggi();
 
     /* ! «ESCI» E «SPEGNI» CI SONO ANCHE SENZA APPLICAZIONI: un menu che si
      * rifiutasse di aprirsi perche' l'elenco e' vuoto lascerebbe senza modo

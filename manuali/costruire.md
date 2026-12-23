@@ -18,6 +18,7 @@
     sudo apt install git make
     git clone https://github.com/exagonx/EX_OS.git && cd EX_OS
     make iso64          # or make iso-exos, make usb64uefi...
+    make -j4 iso64      # the same, four compilers at once
 
 The first time the compilers are missing: `make` lists what is needed, says how
 much is downloaded and asks **once** whether to take care of it. `t` does

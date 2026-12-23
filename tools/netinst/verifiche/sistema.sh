@@ -1287,6 +1287,11 @@ if [ -f /bin/grep ] && [ -f /exwin/bin/wserver ]; then
         fi
     fi
     if [ -f /exwin/bin/pm ]; then
+        /exwin/bin/pm -version | grep -E "0\.0([0-3][0-9]|40)" > /dev/null
+        if [ $? = 0 ]; then
+            echo "  - pm e' di prima della 0.041: un programma nuovo compare nel menu solo"
+            echo "    dopo Esci e un nuovo accesso. netupdate -check -yes, poi esci e rientra"
+        fi
         /exwin/bin/pm -version | grep "0\.0[0-3][0-9]" > /dev/null
         if [ $? = 0 ]; then
             echo "  - pm e' di prima della 0.040: il pannello Video cambia il modo solo"

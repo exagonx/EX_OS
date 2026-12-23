@@ -11357,7 +11357,13 @@ tools/netinst/velocita tolto da netinst.
       make -j non funziona (l'indice del kernel parte prima degli oggetti
       assembler): vanno dichiarate le dipendenze.
       FATTO il primo punto (LIBC_UNA nel Makefile, uscite uguali byte per
-      byte). RESTA make -j.
+      byte).
+      FATTA (23/12/2026): make -jN kernel iso-exos e make -jN iso64. A 32 bit
+      le dipendenze che mancavano c'erano gia' tutte dal 22/12 (provato da
+      capo con --shuffle=reverse e a caso); a 64 bit il kernel e i programmi
+      si compilavano in un ciclo solo: ora N alla volta (tools/quanti-insieme.sh).
+      1095 file a 64 bit e il kernel a 32 uguali byte per byte. Con ccache, 3
+      alla volta: 32 bit 39 s invece di 62, 64 bit 44 invece di 54.
 
   196. LE CHIAVETTE USB LEGGONO PIANO (misurato il 22/12/2026 in QEMU, il CD
       a 32 bit 0.398, ehci e ohci): 64 KB in 960-1020 ms, circa 65 KB/s, e
@@ -12207,6 +12213,11 @@ tools/netinst/velocita tolto da netinst.
       codice, quindi testo.c non c'entra. Subito dopo prova_avvii.sh 64 10:
       10 su 10 alla shell. Si somiglia al "PJK" senza righe del kernel di
       D44 (32 bit). DA GUARDARE: lgdt e il ricarico dei segmenti a 64 bit.
+      [23/12] UN ALTRO PANIC D'AVVIO, TROVATO E CORRETTO NELLA 0.408: la coda
+      dei processi toccata con gli interrupt accesi (runq_add da
+      proc_set_ready), next = NULL, #GP in sched_pick_next. Puo' spiegare
+      anche gli avvii che non finivano a 32 bit del 10/12; il codice del
+      kernel cambiato di questa voce no: resta aperta.
 
   176. EX-IDE: NUMERI DI RIGA E COLONNA NELL'EDITOR DEL CODICE (l'utente,
       14/12/2026: "non ci sono i numeri di riga e le colonne nel editor del

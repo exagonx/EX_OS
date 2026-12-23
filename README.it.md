@@ -4,7 +4,7 @@
 
 **Scarica le ISO:** <http://exagonx.altervista.org/exos>
 
-**Versione:** 0.407
+**Versione:** 0.408
 **Autore:** Graziano Falcone <exagonx@hotmail.com>
 **Licenza:** GNU General Public License v2 (GPL-2.0)
 **Architettura:** x86 a 32 bit (dal Pentium MMX in su) e x86-64, dagli stessi sorgenti
@@ -121,6 +121,7 @@ Dentro EX-OS gli stessi manuali sono in `/doc/manuali` (dal CD:
 
 ## Ultime novità
 
+- [La macchina poteva fermarsi all'avvio; il menu Avvio mostra subito i programmi installati](manuali/novita.it.md#allavvio-la-macchina-non-si-ferma-più-per-la-coda-dei-processi-spezzata-il-menu-avvio-mostra-subito-i-programmi-appena-installati-kernel-0408-pm-0041--testato-in-qemu) — *testato in QEMU*
 - [Un programma qualunque poteva fermare la macchina a 64 bit; una chiavetta rovinata non blocca più i file](manuali/novita.it.md#un-programma-qualunque-non-ferma-più-la-macchina-a-64-bit-una-chiavetta-rovinata-non-blocca-più-i-file-netupdate-legge-elenchi-di-ogni-dimensione-kernel-0407-ext4mod-0015-netupdate-0064-voce-198--testato-in-qemu) — *testato in QEMU*
 - [Chi aspetta il disco dorme; a macchina libera un interrupt sveglia subito, non al battito dopo](manuali/novita.it.md#chi-aspetta-il-disco-dorme-e-un-interrupt-sveglia-subito-letture-e-risposte-più-rapide-a-macchina-libera-kernel-0406-voce-194--testato-in-qemu) — *testato in QEMU*
 - [I programmi PIE partono; i gruppi supplementari; chown con -1 corretto](manuali/novita.it.md#i-programmi-pie-partono-i-gruppi-supplementari-degli-utenti-chown-e-gli-errori-come-su-linux-kernel-0404-voce-189--testato-in-qemu) — *testato in QEMU*
@@ -128,7 +129,6 @@ Dentro EX-OS gli stessi manuali sono in `/doc/manuali` (dal CD:
 - [Il codice messo nei dati non si esegue più (NX, SMEP, UMIP); corretta una read() che fermava la macchina](manuali/novita.it.md#il-codice-messo-nei-dati-non-si-esegue-più-un-programma-qualunque-poteva-fermare-la-macchina-con-una-read-kernel-0399-0402-voci-179-e-193--testato-in-qemu) — *testato in QEMU*
 - [I dischi e le chiavette GPT si leggono; install su una chiavetta non scrive più sul primo disco](manuali/novita.it.md#i-dischi-gpt-si-leggono-install-su-una-chiavetta-non-scrive-più-sul-primo-disco-kernel-0400-voce-179--testato-in-qemu) — *testato in QEMU*
 - [L'avvio UEFI a 64 bit, da CD e da chiavetta; tastiera, mouse, chiavette e hub insieme sull'USB 3](manuali/novita.it.md#lavvio-uefi-a-64-bit-il-cd-parte-da-bios-e-da-uefi-usb64uefiimg-per-le-chiavette-tastiera-mouse-chiavette-e-hub-insieme-sullusb-3-kernel-0398-xhcidrv-0010-kbddrv-0016-pcidrv-0003-voce-192--testato-in-qemu) — *testato in QEMU*
-- [Due giochi: EXLander, l'allunaggio, ed EXSnake, il serpente di cristallo](manuali/novita.it.md#due-giochi-nuovi-exlander-lallunaggio-ed-exsnake-il-serpente-di-cristallo-voce-191--testato-in-qemu) — *testato in QEMU*
 
 Tutte le altre, dalla più recente: [Novità](manuali/novita.it.md).
 

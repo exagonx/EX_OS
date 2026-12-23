@@ -6,6 +6,7 @@
 
 **Contents**
 
+- [The machine no longer stops while starting because of a broken process queue; the Start menu shows newly installed programs at once (kernel 0.408, pm 0.041) — tested in QEMU](#the-machine-no-longer-stops-while-starting-because-of-a-broken-process-queue-the-start-menu-shows-newly-installed-programs-at-once-kernel-0408-pm-0041--tested-in-qemu)
 - [No program stops the machine any more at 64 bit; a damaged stick no longer blocks the files; netupdate reads lists of any size (kernel 0.407, ext4.mod 0.015, netupdate 0.064, voce 198) — tested in QEMU](#no-program-stops-the-machine-any-more-at-64-bit-a-damaged-stick-no-longer-blocks-the-files-netupdate-reads-lists-of-any-size-kernel-0407-ext4mod-0015-netupdate-0064-voce-198--tested-in-qemu)
 - [Whoever waits for the disk sleeps, and an interrupt wakes at once: quicker reads and answers on an idle machine (kernel 0.406, voce 194) — tested in QEMU](#whoever-waits-for-the-disk-sleeps-and-an-interrupt-wakes-at-once-quicker-reads-and-answers-on-an-idle-machine-kernel-0406-voce-194--tested-in-qemu)
 - [PIE programs start, the users' supplementary groups, chown and the errors as on Linux (kernel 0.404, voce 189) — tested in QEMU](#pie-programs-start-the-users-supplementary-groups-chown-and-the-errors-as-on-linux-kernel-0404-voce-189--tested-in-qemu)
@@ -331,6 +332,21 @@
 - [Compilation chain](#compilation-chain)
 
 ---
+
+## The machine no longer stops while starting because of a broken process queue; the Start menu shows newly installed programs at once (kernel 0.408, pm 0.041) — tested in QEMU
+
+- **! The machine could stop while starting**, once in some hundred boots. A
+  program just read from the disk entered the process queue with interrupts on:
+  a clock tick at that moment broke the queue. At 64 bit it showed as a "#GP"
+  panic. The fault was in code shared by 32 and 64 bit. With that moment made
+  longer on purpose, the old kernel stopped at every boot; the new one always
+  starts.
+- **The Start menu is read again when you open it**, if its file has changed.
+  Before, a program installed with the desktop open appeared only after leaving
+  the desktop and logging in again.
+
+**Tested** in QEMU at 32 and 64 bit (`tools/prova_menu_riletto.sh` and the
+kernel's tests).
 
 ## No program stops the machine any more at 64 bit; a damaged stick no longer blocks the files; netupdate reads lists of any size (kernel 0.407, ext4.mod 0.015, netupdate 0.064, voce 198) — tested in QEMU
 

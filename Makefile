@@ -519,7 +519,7 @@ PROGRAMMI_FLOPPY := shell id date_prog chmod shutdown ls mem stack ps_prog kill_
 # `make verifica-programmi` — che le due ISO eseguono da sole — confronta
 # le liste con il contenuto di bin/ e si ferma dicendo quali mancano.
 # =============================================================================
-PROGRAMMI_CD := sync_prog guardia polltest modulo wifid extaskbar prova64 sha256sum cattura grep readlink aggiungi dmesg smpprova cpu ahci cdinstall swaptest libctest filiprova hello netdetect nettest ping ipcfg dhcp host tcptest tcpserv crypttest ftp ftpswap soccorso scarica telnet telnetd sshd senderror netspeed xcp winprova exwincmd audio netupdate wifi blkscan automount eject gpm fbprova memprova gfedit zip_prog tar_prog runbas_prog shmtest help_prog kbprova nice_prog renice_prog traccia_prog ln_prog
+PROGRAMMI_CD := sync_prog guardia polltest modulo wifid extaskbar prova64 sha256sum cattura grep readlink aggiungi dmesg smpprova cpu ahci cdinstall swaptest libctest filiprova hello netdetect nettest ping ipcfg dhcp host tcptest tcpserv crypttest ftp ftpswap soccorso scarica telnet telnetd sshd senderror netspeed xcp winprova exwincmd audio netupdate wifi blkscan blkprova automount eject gpm fbprova memprova gfedit zip_prog tar_prog runbas_prog shmtest help_prog kbprova nice_prog renice_prog traccia_prog ln_prog
 # Le applicazioni grafiche non stanno in PROGRAMMI_CD: hanno un albero loro.
 PROGRAMMI_EXWIN := exwin_so exdlg_so excodice_so exsuono_so libexwin_so exzip_so exdb_so eximg_so exfont_so exhttp_so exhtml_so excss_so exjs_so exdom_so wserver pm filemgr exeditor term fontprova finestreprova orologio accesso exbrowser exide archivi calctor pennello immagini exklondike exspider excell exmajong exgo exlander exsnake explayer exvolume exwifi risorse exirc expackage exilla exbird exoffice vlcapri expdfviewer scegli salvaschermo
 
@@ -6607,13 +6607,15 @@ kernel64:
 	@for f in $(K64I_ASM); do \
 	    nasm -f elf64 $(K64_DIR)/$$f.asm -o $(K64I_OUT)/arch64/$$f.o || exit 1; \
 	done
-	@for f in $(K64I_ARCH); do \
-	    gcc $(K64_CFLAGS) -DK64_INTERO $(K64I_INC) -c $(K64_DIR)/$$f.c -o $(K64I_OUT)/arch64/$$f.o || exit 1; \
-	done
-	@for f in $(K64I_C); do \
-	    o=$(K64I_OUT)/$${f#$(KERNEL_DIR)/}; o=$${o%.c}.o; mkdir -p $$(dirname $$o); \
-	    gcc $(K64_CFLAGS) $(K64I_INC) -c $$f -o $$o || exit 1; \
-	done
+	@# (voce 197) as many at once as `make -jN` says, one without -j
+	@rm -f $(filter %.o,$(K64I_C:$(KERNEL_DIR)/%.c=$(K64I_OUT)/%.o)) $(K64I_ARCH:%=$(K64I_OUT)/arch64/%.o)
+	@mkdir -p $(sort $(dir $(K64I_C:$(KERNEL_DIR)/%.c=$(K64I_OUT)/%.o)))
+	@. tools/quanti-insieme.sh; \
+	{ for f in $(K64I_ARCH); do \
+	    echo "gcc $(K64_CFLAGS) -DK64_INTERO $(K64I_INC) -c $(K64_DIR)/$$f.c -o $(K64I_OUT)/arch64/$$f.o"; done; \
+	  for f in $(K64I_C); do \
+	    o=$${f#$(KERNEL_DIR)/}; echo "gcc $(K64_CFLAGS) $(K64I_INC) -c $$f -o $(K64I_OUT)/$${o%.c}.o"; done; } | \
+	xargs -d '\n' -P $$INSIEME -I{} sh -c '{} || exit 255'
 	@gcc $(K64_CFLAGS) $(K64I_INC) -c drivers/tty/tty.c -o $(K64I_OUT)/tty.o
 	@gcc $(K64_CFLAGS) $(K64I_INC) -c $(EXOS_FUORI)/build/boot/mbr_bin.c -o $(K64I_OUT)/mbr_bin.o
 	@gcc $(K64_CFLAGS) $(K64I_INC) -c $(EXOS_FUORI)/build/boot/boothd_bin.c -o $(K64I_OUT)/boothd_bin.o
@@ -8420,7 +8422,7 @@ STATICI_OBBLIGATI := $(BUILD_BIN)/login $(BUILD_BIN)/install $(BUILD_BIN)/sh \
 # continuare a doverla avere: due directory diverse con lo stesso nome sono
 # due programmi diversi, e un'esenzione scritta per una non vale per l'altra.
 # =============================================================================
-SENZA_VERSIONE := hello floppy net tty usb drivers/audio drivers/accel
+SENZA_VERSIONE := hello floppy net tty usb drivers/audio drivers/accel drivers/x86emu
 
 # =============================================================================
 # lib/exbig — interi lunghi, il primo dei tre pezzi che mancano all'https

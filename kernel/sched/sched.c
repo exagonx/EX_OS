@@ -484,9 +484,30 @@ static void scadenza_nota(uint32_t t)
  * cambia più processo. Vedi sched_stop() per il perché. */
 static volatile int g_sched_stopped = 0;
 
+/* ! THE QUEUE IS TOUCHED WITH INTERRUPTS OFF, AND IT SEES TO IT BY ITSELF
+ * (0.408). proc_set_ready comes here after the program has been read from the
+ * disk, and whoever slept for the disk comes back with interrupts on: a tick
+ * between `tail = head->prev` and the last link woke somebody else, two of them
+ * hung on the same tail and the chain was fucked. Some removals later a next
+ * was NULL, sched_pick_next walked into "the process at address 0" - at 64 bit
+ * the loader's leftovers at 0x500 - and that was a #GP at boot. Seen once in
+ * some hundred boots; with the window made wide on purpose, every time. */
+static inline uintptr_t coda_chiudi(void)
+{
+    uintptr_t fl = read_eflags();
+
+    interrupts_disable();
+    return fl;
+}
+static inline void coda_riapri(uintptr_t fl)
+{
+    if (fl & (1u << 9)) interrupts_enable();
+}
+
 /* Aggiunge un processo alla run queue del suo livello di priorità */
 static void runq_add(Process *proc)
 {
+    uintptr_t fl = coda_chiudi();
     uint32_t prio = proc->priority;
 
     proc->pronto_dal = g_ticks;     /* 0.386: see sched_pick_next */
@@ -505,16 +526,18 @@ static void runq_add(Process *proc)
         proc->next  = head;
         head->prev  = proc;
     }
+    coda_riapri(fl);
 }
 
 /* Rimuove un processo dalla run queue */
 static void runq_remove(Process *proc)
 {
+    uintptr_t fl = coda_chiudi();
     uint32_t prio = proc->priority;
 
     /* Un processo BLOCKED creato con entry=0 non viene mai aggiunto
      * alla run queue (next/prev restano NULL): evita la dereferenza. */
-    if (proc->next == NULL) return;
+    if (proc->next == NULL) { coda_riapri(fl); return; }
 
     if (proc->next == proc) {
         /* Era l'unico elemento */
@@ -528,6 +551,7 @@ static void runq_remove(Process *proc)
     }
     proc->next = NULL;
     proc->prev = NULL;
+    coda_riapri(fl);
 }
 
 /* =============================================================================
@@ -1336,8 +1360,11 @@ for (uint32_t pi = 0; pi < npages; pi++) {
     if (!is_kernel_task) sched_aff_eredita(proc, g_current, 0);
 
     if (is_kernel_task || entry_point != 0) {
+        uintptr_t fl = coda_chiudi();
+
         proc->state = PROC_READY;
         runq_add(proc);
+        coda_riapri(fl);
     } else {
         /* ! NASCENTE, NON BLOCCATO: vedi ProcState in sched.h. Un bloccato lo
          * sveglia chiunque conosca il suo PID, e qui il PID c'e' gia' mentre
@@ -1402,7 +1429,13 @@ void proc_priorita_gruppo(Process *p, uint32_t prio)
 
 void proc_set_ready(Process *proc)
 {
-    if (proc == NULL || proc->state == PROC_READY) return;
+    uintptr_t fl;
+
+    if (proc == NULL) return;
+    /* the look at the state, its change and the queue are one thing: a wake
+     * in between would queue the same process twice (0.408) */
+    fl = coda_chiudi();
+    if (proc->state == PROC_READY) { coda_riapri(fl); return; }
     /* ! A DRIVER STARTED BY A PROGRAM GETS PRIO_HIGH TOO (0.280, 26 October
      * 2026), as those of the boot do (kernel_main.c). netdetect starts
      * e1000.drv with spawn, and it got PRIO_NORMAL: under the MariaDB stress
@@ -1420,6 +1453,7 @@ void proc_set_ready(Process *proc)
     }
     proc->state = PROC_READY;
     runq_add(proc);
+    coda_riapri(fl);
     klog(LOG_DEBUG, "SCHED: PID %u '%s' -> READY", proc->pid, proc->name);
 }
 
@@ -2341,7 +2375,8 @@ void sched_unblock_locked(uint32_t pid)
 {
     /* voce 22: one lookup instead of the scan; pids are unique among the
      * slots in use (pcb_alloc), so it is the same slot the scan found */
-    Process *p = proc_get_by_pid(pid);
+    Process  *p = proc_get_by_pid(pid);
+    uintptr_t fl;
 
     if (p == NULL) return;
     /* ! IL TESTIMONE DI UN RISVEGLIO SBAGLIATO, ed e' l'unico posto dove
@@ -2355,6 +2390,7 @@ void sched_unblock_locked(uint32_t pid)
              "ancora nascendo (PID riciclato?)", pid, p->name);
         return;
     }
+    fl = coda_chiudi();     /* "locked", and yet the blk drivers' calls came with IF on */
     if (p->state == PROC_BLOCKED) {
         /* L'evento è arrivato: la scadenza non serve più. Lasciarla
          * armata farebbe scattare il risveglio per timeout sulla
@@ -2366,6 +2402,7 @@ void sched_unblock_locked(uint32_t pid)
         sveglia_nota(p);
         klog(LOG_DEBUG, "SCHED: PID %u sbloccato", pid);
     }
+    coda_riapri(fl);
 }
 
 /* =============================================================================

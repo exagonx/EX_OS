@@ -18,6 +18,7 @@
     sudo apt install git make
     git clone https://github.com/exagonx/EX_OS.git && cd EX_OS
     make iso64          # oppure make iso-exos, make usb64uefi...
+    make -j4 iso64      # lo stesso, quattro compilazioni alla volta
 
 La prima volta mancano i compilatori: `make` elenca ciò che serve, dice quanto
 si scarica e chiede **una volta sola** se pensarci lui. Con `t` fa tutto, con

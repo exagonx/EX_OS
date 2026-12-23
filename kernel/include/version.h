@@ -1421,7 +1421,12 @@
 /* 0.407 (23 December 2026, listabug K1 and K2): sigreturn to an address that
  * is not the program's ends the program and not the machine (64 bit); an ext
  * directory with an impossible size is refused, it held the VFS for ever. */
-#define EXOS_VERSION    "0.407"
+
+/* 0.408 (23 December 2026): the run queue closes interrupts by itself. A
+ * program made ready after its file was read from the disk was queued with
+ * interrupts on, a tick in the middle broke the chain and the machine could
+ * stop while starting (#GP in sched_pick_next at 64 bit). */
+#define EXOS_VERSION    "0.408"
 
 /* Autore e contatto */
 #define EXOS_AUTHOR     "Graziano Falcone"

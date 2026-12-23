@@ -1,4 +1,4 @@
-#!/bin/sh
+#!/bin/bash
 # the build's trees are in <home of the user>/ex_os (tools/fuori.sh)
 [ -n "${EXOS_FUORI:-}" ] || { EXOS_FUORI=$(getent passwd "${SUDO_USER:-$(id -un)}" | cut -d: -f6); EXOS_FUORI="${EXOS_FUORI:-$HOME}/ex_os"; }; export EXOS_FUORI
 # =============================================================================
@@ -43,6 +43,20 @@ SOD=$FUORI/exwin/lib
 LDD=$FUORI/ld
 mkdir -p "$LIBD" "$BIND" "$OGG" "$REG" "$SOD"
 
+# --- as many at once as make was told (make -j4 iso64), one without -j ----------
+# (voce 197) A piece of work is a function in the background; what it found
+# goes in a file of its own, $FATTO/<name>, read again in the serial order: the
+# archives and the lists come out the same whatever finished first.
+. tools/quanti-insieme.sh
+FATTO=$FUORI/fatto; rm -rf "$FATTO"; mkdir -p "$FATTO"
+in_corso=0
+insieme() {
+    "$@" &
+    in_corso=$((in_corso + 1))
+    if [ $in_corso -ge $INSIEME ]; then wait -n; in_corso=$((in_corso - 1)); fi
+}
+tutti() { wait; in_corso=0; }
+
 CF="-m64 -ffreestanding -fno-builtin -fstack-protector-strong -mstack-protector-guard=global \
     -fno-pic -fno-pie -fno-asynchronous-unwind-tables -Wall -O2 -std=c11 -nostdlib \
     -ffunction-sections -fdata-sections"
@@ -85,14 +99,19 @@ echo "libc: $LIBD/libc.o (statica) e $LIBD/ld-exos.so (condivisa)"
 # each (lib/<name>/<name>.ver): what it offers, and nothing else.
 #     so_fai <name> <version script> "<sources>" "<the .so it needs>"
 so_ok=""; so_male=""
+so_uno() {   # <library> <source> <object>
+    piu=""; case "$2" in kernel/*) piu="-Ikernel/include" ;; esac
+    gcc $CFPIC $INC $piu -I"$(dirname "$2")" -c "$2" -o "$3" > "$3.log" 2>&1 || rm -f "$3"
+}
 so_fai() {
     n=$1; v=$2; ogg=""; ok=1; r="$REG/$n.so.log"; : > "$r"
     for s in $3; do
         o="$OGG/so_${n}_$(echo "$s" | tr '/' '_' | sed 's/\.c$/.o/')"
-        piu=""; case "$s" in kernel/*) piu="-Ikernel/include" ;; esac
-        gcc $CFPIC $INC $piu -I"$(dirname "$s")" -c "$s" -o "$o" >> "$r" 2>&1 || { ok=0; break; }
+        rm -f "$o"; insieme so_uno "$n" "$s" "$o"
         ogg="$ogg $o"
     done
+    tutti
+    for o in $ogg; do cat "$o.log" >> "$r"; rm -f "$o.log"; [ -f "$o" ] || ok=0; done
     dip=""; for d in $4; do dip="$dip $SOD/$d"; done
     if [ $ok -eq 1 ] && $LDSO -soname "$n.so" --version-script "$v" -o "$SOD/$n.so" $ogg $dip $5 \
            $LIBC_SO_DIN >> "$r" 2>&1; then
@@ -143,12 +162,17 @@ if [ $# -eq 0 ]; then
     LIBGCC64=$(ls ${EXOS_FUORI}/cross_build/exos-cross64/lib/gcc/x86_64-exos/*/libgcc.a 2>/dev/null | head -1)
     if [ -f quickjs/quickjs.c ] && grep -q __EXOS__ quickjs/cutils.h && [ -f "$LIBM64" ] && [ -f "$LIBGCC64" ]; then
         ogg=""; ok=1; r="$REG/quickjs.so.log"; : > "$r"
+        qjs_uno() {   # <source> <object>
+            gcc $CFPIC -Os -nostdinc -D__EXOS__ -I "$(gcc -m64 -print-file-name=include)" \
+                -Ilib/include -Iquickjs -c "$1" -o "$2" > "$2.log" 2>&1 || rm -f "$2"
+        }
         for s in quickjs/quickjs.c quickjs/libregexp.c quickjs/libunicode.c quickjs/dtoa.c; do
             o="$OGG/so_qjs_$(basename "$s" .c).o"
-            gcc $CFPIC -Os -nostdinc -D__EXOS__ -I "$(gcc -m64 -print-file-name=include)" \
-                -Ilib/include -Iquickjs -c "$s" -o "$o" >> "$r" 2>&1 || { ok=0; break; }
+            rm -f "$o"; insieme qjs_uno "$s" "$o"
             ogg="$ogg $o"
         done
+        tutti
+        for o in $ogg; do cat "$o.log" >> "$r"; rm -f "$o.log"; [ -f "$o" ] || ok=0; done
         [ $ok -eq 1 ] && gcc $CFPIC -Os -Ilib/include -Ilib/exjs -Iquickjs -c lib/exqjs/exqjs.c \
             -o "$OGG/so_qjs_exqjs.o" >> "$r" 2>&1 || ok=0
         if [ $ok -eq 1 ] && $LDSO -soname quickjs.so --version-script lib/exjs/exjs.ver -o "$SOD/quickjs.so" \
@@ -182,6 +206,11 @@ fatte=0; saltate=""
 # (font8x16.c e' il carattere di sistema: sta col kernel, e entra in exwin.so;
 # qui entra nell'archivio dei programmi statici)
 # gfbasic/gf_basic.c is the BASIC interpreter `runbas` runs.
+lib_uno() {   # <source> <object>
+    piu=""; case "$1" in kernel/*) piu="-Ikernel/include -fno-stack-protector" ;; esac
+    gcc $CF $INC $piu -I"$(dirname "$1")" -c "$1" -o "$2" > "$REG/$(basename "$2").log" 2>&1 || rm -f "$2"
+}
+SORGENTI=""
 for s in lib/rete.c lib/dns.c lib/audio.c lib/schede_video.c lib/wifi.c kernel/arch/x86/font8x16.c gfbasic/gf_basic.c lib/ex*/*.c lib/exwin/temi/*.c; do
     # The stubs of the six libraries are gone (they are linked as .so); the
     # optional ones stay - exjs_stub.c, excss_stub.c, exsuono_stub.c - and open
@@ -192,9 +221,14 @@ for s in lib/rete.c lib/dns.c lib/audio.c lib/schede_video.c lib/wifi.c kernel/a
     case "$s" in lib/exwin/griglia.c|lib/exwin/albero.c|lib/exwin/appmenu.c) continue ;; esac
     # exdb.c is only exdb.so (it needs Connector/C's header)
     case "$s" in lib/exdb/*) continue ;; esac
+    SORGENTI="$SORGENTI $s"
     o="$OGG/$(echo "$s" | tr '/' '_' | sed 's/\.c$/.o/')"
-    piu=""; case "$s" in kernel/*) piu="-Ikernel/include -fno-stack-protector" ;; esac
-    if gcc $CF $INC $piu -I"$(dirname "$s")" -c "$s" -o "$o" > "$REG/$(basename "$o").log" 2>&1; then
+    rm -f "$o"; insieme lib_uno "$s" "$o"
+done
+tutti
+for s in $SORGENTI; do
+    o="$OGG/$(echo "$s" | tr '/' '_' | sed 's/\.c$/.o/')"
+    if [ -f "$o" ]; then
         ar rc "$LIBD/libexos.a" "$o"   # the stubs open with dlopen, static too
         case "$s" in
         lib/exwin/exwin.c|lib/exwin/extema.c|lib/exwin/temi/*|lib/exfont/exfont.c|lib/exfont/exfont_ttf.c|lib/exfont/ttf.c|lib/exfont/raster.c|\
@@ -227,10 +261,8 @@ collega() {
 # --- 4. i comandi ----------------------------------------------------------------
 if [ $# -gt 0 ]; then QUALI="$*"; else QUALI=$(ls bin); fi
 bene=0; male=""
-for n in $QUALI; do
-    [ -d "bin/$n" ] || continue
-    ls bin/$n/*.c > /dev/null 2>&1 || continue
-    r="$REG/bin-$n.log"; : > "$r"
+comando() {
+    n=$1; r="$REG/bin-$n.log"; : > "$r"
     ogg=""; ok=1
     for s in bin/$n/*.c; do
         o="$OGG/bin_${n}_$(basename "$s" .c).o"
@@ -246,13 +278,23 @@ for n in $QUALI; do
             collega "$BIND/$n" "$r" $ogg || ok=0
         fi
     fi
-    if [ $ok -eq 1 ]; then bene=$((bene + 1)); else male="$male $n"; rm -f "$BIND/$n"; fi
+    if [ $ok -eq 1 ]; then : > "$FATTO/bin-$n"; else rm -f "$BIND/$n"; fi
     # shutdown takes what to do from its name, as the 32-bit Makefile's
     # copies: without them the shell's built-in reboot went at once
     # (voce 169: the 3 s to cancel are /bin/shutdown's)
     if [ "$n" = shutdown ] && [ $ok -eq 1 ]; then
         for c in poweroff reboot halt; do cp "$BIND/shutdown" "$BIND/$c"; done
     fi
+}
+FARE=""
+for n in $QUALI; do
+    [ -d "bin/$n" ] || continue
+    ls bin/$n/*.c > /dev/null 2>&1 || continue
+    FARE="$FARE $n"; insieme comando "$n"
+done
+tutti
+for n in $FARE; do
+    if [ -f "$FATTO/bin-$n" ]; then bene=$((bene + 1)); else male="$male $n"; fi
 done
 echo "comandi: $bene costruiti in $BIND"
 [ -z "$male" ] || echo "  NON costruiti:$male   (registri in $REG/)"
@@ -273,15 +315,8 @@ if [ $# -eq 0 ]; then
         gcc $CF $INC -c "$s" -o "$o" > "$REG/$(basename "$o").log" 2>&1 && ar rc "$LIBD/libusb.a" "$o"
     done
     dbene=0; dmale=""
-    for d in drivers/*/; do
-        n=$(basename "$d")
-        [ -f "drivers/$n/$n.c" ] || continue
-        case "$n" in tty|usb|audio) continue ;; esac  # tty sta nel kernel, usb e audio sono l'archivio
-        # floppy.drv is a module the kernel loads into itself, for the floppy
-        # controller: the 64-bit version has no floppy medium and no such
-        # loader yet. Left out on purpose, not a failure.
-        case "$n" in floppy) continue ;; esac
-        r="$REG/drv-$n.log"; : > "$r"
+    driver() {
+        n=$1; r="$REG/drv-$n.log"; : > "$r"
         o="$OGG/drv_$n.o"
         # A driver made of several files (15 October 2026): ar5k carries
         # Linux's ath5k hardware code (drivers/ar5k/ath5k, ISC) with its own
@@ -298,7 +333,7 @@ if [ $# -eq 0 ]; then
             done ;;
         svga)
             # voce 184 step D: the video BIOS in X.Org's x86emu, kept as
-            # X.Org has it (GNU C, its warnings off); no braces: sh runs this
+            # X.Org has it (GNU C, its warnings off);
             for s in drivers/svga/bios.c drivers/x86emu/debug.c drivers/x86emu/decode.c drivers/x86emu/fpu.c \
                      drivers/x86emu/ops.c drivers/x86emu/ops2.c drivers/x86emu/prim_ops.c drivers/x86emu/sys.c; do
                 oo="$OGG/drv_svga_$(basename "$s" .c).o"
@@ -315,10 +350,25 @@ if [ $# -eq 0 ]; then
         esac
         if [ $piu_ok -eq 1 ] && gcc $CF $INC -Idrivers/$n -c "drivers/$n/$n.c" -o "$o" >> "$r" 2>&1 &&
            $LD "$LIBD/start.o" "$o" $piu "$LIBD/libc.o" "$LIBD/libusb.a" "$LIBD/libexos.a" -o "$DRVD/$n.drv" >> "$r" 2>&1; then
-            dbene=$((dbene + 1))
+            : > "$FATTO/drv-$n"
         else
-            dmale="$dmale $n"; rm -f "$DRVD/$n.drv"
+            rm -f "$DRVD/$n.drv"
         fi
+    }
+    FARE=""
+    for d in drivers/*/; do
+        n=$(basename "$d")
+        [ -f "drivers/$n/$n.c" ] || continue
+        case "$n" in tty|usb|audio) continue ;; esac  # tty sta nel kernel, usb e audio sono l'archivio
+        # floppy.drv is a module the kernel loads into itself, for the floppy
+        # controller: the 64-bit version has no floppy medium and no such
+        # loader yet. Left out on purpose, not a failure.
+        case "$n" in floppy) continue ;; esac
+        FARE="$FARE $n"; insieme driver "$n"
+    done
+    tutti
+    for n in $FARE; do
+        if [ -f "$FATTO/drv-$n" ]; then dbene=$((dbene + 1)); else dmale="$dmale $n"; fi
     done
     echo "driver: $dbene costruiti in $DRVD"
     [ -z "$dmale" ] || echo "  NON costruiti:$dmale   (registri in $REG/)"
@@ -332,10 +382,8 @@ if [ $# -eq 0 ]; then
     EXWD=$FUORI/exwin/bin
     mkdir -p "$EXWD"
     ebene=0; emale=""
-    for d in exwin/bin/*/; do
-        n=$(basename "$d")
-        ls exwin/bin/$n/*.c > /dev/null 2>&1 || continue
-        r="$REG/exwin-$n.log"; : > "$r"
+    finestra() {
+        n=$1; r="$REG/exwin-$n.log"; : > "$r"
         ogg=""; ok=1
         for s in exwin/bin/$n/*.c; do
             o="$OGG/exwin_${n}_$(basename "$s" .c).o"
@@ -343,7 +391,17 @@ if [ $# -eq 0 ]; then
             ogg="$ogg $o"
         done
         [ $ok -eq 1 ] && { collega "$EXWD/$n" "$r" $ogg || ok=0; }
-        if [ $ok -eq 1 ]; then ebene=$((ebene + 1)); else emale="$emale $n"; rm -f "$EXWD/$n"; fi
+        if [ $ok -eq 1 ]; then : > "$FATTO/exwin-$n"; else rm -f "$EXWD/$n"; fi
+    }
+    FARE=""
+    for d in exwin/bin/*/; do
+        n=$(basename "$d")
+        ls exwin/bin/$n/*.c > /dev/null 2>&1 || continue
+        FARE="$FARE $n"; insieme finestra "$n"
+    done
+    tutti
+    for n in $FARE; do
+        if [ -f "$FATTO/exwin-$n" ]; then ebene=$((ebene + 1)); else emale="$emale $n"; fi
     done
     echo "scrivania: $ebene programmi costruiti in $EXWD"
     [ -z "$emale" ] || echo "  NON costruiti:$emale   (registri in $REG/)"

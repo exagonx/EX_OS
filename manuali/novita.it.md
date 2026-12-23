@@ -6,6 +6,7 @@
 
 **Indice**
 
+- [All'avvio la macchina non si ferma più per la coda dei processi spezzata; il menu Avvio mostra subito i programmi appena installati (kernel 0.408, pm 0.041) — testato in QEMU](#allavvio-la-macchina-non-si-ferma-più-per-la-coda-dei-processi-spezzata-il-menu-avvio-mostra-subito-i-programmi-appena-installati-kernel-0408-pm-0041--testato-in-qemu)
 - [Un programma qualunque non ferma più la macchina a 64 bit; una chiavetta rovinata non blocca più i file; netupdate legge elenchi di ogni dimensione (kernel 0.407, ext4.mod 0.015, netupdate 0.064, voce 198) — testato in QEMU](#un-programma-qualunque-non-ferma-più-la-macchina-a-64-bit-una-chiavetta-rovinata-non-blocca-più-i-file-netupdate-legge-elenchi-di-ogni-dimensione-kernel-0407-ext4mod-0015-netupdate-0064-voce-198--testato-in-qemu)
 - [Chi aspetta il disco dorme, e un interrupt sveglia subito: letture e risposte più rapide a macchina libera (kernel 0.406, voce 194) — testato in QEMU](#chi-aspetta-il-disco-dorme-e-un-interrupt-sveglia-subito-letture-e-risposte-più-rapide-a-macchina-libera-kernel-0406-voce-194--testato-in-qemu)
 - [I programmi PIE partono, i gruppi supplementari degli utenti, chown e gli errori come su Linux (kernel 0.404, voce 189) — testato in QEMU](#i-programmi-pie-partono-i-gruppi-supplementari-degli-utenti-chown-e-gli-errori-come-su-linux-kernel-0404-voce-189--testato-in-qemu)
@@ -331,6 +332,21 @@
 - [Catena di compilazione](#catena-di-compilazione)
 
 ---
+
+## All'avvio la macchina non si ferma più per la coda dei processi spezzata; il menu Avvio mostra subito i programmi appena installati (kernel 0.408, pm 0.041) — testato in QEMU
+
+- **! La macchina poteva fermarsi durante l'avvio**, una volta ogni qualche
+  centinaio di avvii. Un programma appena letto dal disco entrava nella coda dei
+  processi con gli interrupt accesi: un battito dell'orologio in quel momento
+  spezzava la coda. A 64 bit si vedeva come panic "#GP". Il difetto era nel
+  codice comune a 32 e 64 bit. Allargando apposta quell'istante, il kernel di
+  prima si fermava a ogni avvio; quello nuovo parte sempre.
+- **Il menu Avvio si rilegge quando lo apri**, se il suo file è cambiato. Prima un
+  programma installato con la scrivania aperta compariva solo dopo Esci e un
+  nuovo accesso.
+
+**Testato** in QEMU a 32 e 64 bit (`tools/prova_menu_riletto.sh` e le prove del
+kernel).
 
 ## Un programma qualunque non ferma più la macchina a 64 bit; una chiavetta rovinata non blocca più i file; netupdate legge elenchi di ogni dimensione (kernel 0.407, ext4.mod 0.015, netupdate 0.064, voce 198) — testato in QEMU
 
